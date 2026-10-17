@@ -221,6 +221,8 @@ def test_shared_builder_covers_every_config_driven_ctor_knob():
         # #552: env-gated Tier-2/3 SQL overlap (CYMATIX_TIER_SQL_OVERLAP),
         # not a cymatix.toml config knob.
         "tier_sql_overlap",
+        # Opt-in per-file promoter_index tag dedup for bench-bed builders.
+        "file_tags",
     }
     expected = set(sig.parameters) - non_config
 
