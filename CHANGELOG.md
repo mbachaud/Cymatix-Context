@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **feat(native): optional Rust kernels, first kernel = authority scoring
+  (EXPERIMENTAL, #552 P1).** A separate maturin/PyO3 package in `native/`
+  (import name `cymatix_native`, abi3 wheel for CPython 3.11+). It is not a
+  dependency: `pip install cymatix-context` stays pure Python, and nothing
+  changes without the extension. When it is installed, the authority boost
+  loop in `_apply_authority_boosts` runs in Rust. The kernel decides only
+  rows whose result it reproduces exactly and hands the rest back to the
+  Python reference (`_authority_row_boost`), so scores are identical either
+  way (parity tests in `tests/test_native_authority.py`; new CI job
+  `test-native` on Linux and Windows). `CYMATIX_NATIVE=0` disables it; an
+  ABI mismatch disables it with a warning. `/admin/config-dump` now reports
+  `engine.native`. Retrieval is unchanged. The A/B receipt is in
+  `benchmarks/native/receipts/`.
+
 ## 0.12.0 (2026-11-21)
 
 - **Release gate: no 947k witness (owner waiver).** This release was not

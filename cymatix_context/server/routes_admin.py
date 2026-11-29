@@ -717,6 +717,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         `cymatix compare` receipt cites. Secrets are redacted."""
         import dataclasses
         from .. import __version__
+        from .. import native
         from ..lanes import current_lane
 
         dumped = dataclasses.asdict(config)
@@ -729,7 +730,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             total_genes = None
         return {
             "lane": current_lane(),
-            "engine": {"version": __version__, "commit": _engine_commit()},
+            "engine": {"version": __version__, "commit": _engine_commit(),
+                       "native": native.status()},
             "genome": {"path": str(cymatix.genome.path), "total_genes": total_genes},
             "config": dumped,
         }

@@ -45,6 +45,7 @@ from .accel import (
     clear_parse_caches,
     batch_update_epigenetics,
 )
+from . import native as _native
 from .exceptions import PromoterMismatch
 from .hardware import SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
@@ -432,6 +433,71 @@ def _primary_domain_hit(raw_promoter: str, lower_terms: List[str]) -> bool:
         top = {d.lower() for d in prom.domains[:3]}
         return any(t in top for t in lower_terms)
     return False
+
+
+def _authority_row_boost(
+    source_id: Optional[str],
+    raw_promoter: Optional[str],
+    raw_epigenetics: Optional[str],
+    lower_terms: List[str],
+    now: float,
+    recency_window: float,
+    term_weight: Optional[Callable[[str], float]] = None,
+) -> float:
+    """Authority boost for one candidate: the Python reference (#552).
+
+    The native kernel (``cymatix_context.native.authority_boosts``) must
+    match this exactly on every row it decides. Three additive signals:
+
+      1. Source authority (+2.0): a query term occurs in the source path.
+         With ``term_weight`` (authority_path_selectivity on), +2.0 times
+         the weight of the most selective matched term instead.
+      2. Domain primacy (+1.5): a query term equals a top-3 tags domain.
+      3. Creation recency (+0.5): created within ``recency_window`` seconds.
+
+    Malformed promoter/epigenetics JSON adds nothing for that signal.
+    """
+    boost = 0.0
+
+    source = (source_id or "").lower()
+    if source:
+        matched = [t for t in lower_terms if t in source]
+        if matched:
+            if term_weight is not None:
+                # Credit the most selective term that matched, rather than
+                # summing: a path matching both "cymatix" and "fusion" is
+                # authoritative because of "fusion".
+                boost += 2.0 * max(term_weight(t) for t in matched)
+            else:
+                boost += 2.0
+
+    # Perf (perf/fusion-pool): a pydantic parse per candidate is the
+    # dominant post-tier cost on 100k+ pools; see _primary_domain_hit.
+    try:
+        if raw_promoter and _primary_domain_hit(raw_promoter, lower_terms):
+            boost += 1.5
+    except Exception:
+        pass
+
+    # Read created_at straight from the serialized JSON (same float the
+    # model would parse); fall back to the model parse when the key is not
+    # found in the expected form.
+    try:
+        if raw_epigenetics:
+            m = (_CREATED_AT_RE.match(raw_epigenetics)
+                 if raw_epigenetics.startswith('{"created_at"') else None)
+            if m is not None:
+                created_at = float(m.group(1))
+            else:
+                created_at = parse_epigenetics(raw_epigenetics).created_at
+            if created_at > 0:
+                age = now - created_at
+                if 0 < age < recency_window:
+                    boost += 0.5
+    except Exception:
+        pass
+
+    return boost
 
 
 def _iter_in_batches(items, batch_size: int = _IN_BATCH_SIZE):
@@ -2574,54 +2640,26 @@ class KnowledgeStore:
                 _batch,
             ).fetchall())
 
-        for r in rows:
-            gid = r["gene_id"]
-            boost = 0.0
+        # #552: optional Rust kernel. It decides each row exactly as
+        # _authority_row_boost would, or yields None for that row (which the
+        # reference then decides), so results are identical either way.
+        # Selectivity weighting is not ported; that path stays pure Python.
+        _term_weight = _term_selectivity if _selectivity_on else None
+        _native_boosts = (
+            None if _selectivity_on
+            else _native.authority_boosts(rows, lower_terms, now, recency_window)
+        )
 
-            # 1. Source authority: query term in path
-            source = (r["source_id"] or "").lower()
-            if source:
-                matched = [t for t in lower_terms if t in source]
-                if matched:
-                    if _selectivity_on:
-                        # Credit the most selective term that matched, rather
-                        # than summing: a path matching both "cymatix" and
-                        # "fusion" is authoritative because of "fusion".
-                        boost += 2.0 * max(_term_selectivity(t) for t in matched)
-                    else:
-                        boost += 2.0
-
-            # 2. Domain primacy: query term in top-3 tags domains
-            # Perf (perf/fusion-pool): a pydantic parse per candidate is the
-            # dominant post-tier cost on 100k+ pools; see _primary_domain_hit.
-            try:
-                raw_prom = r["promoter"]
-                if raw_prom and _primary_domain_hit(raw_prom, lower_terms):
-                    boost += 1.5
-            except Exception:
-                pass
-
-            # 3. Creation recency: document created in last 48h
-            # Read created_at straight from the serialized JSON (same float
-            # the model would parse); fall back to the model parse when the
-            # key is not found in the expected form.
-            try:
-                raw_epi = r["epigenetics"]
-                if raw_epi:
-                    _m = (_CREATED_AT_RE.match(raw_epi)
-                          if raw_epi.startswith('{"created_at"') else None)
-                    if _m is not None:
-                        created_at = float(_m.group(1))
-                    else:
-                        created_at = parse_epigenetics(raw_epi).created_at
-                    if created_at > 0:
-                        age = now - created_at
-                        if 0 < age < recency_window:
-                            boost += 0.5
-            except Exception:
-                pass
+        for _i, r in enumerate(rows):
+            boost = _native_boosts[_i] if _native_boosts is not None else None
+            if boost is None:
+                boost = _authority_row_boost(
+                    r["source_id"], r["promoter"], r["epigenetics"],
+                    lower_terms, now, recency_window, term_weight=_term_weight,
+                )
 
             if boost > 0:
+                gid = r["gene_id"]
                 gene_scores[gid] += boost
                 # Stage 3: dual-write to the post-fusion additives map
                 # so RRF mode can apply authority on top of the fused

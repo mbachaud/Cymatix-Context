@@ -1,0 +1,24 @@
+[package]
+name = "cymatix-native"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Optional Rust kernels for cymatix-context (EXPERIMENTAL, issue #552)"
+publish = false
+
+[lib]
+name = "cymatix_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# The Python binding. maturin turns it on (see pyproject.toml); plain
+# `cargo test` leaves it off so the kernels test without libpython.
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.27", optional = true, features = ["abi3-py311"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

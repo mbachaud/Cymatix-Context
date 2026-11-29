@@ -214,12 +214,46 @@ jobs:
           tests/test_hardware_mps_smoke.py tests/test_install_observability.py
           tests/test_cli_dispatcher.py -v -rs
 
+  # Optional Rust kernels (native/, issue #552). Builds the extension from
+  # source and runs the exact-parity tests against the Python reference.
+  # CYMATIX_REQUIRE_NATIVE=1 turns "extension missing" from a skip into a
+  # failure, so a broken build cannot pass as skipped. The other jobs never
+  # install the extension, so they keep covering the pure-Python path.
+  test-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Rust kernel unit tests (no Python linkage)
+        run: cargo test --manifest-path native/Cargo.toml
+
+      - name: Install CPU-only torch
+        run: pip install --index-url https://download.pytorch.org/whl/cpu torch
+
+      - name: Install package + test deps + native extension
+        run: |
+          pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+          pip install ./native
+
+      - name: Native parity tests
+        env:
+          CYMATIX_REQUIRE_NATIVE: "1"
+        run: pytest tests/test_native_authority.py tests/test_knowledge_store_batched_in.py -v -rs
+
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch
   # protection or in a ruleset, so the guard is this status check, required on
   # master. The job-level `if` scopes it to pull requests whose base is master:
   # on a push to beta or release/**, and on a PR targeting beta, the job is
-  # skipped and the other five jobs are unaffected.
+  # skipped and the other jobs are unaffected.
   release-source:
     if: github.event_name == 'pull_request' && github.base_ref == 'master'
     runs-on: ubuntu-latest
