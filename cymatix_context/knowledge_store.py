@@ -1392,6 +1392,11 @@ class KnowledgeStore:
         # BEGIN around SELECTs. Without it, the first read pins a WAL snapshot
         # for the lifetime of the process and prevents wal_checkpoint(TRUNCATE)
         # from advancing — which is the dominant cause of WAL bloat.
+        # #552 follow-up: readers get a page cache that holds
+        # idx_genes_authority when the store has it (hardware.reader_cache_fit).
+        self._reader_fit_lock = threading.Lock()
+        self._reader_fit_count = 0
+        self._reader_fit_size: Optional[int] = None
         if self.path != ":memory:":
             self._reader = sqlite3.connect(
                 f"file:{self.path}?mode=ro", uri=True,
@@ -1406,6 +1411,7 @@ class KnowledgeStore:
             # share the scaled cache figure and the same mmap window.
             self._reader.execute(f"PRAGMA cache_size={self._sqlite_plan.reader_cache_size}")
             self._reader.execute(f"PRAGMA mmap_size={self._sqlite_plan.mmap_size}")
+            self._fit_reader_cache(self._reader)
         else:
             self._reader = None
         # Perf slice 2: per-thread reader connections (see read_conn).
@@ -2115,7 +2121,55 @@ class KnowledgeStore:
         _plan = self._mem_plan if self._mem_plan is not None else sqlite_memory_budget(1)
         conn.execute(f"PRAGMA cache_size={_plan.reader_cache_size}")
         conn.execute(f"PRAGMA mmap_size={_plan.mmap_size}")
+        self._fit_reader_cache(conn)
         return conn
+
+    def _fit_reader_cache(self, conn: sqlite3.Connection) -> None:
+        """Enlarge a reader's page cache to hold idx_genes_authority.
+
+        No-op unless the index exists and ``hardware.reader_cache_fit``
+        grants a size (env switch, memory profile, RAM budget). Readers
+        opened before an autobuild finishes keep their cache until reopened.
+        Never raises: a failed probe leaves the plan's cache in place.
+        """
+        from .hardware import reader_cache_fit
+        from .storage.ddl import GENES_AUTHORITY_INDEX
+
+        try:
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                (GENES_AUTHORITY_INDEX,),
+            ).fetchone() is None:
+                return
+            rows = conn.execute("SELECT MAX(rowid) FROM genes").fetchone()[0] or 0
+            base = conn.execute("PRAGMA cache_size").fetchone()[0]
+            with self._reader_fit_lock:
+                size = reader_cache_fit(base, rows, self._reader_fit_count)
+                if size is None:
+                    return
+                conn.execute(f"PRAGMA cache_size={size}")
+                self._reader_fit_count += 1
+                self._reader_fit_size = size
+            if self._reader_fit_count == 1:
+                log.info(
+                    "reader page cache sized to hold %s: cache_size=%d (base %d, "
+                    "%d rows); disable with %s=0",
+                    GENES_AUTHORITY_INDEX, size, base, rows, "CYMATIX_SQLITE_READER_CACHE_FIT",
+                )
+        except sqlite3.Error:
+            log.warning("reader cache fit skipped", exc_info=True)
+
+    def reader_cache_status(self) -> Dict[str, Any]:
+        """What the reader cache fit did, for /admin/config-dump and receipts."""
+        from .hardware import READER_CACHE_FIT_ENV
+
+        env = os.environ.get(READER_CACHE_FIT_ENV, "").strip().lower()
+        return {
+            "fit_enabled": env not in ("0", "false", "off", "no"),
+            "fitted_readers": self._reader_fit_count,
+            "fitted_cache_size": self._reader_fit_size,
+            "plan_reader_cache_size": self._sqlite_plan.reader_cache_size,
+        }
 
     @contextmanager
     def _harmonic_candidate_rows(self, cur, candidate_ids, *, batched=False):

@@ -1069,3 +1069,28 @@ results are identical with or without it. At 947k the build takes about
 the migration script above build it after `idx_genes_id_chromatin`; a store
 that already has only the first gets the second on its next writable open.
 Rollback: `DROP INDEX idx_genes_authority;` (no result change).
+
+### Reader page cache sized to `idx_genes_authority`
+
+SQLite caps the mmap window at 2 GiB (a compile-time limit; a larger
+`mmap_size` reads back as 2 GiB), and the index sits past it on large
+stores. With the default 64 MiB reader cache, each query therefore re-reads
+~800 MB of index pages through the OS, and concurrent workers contend on
+those reads. When a store has the index, every reader connection the store
+opens gets a page cache of `base + 1.5 × rows × 360 bytes` (≈ 550 MiB at
+947k, at most 2 GiB per connection). Pages are allocated as they are read,
+so a reader uses that memory only once it has touched the index.
+
+- **RAM guard:** together, the enlarged readers in one process may claim at
+  most half of (available RAM − the memory profile's reserve), read at each
+  open. A reader past that budget keeps the plan's cache.
+- **Off switches:** `CYMATIX_SQLITE_READER_CACHE_FIT=0`, the
+  `CYMATIX_MEM_PROFILE=conservative` profile, or any explicit
+  `CYMATIX_SQLITE_CACHE_SIZE` (which also keeps pinned bench runs unchanged).
+- **Visible in** `GET /admin/config-dump` as `genome.reader_cache`, and in one
+  info log line, `reader page cache sized to hold idx_genes_authority`.
+- **Timing:** readers opened before an autobuild finishes keep their cache
+  until the store is reopened.
+
+Results are unchanged. Writer connections and shard connections are not
+affected.

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **perf(sqlite): reader page cache sized to hold `idx_genes_authority`
+  (#552 follow-up).** SQLite caps the mmap window at 2 GiB and the index sits
+  past it, so with the default 64 MiB reader cache every query re-read ~800 MB
+  of index pages through the OS, and concurrent workers contended on those
+  reads. When the index exists, each reader connection now gets a cache that
+  holds it (≈ 550 MiB at 947k, at most 2 GiB). It is bounded by a RAM guard
+  across a process's readers. `CYMATIX_SQLITE_READER_CACHE_FIT=0`, the
+  `conservative` memory profile or an explicit `CYMATIX_SQLITE_CACHE_SIZE`
+  turn it off. `/admin/config-dump` reports it as `genome.reader_cache`.
+  Results are unchanged. Receipt:
+  `benchmarks/native/receipts/reader_cache_fit_ab_erb947k_2026-11-30.json`.
+
 - **perf(authority): read the authority inputs from a narrow index (#552
   follow-up).** The authority signal now fetches each candidate's full
   `source_id` plus short heads of `promoter` (up to the end of the domains
