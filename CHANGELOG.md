@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **feat(native): `authority_scan`, the authority read done in Rust
+  (EXPERIMENTAL prototype, #552).** With the optional extension installed
+  and `idx_genes_authority` present, the authority step no longer builds a
+  Python row per candidate. Rust opens its own read-only SQLite connection
+  (rusqlite, bundled SQLite, pooled and warm) and runs the same index-only
+  query in the same batches, with the GIL released. It scores rows with the
+  existing exact kernel and returns only rows with a positive boost or that
+  Python must decide, tagged with their row position so the original order
+  is kept. Every other case takes the unchanged Python path: no index,
+  selectivity on, `:memory:`/URI/replica stores, or any scan error. Native
+  ABI is now 2. Receipt:
+  `benchmarks/native/receipts/authority_scan_ab_erb947k_2026-11-30.json`.
+
 - **perf(retrieval): access-rate tiebreaker answered from the authority index
   (#552 follow-up).** The tiebreaker skips candidates whose epigenetics
   contains `"recent_accesses":[]`, and that filter read each candidate's full

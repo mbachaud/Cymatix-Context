@@ -2879,66 +2879,106 @@ class KnowledgeStore:
             (GENES_AUTHORITY_INDEX,),
         ).fetchone() is not None
 
-        def _fetch_heads(use_index: bool):
+        _term_weight = _term_selectivity if _selectivity_on else None
+
+        def _fetch_heads(ids, use_index: bool):
             sel = _authority_head_select(use_index)
             out = []
-            for _ph, _batch in _iter_in_batches(gene_ids):
+            for _ph, _batch in _iter_in_batches(ids):
                 out.extend(cur.execute(sel + _ph + ")", _batch).fetchall())
             return out
 
-        try:
-            rows = _fetch_heads(_use_index)
-        except sqlite3.OperationalError as exc:
-            # The index was dropped after the check above.
-            if not _use_index or "no such index" not in str(exc).lower():
-                raise
-            rows = _fetch_heads(False)
-
-        # #552: optional Rust kernel. It decides each row exactly as
-        # _authority_row_boost would, or yields None for that row (which the
-        # Python head path then tries). Selectivity weighting is not ported;
-        # that path stays pure Python.
-        _term_weight = _term_selectivity if _selectivity_on else None
-        _native_boosts = (
-            None if _selectivity_on
-            else _native.authority_boosts(rows, lower_terms, now, recency_window)
-        )
-
-        boosts: List[Optional[float]] = []
-        refetch: List[str] = []
-        for _i, r in enumerate(rows):
-            boost = _native_boosts[_i] if _native_boosts is not None else None
-            if boost is None:
-                boost = _authority_head_boost(
-                    r[1], r[2], r[3],
-                    lower_terms, now, recency_window, term_weight=_term_weight,
-                )
-            if boost is None:
-                refetch.append(r[0])
-            boosts.append(boost)
-
-        # Rows the heads cannot settle are re-read in full and decided by the
-        # reference, so the result never depends on the heads.
-        if refetch:
-            full: Dict[str, float] = {}
-            for _ph, _batch in _iter_in_batches(refetch):
-                for fr in cur.execute(
-                    f"SELECT gene_id, source_id, promoter, epigenetics "
-                    f"FROM genes WHERE gene_id IN ({_ph})",
-                    _batch,
-                ):
-                    full[fr[0]] = _authority_row_boost(
-                        fr[1], fr[2], fr[3],
+        def _decide_rows(rows) -> List[Tuple[str, float]]:
+            """(gene_id, boost) per head row, in row order (Python path)."""
+            # #552: optional Rust kernel. It decides each row exactly as
+            # _authority_row_boost would, or yields None for that row (which
+            # the Python head path then tries). Selectivity weighting is not
+            # ported; that path stays pure Python.
+            _native_boosts = (
+                None if _selectivity_on
+                else _native.authority_boosts(rows, lower_terms, now, recency_window)
+            )
+            boosts: List[Optional[float]] = []
+            refetch: List[str] = []
+            for _i, r in enumerate(rows):
+                boost = _native_boosts[_i] if _native_boosts is not None else None
+                if boost is None:
+                    boost = _authority_head_boost(
+                        r[1], r[2], r[3],
                         lower_terms, now, recency_window, term_weight=_term_weight,
                     )
-            boosts = [
-                full.get(r[0], 0.0) if b is None else b
-                for r, b in zip(rows, boosts)
-            ]
+                if boost is None:
+                    refetch.append(r[0])
+                boosts.append(boost)
 
-        for r, boost in zip(rows, boosts):
+            # Rows the heads cannot settle are re-read in full and decided by
+            # the reference, so the result never depends on the heads.
+            if refetch:
+                full: Dict[str, float] = {}
+                for _ph, _batch in _iter_in_batches(refetch):
+                    for fr in cur.execute(
+                        f"SELECT gene_id, source_id, promoter, epigenetics "
+                        f"FROM genes WHERE gene_id IN ({_ph})",
+                        _batch,
+                    ):
+                        full[fr[0]] = _authority_row_boost(
+                            fr[1], fr[2], fr[3],
+                            lower_terms, now, recency_window, term_weight=_term_weight,
+                        )
+                boosts = [
+                    full.get(r[0], 0.0) if b is None else b
+                    for r, b in zip(rows, boosts)
+                ]
+            return [(r[0], b) for r, b in zip(rows, boosts)]
+
+        # #552 prototype: the native scan reads the heads from the store file
+        # itself (same SQL, same batches, so the same row order) and returns
+        # only rows with a positive boost or that Python must decide, so the
+        # other ~all rows never become Python objects. Plain on-disk stores
+        # with the index only; anything else, or any scan failure, takes the
+        # Python path below.
+        pairs: Optional[List[Tuple[str, float]]] = None
+        _db_path = getattr(self, "path", None)
+        if (_use_index and not _selectivity_on
+                and getattr(self, "_replication_mgr", None) is None
+                and isinstance(_db_path, str)
+                and _db_path not in ("", ":memory:")
+                and not _db_path.startswith("file:")):
+            _plan = getattr(self, "_sqlite_plan", None)
+            _cache = (getattr(self, "_reader_fit_size", None)
+                      or getattr(_plan, "reader_cache_size", None) or -65536)
+            _hits = _native.authority_scan(
+                _db_path, _authority_head_select(True), gene_ids, lower_terms,
+                now, recency_window, _cache, _IN_BATCH_SIZE,
+            )
+            if _hits is not None:
+                undecided = [h[1] for h in _hits if h[2] is None]
+                decided: Dict[str, float] = {}
+                try:
+                    if undecided:
+                        decided = dict(_decide_rows(_fetch_heads(undecided, True)))
+                    pairs = [
+                        (gid, b if b is not None else decided.get(gid, 0.0))
+                        for _pos, gid, b in _hits
+                    ]
+                except sqlite3.OperationalError as exc:
+                    # The index was dropped after the scan: redo it all below.
+                    if "no such index" not in str(exc).lower():
+                        raise
+                    pairs = None
+
+        if pairs is None:
+            try:
+                rows = _fetch_heads(gene_ids, _use_index)
+            except sqlite3.OperationalError as exc:
+                # The index was dropped after the check above.
+                if not _use_index or "no such index" not in str(exc).lower():
+                    raise
+                rows = _fetch_heads(gene_ids, False)
+            pairs = _decide_rows(rows)
+
+        for gid, boost in pairs:
             if boost > 0:
-                gid = r[0]
                 gene_scores[gid] += boost
                 # Stage 3: dual-write to the post-fusion additives map
                 # so RRF mode can apply authority on top of the fused

@@ -21,13 +21,13 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 log = logging.getLogger(__name__)
 
 # Bump together with ABI_VERSION in native/src/lib.rs whenever a kernel's
-# signature or semantics change.
-ABI_VERSION = 1
+# signature or semantics change. 2: authority_scan.
+ABI_VERSION = 2
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -83,6 +83,46 @@ def authority_boosts(
     if _mod is None:
         return None
     return _mod.authority_boosts(rows, lower_terms, now, window)
+
+
+_scan_warned = False
+
+
+def authority_scan(
+    db_path: str,
+    sql_prefix: str,
+    gene_ids: List[str],
+    lower_terms: List[str],
+    now: float,
+    window: float,
+    cache_size: int,
+    batch: int,
+) -> Optional[List[Tuple[int, str, Optional[float]]]]:
+    """Authority heads read and scored in Rust, from the store file itself.
+
+    Returns ``None`` when native is unavailable or the scan fails (logged
+    once at warning), and the caller takes the Python path. Otherwise only
+    the rows that matter, in row order: ``(pos, gene_id, boost > 0)`` or
+    ``(pos, gene_id, None)`` where the Python reference must decide.
+    Selectivity weighting is not covered.
+    """
+    global _scan_warned
+    if _mod is None:
+        return None
+    try:
+        return _mod.authority_scan(db_path, sql_prefix, gene_ids, lower_terms,
+                                   now, window, int(cache_size), int(batch))
+    except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
+        if not _scan_warned:
+            log.warning("native authority_scan failed, using Python: %s", exc)
+            _scan_warned = True
+        return None
+
+
+def clear_scan_pool() -> None:
+    """Close pooled native scan connections (no-op without native)."""
+    if _mod is not None:
+        _mod.clear_scan_pool()
 
 
 reload()
