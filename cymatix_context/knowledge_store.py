@@ -419,6 +419,22 @@ def _authority_head_select(use_index: bool) -> str:
     )
 
 
+def _access_rate_index_select() -> str:
+    """Index-only access-rate prefilter: candidates that MAY have accesses.
+
+    Drops rows whose epigenetics contains the exact ``"recent_accesses":[]``
+    (the legacy ``NOT LIKE`` filter drops them too) and NULL epigenetics,
+    answered from ``storage.ddl.GENES_AUTHORITY_INDEX``. Callers append
+    ``"<placeholders>)"``.
+    """
+    from .storage import ddl
+
+    return (
+        f"SELECT gene_id FROM genes INDEXED BY {ddl.GENES_AUTHORITY_INDEX} "
+        f"WHERE {ddl.AUTHORITY_EMPTY_ACCESSES_SQL} = 0 AND gene_id IN ("
+    )
+
+
 # created_at as serialized by DocumentSignals.model_dump_json (first key,
 # compact form). Anything not in exactly this shape takes the model parse.
 _CREATED_AT_RE = re.compile(
@@ -2703,6 +2719,77 @@ class KnowledgeStore:
             out[gid] = float(sum(1 for t in term_set if t in tokens))
         return out
 
+    def _apply_access_rate_boosts(
+        self,
+        cur,
+        gene_scores: Dict[str, float],
+        tier_contrib: Dict[str, Dict[str, float]],
+        rerank_additive: Dict[str, float],
+        rerank_by_class: Dict[str, Dict[str, float]],
+    ) -> None:
+        """Access-rate tiebreaker: score += 0.05 * min(accesses in the last
+        hour, 5). Max 0.25; only breaks ties between equal scores.
+
+        Perf (perf/fusion-pool): rows serialized with an empty
+        ``recent_accesses`` have access_rate() == 0.0 and can never earn a
+        bonus, so SQLite drops them before Python sees them; differently
+        formatted rows are kept and parsed. #552 follow-up: when
+        ``idx_genes_authority`` exists, rows with an exact empty list are
+        dropped from the index alone, and only the rest are read in full
+        through the same filter, visited in the same order as before.
+        """
+        if not gene_scores:
+            return
+        from .storage.ddl import GENES_AUTHORITY_INDEX
+
+        rate_ids = list(gene_scores.keys())
+        full_filter = (
+            "SELECT gene_id, epigenetics FROM genes "
+            "WHERE gene_id IN ({}) AND epigenetics IS NOT NULL "
+            "AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'"
+        )
+        use_index = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+            (GENES_AUTHORITY_INDEX,),
+        ).fetchone() is not None
+        epi_rows: list = []
+        if use_index:
+            try:
+                sel = _access_rate_index_select()
+                maybe: List[str] = []
+                for _ph, _batch in _iter_in_batches(rate_ids):
+                    maybe.extend(r[0] for r in cur.execute(sel + _ph + ")", _batch))
+            except sqlite3.OperationalError as exc:
+                if "no such index" not in str(exc).lower():
+                    raise
+                use_index = False  # dropped after the check above
+            else:
+                by_id = {}
+                for _ph, _batch in _iter_in_batches(maybe):
+                    for r in cur.execute(full_filter.format(_ph), _batch):
+                        by_id[r[0]] = r
+                epi_rows = [by_id[g] for g in maybe if g in by_id]
+        if not use_index:
+            for _ph, _batch in _iter_in_batches(rate_ids):
+                epi_rows.extend(cur.execute(full_filter.format(_ph), _batch).fetchall())
+
+        for er in epi_rows:
+            try:
+                epi = parse_epigenetics(er[1])
+                rate = epi.access_rate(3600.0)
+                if rate > 0:
+                    bonus = 0.05 * min(rate * 3600.0, 5.0)
+                    gid = er[0]
+                    gene_scores[gid] += bonus
+                    tier_contrib.setdefault(gid, {})["access_rate"] = bonus
+                    # Stage 3: post-fusion additive (tiebreaker class).
+                    rerank_additive[gid] = rerank_additive.get(gid, 0.0) + bonus
+                    # Issue #255 (PR-2): mirror into per-class map.
+                    _acc_cls = rerank_by_class.setdefault("access_rate", {})
+                    _acc_cls[gid] = _acc_cls.get(gid, 0.0) + bonus
+            except Exception:
+                continue
+
     def _apply_authority_boosts(
         self,
         cur,
@@ -4459,36 +4546,8 @@ class KnowledgeStore:
         _access_rate_t0 = time.monotonic()
         if gene_scores:
             try:
-                rate_ids = list(gene_scores.keys())
-                # Batched IN-clause — see _iter_in_batches.
-                epi_rows = []
-                # Perf (perf/fusion-pool): rows serialized with an empty
-                # ``recent_accesses`` have access_rate() == 0.0 and can never
-                # earn a bonus, so SQLite drops them before Python sees them.
-                # Differently formatted rows are kept and parsed as before.
-                for _ph, _batch in _iter_in_batches(rate_ids):
-                    epi_rows.extend(cur.execute(
-                        f"SELECT gene_id, epigenetics FROM genes "
-                        f"WHERE gene_id IN ({_ph}) AND epigenetics IS NOT NULL "
-                        f"AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'",
-                        _batch,
-                    ).fetchall())
-                for er in epi_rows:
-                    try:
-                        epi = parse_epigenetics(er["epigenetics"])
-                        rate = epi.access_rate(3600.0)
-                        if rate > 0:
-                            bonus = 0.05 * min(rate * 3600.0, 5.0)
-                            gid = er["gene_id"]
-                            gene_scores[gid] += bonus
-                            tier_contrib.setdefault(gid, {})["access_rate"] = bonus
-                            # Stage 3: post-fusion additive (tiebreaker class).
-                            rerank_additive[gid] = rerank_additive.get(gid, 0.0) + bonus
-                            # Issue #255 (PR-2): mirror into per-class map.
-                            _acc_cls = rerank_by_class.setdefault("access_rate", {})
-                            _acc_cls[gid] = _acc_cls.get(gid, 0.0) + bonus
-                    except Exception:
-                        continue
+                self._apply_access_rate_boosts(
+                    cur, gene_scores, tier_contrib, rerank_additive, rerank_by_class)
             except Exception:
                 log.debug("Access-rate tiebreaker failed", exc_info=True)
         _sig("access_rate", _access_rate_t0)
