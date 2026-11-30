@@ -119,10 +119,14 @@ def authority_scan(
         return None
 
 
-def clear_scan_pool() -> None:
-    """Close pooled native scan connections (no-op without native)."""
+def clear_scan_pool(path: Optional[str] = None) -> None:
+    """Close pooled native scan connections for ``path`` (all with None).
+
+    No-op without native. ``KnowledgeStore.close()`` calls it for its own
+    path so the store file can be deleted or replaced afterwards.
+    """
     if _mod is not None:
-        _mod.clear_scan_pool()
+        _mod.clear_scan_pool(path)
 
 
 reload()

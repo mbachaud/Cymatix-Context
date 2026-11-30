@@ -141,6 +141,29 @@ def test_scan_error_falls_back(tmp_path, monkeypatch):
     assert _ordered(got) == _want(con, ["fusion", "rank"])
 
 
+def test_store_close_releases_scan_connections(tmp_path):
+    """After close, the store file can be deleted (Windows refuses while open)."""
+    _need_native()
+    import os
+
+    from cymatix_context.knowledge_store import _authority_head_select
+
+    path = str(tmp_path / "store.db")
+    KnowledgeStore(path, cover_index_autobuild=False).close()
+    c = sqlite3.connect(path)
+    c.execute(ddl.GENES_AUTHORITY_INDEX_SQL)
+    c.commit()
+    c.close()
+    store = KnowledgeStore(path, read_only=True, cover_index_autobuild=False)
+    assert native.authority_scan(path, _authority_head_select(True), ["g00001"], ["x"],
+                                 NOW, 1.0, -2000, 500) == []  # opened a pooled connection
+    store.close()
+    for suffix in ("-wal", "-shm", ""):
+        if os.path.exists(path + suffix):
+            os.remove(path + suffix)  # PermissionError on Windows if a handle leaked
+    assert not os.path.exists(path)
+
+
 def test_bad_path_returns_none(tmp_path):
     _need_native()
     from cymatix_context.knowledge_store import _authority_head_select

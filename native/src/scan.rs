@@ -51,10 +51,20 @@ fn give(path: &str, c: Connection) {
     }
 }
 
-/// Drop every pooled connection (tests; a store that was closed).
+/// Drop every pooled connection.
 pub fn clear_pool() {
     if let Ok(mut g) = POOL.lock() {
         *g = None;
+    }
+}
+
+/// Drop the pooled connections of one store path (its store was closed), so
+/// the file can be deleted or replaced (Windows refuses while a handle is open).
+pub fn clear_pool_path(path: &str) {
+    if let Ok(mut g) = POOL.lock() {
+        if let Some(m) = g.as_mut() {
+            m.remove(path);
+        }
     }
 }
 
@@ -202,6 +212,10 @@ mod tests {
         }
         let n = POOL.lock().unwrap().as_ref().and_then(|m| m.get(&path).map(|v| v.len()));
         assert_eq!(n, Some(1));
+        clear_pool_path(&path);
+        let n = POOL.lock().unwrap().as_ref().and_then(|m| m.get(&path).map(|v| v.len()));
+        assert_eq!(n, None);
+        std::fs::remove_file(&path).unwrap(); // no handle left open
         clear_pool();
     }
 }

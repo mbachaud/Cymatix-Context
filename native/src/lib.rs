@@ -84,10 +84,14 @@ mod py {
         }
     }
 
-    /// Drop pooled scan connections (e.g. after a store closes).
+    /// Drop pooled scan connections: one store path's, or all with `None`.
     #[pyfunction]
-    fn clear_scan_pool() {
-        crate::scan::clear_pool();
+    #[pyo3(signature = (path=None))]
+    fn clear_scan_pool(path: Option<String>) {
+        match path {
+            Some(p) => crate::scan::clear_pool_path(&p),
+            None => crate::scan::clear_pool(),
+        }
     }
 
     #[pymodule]

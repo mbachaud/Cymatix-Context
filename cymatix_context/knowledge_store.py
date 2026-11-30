@@ -7073,6 +7073,13 @@ class KnowledgeStore:
         _b = getattr(self, "_cover_index_builder", None)
         if _b is not None:
             _b.stop()
+        # #552: release the native authority scan's pooled connections to
+        # this file, so it can be deleted or replaced after close (Windows
+        # refuses while a handle is open).
+        try:
+            _native.clear_scan_pool(self.path)
+        except Exception:
+            log.debug("native scan pool release failed", exc_info=True)
         self.checkpoint("TRUNCATE")  # Flush all WAL data before closing
         if self._reader is not None:
             try:
