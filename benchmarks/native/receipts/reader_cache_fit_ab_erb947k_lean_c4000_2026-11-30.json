@@ -1,7 +1,7 @@
 {
  "what": "reader cache fit A/B (#552 follow-up)",
- "commit": "44cc106a14b2ab283c59e95fb7bb497999091948",
- "dirty": true,
+ "commit": "ab1c339482d6212d8e668ad5342862ba0113d287",
+ "dirty": false,
  "behind_origin_beta": 0,
  "bed": {
   "path": "F:\\tmp\\authority-index-probe-lean\\erb_full_c4000_lean.db",
@@ -37,10 +37,10 @@
    "arm": "off",
    "workers": 1,
    "calls": 3,
-   "throughput_calls_per_s": 0.494,
-   "median_latency_s": 1.994,
-   "max_latency_s": 2.074,
-   "uss_mb_per_worker_median": 316,
+   "throughput_calls_per_s": 0.514,
+   "median_latency_s": 1.939,
+   "max_latency_s": 1.943,
+   "uss_mb_per_worker_median": 317,
    "reader_cache_size": [
     -65536
    ],
@@ -58,10 +58,10 @@
    "arm": "fit",
    "workers": 1,
    "calls": 3,
-   "throughput_calls_per_s": 0.8,
-   "median_latency_s": 1.215,
-   "max_latency_s": 1.322,
-   "uss_mb_per_worker_median": 637,
+   "throughput_calls_per_s": 0.848,
+   "median_latency_s": 1.173,
+   "max_latency_s": 1.177,
+   "uss_mb_per_worker_median": 634,
    "reader_cache_size": [
     -565762
    ],
@@ -79,9 +79,9 @@
    "arm": "off",
    "workers": 4,
    "calls": 12,
-   "throughput_calls_per_s": 1.075,
-   "median_latency_s": 3.673,
-   "max_latency_s": 3.801,
+   "throughput_calls_per_s": 1.485,
+   "median_latency_s": 2.681,
+   "max_latency_s": 2.712,
    "uss_mb_per_worker_median": 316,
    "reader_cache_size": [
     -65536
@@ -100,9 +100,9 @@
    "arm": "fit",
    "workers": 4,
    "calls": 12,
-   "throughput_calls_per_s": 2.174,
-   "median_latency_s": 1.801,
-   "max_latency_s": 1.891,
+   "throughput_calls_per_s": 2.916,
+   "median_latency_s": 1.342,
+   "max_latency_s": 1.416,
    "uss_mb_per_worker_median": 635,
    "reader_cache_size": [
     -565762
@@ -121,9 +121,9 @@
    "arm": "off",
    "workers": 8,
    "calls": 24,
-   "throughput_calls_per_s": 1.428,
-   "median_latency_s": 5.56,
-   "max_latency_s": 5.732,
+   "throughput_calls_per_s": 1.554,
+   "median_latency_s": 5.307,
+   "max_latency_s": 5.607,
    "uss_mb_per_worker_median": 316,
    "reader_cache_size": [
     -65536
@@ -142,10 +142,10 @@
    "arm": "fit",
    "workers": 8,
    "calls": 24,
-   "throughput_calls_per_s": 3.849,
-   "median_latency_s": 2.03,
-   "max_latency_s": 2.143,
-   "uss_mb_per_worker_median": 635,
+   "throughput_calls_per_s": 3.908,
+   "median_latency_s": 2.015,
+   "max_latency_s": 2.087,
+   "uss_mb_per_worker_median": 636,
    "reader_cache_size": [
     -565762
    ],
