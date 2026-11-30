@@ -73,6 +73,43 @@ _COVERAGE_TOKEN_RE = re.compile(r"[a-z0-9_/\-]+")
 # compound SELECT. _tag_prefix_sql nests its per-term UNION ALL to stay under it.
 _COMPOUND_SELECT_LIMIT = 500
 
+# #552 tag-search: Tier-2 prefix and Tier-3 FTS MATCH fetches run on a small
+# per-store worker pool (own mode=ro reader per worker thread) while Tier 1
+# runs on the caller. Two workers = the two overlapped fetches of one query;
+# under concurrent queries a task that has not started is run inline instead
+# of queueing, so a busy pool is never slower than the serial path.
+# CYMATIX_TIER_SQL_OVERLAP=0 (or the tier_sql_overlap kwarg) turns it off.
+_TIER_POOL_WORKERS = 2
+_OFF_VALUES = ("0", "false", "no", "off")
+
+
+def _tier_sql_overlap_from_env() -> bool:
+    return os.environ.get("CYMATIX_TIER_SQL_OVERLAP", "1").strip().lower() not in _OFF_VALUES
+
+
+def _fts_match_sql(prefilter_bare_clause: str) -> str:
+    """Tier-3 MATCH fetch; one text for the serial and the overlapped path."""
+    return f"""
+                        SELECT gene_id, rank
+                        FROM genes_fts
+                        WHERE genes_fts MATCH ?
+                        {prefilter_bare_clause}
+                        ORDER BY rank
+                        LIMIT ?
+                        """
+
+
+def _resolve_overlap(fut, inline):
+    """Result of an overlapped fetch, or ``inline()`` when it never started.
+
+    A task still queued (pool busy with other queries) is cancelled and run on
+    the caller, so a saturated pool degrades to the serial path, not worse.
+    A worker's exception re-raises here, where the serial fetch would raise.
+    """
+    if fut is not None and fut.cancel():
+        fut = None
+    return inline() if fut is None else fut.result()
+
 
 # ── Struggle 1 fix: source-path deny list ───────────────────────────────
 #
@@ -956,6 +993,9 @@ class KnowledgeStore:
         splade_weight: float = 3.5,
         tag_exact_weight: float = 3.0,
         tag_prefix_weight: float = 1.5,
+        # #552: overlap the Tier-2/3 fetches with Tier 1 on worker readers.
+        # None = env CYMATIX_TIER_SQL_OVERLAP (default on). Output-identical.
+        tier_sql_overlap: Optional[bool] = None,
         # Issue #327: Tier-1 tag-IDF discipline (default off — flat legacy
         # scoring). See RetrievalConfig.tag_idf_enabled for the receipt.
         tag_idf_enabled: bool = False,
@@ -1202,6 +1242,12 @@ class KnowledgeStore:
         self._tag_df_cap: float = float(tag_df_cap)
         self._splade_df_cap_fraction: float = float(splade_df_cap_fraction)
         self._tag_prefix_weight: float = float(tag_prefix_weight)
+        self._tier_sql_overlap: bool = (
+            _tier_sql_overlap_from_env() if tier_sql_overlap is None
+            else bool(tier_sql_overlap)
+        )
+        self._tier_pool = None
+        self._tier_pool_lock = threading.Lock()
         self._sema_boost_weight: float = float(sema_boost_weight)
         self._sema_cold_weight: float = float(sema_cold_weight)
         self._lex_anchor_weight: float = float(lex_anchor_weight)
@@ -3379,6 +3425,37 @@ class KnowledgeStore:
             lst.sort()
         return out
 
+    def _tier_overlap_pool(self):
+        """The Tier-2/3 overlap pool, or None when fetches must stay serial.
+
+        Serial for: overlap off, :memory: stores (one shared connection),
+        replica-backed reads (the replica owns reader routing).
+        """
+        if (not self._tier_sql_overlap or self._reader is None
+                or self._replication_mgr is not None):
+            return None
+        pool = self._tier_pool
+        if pool is None:
+            with self._tier_pool_lock:
+                pool = self._tier_pool
+                if pool is None:
+                    from concurrent.futures import ThreadPoolExecutor
+                    pool = ThreadPoolExecutor(
+                        max_workers=_TIER_POOL_WORKERS,
+                        thread_name_prefix="cymatix-tier-sql",
+                    )
+                    self._tier_pool = pool
+        return pool
+
+    def _tier_submit(self, pool, fn, *args):
+        """Submit ``fn(read_conn_of_worker, *args)``; None when not overlapping."""
+        if pool is None:
+            return None
+        try:
+            return pool.submit(lambda: fn(self.read_conn, *args))
+        except RuntimeError:  # pool shut down by a concurrent close()
+            return None
+
     def _tag_prefix_sql(
         self,
         query_terms: List[str],
@@ -3860,6 +3937,27 @@ class KnowledgeStore:
             except Exception as exc:
                 log.debug("filename_anchor tier skipped: %s", exc)
 
+        # #552 tag-search: start the Tier-2 prefix and Tier-3 FTS MATCH
+        # fetches on worker readers now; Tier 1 runs below on ``cur`` and the
+        # merges stay at their original positions (see _resolve_overlap).
+        _tp_sql, _tp_params = self._tag_prefix_sql(
+            query_terms,
+            _party_filter,
+            tuple(_party_params),
+            _prefilter_aliased_clause,
+            tuple(_prefilter_params),
+        )
+        _fts_query = " OR ".join(f'"{t}"' for t in query_terms if len(t) > 2)
+        _fts_sql = _fts_match_sql(_prefilter_bare_clause)
+        _fts_params = (_fts_query, *_prefilter_params, _fts_fetch_depth)
+        _tier_pool = self._tier_overlap_pool()
+        _fts_fut = (
+            self._tier_submit(_tier_pool, lambda c: c.execute(_fts_sql, _fts_params).fetchall())
+            if self._fts_available and _fts_query else None
+        )
+        _tp_fut = self._tier_submit(
+            _tier_pool, lambda c: c.execute(_tp_sql, _tp_params).fetchall())
+
         # ── Tier 1: exact tag match (weight: tag_exact_weight) ────
         _tag_exact_t0 = time.monotonic()
         placeholders = ",".join("?" * len(query_terms))
@@ -3955,14 +4053,8 @@ class KnowledgeStore:
         # ── Tier 2: prefix tag match (weight: tag_prefix_weight) ───
         # "server" matches "serverconfig", "server_api", etc.
         _tag_prefix_t0 = time.monotonic()
-        _tp_sql, _tp_params = self._tag_prefix_sql(
-            query_terms,
-            _party_filter,
-            tuple(_party_params),
-            _prefilter_aliased_clause,
-            tuple(_prefilter_params),
-        )
-        rows = cur.execute(_tp_sql, _tp_params).fetchall()
+        rows = _resolve_overlap(
+            _tp_fut, lambda: cur.execute(_tp_sql, _tp_params).fetchall())
 
         _tag_prefix_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
         for r in rows:
@@ -3979,22 +4071,12 @@ class KnowledgeStore:
         if self._fts_available:
             # Build FTS5 query: OR-join all terms
             _fts5_t0 = time.monotonic()
-            fts_query = " OR ".join(
-                f'"{t}"' for t in query_terms if len(t) > 2
-            )
-            if fts_query:
+            if _fts_query:
                 try:
-                    fts_rows = cur.execute(
-                        f"""
-                        SELECT gene_id, rank
-                        FROM genes_fts
-                        WHERE genes_fts MATCH ?
-                        {_prefilter_bare_clause}
-                        ORDER BY rank
-                        LIMIT ?
-                        """,
-                        (fts_query, *_prefilter_params, _fts_fetch_depth),
-                    ).fetchall()
+                    fts_rows = _resolve_overlap(
+                        _fts_fut,
+                        lambda: cur.execute(_fts_sql, _fts_params).fetchall(),
+                    )
 
                     # Filter by lifecycle tier (batch lookup)
                     if _measurement is not None:
@@ -7080,6 +7162,11 @@ class KnowledgeStore:
             _native.clear_scan_pool(self.path)
         except Exception:
             log.debug("native scan pool release failed", exc_info=True)
+        # #552: stop the Tier-2/3 overlap workers before their readers close.
+        _pool = getattr(self, "_tier_pool", None)
+        if _pool is not None:
+            self._tier_pool = None
+            _pool.shutdown(wait=True, cancel_futures=True)
         self.checkpoint("TRUNCATE")  # Flush all WAL data before closing
         if self._reader is not None:
             try:
