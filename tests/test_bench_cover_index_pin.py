@@ -50,6 +50,7 @@ PINNED = [
     "benchmarks/faithfulness/external/dump_expressed.py",
     "benchmarks/faithfulness/real_cymatix_faithfulness.py",
     "benchmarks/located_n1000.py",
+    "benchmarks/native/authority_head_index_ab.py",
     "benchmarks/onyx_recall.py",
     "benchmarks/precision_probe.py",
     "benchmarks/precision_tie_break_ab.py",

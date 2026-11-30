@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **perf(authority): read the authority inputs from a narrow index (#552
+  follow-up).** The authority signal now fetches each candidate's full
+  `source_id` plus short heads of `promoter` (up to the end of the domains
+  list) and `epigenetics` (first 48 characters) instead of the whole JSON
+  columns. A new opt-in covering index, `idx_genes_authority`, holds exactly
+  those heads, and the fetch names it with `INDEXED BY` when present. Rows
+  whose heads cannot settle the answer (non-compact JSON, a cut-short
+  `created_at`, non-text values) are re-read in full and decided by the
+  unchanged reference, so results are identical with or without the index.
+  The existing `cover_index_autobuild` background build and
+  `scripts/migrate_genes_cover_index.py` now build it after
+  `idx_genes_id_chromatin`; at 947k it takes ~106 s (write lock held) and
+  adds ~336 MB. Receipt:
+  `benchmarks/native/receipts/authority_head_index_ab_erb947k_2026-11-29.json`.
+
 - **feat(native): optional Rust kernels, first kernel = authority scoring
   (EXPERIMENTAL, #552 P1).** A separate maturin/PyO3 package in `native/`
   (import name `cymatix_native`, abi3 wheel for CPython 3.11+). It is not a

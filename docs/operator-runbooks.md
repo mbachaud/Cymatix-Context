@@ -1021,7 +1021,7 @@ curl -s -X POST http://127.0.0.1:11437/context \
 
 ---
 
-## Runbook 11: `idx_genes_id_chromatin` covering index (background build)
+## Runbook 11: `genes` covering indexes (background build)
 
 The tag tiers probe `genes` once per matched gene only to test
 `chromatin < 2`. A covering index answers that from a small hot b-tree (947k:
@@ -1053,4 +1053,19 @@ python scripts/migrate_genes_cover_index.py --db genomes/main/genome.db
 ```
 
 The JSON report gives `status` (`created` / `already_present` / `dry_run`) and
-`elapsed_s`. Rollback: `DROP INDEX idx_genes_id_chromatin;` (no result change).
+`elapsed_s`, plus the same per index under `indexes`. Rollback: `DROP INDEX
+idx_genes_id_chromatin;` (no result change).
+
+### `idx_genes_authority` (same build, same switches)
+
+The authority signal reads each candidate's source path, top-3 tag domains
+and `created_at` (172k rows per query at the 947k p50 pool). Without this
+index that fetch reads the full `promoter`/`epigenetics` JSON, about 183 MB
+per query. The index stores only short heads of those columns, and the query
+names it with `INDEXED BY`, so the fetch reads about 53 MB from the index
+instead. Rows whose heads cannot settle the answer are re-read in full, so
+results are identical with or without it. At 947k the build takes about
+106 s (write lock held, as above) and adds about 336 MB. The autobuild and
+the migration script above build it after `idx_genes_id_chromatin`; a store
+that already has only the first gets the second on its next writable open.
+Rollback: `DROP INDEX idx_genes_authority;` (no result change).

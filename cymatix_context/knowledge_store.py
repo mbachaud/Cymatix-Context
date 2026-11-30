@@ -397,6 +397,28 @@ _CORPUS_SIZE_TTL = 60.0
 # loops when callers pass huge candidate sets).
 _IN_BATCH_SIZE = 500
 
+
+def _authority_head_select(use_index: bool) -> str:
+    """Authority fetch: full source_id plus the promoter/epigenetics heads.
+
+    Spelled exactly as ``storage.ddl.GENES_AUTHORITY_INDEX`` indexes them so
+    SQLite can answer it from that index. ``use_index`` adds ``INDEXED BY``:
+    without it the planner picks the unique primary-key index for the
+    ``gene_id`` lookup and reads the full rows anyway (observed on the 947k
+    ERB bed, SQLite 3.50, no ``sqlite_stat1``). Concatenated, not formatted:
+    the promoter expression contains literal braces. Callers append
+    ``"<placeholders>)"``. (Imported lazily: ``storage`` imports this module.)
+    """
+    from .storage import ddl
+
+    hint = f" INDEXED BY {ddl.GENES_AUTHORITY_INDEX}" if use_index else ""
+    return (
+        "SELECT gene_id, " + ddl.AUTHORITY_SOURCE_SQL + ", "
+        + ddl.AUTHORITY_PROMOTER_HEAD_SQL + ", " + ddl.AUTHORITY_EPI_HEAD_SQL
+        + " FROM genes" + hint + " WHERE gene_id IN ("
+    )
+
+
 # created_at as serialized by DocumentSignals.model_dump_json (first key,
 # compact form). Anything not in exactly this shape takes the model parse.
 _CREATED_AT_RE = re.compile(
@@ -404,6 +426,48 @@ _CREATED_AT_RE = re.compile(
 )
 # domains as serialized by DocumentTags.model_dump_json (first key).
 _DOMAINS_RE = re.compile(r'\{"domains":\[([^\]]*)\]')
+
+
+def _domain_hit_fast(raw_promoter, lower_terms: List[str]) -> Optional[bool]:
+    """Domain-primacy answer from the compact serialized prefix, or None.
+
+    None means the prefix does not settle it and the model parse must. The
+    answer depends only on the text up to the first ``]``, so it is the same
+    for the full promoter and for its head as stored in the authority index
+    (``storage.ddl.AUTHORITY_PROMOTER_HEAD_SQL``). A non-str value raises
+    TypeError, as the regex always has.
+    """
+    m = _DOMAINS_RE.match(raw_promoter)
+    if m is None:
+        return None
+    g = m.group(1)
+    if g.isascii() and "\\" not in g:
+        gl = g.lower()
+        if not any(t in gl for t in lower_terms):
+            return False
+    try:
+        doms = json_loads("[" + g + "]")
+    except ValueError:
+        return None  # e.g. a domain containing "]" truncated the match
+    if doms is not None and all(isinstance(d, str) for d in doms):
+        top = {d.lower() for d in doms[:3]}
+        return any(t in top for t in lower_terms)
+    return None
+
+
+def _created_at_fast(raw_epigenetics) -> Optional[float]:
+    """created_at read from the compact serialized prefix, or None.
+
+    None means the model parse must decide. The regex match ends at the
+    first ``,`` or ``}`` after the number, so a head of the epigenetics text
+    that contains that character gives the same answer as the full text, and
+    a shorter head gives None (``storage.ddl.AUTHORITY_EPI_HEAD_SQL``).
+    """
+    m = (_CREATED_AT_RE.match(raw_epigenetics)
+         if raw_epigenetics.startswith('{"created_at"') else None)
+    if m is None:
+        return None
+    return float(m.group(1))
 
 
 def _primary_domain_hit(raw_promoter: str, lower_terms: List[str]) -> bool:
@@ -414,25 +478,33 @@ def _primary_domain_hit(raw_promoter: str, lower_terms: List[str]) -> bool:
     domains list is read directly (and rejected by substring before decoding).
     Any other shape falls back to the model parse.
     """
-    m = _DOMAINS_RE.match(raw_promoter)
-    if m is not None:
-        g = m.group(1)
-        if g.isascii() and "\\" not in g:
-            gl = g.lower()
-            if not any(t in gl for t in lower_terms):
-                return False
-        try:
-            doms = json_loads("[" + g + "]")
-        except ValueError:
-            doms = None  # e.g. a domain containing "]" truncated the match
-        if doms is not None and all(isinstance(d, str) for d in doms):
-            top = {d.lower() for d in doms[:3]}
-            return any(t in top for t in lower_terms)
+    hit = _domain_hit_fast(raw_promoter, lower_terms)
+    if hit is not None:
+        return hit
     prom = parse_promoter(raw_promoter)
     if prom and prom.domains:
         top = {d.lower() for d in prom.domains[:3]}
         return any(t in top for t in lower_terms)
     return False
+
+
+def _source_boost(
+    source_id: Optional[str],
+    lower_terms: List[str],
+    term_weight: Optional[Callable[[str], float]] = None,
+) -> float:
+    """Source-authority part of the authority boost (+2.0, or weighted)."""
+    source = (source_id or "").lower()
+    if source:
+        matched = [t for t in lower_terms if t in source]
+        if matched:
+            if term_weight is not None:
+                # Credit the most selective term that matched, rather than
+                # summing: a path matching both "cymatix" and "fusion" is
+                # authoritative because of "fusion".
+                return 2.0 * max(term_weight(t) for t in matched)
+            return 2.0
+    return 0.0
 
 
 def _authority_row_boost(
@@ -458,18 +530,7 @@ def _authority_row_boost(
     Malformed promoter/epigenetics JSON adds nothing for that signal.
     """
     boost = 0.0
-
-    source = (source_id or "").lower()
-    if source:
-        matched = [t for t in lower_terms if t in source]
-        if matched:
-            if term_weight is not None:
-                # Credit the most selective term that matched, rather than
-                # summing: a path matching both "cymatix" and "fusion" is
-                # authoritative because of "fusion".
-                boost += 2.0 * max(term_weight(t) for t in matched)
-            else:
-                boost += 2.0
+    boost += _source_boost(source_id, lower_terms, term_weight)
 
     # Perf (perf/fusion-pool): a pydantic parse per candidate is the
     # dominant post-tier cost on 100k+ pools; see _primary_domain_hit.
@@ -484,11 +545,8 @@ def _authority_row_boost(
     # found in the expected form.
     try:
         if raw_epigenetics:
-            m = (_CREATED_AT_RE.match(raw_epigenetics)
-                 if raw_epigenetics.startswith('{"created_at"') else None)
-            if m is not None:
-                created_at = float(m.group(1))
-            else:
+            created_at = _created_at_fast(raw_epigenetics)
+            if created_at is None:
                 created_at = parse_epigenetics(raw_epigenetics).created_at
             if created_at > 0:
                 age = now - created_at
@@ -497,6 +555,46 @@ def _authority_row_boost(
     except Exception:
         pass
 
+    return boost
+
+
+def _authority_head_boost(
+    source_id: Optional[str],
+    promoter_head,
+    epi_head,
+    lower_terms: List[str],
+    now: float,
+    recency_window: float,
+    term_weight: Optional[Callable[[str], float]] = None,
+) -> Optional[float]:
+    """Authority boost from the indexed heads, or None to use the full row.
+
+    The heads are the short prefixes of ``promoter`` and ``epigenetics``
+    that ``storage.ddl`` indexes (``AUTHORITY_*_HEAD_SQL``). Returns the
+    value ``_authority_row_boost`` gives for the full row whenever both
+    fast paths settle on the heads, and None otherwise (the model parse is
+    needed, the head was cut short, or a value is not str). An empty head
+    means the full value was empty too, which adds nothing, as in the
+    reference. ``source_id`` is the full value; the index reports any
+    non-text source as a placeholder blob, which also yields None here.
+    """
+    if source_id is not None and not isinstance(source_id, str):
+        return None
+    try:
+        dom = _domain_hit_fast(promoter_head, lower_terms) if promoter_head else False
+        created = _created_at_fast(epi_head) if epi_head else 0.0
+    except Exception:
+        return None
+    if dom is None or created is None:
+        return None
+    boost = 0.0
+    boost += _source_boost(source_id, lower_terms, term_weight)
+    if dom:
+        boost += 1.5
+    if created > 0:
+        age = now - created
+        if 0 < age < recency_window:
+            boost += 0.5
     return boost
 
 
@@ -2630,36 +2728,76 @@ class KnowledgeStore:
             _sel_cache[term] = weight
             return weight
 
-        # Fetch source_id, tags, signals for all candidates. Batched to stay
-        # under SQLite's IN-clause placeholder cap — see _iter_in_batches.
-        rows = []
-        for _ph, _batch in _iter_in_batches(gene_ids):
-            rows.extend(cur.execute(
-                f"SELECT gene_id, source_id, promoter, epigenetics "
-                f"FROM genes WHERE gene_id IN ({_ph})",
-                _batch,
-            ).fetchall())
+        # Fetch source_id and the promoter/epigenetics heads for all
+        # candidates (storage.ddl.GENES_AUTHORITY_INDEX answers this from the
+        # index alone when present). Batched to stay under SQLite's IN-clause
+        # placeholder cap — see _iter_in_batches.
+        from .storage.ddl import GENES_AUTHORITY_INDEX
+        _use_index = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+            (GENES_AUTHORITY_INDEX,),
+        ).fetchone() is not None
+
+        def _fetch_heads(use_index: bool):
+            sel = _authority_head_select(use_index)
+            out = []
+            for _ph, _batch in _iter_in_batches(gene_ids):
+                out.extend(cur.execute(sel + _ph + ")", _batch).fetchall())
+            return out
+
+        try:
+            rows = _fetch_heads(_use_index)
+        except sqlite3.OperationalError as exc:
+            # The index was dropped after the check above.
+            if not _use_index or "no such index" not in str(exc).lower():
+                raise
+            rows = _fetch_heads(False)
 
         # #552: optional Rust kernel. It decides each row exactly as
         # _authority_row_boost would, or yields None for that row (which the
-        # reference then decides), so results are identical either way.
-        # Selectivity weighting is not ported; that path stays pure Python.
+        # Python head path then tries). Selectivity weighting is not ported;
+        # that path stays pure Python.
         _term_weight = _term_selectivity if _selectivity_on else None
         _native_boosts = (
             None if _selectivity_on
             else _native.authority_boosts(rows, lower_terms, now, recency_window)
         )
 
+        boosts: List[Optional[float]] = []
+        refetch: List[str] = []
         for _i, r in enumerate(rows):
             boost = _native_boosts[_i] if _native_boosts is not None else None
             if boost is None:
-                boost = _authority_row_boost(
-                    r["source_id"], r["promoter"], r["epigenetics"],
+                boost = _authority_head_boost(
+                    r[1], r[2], r[3],
                     lower_terms, now, recency_window, term_weight=_term_weight,
                 )
+            if boost is None:
+                refetch.append(r[0])
+            boosts.append(boost)
 
+        # Rows the heads cannot settle are re-read in full and decided by the
+        # reference, so the result never depends on the heads.
+        if refetch:
+            full: Dict[str, float] = {}
+            for _ph, _batch in _iter_in_batches(refetch):
+                for fr in cur.execute(
+                    f"SELECT gene_id, source_id, promoter, epigenetics "
+                    f"FROM genes WHERE gene_id IN ({_ph})",
+                    _batch,
+                ):
+                    full[fr[0]] = _authority_row_boost(
+                        fr[1], fr[2], fr[3],
+                        lower_terms, now, recency_window, term_weight=_term_weight,
+                    )
+            boosts = [
+                full.get(r[0], 0.0) if b is None else b
+                for r, b in zip(rows, boosts)
+            ]
+
+        for r, boost in zip(rows, boosts):
             if boost > 0:
-                gid = r["gene_id"]
+                gid = r[0]
                 gene_scores[gid] += boost
                 # Stage 3: dual-write to the post-fusion additives map
                 # so RRF mode can apply authority on top of the fused

@@ -286,7 +286,7 @@ class GenomeConfig:
     replicas: List[str] = field(default_factory=list)  # Read-only clone paths
     replica_sync_interval: int = 100    # Sync replicas every N inserts
     synchronous: str = "NORMAL"         # Writer PRAGMA synchronous (OFF|NORMAL|FULL|EXTRA). WAL-safe NORMAL skips the per-commit fsync SQLite's FULL default pays — #372
-    cover_index_autobuild: bool = True  # Build idx_genes_id_chromatin in a background thread after a writable open of a 50k+ row store (own connection; ~38 s at 947k, holds the write lock). false = never auto-build (operators can run scripts/migrate_genes_cover_index.py). Env CYMATIX_COVER_INDEX_AUTOBUILD=0 also disables.
+    cover_index_autobuild: bool = True  # Build the genes covering indexes (idx_genes_id_chromatin, idx_genes_authority) in a background thread after a writable open of a 50k+ row store that lacks either (own connection; ~38 s + ~106 s at 947k, holds the write lock). false = never auto-build (operators can run scripts/migrate_genes_cover_index.py). Env CYMATIX_COVER_INDEX_AUTOBUILD=0 also disables.
 
 
 @dataclass
