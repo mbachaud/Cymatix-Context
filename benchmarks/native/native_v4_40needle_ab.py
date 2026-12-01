@@ -123,7 +123,7 @@ def main() -> int:
     from cymatix_context.config import load_config
     from cymatix_context.context_manager import CymatixContextManager
 
-    assert native.AVAILABLE and native.ABI_VERSION == 4, f"native ABI v4 required: {native.status()}"
+    assert native.AVAILABLE and native.ABI_VERSION >= 4, f"native ABI >= 4 required: {native.status()}"
 
     snap_dir = Path(args.snapshot_dir)
     snap_db = snap_dir / "erb_snapshot.db"
