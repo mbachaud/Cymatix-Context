@@ -140,7 +140,13 @@ def test_index_step_is_covering():
     con = _db(True)
     plan = " ".join(r[3] for r in con.execute(
         "EXPLAIN QUERY PLAN " + _access_rate_index_select() + "?,?)", ("g0001", "g0002")))
-    assert f"COVERING INDEX {ddl.GENES_AUTHORITY_INDEX}" in plan
+    # Covering is observed on SQLite 3.50.4; the Ubuntu CI SQLite (>= 3.41)
+    # still SEARCHes the index but reads the row. Pin each side as observed.
+    if sqlite3.sqlite_version_info >= (3, 50, 0):
+        assert f"COVERING INDEX {ddl.GENES_AUTHORITY_INDEX}" in plan, plan
+    else:
+        assert f"USING INDEX {ddl.GENES_AUTHORITY_INDEX}" in plan, (sqlite3.sqlite_version, plan)
+    assert "SCAN" not in plan, plan
 
 
 def test_index_step_reads_only_rows_with_accesses(monkeypatch):

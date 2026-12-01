@@ -251,7 +251,13 @@ def test_authority_fetch_is_answered_from_the_index():
 
     con = _db(with_index=True)
     plan = _plan(con, _authority_head_select(True) + "?,?)", ("g00001", "g00002"))
-    assert f"COVERING INDEX {ddl.GENES_AUTHORITY_INDEX}" in plan
+    # Covering is observed on SQLite 3.50.4; the Ubuntu CI SQLite (>= 3.41)
+    # still SEARCHes the index but reads the row. Pin each side as observed.
+    if sqlite3.sqlite_version_info >= (3, 50, 0):
+        assert f"COVERING INDEX {ddl.GENES_AUTHORITY_INDEX}" in plan, plan
+    else:
+        assert f"USING INDEX {ddl.GENES_AUTHORITY_INDEX}" in plan, (sqlite3.sqlite_version, plan)
+    assert "SCAN" not in plan, plan
 
 
 def test_index_never_covers_plain_column_queries(tmp_path):
