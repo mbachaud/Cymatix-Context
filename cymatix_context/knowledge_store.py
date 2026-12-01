@@ -4053,15 +4053,9 @@ class KnowledgeStore:
             ]
 
         _tier_pool = self._tier_overlap_pool()
-        # #552: On POSIX, Python's _sqlite3 and cymatix_native's bundled
-        # rusqlite are separate libsqlite3 instances with separate unixInodeInfo
-        # tables; running them concurrently on the same WAL file can trigger
-        # POSIX fcntl/-shm SIGBUS. Keep Rust Tier 1 + Tier 2 overlapped and
-        # run Python's Tier-3 FTS5 after them on POSIX; Windows keeps 3-way overlap.
-        _overlap_py_fts = _native_target is None or os.name == "nt"
         _fts_fut = (
             self._tier_submit(_tier_pool, lambda c: c.execute(_fts_sql, _fts_params).fetchall())
-            if self._fts_available and _fts_query and _overlap_py_fts else None
+            if self._fts_available and _fts_query else None
         )
         _tp_fut = None
         if _tier_pool is not None:
