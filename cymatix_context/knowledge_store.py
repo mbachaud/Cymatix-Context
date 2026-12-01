@@ -4028,7 +4028,8 @@ class KnowledgeStore:
             getattr(self, "_bm25_shortlist_enabled", False)
             and not self._bm25_prefilter_enabled
             and self._fts_available
-            and self._bm25_shortlist_size > 0
+            and isinstance(self._bm25_shortlist_size, int)
+            and 0 < self._bm25_shortlist_size <= 0x7FFF_FFFF_FFFF_FFFF
         )
         _fts_sql_limit = (
             max(_fts_fetch_depth, self._bm25_shortlist_size)

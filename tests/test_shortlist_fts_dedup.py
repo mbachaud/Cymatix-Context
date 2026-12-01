@@ -38,21 +38,34 @@ def _make_store(tmp_path, **kw) -> KnowledgeStore:
 
 
 def _count_fts_match_queries(store, fn):
+    import threading
+
     seen = []
-    store.read_conn.set_trace_callback(seen.append)
-    workers = list(getattr(store, "_thread_reader_registry", ()))
-    for w in workers:
-        w.set_trace_callback(seen.append)
+    lock = threading.Lock()
+
+    def _record(sql: str) -> None:
+        with lock:
+            seen.append(sql)
+
+    orig_submit = store._tier_submit
+
+    def _traced_submit(pool, work):
+        def _wrapped(conn):
+            conn.set_trace_callback(_record)
+            try:
+                return work(conn)
+            finally:
+                conn.set_trace_callback(None)
+
+        return orig_submit(pool, _wrapped)
+
+    store._tier_submit = _traced_submit
+    store.read_conn.set_trace_callback(_record)
     try:
         res = fn()
-        # Catch any newly minted worker readers on first overlap query.
-        for w in list(getattr(store, "_thread_reader_registry", ())):
-            if w not in workers:
-                w.set_trace_callback(None)
     finally:
         store.read_conn.set_trace_callback(None)
-        for w in workers:
-            w.set_trace_callback(None)
+        store._tier_submit = orig_submit
     fts_sqls = [s for s in seen if "genes_fts MATCH" in s and "ORDER BY rank" in s]
     return res, fts_sqls
 
