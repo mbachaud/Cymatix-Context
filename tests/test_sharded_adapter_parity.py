@@ -163,7 +163,10 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "_tag_prefix_sql",
     # #493 perf (PR #508): shared Tier-1/lex_anchor posting fetch, internal
     # to query_docs on a single .db; each shard's store runs its own.
-    "_tag_postings", "_tag_postings_sql",
+    "_tag_postings", "_tag_postings_sql", "_tag_postings_with_df",
+    # #552 perf: single-.db Rust scan target and Tier-2/3 SQL overlap pool;
+    # each shard's KnowledgeStore owns its own connection pool and overlap workers.
+    "_native_scan_target", "_tier_overlap_pool", "_tier_submit",
     # #431: connection-local TEMP staging is owned by each shard's store;
     # the adapter has no harmonic table or shared candidate SQL connection.
     "_harmonic_candidate_rows",
