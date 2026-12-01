@@ -44,6 +44,13 @@ that returned `None` for everything would fail.
 | Kernel | Python reference | Decides natively | Hands back to Python |
 |---|---|---|---|
 | `authority_boosts` | `knowledge_store._authority_row_boost` | ASCII source paths, compact `{"domains":[...]` and `{"created_at":N` prefixes | non-ASCII text, escapes, other JSON shapes, selectivity weighting |
+| `authority_scan` | the Python head fetch + `_authority_head_boost` in `_apply_authority_boosts` | same rows as `authority_boosts`, read by Rust from the store file through `idx_genes_authority` (same SQL and batches, so the same row order); returns only positive boosts and undecided rows | undecided rows (re-read by Python), stores without the index, `:memory:`/URI/replica stores, selectivity, any scan error |
+
+`authority_scan` links its own SQLite (rusqlite `bundled`) and keeps a small
+pool of warm read-only connections per store path; `clear_scan_pool()`
+closes them. It reads committed data through its own connection, the same
+per-statement visibility the Python fetch has (each batch is its own
+autocommit statement there too).
 
 ## Adding a kernel
 

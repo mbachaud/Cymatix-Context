@@ -1,0 +1,163 @@
+{
+ "what": "reader cache fit A/B (#552 follow-up)",
+ "commit": "44cc106a14b2ab283c59e95fb7bb497999091948",
+ "dirty": false,
+ "behind_origin_beta": 0,
+ "bed": {
+  "path": "F:\\tmp\\authority-index-probe\\erb_blob_v09x.db",
+  "total_genes": 947531,
+  "gene_id_set_sha256": "6b530beb833237de6d72faeb43be43d8b03992398d834332049ec768997beba9"
+ },
+ "pool": 172000,
+ "seed": 0,
+ "calls_per_worker": 3,
+ "terms": [
+  "pipeline",
+  "contract"
+ ],
+ "runtime": {
+  "native_status": {
+   "available": false,
+   "reason": "cymatix_native not installed",
+   "abi_version": 1,
+   "extension_version": null
+  },
+  "sqlite_version": "3.50.4",
+  "plan_reader_cache_size": -65536,
+  "host_ram_gb": 51.5,
+  "available_ram_gb_at_start": 31.0,
+  "cpu": "AMD64 Family 25 Model 33 Stepping 0, AuthenticAMD",
+  "logical_cpus": 16
+ },
+ "outputs_identical_all_cells": true,
+ "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "cells": [
+  {
+   "arm": "off",
+   "workers": 1,
+   "calls": 3,
+   "throughput_calls_per_s": 0.51,
+   "median_latency_s": 1.932,
+   "max_latency_s": 2.009,
+   "uss_mb_per_worker_median": 317,
+   "reader_cache_size": [
+    -65536
+   ],
+   "reader_cache_status": {
+    "fit_enabled": false,
+    "fitted_readers": 0,
+    "fitted_cache_size": null,
+    "plan_reader_cache_size": -65536
+   },
+   "output_hashes": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "fit",
+   "workers": 1,
+   "calls": 3,
+   "throughput_calls_per_s": 0.812,
+   "median_latency_s": 1.21,
+   "max_latency_s": 1.264,
+   "uss_mb_per_worker_median": 635,
+   "reader_cache_size": [
+    -565761
+   ],
+   "reader_cache_status": {
+    "fit_enabled": true,
+    "fitted_readers": 1,
+    "fitted_cache_size": -565761,
+    "plan_reader_cache_size": -65536
+   },
+   "output_hashes": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "off",
+   "workers": 4,
+   "calls": 12,
+   "throughput_calls_per_s": 1.064,
+   "median_latency_s": 3.676,
+   "max_latency_s": 3.808,
+   "uss_mb_per_worker_median": 317,
+   "reader_cache_size": [
+    -65536
+   ],
+   "reader_cache_status": {
+    "fit_enabled": false,
+    "fitted_readers": 0,
+    "fitted_cache_size": null,
+    "plan_reader_cache_size": -65536
+   },
+   "output_hashes": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "fit",
+   "workers": 4,
+   "calls": 12,
+   "throughput_calls_per_s": 2.158,
+   "median_latency_s": 1.836,
+   "max_latency_s": 1.896,
+   "uss_mb_per_worker_median": 633,
+   "reader_cache_size": [
+    -565761
+   ],
+   "reader_cache_status": {
+    "fit_enabled": true,
+    "fitted_readers": 1,
+    "fitted_cache_size": -565761,
+    "plan_reader_cache_size": -65536
+   },
+   "output_hashes": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "off",
+   "workers": 8,
+   "calls": 24,
+   "throughput_calls_per_s": 1.425,
+   "median_latency_s": 5.645,
+   "max_latency_s": 5.694,
+   "uss_mb_per_worker_median": 318,
+   "reader_cache_size": [
+    -65536
+   ],
+   "reader_cache_status": {
+    "fit_enabled": false,
+    "fitted_readers": 0,
+    "fitted_cache_size": null,
+    "plan_reader_cache_size": -65536
+   },
+   "output_hashes": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "fit",
+   "workers": 8,
+   "calls": 24,
+   "throughput_calls_per_s": 3.865,
+   "median_latency_s": 2.03,
+   "max_latency_s": 2.131,
+   "uss_mb_per_worker_median": 633,
+   "reader_cache_size": [
+    -565761
+   ],
+   "reader_cache_status": {
+    "fit_enabled": true,
+    "fitted_readers": 1,
+    "fitted_cache_size": -565761,
+    "plan_reader_cache_size": -65536
+   },
+   "output_hashes": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  }
+ ]
+}
