@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 # 3: authority_scan returns (hits, access_maybe) + parallel workers.
 # 4: adds tag_postings_scan and tag_prefix_scan.
 # 5: adds tag_exact_and_lex_scan and NativeRrfFuser.
-ABI_VERSION = 5
+# 6: inverted parallel valid + integer-interned tag_exact_and_lex_scan.
+ABI_VERSION = 6
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -219,26 +220,30 @@ def tag_exact_and_lex_scan(
     db_path: str,
     rows_sql: str,
     rows_params: Sequence[Any],
-    valid_sql: str,
-    valid_params: Sequence[Any],
+    valid_prefix_sql: str,
+    valid_prefix_params: Sequence[Any],
     query_terms: Sequence[str],
     tag_exact_weight: float,
     lex_anchor_weight: float,
     total_genes_est: int,
     cache_size: int,
+    *,
+    batch: int = 500,
+    workers: Optional[int] = None,
 ) -> Optional[Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]]:
-    """Fused Tier-1 exact-tag + lex_anchor scan in Rust (no intermediate postings dict).
+    """Fused Tier-1 exact-tag + lex_anchor scan in Rust (inverted parallel valid).
 
     Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback.
     """
     global _tag_exact_lex_warned
     if _mod is None:
         return None
+    w = _scan_workers_from_env() if workers is None else max(0, int(workers))
     try:
         return _mod.tag_exact_and_lex_scan(
-            db_path, rows_sql, rows_params, valid_sql, valid_params,
+            db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params,
             list(query_terms), float(tag_exact_weight), float(lex_anchor_weight),
-            int(total_genes_est), int(cache_size),
+            int(total_genes_est), int(cache_size), int(batch), w,
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
         if not _tag_exact_lex_warned:

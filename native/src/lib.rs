@@ -14,7 +14,8 @@ pub mod tags;
 /// 3: `authority_scan` returns `(hits, access_maybe)` with parallel workers.
 /// 4: adds `tag_postings_scan` and `tag_prefix_scan`.
 /// 5: adds `tag_exact_and_lex_scan` and `NativeRrfFuser`.
-pub const ABI_VERSION: u32 = 5;
+/// 6: inverted parallel `valid` + integer-interned `tag_exact_and_lex_scan`.
+pub const ABI_VERSION: u32 = 6;
 
 #[cfg(feature = "python")]
 mod py {
@@ -177,37 +178,42 @@ mod py {
         }
     }
 
-    /// Run exact-tag postings fetch + Tier-1 scoring + lex_anchor scoring in
-    /// one Rust pass with the GIL released (no intermediate postings dict).
+    /// Run exact-tag postings fetch + inverted parallel validity check +
+    /// Tier-1 scoring + lex_anchor scoring in one Rust pass with GIL released.
     #[pyfunction]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan(
         py: Python<'_>,
         db_path: String,
         rows_sql: String,
         rows_params: &Bound<'_, PyAny>,
-        valid_sql: String,
-        valid_params: &Bound<'_, PyAny>,
+        valid_prefix_sql: String,
+        valid_prefix_params: &Bound<'_, PyAny>,
         query_terms: Vec<String>,
         tag_exact_weight: f64,
         lex_anchor_weight: f64,
         total_genes_est: usize,
         cache_size: i64,
+        batch: usize,
+        workers: usize,
     ) -> PyResult<(Vec<(String, f64)>, Vec<(String, f64)>)> {
         let rp = py_to_sql_values(rows_params)?;
-        let vp = py_to_sql_values(valid_params)?;
+        let vp = py_to_sql_values(valid_prefix_params)?;
         let res = py.detach(|| {
             crate::tags::tag_exact_and_lex(
                 &db_path,
                 &rows_sql,
                 &rp,
-                &valid_sql,
+                &valid_prefix_sql,
                 &vp,
                 &query_terms,
                 tag_exact_weight,
                 lex_anchor_weight,
                 total_genes_est,
                 cache_size,
+                batch,
+                workers,
             )
         });
         match res {

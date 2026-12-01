@@ -4071,22 +4071,33 @@ class KnowledgeStore:
         _native_lex_anchor: Optional[List[Tuple[str, float]]] = None
         _native_lex_total_est: int = 0
 
-        # #552 ABI v5 fast path: for the default (non-IDF, non-df_cap) Tier 1,
-        # compute BOTH tag_exact and lex_anchor in one Rust pass so ~200k
-        # intermediate postings never cross PyO3 into Python dicts.
+        # #552 ABI v6 fast path: for the default (non-IDF, non-df_cap) Tier 1,
+        # stream rows_sql once in Rust, sort integer-interned gene_ids, validate
+        # against genes in contiguous 500-id batches (optionally parallel), and
+        # score both tag_exact and lex_anchor in dense Vecs.
         _fused_tag_res = None
         if (self._tag_df_cap <= 0.0 and not self._tag_idf_enabled
                 and _native_target is not None and query_terms):
             _uniq_t = sorted(set(query_terms))
-            (_r_sql, _v_sql), (_r_p, _v_p) = self._tag_postings_sql(
+            (_r_sql, _), (_r_p, _) = self._tag_postings_sql(
                 _uniq_t, _party_filter, tuple(_party_params),
                 _prefilter_aliased_clause, tuple(_prefilter_params),
             )
+            _vp_sql = (
+                f"SELECT g.gene_id FROM genes g "
+                f"WHERE g.chromatin < ? {_party_filter} {_prefilter_aliased_clause} "
+                f"AND g.gene_id IN ("
+            )
+            _vp_params = (
+                int(ChromatinState.HETEROCHROMATIN),
+                *_party_params, *_prefilter_params,
+            )
             _native_lex_total_est = max(self.corpus_size(), 100)
             _fused_tag_res = _native.tag_exact_and_lex_scan(
-                _native_target[0], _r_sql, _r_p, _v_sql, _v_p,
+                _native_target[0], _r_sql, _r_p, _vp_sql, _vp_params,
                 query_terms, self._tag_exact_weight, self._lex_anchor_weight,
                 _native_lex_total_est, _native_target[1],
+                batch=_IN_BATCH_SIZE,
             )
 
         if _fused_tag_res is not None:

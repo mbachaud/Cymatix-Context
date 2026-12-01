@@ -68,9 +68,15 @@ def test_bm25_shortlist_reuses_tier3_fts_single_query(tmp_path, overlap, shortli
         bm25_prefilter_enabled=False,
     )
     try:
-        # Warm worker readers twice so both pool workers have minted read_conn.
-        for _ in range(3):
-            store.query_docs(domains=["alpha", "beta"], entities=[], max_genes=4)
+        # Warm with native disabled once so both overlap workers mint Python read_conn
+        # before trace callbacks attach, then re-enable native for the measured call.
+        orig_mod = native._mod
+        native._mod = None
+        try:
+            for _ in range(3):
+                store.query_docs(domains=["alpha", "beta"], entities=[], max_genes=4)
+        finally:
+            native._mod = orig_mod
         docs, fts_sqls = _count_fts_match_queries(
             store,
             lambda: store.query_docs(domains=["alpha", "beta"], entities=[], max_genes=4),

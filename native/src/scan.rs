@@ -224,7 +224,7 @@ fn col(v: ValueRef<'_>) -> Col<'_> {
     }
 }
 
-fn effective_workers(ids_len: usize, batch: usize, workers: usize) -> usize {
+pub(crate) fn effective_workers(ids_len: usize, batch: usize, workers: usize) -> usize {
     let num_batches = ids_len.div_ceil(batch);
     let requested = if workers == 0 {
         if ids_len >= MIN_PARALLEL_IDS {
@@ -243,7 +243,7 @@ fn effective_workers(ids_len: usize, batch: usize, workers: usize) -> usize {
 
 /// Split a negative-KiB `cache_size` total budget across `eff` parallel
 /// workers so multi-worker scans do not multiply process RAM by `eff`.
-fn per_worker_cache_size(cache_size: i64, eff: usize) -> i64 {
+pub(crate) fn per_worker_cache_size(cache_size: i64, eff: usize) -> i64 {
     if eff <= 1 || cache_size >= 0 {
         return cache_size;
     }
@@ -252,10 +252,10 @@ fn per_worker_cache_size(cache_size: i64, eff: usize) -> i64 {
 }
 
 /// RAII lease on `ACTIVE_EXTRA_WORKERS` so global extra scan threads stay bounded.
-struct ExtraWorkerLease(usize);
+pub(crate) struct ExtraWorkerLease(pub(crate) usize);
 
 impl ExtraWorkerLease {
-    fn acquire(want_extra: usize) -> Self {
+    pub(crate) fn acquire(want_extra: usize) -> Self {
         if want_extra == 0 {
             return Self(0);
         }
