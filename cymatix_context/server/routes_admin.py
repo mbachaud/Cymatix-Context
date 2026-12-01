@@ -27,6 +27,18 @@ log = logging.getLogger("cymatix.server")
 _ENGINE_COMMIT: Dict[str, Optional[str]] = {}
 
 
+def _reader_cache_status(genome) -> Optional[dict]:
+    """KnowledgeStore.reader_cache_status(), or None for stores without it."""
+    fn = getattr(genome, "reader_cache_status", None)
+    if fn is None:
+        return None
+    try:
+        return fn()
+    except Exception:
+        log.warning("config-dump: reader cache status failed", exc_info=True)
+        return None
+
+
 def _engine_commit() -> Optional[str]:
     """git HEAD of the source tree this engine runs from; None for an
     installed (non-git) package. Cached for the process lifetime."""
@@ -717,6 +729,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         `cymatix compare` receipt cites. Secrets are redacted."""
         import dataclasses
         from .. import __version__
+        from .. import native
         from ..lanes import current_lane
 
         dumped = dataclasses.asdict(config)
@@ -729,8 +742,10 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             total_genes = None
         return {
             "lane": current_lane(),
-            "engine": {"version": __version__, "commit": _engine_commit()},
-            "genome": {"path": str(cymatix.genome.path), "total_genes": total_genes},
+            "engine": {"version": __version__, "commit": _engine_commit(),
+                       "native": native.status()},
+            "genome": {"path": str(cymatix.genome.path), "total_genes": total_genes,
+                       "reader_cache": _reader_cache_status(cymatix.genome)},
             "config": dumped,
         }
 

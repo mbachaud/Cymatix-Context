@@ -1,0 +1,18 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "cymatix-native"
+version = "0.1.0"
+description = "Optional Rust kernels for cymatix-context (EXPERIMENTAL, issue #552)"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+
+[tool.maturin]
+features = ["python", "pyo3/extension-module"]
+module-name = "cymatix_native"

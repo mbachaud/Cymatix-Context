@@ -558,3 +558,75 @@ def sqlite_memory_budget(n_shards: int, *,
             plan = SqliteMemPlan(mmap_size, plan.writer_cache_size,
                                  plan.reader_cache_size)
     return plan
+
+
+# ── Reader cache sized to the authority index (#552 follow-up) ───────────────
+# The authority fetch looks up every candidate (172k at the 947k p50 pool) in
+# idx_genes_authority. The index sits far past the 2 GiB mmap window (SQLite's
+# compile-time SQLITE_MAX_MMAP_SIZE, which a larger PRAGMA cannot raise), so
+# with the default 64 MiB page cache each query re-reads ~800 MB of index
+# pages through the OS, and concurrent workers contend on those reads (947k,
+# 8 workers: ~1.5-1.8 calls/s). A reader cache that holds the whole index
+# made the reads vanish and 8 workers reached ~4.1 calls/s on both 947k ERB
+# beds (2026-11-29 probes; receipt in benchmarks/native/receipts/). Results
+# are unchanged; only memory and speed differ.
+#: Env switch (``0``/``false``/``off``/``no`` disables the fit).
+READER_CACHE_FIT_ENV = "CYMATIX_SQLITE_READER_CACHE_FIT"
+#: idx_genes_authority bytes per genes row (measured 354 on both 947k beds).
+AUTHORITY_INDEX_BYTES_PER_ROW = 360
+#: Room for the other pages a query touches (FTS, tags) next to the index.
+_READER_FIT_HEADROOM = 1.5
+#: Per-connection ceiling, whatever the store size.
+_READER_FIT_MAX_BYTES = 2 * _MEM_GiB
+#: Share of (available - reserve) that fitted readers may claim in total.
+_READER_FIT_RAM_SHARE = 0.5
+_ASSUMED_PAGE_SIZE = 4096
+
+
+def _cache_pragma_bytes(cache_size: int) -> int:
+    """Bytes meant by a cache_size PRAGMA value (negative = KiB, else pages)."""
+    if cache_size < 0:
+        return -cache_size * 1024
+    return cache_size * _ASSUMED_PAGE_SIZE
+
+
+def reader_cache_fit(base_cache_size: int, index_rows: int, fitted_readers: int, *,
+                     available_bytes: Optional[int] = None) -> Optional[int]:
+    """cache_size for one reader connection that holds idx_genes_authority.
+
+    ``base_cache_size`` is the connection's current PRAGMA value,
+    ``index_rows`` the genes row count (``MAX(rowid)``) and
+    ``fitted_readers`` how many readers this process has already enlarged.
+    Returns the new PRAGMA value, or None to keep the base:
+
+    * disabled by ``CYMATIX_SQLITE_READER_CACHE_FIT=0``, the ``conservative``
+      memory profile, or an explicit ``CYMATIX_SQLITE_CACHE_SIZE``;
+    * nothing to hold, or the base is already at least as large;
+    * RAM: all fitted readers together, this one included, must stay within
+      half of (available RAM - the profile reserve). Available RAM is read
+      live, so readers opened later see what earlier ones already use.
+    """
+    env = os.environ.get(READER_CACHE_FIT_ENV, "").strip().lower()
+    if env in ("0", "false", "off", "no"):
+        return None
+    if os.environ.get("CYMATIX_MEM_PROFILE", "auto").strip().lower() == "conservative":
+        return None
+    if os.environ.get("CYMATIX_SQLITE_CACHE_SIZE"):
+        return None
+    if index_rows <= 0:
+        return None
+    base = _cache_pragma_bytes(base_cache_size)
+    want = int(min(
+        _READER_FIT_MAX_BYTES,
+        base + _READER_FIT_HEADROOM * index_rows * AUTHORITY_INDEX_BYTES_PER_ROW,
+    ))
+    if want <= base:
+        return None
+    avail = _resolve_available_bytes(available_bytes)
+    if avail is None:
+        return None
+    reserve = max(4 * _MEM_GiB, int(0.25 * avail))
+    budget = _READER_FIT_RAM_SHARE * max(0, avail - reserve)
+    if (fitted_readers + 1) * (want - base) > budget:
+        return None
+    return -(want // 1024)

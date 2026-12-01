@@ -152,6 +152,61 @@ GENES_COVER_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS idx_genes_id_chromatin "
     "ON genes(gene_id, chromatin)"
 )
+
+#: #552 follow-up: the authority signal reads ``source_id``, the top-3 tag
+#: domains and ``created_at`` for every candidate (172k rows at the 947k p50
+#: pool). Reading them from ``genes`` pulls ~183 MB of promoter/epigenetics
+#: JSON per query, almost all of it unused. This expression index holds only
+#: the short heads the fast paths read; the fetch names it with INDEXED BY
+#: (the planner otherwise prefers the primary key) and SQLite 3.50 answers it
+#: from the index alone. An older SQLite that cannot use indexed expressions
+#: as covering still returns the same rows, just without the saving.
+#:
+#: The heads are exact by construction (see ``_authority_head_boost``):
+#: * promoter: the text up to and including the first ``]`` when it starts
+#:   with the compact ``{"domains":[`` prefix, else its first 12 characters,
+#:   which the fast path can never settle, so that row is re-read in full;
+#: * epigenetics: the first 48 characters; a ``created_at`` token that does
+#:   not end inside them is likewise re-read in full;
+#: * source_id: the full value, wrapped so that a query naming the plain
+#:   ``source_id`` column is never covered by this index (which would change
+#:   the row order of unordered scans elsewhere); a non-text value becomes a
+#:   placeholder blob, which also forces the full re-read.
+#:
+#: The SELECT in ``_apply_authority_boosts`` must use these exact expressions
+#: or SQLite will not match them to the index. Results are identical with or
+#: without the index; only the time changes.
+AUTHORITY_SOURCE_SQL = (
+    "CASE WHEN typeof(source_id) IN ('text','null') THEN source_id "
+    "ELSE x'00' END"
+)
+AUTHORITY_PROMOTER_HEAD_SQL = (
+    "CASE WHEN typeof(promoter)='text' "
+    "AND substr(promoter,1,12)='{\"domains\":[' AND instr(promoter,']')>0 "
+    "THEN substr(promoter,1,instr(promoter,']')) "
+    "ELSE substr(promoter,1,12) END"
+)
+AUTHORITY_EPI_HEAD_SQL = "substr(epigenetics,1,48)"
+#: The access-rate tiebreaker skips every candidate whose epigenetics
+#: contains ``"recent_accesses":[]`` (its filter is ``NOT LIKE`` that text).
+#: An exact occurrence (this instr > 0) implies the LIKE matches, so such a
+#: row is dropped from the index alone; any other row is read in full and
+#: filtered exactly as before. Position, not a boolean, so the value stays
+#: an ordinary integer for NULL / blob / number epigenetics alike.
+AUTHORITY_EMPTY_ACCESSES_SQL = "instr(epigenetics,'\"recent_accesses\":[]')"
+GENES_AUTHORITY_INDEX = "idx_genes_authority"
+GENES_AUTHORITY_INDEX_SQL = (
+    f"CREATE INDEX IF NOT EXISTS {GENES_AUTHORITY_INDEX} ON genes("
+    f"gene_id, {AUTHORITY_SOURCE_SQL}, {AUTHORITY_PROMOTER_HEAD_SQL}, "
+    f"{AUTHORITY_EPI_HEAD_SQL}, {AUTHORITY_EMPTY_ACCESSES_SQL})"
+)
+
+#: Every opt-in covering index on ``genes``, built in this order by the
+#: background autobuild and by ``scripts/migrate_genes_cover_index.py``.
+GENES_COVER_INDEXES = (
+    (GENES_COVER_INDEX, GENES_COVER_INDEX_SQL),
+    (GENES_AUTHORITY_INDEX, GENES_AUTHORITY_INDEX_SQL),
+)
 #: Stores at least this large (by MAX(rowid)) get the background build. Smaller
 #: stores skip it: the index only pays off once ``genes`` outgrows the page
 #: cache, and skipping keeps small/test stores byte-identical on disk.
@@ -172,15 +227,23 @@ _cover_lock = threading.Lock()
 _cover_builders: "dict[str, CoverIndexBuilder]" = {}
 
 
-def _cover_index_exists(conn: sqlite3.Connection) -> bool:
+def _index_exists(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-        (GENES_COVER_INDEX,),
+        (name,),
     ).fetchone() is not None
 
 
+def _cover_index_exists(conn: sqlite3.Connection) -> bool:
+    """True iff every index in ``GENES_COVER_INDEXES`` exists."""
+    return all(_index_exists(conn, name) for name, _ in GENES_COVER_INDEXES)
+
+
 def _execute_cover_index_sql(conn: sqlite3.Connection) -> None:
-    conn.execute(GENES_COVER_INDEX_SQL)
+    """Create the missing cover indexes, one statement (transaction) each."""
+    for name, sql in GENES_COVER_INDEXES:
+        if not _index_exists(conn, name):
+            conn.execute(sql)
 
 
 def _run_cover_index_build(
@@ -272,9 +335,9 @@ class CoverIndexBuilder:
         t0 = time.monotonic()
         log.info(
             "cover index build started (background): ~%d genes rows, %s on %s; "
-            "writers wait on the lock while it runs (~40 s at 947k); "
+            "writers wait on the lock while it runs (minutes at 947k); "
             "disable with [genome] cover_index_autobuild = false",
-            self.rows, GENES_COVER_INDEX, self.path,
+            self.rows, ", ".join(n for n, _ in GENES_COVER_INDEXES), self.path,
         )
         ok = False
         try:
@@ -289,7 +352,8 @@ class CoverIndexBuilder:
                     del _cover_builders[self.key]
         if ok:
             log.info("cover index build finished in %.1fs (%s)",
-                     time.monotonic() - t0, GENES_COVER_INDEX)
+                     time.monotonic() - t0,
+                     ", ".join(n for n, _ in GENES_COVER_INDEXES))
         else:
             log.info("cover index build did not complete (%.1fs); "
                      "will retry on next open", time.monotonic() - t0)
