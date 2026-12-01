@@ -100,6 +100,95 @@ fn run_postings(
     })
 }
 
+/// Output of `tag_exact_and_lex`:
+/// - `tag_exact`: `[(gene_id, match_count * tag_exact_weight)]`, `gene_id` ascending
+///   (exact match with default non-IDF/non-df_cap Tier 1).
+/// - `lex_anchor`: `[(gene_id, total_lex_boost)]` in exact `tier_contrib` first-seen
+///   insertion order (matching iterating `query_terms` in caller order and summing
+///   `min(ln(total_genes_est / term_df) * lex_anchor_weight, 2 * lex_anchor_weight)`
+///   when `boost > 1.0`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExactAndLexResult {
+    pub tag_exact: Vec<(String, f64)>,
+    pub lex_anchor: Vec<(String, f64)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tag_exact_and_lex(
+    path: &str,
+    rows_sql: &str,
+    rows_params: &[Value],
+    valid_sql: &str,
+    valid_params: &[Value],
+    query_terms: &[String],
+    tag_exact_weight: f64,
+    lex_anchor_weight: f64,
+    total_genes_est: usize,
+    cache_size: i64,
+) -> Result<ExactAndLexResult, String> {
+    let pr = tag_postings(path, rows_sql, rows_params, valid_sql, valid_params, cache_size)?;
+    if pr.postings.is_empty() {
+        return Ok(ExactAndLexResult {
+            tag_exact: Vec::new(),
+            lex_anchor: Vec::new(),
+        });
+    }
+
+    // Tier 1 (tag_exact): count over unique query_terms, sorted by gene_id ascending.
+    let mut uniq_terms: HashSet<&str> = HashSet::with_capacity(query_terms.len());
+    for t in query_terms {
+        uniq_terms.insert(t.as_str());
+    }
+    let mut counts: HashMap<&str, i64> = HashMap::new();
+    for t in uniq_terms {
+        if let Some(lst) = pr.postings.get(t) {
+            for gid in lst {
+                *counts.entry(gid.as_str()).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut tag_exact: Vec<(String, f64)> = counts
+        .into_iter()
+        .map(|(gid, c)| (gid.to_string(), (c as f64) * tag_exact_weight))
+        .collect();
+    tag_exact.sort_by(|a, b| a.0.cmp(&b.0));
+
+    // lex_anchor: iterate query_terms in exact caller order (preserving duplicate terms
+    // and exact insertion order of first-seen gene_ids).
+    let mut lex_anchor: Vec<(String, f64)> = Vec::new();
+    let mut lex_idx: HashMap<&str, usize> = HashMap::new();
+    if let Some(term_df) = pr.term_df.as_ref() {
+        let cap = 2.0 * lex_anchor_weight;
+        let denom_n = total_genes_est as f64;
+        for term in query_terms {
+            let tf = term_df.get(term.as_str()).copied().unwrap_or(0);
+            if tf == 0 {
+                continue;
+            }
+            let idf = (denom_n / (tf as f64)).ln();
+            let boost = (idf * lex_anchor_weight).min(cap);
+            if boost > 1.0 {
+                if let Some(lst) = pr.postings.get(term.as_str()) {
+                    for gid in lst {
+                        if let Some(&idx) = lex_idx.get(gid.as_str()) {
+                            lex_anchor[idx].1 += boost;
+                        } else {
+                            let idx = lex_anchor.len();
+                            lex_idx.insert(gid.as_str(), idx);
+                            lex_anchor.push((gid.clone(), boost));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(ExactAndLexResult {
+        tag_exact,
+        lex_anchor,
+    })
+}
+
 /// Run the Tier-2 prefix-tag SQL in Rust and multiply `match_count * weight`,
 /// preserving exact SQLite row order without allocating `sqlite3.Row` objects.
 pub fn tag_prefix(

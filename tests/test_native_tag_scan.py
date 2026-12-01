@@ -152,20 +152,20 @@ def test_lex_anchor_uses_single_grouped_query_in_python_and_zero_in_native(tmp_p
 def test_tag_scans_actually_invoked_and_close_releases_handles(tmp_path, monkeypatch):
     _need_native()
     store = _make(tmp_path, tier_sql_overlap=True)
-    post_calls, pref_calls = [], []
-    real_post = native.tag_postings_scan
+    fused_calls, pref_calls = [], []
+    real_fused = native.tag_exact_and_lex_scan
     real_pref = native.tag_prefix_scan
 
     monkeypatch.setattr(
-        native, "tag_postings_scan",
-        lambda *a, **k: (post_calls.append(1), real_post(*a, **k))[1],
+        native, "tag_exact_and_lex_scan",
+        lambda *a, **k: (fused_calls.append(1), real_fused(*a, **k))[1],
     )
     monkeypatch.setattr(
         native, "tag_prefix_scan",
         lambda *a, **k: (pref_calls.append(1), real_pref(*a, **k))[1],
     )
     _snap(store, QUERIES["plain"])
-    assert len(post_calls) == 1
+    assert len(fused_calls) == 1
     assert len(pref_calls) == 1
 
     store.close()

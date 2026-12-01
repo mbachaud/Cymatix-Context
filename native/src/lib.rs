@@ -5,6 +5,7 @@
 //! Python caller can fall back per item. See `cymatix_context/native.py`.
 
 pub mod authority;
+pub mod rrf;
 pub mod scan;
 pub mod tags;
 
@@ -12,7 +13,8 @@ pub mod tags;
 /// 2: adds `authority_scan`.
 /// 3: `authority_scan` returns `(hits, access_maybe)` with parallel workers.
 /// 4: adds `tag_postings_scan` and `tag_prefix_scan`.
-pub const ABI_VERSION: u32 = 4;
+/// 5: adds `tag_exact_and_lex_scan` and `NativeRrfFuser`.
+pub const ABI_VERSION: u32 = 5;
 
 #[cfg(feature = "python")]
 mod py {
@@ -175,6 +177,82 @@ mod py {
         }
     }
 
+    /// Run exact-tag postings fetch + Tier-1 scoring + lex_anchor scoring in
+    /// one Rust pass with the GIL released (no intermediate postings dict).
+    #[pyfunction]
+    #[allow(clippy::too_many_arguments)]
+    fn tag_exact_and_lex_scan(
+        py: Python<'_>,
+        db_path: String,
+        rows_sql: String,
+        rows_params: &Bound<'_, PyAny>,
+        valid_sql: String,
+        valid_params: &Bound<'_, PyAny>,
+        query_terms: Vec<String>,
+        tag_exact_weight: f64,
+        lex_anchor_weight: f64,
+        total_genes_est: usize,
+        cache_size: i64,
+    ) -> PyResult<(Vec<(String, f64)>, Vec<(String, f64)>)> {
+        let rp = py_to_sql_values(rows_params)?;
+        let vp = py_to_sql_values(valid_params)?;
+        let res = py.detach(|| {
+            crate::tags::tag_exact_and_lex(
+                &db_path,
+                &rows_sql,
+                &rp,
+                &valid_sql,
+                &vp,
+                &query_terms,
+                tag_exact_weight,
+                lex_anchor_weight,
+                total_genes_est,
+                cache_size,
+            )
+        });
+        match res {
+            Ok(r) => Ok((r.tag_exact, r.lex_anchor)),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
+    #[pyclass(name = "NativeRrfFuser")]
+    struct PyRrfFuser {
+        inner: crate::rrf::RrfAccumulator,
+    }
+
+    #[pymethods]
+    impl PyRrfFuser {
+        #[new]
+        fn new(k: usize, gate_top_m: usize, gate_min_score: f64) -> Self {
+            Self {
+                inner: crate::rrf::RrfAccumulator::new(k, gate_top_m, gate_min_score),
+            }
+        }
+
+        fn add_tier(&mut self, py: Python<'_>, pairs: Vec<(String, f64)>, weight: f64) -> PyResult<()> {
+            let inner = &mut self.inner;
+            py.detach(|| inner.add_tier(pairs, weight))
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        }
+
+        fn all_scores(&self) -> HashMap<String, f64> {
+            self.inner.all_scores()
+        }
+
+        fn scores_for_ids(&self, ids: Vec<String>) -> HashMap<String, f64> {
+            self.inner.scores_for_ids(&ids)
+        }
+
+        fn top_k(&self, limit: usize) -> Vec<(String, f64)> {
+            self.inner.top_k(limit)
+        }
+
+        fn __len__(&self) -> usize {
+            self.inner.len()
+        }
+    }
+
     /// Drop pooled scan connections: one store path's, or all with `None`.
     #[pyfunction]
     #[pyo3(signature = (path=None))]
@@ -193,7 +271,9 @@ mod py {
         m.add_function(wrap_pyfunction!(authority_scan, m)?)?;
         m.add_function(wrap_pyfunction!(tag_postings_scan, m)?)?;
         m.add_function(wrap_pyfunction!(tag_prefix_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_exact_and_lex_scan, m)?)?;
         m.add_function(wrap_pyfunction!(clear_scan_pool, m)?)?;
+        m.add_class::<PyRrfFuser>()?;
         Ok(())
     }
 }

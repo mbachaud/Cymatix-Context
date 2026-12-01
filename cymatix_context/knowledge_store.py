@@ -4066,88 +4066,117 @@ class KnowledgeStore:
         # ── Tier 1: exact tag match (weight: tag_exact_weight) ────
         _tag_exact_t0 = time.monotonic()
         placeholders = ",".join("?" * len(query_terms))
-        # perf/tier-sql: ONE posting fetch shared by Tier 1 and the lexical
-        # anchor (genes probed per distinct gene, not per posting row).
-        _postings, _native_term_df = self._tag_postings_with_df(
-            cur, query_terms, _party_filter, tuple(_party_params),
-            _prefilter_aliased_clause, tuple(_prefilter_params),
-        )
-        _effective_terms = list(query_terms)
-        if self._tag_df_cap > 0.0:
-            # #327 iteration 2: membership relief. Tags covering more than
-            # cap×N genes are index noise, not signal — they are removed
-            # from the tier's term set entirely, so flood-tied genes whose
-            # only match was the flooded tag drop out of the tier instead
-            # of staying tied at a scaled score (the measured failure of
-            # IDF scaling under RRF).
-            _cap_df_rows = cur.execute(
-                f"""
-                SELECT tag_value, COUNT(DISTINCT gene_id) AS df
-                FROM promoter_index
-                WHERE tag_value IN ({placeholders})
-                GROUP BY tag_value
-                """,
-                tuple(query_terms),
-            ).fetchall()
-            _cap_n = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
-            if _cap_n > 0:
-                _flooded = {r["tag_value"] for r in _cap_df_rows
-                            if r["df"] / _cap_n > self._tag_df_cap}
-                if _flooded:
-                    _effective_terms = [t for t in query_terms
-                                        if t not in _flooded]
-        if not _effective_terms:
-            _tag_exact_ranked: List[Tuple[str, float]] = []
-        elif self._tag_idf_enabled:
-            # Issue #327: per-tag selectivity scaling. A tag on 25%+ of
-            # the corpus ('cymatix' on 1,596/6,276 genes — the verified
-            # tag-flood mechanism, docs/benchmarks/2026-07-31-tagger-ab-
-            # tag-flood.md) contributes ~0 instead of a full weight;
-            # df=1 tags contribute the full weight. Scale, don't drop.
-            _eff_placeholders = ",".join("?" * len(_effective_terms))
-            _df_rows = cur.execute(
-                f"""
-                SELECT tag_value, COUNT(DISTINCT gene_id) AS df
-                FROM promoter_index
-                WHERE tag_value IN ({_eff_placeholders})
-                GROUP BY tag_value
-                """,
-                tuple(_effective_terms),
-            ).fetchall()
-            _n_genes = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
-            _log_n = math.log(_n_genes) if _n_genes > 1 else 1.0
-            _idf = {
-                r["tag_value"]: (
-                    math.log(_n_genes / r["df"]) / _log_n
-                    if _n_genes > 1 and r["df"] >= 1 else 1.0
-                )
-                for r in _df_rows
-            }
-            _idf_scores: Dict[str, float] = {}
-            for _t in sorted(set(_effective_terms)):
-                _w = _idf.get(_t, 1.0) * self._tag_exact_weight
-                for _gid in _postings.get(_t, ()):
-                    _idf_scores[_gid] = _idf_scores.get(_gid, 0.0) + _w
-            _tag_exact_ranked = sorted(
-                _idf_scores.items(), key=lambda kv: kv[1], reverse=True
-            )
-            for gid, tag_score in _tag_exact_ranked:
-                gene_scores[gid] = tag_score
-                tier_contrib.setdefault(gid, {})["tag_exact"] = tag_score
-        else:
-            _match_counts: Dict[str, int] = {}
-            for _t in set(_effective_terms):
-                for _gid in _postings.get(_t, ()):
-                    _match_counts[_gid] = _match_counts.get(_gid, 0) + 1
+        _postings: Optional[Dict[str, List[str]]] = None
+        _native_term_df: Optional[Dict[str, int]] = None
+        _native_lex_anchor: Optional[List[Tuple[str, float]]] = None
+        _native_lex_total_est: int = 0
 
-            _tag_exact_ranked = []  # Stage 3 RRF
-            # gene_id ascending == the legacy GROUP BY g.gene_id order.
-            for _gid in sorted(_match_counts):
-                # #202: tag_exact_weight (default 3.0 == legacy literal).
-                tag_score = _match_counts[_gid] * self._tag_exact_weight
+        # #552 ABI v5 fast path: for the default (non-IDF, non-df_cap) Tier 1,
+        # compute BOTH tag_exact and lex_anchor in one Rust pass so ~200k
+        # intermediate postings never cross PyO3 into Python dicts.
+        _fused_tag_res = None
+        if (self._tag_df_cap <= 0.0 and not self._tag_idf_enabled
+                and _native_target is not None and query_terms):
+            _uniq_t = sorted(set(query_terms))
+            (_r_sql, _v_sql), (_r_p, _v_p) = self._tag_postings_sql(
+                _uniq_t, _party_filter, tuple(_party_params),
+                _prefilter_aliased_clause, tuple(_prefilter_params),
+            )
+            _native_lex_total_est = max(self.corpus_size(), 100)
+            _fused_tag_res = _native.tag_exact_and_lex_scan(
+                _native_target[0], _r_sql, _r_p, _v_sql, _v_p,
+                query_terms, self._tag_exact_weight, self._lex_anchor_weight,
+                _native_lex_total_est, _native_target[1],
+            )
+
+        if _fused_tag_res is not None:
+            _tag_exact_ranked, _native_lex_anchor = _fused_tag_res
+            for _gid, tag_score in _tag_exact_ranked:
                 gene_scores[_gid] = tag_score
                 tier_contrib.setdefault(_gid, {})["tag_exact"] = tag_score
-                _tag_exact_ranked.append((_gid, tag_score))
+        else:
+            # perf/tier-sql: ONE posting fetch shared by Tier 1 and the lexical
+            # anchor (genes probed per distinct gene, not per posting row).
+            _postings, _native_term_df = self._tag_postings_with_df(
+                cur, query_terms, _party_filter, tuple(_party_params),
+                _prefilter_aliased_clause, tuple(_prefilter_params),
+            )
+            _effective_terms = list(query_terms)
+            if self._tag_df_cap > 0.0:
+                # #327 iteration 2: membership relief. Tags covering more than
+                # cap×N genes are index noise, not signal — they are removed
+                # from the tier's term set entirely, so flood-tied genes whose
+                # only match was the flooded tag drop out of the tier instead
+                # of staying tied at a scaled score (the measured failure of
+                # IDF scaling under RRF).
+                _cap_df_rows = cur.execute(
+                    f"""
+                    SELECT tag_value, COUNT(DISTINCT gene_id) AS df
+                    FROM promoter_index
+                    WHERE tag_value IN ({placeholders})
+                    GROUP BY tag_value
+                    """,
+                    tuple(query_terms),
+                ).fetchall()
+                _cap_n = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
+                if _cap_n > 0:
+                    _flooded = {r["tag_value"] for r in _cap_df_rows
+                                if r["df"] / _cap_n > self._tag_df_cap}
+                    if _flooded:
+                        _effective_terms = [t for t in query_terms
+                                            if t not in _flooded]
+            if not _effective_terms:
+                _tag_exact_ranked = []
+            elif self._tag_idf_enabled:
+                # Issue #327: per-tag selectivity scaling. A tag on 25%+ of
+                # the corpus ('cymatix' on 1,596/6,276 genes — the verified
+                # tag-flood mechanism, docs/benchmarks/2026-07-31-tagger-ab-
+                # tag-flood.md) contributes ~0 instead of a full weight;
+                # df=1 tags contribute the full weight. Scale, don't drop.
+                _eff_placeholders = ",".join("?" * len(_effective_terms))
+                _df_rows = cur.execute(
+                    f"""
+                    SELECT tag_value, COUNT(DISTINCT gene_id) AS df
+                    FROM promoter_index
+                    WHERE tag_value IN ({_eff_placeholders})
+                    GROUP BY tag_value
+                    """,
+                    tuple(_effective_terms),
+                ).fetchall()
+                _n_genes = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
+                _log_n = math.log(_n_genes) if _n_genes > 1 else 1.0
+                _idf = {
+                    r["tag_value"]: (
+                        math.log(_n_genes / r["df"]) / _log_n
+                        if _n_genes > 1 and r["df"] >= 1 else 1.0
+                    )
+                    for r in _df_rows
+                }
+                _idf_scores: Dict[str, float] = {}
+                for _t in sorted(set(_effective_terms)):
+                    _w = _idf.get(_t, 1.0) * self._tag_exact_weight
+                    for _gid in _postings.get(_t, ()):
+                        _idf_scores[_gid] = _idf_scores.get(_gid, 0.0) + _w
+                _tag_exact_ranked = sorted(
+                    _idf_scores.items(), key=lambda kv: kv[1], reverse=True
+                )
+                for gid, tag_score in _tag_exact_ranked:
+                    gene_scores[gid] = tag_score
+                    tier_contrib.setdefault(gid, {})["tag_exact"] = tag_score
+            else:
+                _match_counts: Dict[str, int] = {}
+                for _t in set(_effective_terms):
+                    for _gid in _postings.get(_t, ()):
+                        _match_counts[_gid] = _match_counts.get(_gid, 0) + 1
+
+                _tag_exact_ranked = []  # Stage 3 RRF
+                # gene_id ascending == the legacy GROUP BY g.gene_id order.
+                for _gid in sorted(_match_counts):
+                    # #202: tag_exact_weight (default 3.0 == legacy literal).
+                    tag_score = _match_counts[_gid] * self._tag_exact_weight
+                    gene_scores[_gid] = tag_score
+                    tier_contrib.setdefault(_gid, {})["tag_exact"] = tag_score
+                    _tag_exact_ranked.append((_gid, tag_score))
         # Stage 3: count tier — rank by raw score (= match_count ×
         # tag_exact_weight)
         # which is monotone in match_count, so the rank order matches
@@ -4569,43 +4598,55 @@ class KnowledgeStore:
         # #552: reuse term_df already counted during native tag_postings_scan,
         # or fetch all unique terms in one batched GROUP BY query instead of N
         # serial per-term queries.
-        if _native_term_df is not None:
-            _la_df = _native_term_df
+        if (_native_lex_anchor is not None
+                and total_genes_est == _native_lex_total_est):
+            for gid, boost in _native_lex_anchor:
+                gene_scores[gid] = gene_scores.get(gid, 0) + boost
+                tier_contrib.setdefault(gid, {})["lex_anchor"] = boost
+            _lex_anchor_ranked: List[Tuple[str, float]] = _native_lex_anchor
         else:
-            _la_df = {}
-            for _ph, _batch in _iter_in_batches(sorted(set(query_terms))):
-                for _tv, _df in cur.execute(
-                    f"SELECT tag_value, COUNT(DISTINCT gene_id) "
-                    f"FROM promoter_index WHERE tag_value IN ({_ph}) "
-                    f"GROUP BY tag_value",
-                    _batch,
-                ):
-                    _la_df[_tv] = _df
-        for term in query_terms:
-            term_freq = _la_df.get(term, 0)
-            if term_freq == 0:
-                continue
-            # IDF boost: rare terms get up to the cap, common terms ~0.5.
-            # #202: leading coefficient = lex_anchor_weight (default 1.5 ==
-            # legacy literal); the cap scales proportionally at 2.0 × weight
-            # (default 3.0 == the legacy cap, which had been lowered from
-            # 5.0 to reduce tangential rare-term over-boost).
-            idf = _math.log(total_genes_est / term_freq) if term_freq > 0 else 0
-            boost = min(idf * self._lex_anchor_weight, 2.0 * self._lex_anchor_weight)
-            if boost > 1.0:
-                for gid in _postings.get(term, ()):
-                    gene_scores[gid] = gene_scores.get(gid, 0) + boost
-                    # Anchor IDF can fire for multiple terms in same query; sum them.
-                    tc = tier_contrib.setdefault(gid, {})
-                    tc["lex_anchor"] = tc.get("lex_anchor", 0.0) + boost
-        # Stage 3: feed accumulated lex_anchor totals into the Fuser.
-        # Aggregated total IS the per-document strength of the IDF signal,
-        # so ranking by it is the right thing.
-        _lex_anchor_ranked: List[Tuple[str, float]] = [
-            (gid, contribs["lex_anchor"])
-            for gid, contribs in tier_contrib.items()
-            if "lex_anchor" in contribs
-        ]
+            if _postings is None:
+                _postings, _native_term_df = self._tag_postings_with_df(
+                    cur, query_terms, _party_filter, tuple(_party_params),
+                    _prefilter_aliased_clause, tuple(_prefilter_params),
+                )
+            if _native_term_df is not None:
+                _la_df = _native_term_df
+            else:
+                _la_df = {}
+                for _ph, _batch in _iter_in_batches(sorted(set(query_terms))):
+                    for _tv, _df in cur.execute(
+                        f"SELECT tag_value, COUNT(DISTINCT gene_id) "
+                        f"FROM promoter_index WHERE tag_value IN ({_ph}) "
+                        f"GROUP BY tag_value",
+                        _batch,
+                    ):
+                        _la_df[_tv] = _df
+            for term in query_terms:
+                term_freq = _la_df.get(term, 0)
+                if term_freq == 0:
+                    continue
+                # IDF boost: rare terms get up to the cap, common terms ~0.5.
+                # #202: leading coefficient = lex_anchor_weight (default 1.5 ==
+                # legacy literal); the cap scales proportionally at 2.0 × weight
+                # (default 3.0 == the legacy cap, which had been lowered from
+                # 5.0 to reduce tangential rare-term over-boost).
+                idf = _math.log(total_genes_est / term_freq) if term_freq > 0 else 0
+                boost = min(idf * self._lex_anchor_weight, 2.0 * self._lex_anchor_weight)
+                if boost > 1.0:
+                    for gid in _postings.get(term, ()):
+                        gene_scores[gid] = gene_scores.get(gid, 0) + boost
+                        # Anchor IDF can fire for multiple terms in same query; sum them.
+                        tc = tier_contrib.setdefault(gid, {})
+                        tc["lex_anchor"] = tc.get("lex_anchor", 0.0) + boost
+            # Stage 3: feed accumulated lex_anchor totals into the Fuser.
+            # Aggregated total IS the per-document strength of the IDF signal,
+            # so ranking by it is the right thing.
+            _lex_anchor_ranked = [
+                (gid, contribs["lex_anchor"])
+                for gid, contribs in tier_contrib.items()
+                if "lex_anchor" in contribs
+            ]
         fuser.add_tier(
             "lex_anchor", _lex_anchor_ranked, weight=self._lex_anchor_weight,
         )
@@ -4940,7 +4981,6 @@ class KnowledgeStore:
         _cover_diag: Dict[str, Any] = {}
         _fusion_t0 = time.monotonic()
         if self._fusion_mode == "rrf":
-            fused_scores = fuser.all_scores()
             # The bm25_shortlist filter mutated gene_scores above; honor
             # that filter under RRF too — only documents still in
             # gene_scores are eligible. Documents dense-recall surfaced but
@@ -4948,10 +4988,9 @@ class KnowledgeStore:
             # output.
             eligible_ids = set(gene_scores.keys())
             # Restrict all three combinator inputs to the eligible set BEFORE
-            # combining (issue #255, PR-2). fused / rr are the flat maps;
-            # rr_by_class is the per-class breakdown the fused_tier combinator
-            # ranks independently.
-            fused = {gid: fused_scores.get(gid, 0.0) for gid in eligible_ids}
+            # combining (issue #255, PR-2). scores_for_ids avoids materializing
+            # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
+            fused = fuser.scores_for_ids(eligible_ids)
             rr = {gid: rerank_additive.get(gid, 0.0) for gid in eligible_ids}
             rr_by_class = {
                 cls: {g: v for g, v in members.items() if g in eligible_ids}

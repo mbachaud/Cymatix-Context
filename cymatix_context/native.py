@@ -29,7 +29,8 @@ log = logging.getLogger(__name__)
 # signature or semantics change. 2: authority_scan.
 # 3: authority_scan returns (hits, access_maybe) + parallel workers.
 # 4: adds tag_postings_scan and tag_prefix_scan.
-ABI_VERSION = 4
+# 5: adds tag_exact_and_lex_scan and NativeRrfFuser.
+ABI_VERSION = 5
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -208,6 +209,51 @@ def tag_prefix_scan(
         if not _tag_prefix_warned:
             log.warning("native tag_prefix_scan failed, using Python: %s", exc)
             _tag_prefix_warned = True
+        return None
+
+
+_tag_exact_lex_warned = False
+
+
+def tag_exact_and_lex_scan(
+    db_path: str,
+    rows_sql: str,
+    rows_params: Sequence[Any],
+    valid_sql: str,
+    valid_params: Sequence[Any],
+    query_terms: Sequence[str],
+    tag_exact_weight: float,
+    lex_anchor_weight: float,
+    total_genes_est: int,
+    cache_size: int,
+) -> Optional[Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]]:
+    """Fused Tier-1 exact-tag + lex_anchor scan in Rust (no intermediate postings dict).
+
+    Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback.
+    """
+    global _tag_exact_lex_warned
+    if _mod is None:
+        return None
+    try:
+        return _mod.tag_exact_and_lex_scan(
+            db_path, rows_sql, rows_params, valid_sql, valid_params,
+            list(query_terms), float(tag_exact_weight), float(lex_anchor_weight),
+            int(total_genes_est), int(cache_size),
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
+        if not _tag_exact_lex_warned:
+            log.warning("native tag_exact_and_lex_scan failed, using Python: %s", exc)
+            _tag_exact_lex_warned = True
+        return None
+
+
+def new_rrf_fuser(k: int, gate_top_m: int = 0, gate_min_score: float = 0.0) -> Any:
+    """Create a ``NativeRrfFuser`` instance when native is available, else ``None``."""
+    if _mod is None:
+        return None
+    try:
+        return _mod.NativeRrfFuser(int(k), int(gate_top_m), float(gate_min_score))
+    except Exception:  # noqa: BLE001
         return None
 
 
