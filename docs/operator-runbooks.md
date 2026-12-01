@@ -1064,7 +1064,10 @@ index that fetch reads the full `promoter`/`epigenetics` JSON, about 183 MB
 per query. The index stores only short heads of those columns, and the query
 names it with `INDEXED BY`, so the fetch reads about 53 MB from the index
 instead. Rows whose heads cannot settle the answer are re-read in full, so
-results are identical with or without it. At 947k the build takes about
+results are identical with or without it. The same index also stores where
+`"recent_accesses":[]` occurs in each row's epigenetics. The access-rate
+tiebreaker uses that to skip rows with no recorded accesses without reading
+them. At 947k the build takes about
 106 s (write lock held, as above) and adds about 336 MB. The autobuild and
 the migration script above build it after `idx_genes_id_chromatin`; a store
 that already has only the first gets the second on its next writable open.

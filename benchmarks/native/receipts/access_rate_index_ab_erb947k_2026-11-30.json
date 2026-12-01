@@ -1,0 +1,108 @@
+{
+ "what": "index-only access-rate tiebreaker A/B (#552 follow-up)",
+ "commit": "95e7a46e7be23cff8ba2c8db112d1d7f303e1d68",
+ "dirty": false,
+ "behind_origin_beta": 0,
+ "bed": {
+  "path": "F:\\tmp\\access-rate-probe\\erb_blob_v09x.db",
+  "total_genes": 947531,
+  "gene_id_set_sha256": "6b530beb833237de6d72faeb43be43d8b03992398d834332049ec768997beba9"
+ },
+ "pool": 172000,
+ "seed": 0,
+ "reps": 6,
+ "terms": [
+  "pipeline",
+  "contract"
+ ],
+ "runtime": {
+  "native_status": {
+   "available": false,
+   "reason": "cymatix_native not installed",
+   "abi_version": 1,
+   "extension_version": null
+  },
+  "sqlite_version": "3.50.4",
+  "read_conn_cache_size": -565761,
+  "read_conn_mmap_size": 2147418112,
+  "reader_cache_status": {
+   "fit_enabled": true,
+   "fitted_readers": 1,
+   "fitted_cache_size": -565761,
+   "plan_reader_cache_size": -65536
+  },
+  "index_sql_on_bed": "CREATE INDEX idx_genes_authority ON genes(gene_id, CASE WHEN typeof(source_id) IN ('text','null') THEN source_id ELSE x'00' END, CASE WHEN typeof(promoter)='text' AND substr(promoter,1,12)='{\"domains\":[' AND instr(promoter,']')>0 THEN substr(promoter,1,instr(promoter,']')) ELSE substr(promoter,1,12) END, substr(epigenetics,1,48), instr(epigenetics,'\"recent_accesses\":[]'))",
+  "index_step_plan": [
+   "SEARCH genes USING COVERING INDEX idx_genes_authority (gene_id=?)"
+  ]
+ },
+ "summary": {
+  "access_rate_s_median": {
+   "legacy": 2.1063,
+   "index": 0.3794
+  },
+  "authority_s_median": {
+   "before_legacy": 1.3214,
+   "before_index": 1.3094
+  },
+  "outputs_identical_incl_order": true
+ },
+ "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "reps_detail": [
+  {
+   "rep": 0,
+   "first_arm": "legacy",
+   "authority_s_legacy": 1.7424,
+   "access_rate_s_legacy": 2.3679,
+   "authority_s_index": 1.4704,
+   "access_rate_s_index": 0.3511,
+   "access_rate_bonused": 0
+  },
+  {
+   "rep": 1,
+   "first_arm": "index",
+   "authority_s_index": 1.1407,
+   "access_rate_s_index": 0.3785,
+   "authority_s_legacy": 1.1124,
+   "access_rate_s_legacy": 2.1332,
+   "access_rate_bonused": 0
+  },
+  {
+   "rep": 2,
+   "first_arm": "legacy",
+   "authority_s_legacy": 1.5189,
+   "access_rate_s_legacy": 2.1131,
+   "authority_s_index": 1.4569,
+   "access_rate_s_index": 0.3803,
+   "access_rate_bonused": 0
+  },
+  {
+   "rep": 3,
+   "first_arm": "index",
+   "authority_s_index": 1.1597,
+   "access_rate_s_index": 0.3748,
+   "authority_s_legacy": 1.139,
+   "access_rate_s_legacy": 2.0904,
+   "access_rate_bonused": 0
+  },
+  {
+   "rep": 4,
+   "first_arm": "legacy",
+   "authority_s_legacy": 1.5038,
+   "access_rate_s_legacy": 2.0801,
+   "authority_s_index": 1.5275,
+   "access_rate_s_index": 0.3823,
+   "access_rate_bonused": 0
+  },
+  {
+   "rep": 5,
+   "first_arm": "index",
+   "authority_s_index": 1.1619,
+   "access_rate_s_index": 0.3833,
+   "authority_s_legacy": 1.0922,
+   "access_rate_s_legacy": 2.0994,
+   "access_rate_bonused": 0
+  }
+ ]
+}

@@ -187,11 +187,18 @@ AUTHORITY_PROMOTER_HEAD_SQL = (
     "ELSE substr(promoter,1,12) END"
 )
 AUTHORITY_EPI_HEAD_SQL = "substr(epigenetics,1,48)"
+#: The access-rate tiebreaker skips every candidate whose epigenetics
+#: contains ``"recent_accesses":[]`` (its filter is ``NOT LIKE`` that text).
+#: An exact occurrence (this instr > 0) implies the LIKE matches, so such a
+#: row is dropped from the index alone; any other row is read in full and
+#: filtered exactly as before. Position, not a boolean, so the value stays
+#: an ordinary integer for NULL / blob / number epigenetics alike.
+AUTHORITY_EMPTY_ACCESSES_SQL = "instr(epigenetics,'\"recent_accesses\":[]')"
 GENES_AUTHORITY_INDEX = "idx_genes_authority"
 GENES_AUTHORITY_INDEX_SQL = (
     f"CREATE INDEX IF NOT EXISTS {GENES_AUTHORITY_INDEX} ON genes("
     f"gene_id, {AUTHORITY_SOURCE_SQL}, {AUTHORITY_PROMOTER_HEAD_SQL}, "
-    f"{AUTHORITY_EPI_HEAD_SQL})"
+    f"{AUTHORITY_EPI_HEAD_SQL}, {AUTHORITY_EMPTY_ACCESSES_SQL})"
 )
 
 #: Every opt-in covering index on ``genes``, built in this order by the

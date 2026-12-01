@@ -419,6 +419,22 @@ def _authority_head_select(use_index: bool) -> str:
     )
 
 
+def _access_rate_index_select() -> str:
+    """Index-only access-rate prefilter: candidates that MAY have accesses.
+
+    Drops rows whose epigenetics contains the exact ``"recent_accesses":[]``
+    (the legacy ``NOT LIKE`` filter drops them too) and NULL epigenetics,
+    answered from ``storage.ddl.GENES_AUTHORITY_INDEX``. Callers append
+    ``"<placeholders>)"``.
+    """
+    from .storage import ddl
+
+    return (
+        f"SELECT gene_id FROM genes INDEXED BY {ddl.GENES_AUTHORITY_INDEX} "
+        f"WHERE {ddl.AUTHORITY_EMPTY_ACCESSES_SQL} = 0 AND gene_id IN ("
+    )
+
+
 # created_at as serialized by DocumentSignals.model_dump_json (first key,
 # compact form). Anything not in exactly this shape takes the model parse.
 _CREATED_AT_RE = re.compile(
@@ -2703,6 +2719,77 @@ class KnowledgeStore:
             out[gid] = float(sum(1 for t in term_set if t in tokens))
         return out
 
+    def _apply_access_rate_boosts(
+        self,
+        cur,
+        gene_scores: Dict[str, float],
+        tier_contrib: Dict[str, Dict[str, float]],
+        rerank_additive: Dict[str, float],
+        rerank_by_class: Dict[str, Dict[str, float]],
+    ) -> None:
+        """Access-rate tiebreaker: score += 0.05 * min(accesses in the last
+        hour, 5). Max 0.25; only breaks ties between equal scores.
+
+        Perf (perf/fusion-pool): rows serialized with an empty
+        ``recent_accesses`` have access_rate() == 0.0 and can never earn a
+        bonus, so SQLite drops them before Python sees them; differently
+        formatted rows are kept and parsed. #552 follow-up: when
+        ``idx_genes_authority`` exists, rows with an exact empty list are
+        dropped from the index alone, and only the rest are read in full
+        through the same filter, visited in the same order as before.
+        """
+        if not gene_scores:
+            return
+        from .storage.ddl import GENES_AUTHORITY_INDEX
+
+        rate_ids = list(gene_scores.keys())
+        full_filter = (
+            "SELECT gene_id, epigenetics FROM genes "
+            "WHERE gene_id IN ({}) AND epigenetics IS NOT NULL "
+            "AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'"
+        )
+        use_index = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+            (GENES_AUTHORITY_INDEX,),
+        ).fetchone() is not None
+        epi_rows: list = []
+        if use_index:
+            try:
+                sel = _access_rate_index_select()
+                maybe: List[str] = []
+                for _ph, _batch in _iter_in_batches(rate_ids):
+                    maybe.extend(r[0] for r in cur.execute(sel + _ph + ")", _batch))
+            except sqlite3.OperationalError as exc:
+                if "no such index" not in str(exc).lower():
+                    raise
+                use_index = False  # dropped after the check above
+            else:
+                by_id = {}
+                for _ph, _batch in _iter_in_batches(maybe):
+                    for r in cur.execute(full_filter.format(_ph), _batch):
+                        by_id[r[0]] = r
+                epi_rows = [by_id[g] for g in maybe if g in by_id]
+        if not use_index:
+            for _ph, _batch in _iter_in_batches(rate_ids):
+                epi_rows.extend(cur.execute(full_filter.format(_ph), _batch).fetchall())
+
+        for er in epi_rows:
+            try:
+                epi = parse_epigenetics(er[1])
+                rate = epi.access_rate(3600.0)
+                if rate > 0:
+                    bonus = 0.05 * min(rate * 3600.0, 5.0)
+                    gid = er[0]
+                    gene_scores[gid] += bonus
+                    tier_contrib.setdefault(gid, {})["access_rate"] = bonus
+                    # Stage 3: post-fusion additive (tiebreaker class).
+                    rerank_additive[gid] = rerank_additive.get(gid, 0.0) + bonus
+                    # Issue #255 (PR-2): mirror into per-class map.
+                    _acc_cls = rerank_by_class.setdefault("access_rate", {})
+                    _acc_cls[gid] = _acc_cls.get(gid, 0.0) + bonus
+            except Exception:
+                continue
+
     def _apply_authority_boosts(
         self,
         cur,
@@ -2792,66 +2879,106 @@ class KnowledgeStore:
             (GENES_AUTHORITY_INDEX,),
         ).fetchone() is not None
 
-        def _fetch_heads(use_index: bool):
+        _term_weight = _term_selectivity if _selectivity_on else None
+
+        def _fetch_heads(ids, use_index: bool):
             sel = _authority_head_select(use_index)
             out = []
-            for _ph, _batch in _iter_in_batches(gene_ids):
+            for _ph, _batch in _iter_in_batches(ids):
                 out.extend(cur.execute(sel + _ph + ")", _batch).fetchall())
             return out
 
-        try:
-            rows = _fetch_heads(_use_index)
-        except sqlite3.OperationalError as exc:
-            # The index was dropped after the check above.
-            if not _use_index or "no such index" not in str(exc).lower():
-                raise
-            rows = _fetch_heads(False)
-
-        # #552: optional Rust kernel. It decides each row exactly as
-        # _authority_row_boost would, or yields None for that row (which the
-        # Python head path then tries). Selectivity weighting is not ported;
-        # that path stays pure Python.
-        _term_weight = _term_selectivity if _selectivity_on else None
-        _native_boosts = (
-            None if _selectivity_on
-            else _native.authority_boosts(rows, lower_terms, now, recency_window)
-        )
-
-        boosts: List[Optional[float]] = []
-        refetch: List[str] = []
-        for _i, r in enumerate(rows):
-            boost = _native_boosts[_i] if _native_boosts is not None else None
-            if boost is None:
-                boost = _authority_head_boost(
-                    r[1], r[2], r[3],
-                    lower_terms, now, recency_window, term_weight=_term_weight,
-                )
-            if boost is None:
-                refetch.append(r[0])
-            boosts.append(boost)
-
-        # Rows the heads cannot settle are re-read in full and decided by the
-        # reference, so the result never depends on the heads.
-        if refetch:
-            full: Dict[str, float] = {}
-            for _ph, _batch in _iter_in_batches(refetch):
-                for fr in cur.execute(
-                    f"SELECT gene_id, source_id, promoter, epigenetics "
-                    f"FROM genes WHERE gene_id IN ({_ph})",
-                    _batch,
-                ):
-                    full[fr[0]] = _authority_row_boost(
-                        fr[1], fr[2], fr[3],
+        def _decide_rows(rows) -> List[Tuple[str, float]]:
+            """(gene_id, boost) per head row, in row order (Python path)."""
+            # #552: optional Rust kernel. It decides each row exactly as
+            # _authority_row_boost would, or yields None for that row (which
+            # the Python head path then tries). Selectivity weighting is not
+            # ported; that path stays pure Python.
+            _native_boosts = (
+                None if _selectivity_on
+                else _native.authority_boosts(rows, lower_terms, now, recency_window)
+            )
+            boosts: List[Optional[float]] = []
+            refetch: List[str] = []
+            for _i, r in enumerate(rows):
+                boost = _native_boosts[_i] if _native_boosts is not None else None
+                if boost is None:
+                    boost = _authority_head_boost(
+                        r[1], r[2], r[3],
                         lower_terms, now, recency_window, term_weight=_term_weight,
                     )
-            boosts = [
-                full.get(r[0], 0.0) if b is None else b
-                for r, b in zip(rows, boosts)
-            ]
+                if boost is None:
+                    refetch.append(r[0])
+                boosts.append(boost)
 
-        for r, boost in zip(rows, boosts):
+            # Rows the heads cannot settle are re-read in full and decided by
+            # the reference, so the result never depends on the heads.
+            if refetch:
+                full: Dict[str, float] = {}
+                for _ph, _batch in _iter_in_batches(refetch):
+                    for fr in cur.execute(
+                        f"SELECT gene_id, source_id, promoter, epigenetics "
+                        f"FROM genes WHERE gene_id IN ({_ph})",
+                        _batch,
+                    ):
+                        full[fr[0]] = _authority_row_boost(
+                            fr[1], fr[2], fr[3],
+                            lower_terms, now, recency_window, term_weight=_term_weight,
+                        )
+                boosts = [
+                    full.get(r[0], 0.0) if b is None else b
+                    for r, b in zip(rows, boosts)
+                ]
+            return [(r[0], b) for r, b in zip(rows, boosts)]
+
+        # #552 prototype: the native scan reads the heads from the store file
+        # itself (same SQL, same batches, so the same row order) and returns
+        # only rows with a positive boost or that Python must decide, so the
+        # other ~all rows never become Python objects. Plain on-disk stores
+        # with the index only; anything else, or any scan failure, takes the
+        # Python path below.
+        pairs: Optional[List[Tuple[str, float]]] = None
+        _db_path = getattr(self, "path", None)
+        if (_use_index and not _selectivity_on
+                and getattr(self, "_replication_mgr", None) is None
+                and isinstance(_db_path, str)
+                and _db_path not in ("", ":memory:")
+                and not _db_path.startswith("file:")):
+            _plan = getattr(self, "_sqlite_plan", None)
+            _cache = (getattr(self, "_reader_fit_size", None)
+                      or getattr(_plan, "reader_cache_size", None) or -65536)
+            _hits = _native.authority_scan(
+                _db_path, _authority_head_select(True), gene_ids, lower_terms,
+                now, recency_window, _cache, _IN_BATCH_SIZE,
+            )
+            if _hits is not None:
+                undecided = [h[1] for h in _hits if h[2] is None]
+                decided: Dict[str, float] = {}
+                try:
+                    if undecided:
+                        decided = dict(_decide_rows(_fetch_heads(undecided, True)))
+                    pairs = [
+                        (gid, b if b is not None else decided.get(gid, 0.0))
+                        for _pos, gid, b in _hits
+                    ]
+                except sqlite3.OperationalError as exc:
+                    # The index was dropped after the scan: redo it all below.
+                    if "no such index" not in str(exc).lower():
+                        raise
+                    pairs = None
+
+        if pairs is None:
+            try:
+                rows = _fetch_heads(gene_ids, _use_index)
+            except sqlite3.OperationalError as exc:
+                # The index was dropped after the check above.
+                if not _use_index or "no such index" not in str(exc).lower():
+                    raise
+                rows = _fetch_heads(gene_ids, False)
+            pairs = _decide_rows(rows)
+
+        for gid, boost in pairs:
             if boost > 0:
-                gid = r[0]
                 gene_scores[gid] += boost
                 # Stage 3: dual-write to the post-fusion additives map
                 # so RRF mode can apply authority on top of the fused
@@ -4459,36 +4586,8 @@ class KnowledgeStore:
         _access_rate_t0 = time.monotonic()
         if gene_scores:
             try:
-                rate_ids = list(gene_scores.keys())
-                # Batched IN-clause — see _iter_in_batches.
-                epi_rows = []
-                # Perf (perf/fusion-pool): rows serialized with an empty
-                # ``recent_accesses`` have access_rate() == 0.0 and can never
-                # earn a bonus, so SQLite drops them before Python sees them.
-                # Differently formatted rows are kept and parsed as before.
-                for _ph, _batch in _iter_in_batches(rate_ids):
-                    epi_rows.extend(cur.execute(
-                        f"SELECT gene_id, epigenetics FROM genes "
-                        f"WHERE gene_id IN ({_ph}) AND epigenetics IS NOT NULL "
-                        f"AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'",
-                        _batch,
-                    ).fetchall())
-                for er in epi_rows:
-                    try:
-                        epi = parse_epigenetics(er["epigenetics"])
-                        rate = epi.access_rate(3600.0)
-                        if rate > 0:
-                            bonus = 0.05 * min(rate * 3600.0, 5.0)
-                            gid = er["gene_id"]
-                            gene_scores[gid] += bonus
-                            tier_contrib.setdefault(gid, {})["access_rate"] = bonus
-                            # Stage 3: post-fusion additive (tiebreaker class).
-                            rerank_additive[gid] = rerank_additive.get(gid, 0.0) + bonus
-                            # Issue #255 (PR-2): mirror into per-class map.
-                            _acc_cls = rerank_by_class.setdefault("access_rate", {})
-                            _acc_cls[gid] = _acc_cls.get(gid, 0.0) + bonus
-                    except Exception:
-                        continue
+                self._apply_access_rate_boosts(
+                    cur, gene_scores, tier_contrib, rerank_additive, rerank_by_class)
             except Exception:
                 log.debug("Access-rate tiebreaker failed", exc_info=True)
         _sig("access_rate", _access_rate_t0)
@@ -6974,6 +7073,13 @@ class KnowledgeStore:
         _b = getattr(self, "_cover_index_builder", None)
         if _b is not None:
             _b.stop()
+        # #552: release the native authority scan's pooled connections to
+        # this file, so it can be deleted or replaced after close (Windows
+        # refuses while a handle is open).
+        try:
+            _native.clear_scan_pool(self.path)
+        except Exception:
+            log.debug("native scan pool release failed", exc_info=True)
         self.checkpoint("TRUNCATE")  # Flush all WAL data before closing
         if self._reader is not None:
             try:
