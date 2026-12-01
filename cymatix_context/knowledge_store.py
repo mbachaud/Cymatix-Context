@@ -4020,7 +4020,22 @@ class KnowledgeStore:
         )
         _fts_query = " OR ".join(f'"{t}"' for t in query_terms if len(t) > 2)
         _fts_sql = _fts_match_sql(_prefilter_bare_clause)
-        _fts_params = (_fts_query, *_prefilter_params, _fts_fetch_depth)
+        # #552: when bm25_shortlist is enabled (without prefilter), it runs the
+        # exact same unfiltered genes_fts MATCH query as Tier 3. Fetch
+        # max(_fts_fetch_depth, bm25_shortlist_size) rows once in Tier 3 and
+        # slice for both consumers, eliminating a duplicate full-corpus FTS5 scan.
+        _shortlist_can_reuse = (
+            getattr(self, "_bm25_shortlist_enabled", False)
+            and not self._bm25_prefilter_enabled
+            and self._fts_available
+            and self._bm25_shortlist_size > 0
+        )
+        _fts_sql_limit = (
+            max(_fts_fetch_depth, self._bm25_shortlist_size)
+            if _shortlist_can_reuse else _fts_fetch_depth
+        )
+        _fts_params = (_fts_query, *_prefilter_params, _fts_sql_limit)
+        _shortlist_fts_rows: Optional[list] = None
         _tp_weight = self._tag_prefix_weight
         _native_target = self._native_scan_target()
 
@@ -4158,10 +4173,13 @@ class KnowledgeStore:
             _fts5_t0 = time.monotonic()
             if _fts_query:
                 try:
-                    fts_rows = _resolve_overlap(
+                    _fts_all_rows = _resolve_overlap(
                         _fts_fut,
                         lambda: cur.execute(_fts_sql, _fts_params).fetchall(),
                     )
+                    if _shortlist_can_reuse:
+                        _shortlist_fts_rows = _fts_all_rows[:self._bm25_shortlist_size]
+                    fts_rows = _fts_all_rows[:_fts_fetch_depth]
 
                     # Filter by lifecycle tier (batch lookup)
                     if _measurement is not None:
@@ -4803,15 +4821,17 @@ class KnowledgeStore:
         _tier_tel_t0 = time.monotonic()
         try:
             from .telemetry import tier_contribution_histogram, tier_fired_counter
+            from .telemetry.otel import _NoopInstrument
             hist = tier_contribution_histogram()
             cnt = tier_fired_counter()
-            tiers_seen: set = set()
-            for contribs in tier_contrib.values():
-                for tier, score in contribs.items():
-                    hist.record(float(score), {"tier": tier})
-                    tiers_seen.add(tier)
-            for tier in tiers_seen:
-                cnt.add(1, {"tier": tier})
+            if not (isinstance(hist, _NoopInstrument) and isinstance(cnt, _NoopInstrument)):
+                tiers_seen: set = set()
+                for contribs in tier_contrib.values():
+                    for tier, score in contribs.items():
+                        hist.record(float(score), {"tier": tier})
+                        tiers_seen.add(tier)
+                for tier in tiers_seen:
+                    cnt.add(1, {"tier": tier})
         except Exception:
             # Promoted to warning so silent histogram failures surface.
             # The tier-activation + per-tier-contribution panels go dark
@@ -4852,12 +4872,15 @@ class KnowledgeStore:
             try:
                 bm25_terms = [t for t in query_terms if len(t) > 2]
                 if bm25_terms:
-                    bm25_match = " OR ".join(f'"{t}"' for t in bm25_terms)
-                    shortlist_rows = cur.execute(
-                        "SELECT gene_id FROM genes_fts "
-                        "WHERE genes_fts MATCH ? ORDER BY rank LIMIT ?",
-                        (bm25_match, self._bm25_shortlist_size),
-                    ).fetchall()
+                    if _shortlist_fts_rows is not None:
+                        shortlist_rows = _shortlist_fts_rows
+                    else:
+                        bm25_match = " OR ".join(f'"{t}"' for t in bm25_terms)
+                        shortlist_rows = cur.execute(
+                            "SELECT gene_id FROM genes_fts "
+                            "WHERE genes_fts MATCH ? ORDER BY rank LIMIT ?",
+                            (bm25_match, self._bm25_shortlist_size),
+                        ).fetchall()
                     shortlist = {r["gene_id"] for r in shortlist_rows}
                     # Empty shortlist (BM25 found nothing) → don't filter;
                     # the tier-only ranking is better than nothing.
