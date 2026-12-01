@@ -53,6 +53,7 @@ PINNED = [
     "benchmarks/native/access_rate_index_ab.py",
     "benchmarks/native/authority_scan_ab.py",
     "benchmarks/native/authority_head_index_ab.py",
+    "benchmarks/native/parallel_fused_scan_ab.py",
     "benchmarks/native/reader_cache_fit_ab.py",
     "benchmarks/native/tier_sql_overlap_ab.py",
     "benchmarks/onyx_recall.py",

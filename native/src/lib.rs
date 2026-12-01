@@ -9,7 +9,8 @@ pub mod scan;
 
 /// Bump together with `ABI_VERSION` in `cymatix_context/native.py`.
 /// 2: adds `authority_scan`.
-pub const ABI_VERSION: u32 = 2;
+/// 3: `authority_scan` returns `(hits, access_maybe)` with parallel workers.
+pub const ABI_VERSION: u32 = 3;
 
 #[cfg(feature = "python")]
 mod py {
@@ -58,11 +59,13 @@ mod py {
     ///
     /// Runs `sql_prefix` + placeholders + `)` over `gene_ids` in contiguous
     /// batches of `batch`, exactly as the Python fetch does, with the GIL
-    /// released. Returns `(row_position, gene_id, boost)` for rows with a
-    /// positive boost and `(row_position, gene_id, None)` for rows Python
-    /// must decide; `Err(message)` for anything that stops the scan (the
-    /// Python shim turns that into a fallback).
+    /// released. Returns `(hits, access_maybe)` where `hits` holds
+    /// `(row_position, gene_id, boost)` for rows with a positive boost and
+    /// `(row_position, gene_id, None)` for rows Python must decide, and
+    /// `access_maybe` holds gene_ids whose 5th column (`recent_accesses` empty
+    /// check) is 0 when `include_access_rate=true`.
     #[pyfunction]
+    #[pyo3(signature = (db_path, sql_prefix, gene_ids, lower_terms, now, window, cache_size, batch, include_access_rate=false, workers=0))]
     #[allow(clippy::too_many_arguments)]
     fn authority_scan(
         py: Python<'_>,
@@ -74,12 +77,28 @@ mod py {
         window: f64,
         cache_size: i64,
         batch: usize,
-    ) -> PyResult<Vec<(usize, String, Option<f64>)>> {
+        include_access_rate: bool,
+        workers: usize,
+    ) -> PyResult<(Vec<(usize, String, Option<f64>)>, Vec<String>)> {
         let res = py.detach(|| {
-            crate::scan::scan(&db_path, &sql_prefix, &gene_ids, &lower_terms, now, window, cache_size, batch)
+            crate::scan::scan(
+                &db_path,
+                &sql_prefix,
+                &gene_ids,
+                &lower_terms,
+                now,
+                window,
+                cache_size,
+                batch,
+                include_access_rate,
+                workers,
+            )
         });
         match res {
-            Ok(hits) => Ok(hits.into_iter().map(|h| (h.pos, h.gene_id, h.boost)).collect()),
+            Ok(sr) => Ok((
+                sr.hits.into_iter().map(|h| (h.pos, h.gene_id, h.boost)).collect(),
+                sr.access_maybe,
+            )),
             Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
         }
     }

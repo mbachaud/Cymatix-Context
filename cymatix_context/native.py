@@ -27,7 +27,8 @@ log = logging.getLogger(__name__)
 
 # Bump together with ABI_VERSION in native/src/lib.rs whenever a kernel's
 # signature or semantics change. 2: authority_scan.
-ABI_VERSION = 2
+# 3: authority_scan returns (hits, access_maybe) + parallel workers.
+ABI_VERSION = 3
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -88,6 +89,31 @@ def authority_boosts(
 _scan_warned = False
 
 
+_MAX_SCAN_WORKERS = 8
+
+
+def _scan_workers_from_env() -> int:
+    """Resolve worker count for ``authority_scan`` from ``CYMATIX_NATIVE_SCAN_WORKERS``.
+
+    Defaults to ``1`` (serial) so parallel workers remain opt-in until
+    measured with equal-RAM and concurrent-load receipts. ``"auto"`` or ``"0"``
+    lets Rust pick up to 4 workers for pools >= 4,000 candidates; positive
+    integers are clamped to ``1.._MAX_SCAN_WORKERS``.
+    """
+    raw = os.environ.get("CYMATIX_NATIVE_SCAN_WORKERS", "").strip().lower()
+    if not raw:
+        return 1
+    if raw == "auto":
+        return 0
+    try:
+        val = int(raw)
+    except ValueError:
+        return 1
+    if val <= 0:
+        return 0
+    return min(val, _MAX_SCAN_WORKERS)
+
+
 def authority_scan(
     db_path: str,
     sql_prefix: str,
@@ -97,21 +123,30 @@ def authority_scan(
     window: float,
     cache_size: int,
     batch: int,
-) -> Optional[List[Tuple[int, str, Optional[float]]]]:
+    *,
+    include_access_rate: bool = False,
+    workers: Optional[int] = None,
+) -> Optional[Tuple[List[Tuple[int, str, Optional[float]]], List[str]]]:
     """Authority heads read and scored in Rust, from the store file itself.
 
     Returns ``None`` when native is unavailable or the scan fails (logged
-    once at warning), and the caller takes the Python path. Otherwise only
-    the rows that matter, in row order: ``(pos, gene_id, boost > 0)`` or
-    ``(pos, gene_id, None)`` where the Python reference must decide.
-    Selectivity weighting is not covered.
+    once at warning), and the caller takes the Python path. Otherwise returns
+    ``(hits, access_maybe)`` where ``hits`` contains only the rows that matter,
+    in row order: ``(pos, gene_id, boost > 0)`` or ``(pos, gene_id, None)``
+    where the Python reference must decide, and ``access_maybe`` lists
+    ``gene_id``s that may have recent accesses when ``include_access_rate`` is
+    True. Selectivity weighting is not covered.
     """
     global _scan_warned
     if _mod is None:
         return None
+    w = _scan_workers_from_env() if workers is None else max(0, int(workers))
     try:
-        return _mod.authority_scan(db_path, sql_prefix, gene_ids, lower_terms,
-                                   now, window, int(cache_size), int(batch))
+        return _mod.authority_scan(
+            db_path, sql_prefix, gene_ids, lower_terms,
+            now, window, int(cache_size), int(batch),
+            bool(include_access_rate), w,
+        )
     except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
         if not _scan_warned:
             log.warning("native authority_scan failed, using Python: %s", exc)

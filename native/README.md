@@ -44,13 +44,16 @@ that returned `None` for everything would fail.
 | Kernel | Python reference | Decides natively | Hands back to Python |
 |---|---|---|---|
 | `authority_boosts` | `knowledge_store._authority_row_boost` | ASCII source paths, compact `{"domains":[...]` and `{"created_at":N` prefixes | non-ASCII text, escapes, other JSON shapes, selectivity weighting |
-| `authority_scan` | the Python head fetch + `_authority_head_boost` in `_apply_authority_boosts` | same rows as `authority_boosts`, read by Rust from the store file through `idx_genes_authority` (same SQL and batches, so the same row order); returns only positive boosts and undecided rows | undecided rows (re-read by Python), stores without the index, `:memory:`/URI/replica stores, selectivity, any scan error |
+| `authority_scan` | the Python head fetch + `_authority_head_boost` in `_apply_authority_boosts` (and optional `access_rate` index prefilter) | same rows as `authority_boosts`, read by Rust from the store file through `idx_genes_authority` (same SQL and batches, sharded along batch boundaries across pooled read-only connections for large pools, so exact row order is preserved); returns `(hits, access_maybe)` | undecided rows (re-read by Python), stores without the index, `:memory:`/URI/replica stores, selectivity, any scan error |
 
-`authority_scan` links its own SQLite (rusqlite `bundled`) and keeps a small
-pool of warm read-only connections per store path; `clear_scan_pool()`
-closes them. It reads committed data through its own connection, the same
-per-statement visibility the Python fetch has (each batch is its own
-autocommit statement there too).
+`authority_scan` links its own SQLite (rusqlite `bundled`) and keeps a bounded
+pool of warm read-only connections per normalized store path; `clear_scan_pool()`
+closes them. It defaults to serial (`CYMATIX_NATIVE_SCAN_WORKERS=1`); set
+`CYMATIX_NATIVE_SCAN_WORKERS=auto` (up to 4 workers for pools ≥ 4,000) or an
+integer `1..8` to opt into parallel batch scanning (dividing negative-KiB
+`cache_size` across active workers). It reads committed data through its own
+connections, the same per-statement visibility the Python fetch has (each batch
+is its own autocommit statement there too).
 
 ## Adding a kernel
 

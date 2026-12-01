@@ -435,23 +435,28 @@ _CORPUS_SIZE_TTL = 60.0
 _IN_BATCH_SIZE = 500
 
 
-def _authority_head_select(use_index: bool) -> str:
+def _authority_head_select(use_index: bool, include_access_rate: bool = False) -> str:
     """Authority fetch: full source_id plus the promoter/epigenetics heads.
 
     Spelled exactly as ``storage.ddl.GENES_AUTHORITY_INDEX`` indexes them so
     SQLite can answer it from that index. ``use_index`` adds ``INDEXED BY``:
     without it the planner picks the unique primary-key index for the
     ``gene_id`` lookup and reads the full rows anyway (observed on the 947k
-    ERB bed, SQLite 3.50, no ``sqlite_stat1``). Concatenated, not formatted:
+    ERB bed, SQLite 3.50, no ``sqlite_stat1``). When ``include_access_rate``
+    is True, also projects the 5th index column
+    (``AUTHORITY_EMPTY_ACCESSES_SQL``) so the native scan can prefilter
+    ``access_rate`` in the same single index pass. Concatenated, not formatted:
     the promoter expression contains literal braces. Callers append
     ``"<placeholders>)"``. (Imported lazily: ``storage`` imports this module.)
     """
     from .storage import ddl
 
     hint = f" INDEXED BY {ddl.GENES_AUTHORITY_INDEX}" if use_index else ""
+    extra = f", {ddl.AUTHORITY_EMPTY_ACCESSES_SQL}" if include_access_rate else ""
     return (
         "SELECT gene_id, " + ddl.AUTHORITY_SOURCE_SQL + ", "
         + ddl.AUTHORITY_PROMOTER_HEAD_SQL + ", " + ddl.AUTHORITY_EPI_HEAD_SQL
+        + extra
         + " FROM genes" + hint + " WHERE gene_id IN ("
     )
 
@@ -2772,6 +2777,8 @@ class KnowledgeStore:
         tier_contrib: Dict[str, Dict[str, float]],
         rerank_additive: Dict[str, float],
         rerank_by_class: Dict[str, Dict[str, float]],
+        *,
+        prefetched_access_maybe: Optional[Tuple[List[str], List[str]]] = None,
     ) -> None:
         """Access-rate tiebreaker: score += 0.05 * min(accesses in the last
         hour, 5). Max 0.25; only breaks ties between equal scores.
@@ -2782,7 +2789,9 @@ class KnowledgeStore:
         formatted rows are kept and parsed. #552 follow-up: when
         ``idx_genes_authority`` exists, rows with an exact empty list are
         dropped from the index alone, and only the rest are read in full
-        through the same filter, visited in the same order as before.
+        through the same filter, visited in the same order as before. When
+        ``prefetched_access_maybe`` (``(scanned_ids, maybe_ids)``) matches
+        ``list(gene_scores.keys())`` exactly, the second index scan is skipped.
         """
         if not gene_scores:
             return
@@ -2794,28 +2803,35 @@ class KnowledgeStore:
             "WHERE gene_id IN ({}) AND epigenetics IS NOT NULL "
             "AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'"
         )
-        use_index = cur.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-            (GENES_AUTHORITY_INDEX,),
-        ).fetchone() is not None
+        maybe: Optional[List[str]] = None
+        if (prefetched_access_maybe is not None
+                and prefetched_access_maybe[0] == rate_ids):
+            maybe = prefetched_access_maybe[1]
+        else:
+            use_index = cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                (GENES_AUTHORITY_INDEX,),
+            ).fetchone() is not None
+            if use_index:
+                try:
+                    sel = _access_rate_index_select()
+                    maybe = []
+                    for _ph, _batch in _iter_in_batches(rate_ids):
+                        maybe.extend(r[0] for r in cur.execute(sel + _ph + ")", _batch))
+                except sqlite3.OperationalError as exc:
+                    if "no such index" not in str(exc).lower():
+                        raise
+                    maybe = None  # dropped after the check above
+
         epi_rows: list = []
-        if use_index:
-            try:
-                sel = _access_rate_index_select()
-                maybe: List[str] = []
-                for _ph, _batch in _iter_in_batches(rate_ids):
-                    maybe.extend(r[0] for r in cur.execute(sel + _ph + ")", _batch))
-            except sqlite3.OperationalError as exc:
-                if "no such index" not in str(exc).lower():
-                    raise
-                use_index = False  # dropped after the check above
-            else:
+        if maybe is not None:
+            if maybe:
                 by_id = {}
                 for _ph, _batch in _iter_in_batches(maybe):
                     for r in cur.execute(full_filter.format(_ph), _batch):
                         by_id[r[0]] = r
                 epi_rows = [by_id[g] for g in maybe if g in by_id]
-        if not use_index:
+        else:
             for _ph, _batch in _iter_in_batches(rate_ids):
                 epi_rows.extend(cur.execute(full_filter.format(_ph), _batch).fetchall())
 
@@ -2844,7 +2860,9 @@ class KnowledgeStore:
         rerank_additive: Optional[Dict[str, float]] = None,
         tier_contrib: Optional[Dict[str, Dict[str, float]]] = None,
         rerank_by_class: Optional[Dict[str, Dict[str, float]]] = None,
-    ) -> None:
+        *,
+        return_access_maybe: bool = False,
+    ) -> Optional[Tuple[List[str], List[str]]]:
         """
         Post-rank boosts that distinguish authoritative documents from tangential ones.
 
@@ -2984,6 +3002,7 @@ class KnowledgeStore:
         # with the index only; anything else, or any scan failure, takes the
         # Python path below.
         pairs: Optional[List[Tuple[str, float]]] = None
+        prefetched_access: Optional[Tuple[List[str], List[str]]] = None
         _db_path = getattr(self, "path", None)
         if (_use_index and not _selectivity_on
                 and getattr(self, "_replication_mgr", None) is None
@@ -2993,11 +3012,15 @@ class KnowledgeStore:
             _plan = getattr(self, "_sqlite_plan", None)
             _cache = (getattr(self, "_reader_fit_size", None)
                       or getattr(_plan, "reader_cache_size", None) or -65536)
-            _hits = _native.authority_scan(
-                _db_path, _authority_head_select(True), gene_ids, lower_terms,
+            _scan_res = _native.authority_scan(
+                _db_path,
+                _authority_head_select(True, include_access_rate=return_access_maybe),
+                gene_ids, lower_terms,
                 now, recency_window, _cache, _IN_BATCH_SIZE,
+                include_access_rate=return_access_maybe,
             )
-            if _hits is not None:
+            if _scan_res is not None:
+                _hits, _access_maybe = _scan_res
                 undecided = [h[1] for h in _hits if h[2] is None]
                 decided: Dict[str, float] = {}
                 try:
@@ -3007,11 +3030,14 @@ class KnowledgeStore:
                         (gid, b if b is not None else decided.get(gid, 0.0))
                         for _pos, gid, b in _hits
                     ]
+                    if return_access_maybe:
+                        prefetched_access = (gene_ids, _access_maybe)
                 except sqlite3.OperationalError as exc:
                     # The index was dropped after the scan: redo it all below.
                     if "no such index" not in str(exc).lower():
                         raise
                     pairs = None
+                    prefetched_access = None
 
         if pairs is None:
             try:
@@ -3041,6 +3067,7 @@ class KnowledgeStore:
                     tier_contrib.setdefault(gid, {})["authority"] = (
                         tier_contrib.get(gid, {}).get("authority", 0.0) + boost
                     )
+        return prefetched_access if return_access_maybe else None
 
     # ── Core retrieval (Step 2) — hybrid tags + FTS5 ────────────
 
@@ -4500,11 +4527,12 @@ class KnowledgeStore:
         # Stage 3: thread rerank_additive + tier_contrib so RRF mode
         # can apply the authority bonus on top of the fused score.
         _authority_t0 = time.monotonic()
-        self._apply_authority_boosts(
+        _prefetched_access_maybe = self._apply_authority_boosts(
             cur, gene_scores, query_terms,
             rerank_additive=rerank_additive,
             tier_contrib=tier_contrib,
             rerank_by_class=rerank_by_class,
+            return_access_maybe=True,
         )
         _sig("authority", _authority_t0)
 
@@ -4669,7 +4697,9 @@ class KnowledgeStore:
         if gene_scores:
             try:
                 self._apply_access_rate_boosts(
-                    cur, gene_scores, tier_contrib, rerank_additive, rerank_by_class)
+                    cur, gene_scores, tier_contrib, rerank_additive, rerank_by_class,
+                    prefetched_access_maybe=_prefetched_access_maybe,
+                )
             except Exception:
                 log.debug("Access-rate tiebreaker failed", exc_info=True)
         _sig("access_rate", _access_rate_t0)
@@ -6619,6 +6649,10 @@ class KnowledgeStore:
                 self.conn.commit()
             except Exception:
                 log.warning("Pre-VACUUM WAL checkpoint failed", exc_info=True)
+            try:
+                _native.clear_scan_pool(self.path)
+            except Exception:
+                log.debug("Pre-VACUUM native scan pool release failed", exc_info=True)
             try:
                 self.conn.close()
             except Exception:
