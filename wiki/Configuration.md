@@ -425,12 +425,13 @@ are not a default-flip receipt, are on
   `pip install "cymatix-context[gemma]"`. Dense stays off and BGE-M3 stays
   the default model.
 - `[knowledge_store] cover_index_autobuild` *(legacy `[genome]`)* (default **`true`**) builds the
-  `idx_genes_id_chromatin` covering index in a background thread after a
-  writable open of a store with 50k+ rows. At 947k it holds the write lock
-  for about 38 s; readers are not blocked. `false` or
+  `idx_genes_id_chromatin` and `idx_genes_authority` covering indexes in a
+  background thread after a writable open of a store with 50k+ rows that
+  lacks either. At 947k they hold the write lock for about 38 s and 106 s;
+  readers are not blocked. `false` or
   `CYMATIX_COVER_INDEX_AUTOBUILD=0` turns it off, and
-  `scripts/migrate_genes_cover_index.py` builds it explicitly. Results are
-  identical with or without the index.
+  `scripts/migrate_genes_cover_index.py` builds them explicitly. Results are
+  identical with or without the indexes.
 
 ### `[plugins]`: optional add-ons (0.12.0)
 

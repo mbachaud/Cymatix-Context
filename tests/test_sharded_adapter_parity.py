@@ -153,6 +153,10 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # opener for boot / vacuum() / refresh() — single-db machinery, same as
     # the commit-trace installer above; the V1 adapter has no writer.
     "_open_writer_conn",
+    # #552 follow-up: reader page cache sized to idx_genes_authority — part
+    # of the single-db reader factory above; config-dump reads the status via
+    # getattr and reports None for the adapter.
+    "_fit_reader_cache", "reader_cache_status",
 
     # 2026-08-03 ERB fix: Tier-2 SQL builder, internal to query_docs —
     # each shard store builds its own; the adapter never calls it.
@@ -171,6 +175,7 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "_apply_tcm_bonus", "_apply_freshness_gate", "_pack_codons",
     "_open_reader", "_close_reader", "_path_to_kv",
     "_aggregate_parent_fingerprints", "_apply_authority_boosts",
+    "_apply_access_rate_boosts",
     "_auto_link_by_entity", "_bm25_candidate_set", "_compact_row_to_gene",
     "_expand_by_entity_graph", "_expand_coactivated", "_expand_terms",
     "_get_dense_codec", "_get_effective_ann_threshold",

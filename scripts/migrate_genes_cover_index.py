@@ -1,12 +1,16 @@
 """
-Opt-in migration: build the genes(gene_id, chromatin) covering index.
+Opt-in migration: build the covering indexes on ``genes``.
 
-perf/tier-sql (PR #508): the tag tiers probe ``genes`` once per matched gene
-only to test ``chromatin < 2``.  ``idx_genes_id_chromatin`` answers that from a
-small hot b-tree.  It is NOT created when a store opens: on a 947k store the
-build takes ~38 s and adds ~24.8 MB, and it holds the database WRITE LOCK
-while building (readers continue under WAL, writers wait).  Query results are
-identical with or without it.
+* ``idx_genes_id_chromatin`` (perf/tier-sql, PR #508): the tag tiers probe
+  ``genes`` once per matched gene only to test ``chromatin < 2``; this answers
+  it from a small hot b-tree. ~38 s and ~24.8 MB on a 947k store.
+* ``idx_genes_authority`` (#552 follow-up): the authority signal's source path
+  plus short promoter/epigenetics heads, so the per-query authority fetch
+  skips the full JSON columns. ~106 s and ~336 MB on a 947k store.
+
+Neither is created when a store opens. The build holds the database WRITE LOCK
+(readers continue under WAL, writers wait). Query results are identical with
+or without them. Indexes already present are left alone.
 
 Idempotent and safe to re-run (``CREATE INDEX IF NOT EXISTS``; reports
 ``already_present`` when there is nothing to do).  Stop other writers first.
@@ -35,16 +39,15 @@ def _ensure_root_on_path():
 
 _ensure_root_on_path()
 
-from cymatix_context.storage.ddl import (  # noqa: E402
-    GENES_COVER_INDEX,
-    GENES_COVER_INDEX_SQL,
-)
+from cymatix_context.storage.ddl import GENES_COVER_INDEXES  # noqa: E402
 
 
 def migrate(db_path: Union[str, Path], dry_run: bool = False) -> Dict[str, Any]:
-    """Create the covering index on *db_path*.
+    """Create the missing covering indexes on *db_path*.
 
-    ``status``: ``created`` / ``already_present`` / ``dry_run``.
+    ``status``: ``created`` (at least one built) / ``already_present`` /
+    ``dry_run``. ``indexes`` maps each index name to its own status and
+    build time.
     """
     db_path = Path(db_path)
     if not db_path.exists():
@@ -52,29 +55,38 @@ def migrate(db_path: Union[str, Path], dry_run: bool = False) -> Dict[str, Any]:
     report: Dict[str, Any] = {
         "tool": "scripts/migrate_genes_cover_index.py",
         "db": str(db_path),
-        "index": GENES_COVER_INDEX,
+        "index": ", ".join(name for name, _ in GENES_COVER_INDEXES),
         "dry_run": dry_run,
         "holds_write_lock": True,
+        "indexes": {},
     }
     conn = sqlite3.connect(str(db_path), timeout=60)
     try:
-        present = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-            (GENES_COVER_INDEX,),
-        ).fetchone() is not None
         report["max_rowid"] = conn.execute(
             "SELECT MAX(rowid) FROM genes").fetchone()[0] or 0
-        if present:
-            report.update(status="already_present", elapsed_s=0.0)
-            return report
-        if dry_run:
-            report.update(status="dry_run", elapsed_s=0.0)
-            return report
-        t0 = time.perf_counter()
-        conn.execute(GENES_COVER_INDEX_SQL)
-        conn.commit()
-        report.update(status="created",
-                      elapsed_s=round(time.perf_counter() - t0, 3))
+        total = 0.0
+        built = missing = 0
+        for name, sql in GENES_COVER_INDEXES:
+            present = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                (name,),
+            ).fetchone() is not None
+            if present:
+                report["indexes"][name] = {"status": "already_present", "elapsed_s": 0.0}
+                continue
+            missing += 1
+            if dry_run:
+                report["indexes"][name] = {"status": "dry_run", "elapsed_s": 0.0}
+                continue
+            t0 = time.perf_counter()
+            conn.execute(sql)
+            conn.commit()
+            secs = round(time.perf_counter() - t0, 3)
+            total += secs
+            built += 1
+            report["indexes"][name] = {"status": "created", "elapsed_s": secs}
+        status = "created" if built else ("dry_run" if dry_run and missing else "already_present")
+        report.update(status=status, elapsed_s=round(total, 3))
         return report
     finally:
         conn.close()
