@@ -45,6 +45,8 @@ that returned `None` for everything would fail.
 |---|---|---|---|
 | `authority_boosts` | `knowledge_store._authority_row_boost` | ASCII source paths, compact `{"domains":[...]` and `{"created_at":N` prefixes | non-ASCII text, escapes, other JSON shapes, selectivity weighting |
 | `authority_scan` | the Python head fetch + `_authority_head_boost` in `_apply_authority_boosts` (and optional `access_rate` index prefilter) | same rows as `authority_boosts`, read by Rust from the store file through `idx_genes_authority` (same SQL and batches, sharded along batch boundaries across pooled read-only connections for large pools, so exact row order is preserved); returns `(hits, access_maybe)` | undecided rows (re-read by Python), stores without the index, `:memory:`/URI/replica stores, selectivity, any scan error |
+| `tag_postings_scan` | `knowledge_store._tag_postings` (+ `lex_anchor` term DF) | runs `valid_sql` + `rows_sql`, filters live postings, sorts per-term lists ascending, and counts per-term distinct non-NULL `gene_id`s in Rust with the GIL released | `:memory:`/URI/replica stores, any SQL/type error (whole-call fallback to Python) |
+| `tag_prefix_scan` | Tier-2 prefix-tag SQL + scoring in `query_docs` | runs `_tag_prefix_sql` and computes `match_count * tag_prefix_weight` in Rust with the GIL released | `:memory:`/URI/replica stores, any SQL/type error (whole-call fallback to Python) |
 
 `authority_scan` links its own SQLite (rusqlite `bundled`) and keeps a bounded
 pool of warm read-only connections per normalized store path; `clear_scan_pool()`

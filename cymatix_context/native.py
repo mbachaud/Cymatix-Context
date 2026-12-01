@@ -28,7 +28,8 @@ log = logging.getLogger(__name__)
 # Bump together with ABI_VERSION in native/src/lib.rs whenever a kernel's
 # signature or semantics change. 2: authority_scan.
 # 3: authority_scan returns (hits, access_maybe) + parallel workers.
-ABI_VERSION = 3
+# 4: adds tag_postings_scan and tag_prefix_scan.
+ABI_VERSION = 4
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -151,6 +152,62 @@ def authority_scan(
         if not _scan_warned:
             log.warning("native authority_scan failed, using Python: %s", exc)
             _scan_warned = True
+        return None
+
+
+_tag_postings_warned = False
+_tag_prefix_warned = False
+
+
+def tag_postings_scan(
+    db_path: str,
+    rows_sql: str,
+    rows_params: Sequence[Any],
+    valid_sql: str,
+    valid_params: Sequence[Any],
+    cache_size: int,
+) -> Optional[Tuple[Dict[str, List[str]], Optional[Dict[str, int]]]]:
+    """Exact-tag postings + optional per-term distinct-gene DF read in Rust.
+
+    Returns ``None`` when native is unavailable or the scan fails, and the
+    caller takes the Python path. ``term_df`` is ``None`` when no live rows
+    matched ``valid_sql`` and ``rows_sql`` was skipped.
+    """
+    global _tag_postings_warned
+    if _mod is None:
+        return None
+    try:
+        return _mod.tag_postings_scan(
+            db_path, rows_sql, rows_params, valid_sql, valid_params, int(cache_size),
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
+        if not _tag_postings_warned:
+            log.warning("native tag_postings_scan failed, using Python: %s", exc)
+            _tag_postings_warned = True
+        return None
+
+
+def tag_prefix_scan(
+    db_path: str,
+    sql: str,
+    params: Sequence[Any],
+    weight: float,
+    cache_size: int,
+) -> Optional[List[Tuple[str, float]]]:
+    """Tier-2 prefix-tag SQL + scoring read in Rust with the GIL released.
+
+    Returns ``None`` when native is unavailable or the scan fails, and the
+    caller takes the Python path.
+    """
+    global _tag_prefix_warned
+    if _mod is None:
+        return None
+    try:
+        return _mod.tag_prefix_scan(db_path, sql, params, float(weight), int(cache_size))
+    except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
+        if not _tag_prefix_warned:
+            log.warning("native tag_prefix_scan failed, using Python: %s", exc)
+            _tag_prefix_warned = True
         return None
 
 

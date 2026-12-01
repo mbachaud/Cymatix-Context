@@ -6,18 +6,48 @@
 
 pub mod authority;
 pub mod scan;
+pub mod tags;
 
 /// Bump together with `ABI_VERSION` in `cymatix_context/native.py`.
 /// 2: adds `authority_scan`.
 /// 3: `authority_scan` returns `(hits, access_maybe)` with parallel workers.
-pub const ABI_VERSION: u32 = 3;
+/// 4: adds `tag_postings_scan` and `tag_prefix_scan`.
+pub const ABI_VERSION: u32 = 4;
 
 #[cfg(feature = "python")]
 mod py {
+    use std::collections::HashMap;
+
     use pyo3::prelude::*;
-    use pyo3::types::PyString;
+    use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyString};
+    use rusqlite::types::Value as SqlValue;
 
     use crate::authority::{row_boost, Col};
+
+    fn py_to_sql_values(params: &Bound<'_, PyAny>) -> PyResult<Vec<SqlValue>> {
+        let mut out = Vec::with_capacity(params.len().unwrap_or(0));
+        for item in params.try_iter()? {
+            let v = item?;
+            if v.is_none() {
+                out.push(SqlValue::Null);
+            } else if let Ok(b) = v.cast::<PyBool>() {
+                out.push(SqlValue::Integer(if b.is_true() { 1 } else { 0 }));
+            } else if let Ok(i) = v.cast::<PyInt>() {
+                out.push(SqlValue::Integer(i.extract::<i64>()?));
+            } else if let Ok(f) = v.cast::<PyFloat>() {
+                out.push(SqlValue::Real(f.extract::<f64>()?));
+            } else if let Ok(s) = v.cast::<PyString>() {
+                out.push(SqlValue::Text(s.to_str()?.to_string()));
+            } else if let Ok(b) = v.cast::<PyBytes>() {
+                out.push(SqlValue::Blob(b.as_bytes().to_vec()));
+            } else {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "unsupported SQL parameter type",
+                ));
+            }
+        }
+        Ok(out)
+    }
 
     fn col<'a>(v: &'a Bound<'_, PyAny>) -> Col<'a> {
         if v.is_none() {
@@ -103,6 +133,48 @@ mod py {
         }
     }
 
+    /// Run exact-tag postings fetch + validity filter + per-term sort + term_df
+    /// in Rust with the GIL released.
+    #[pyfunction]
+    fn tag_postings_scan(
+        py: Python<'_>,
+        db_path: String,
+        rows_sql: String,
+        rows_params: &Bound<'_, PyAny>,
+        valid_sql: String,
+        valid_params: &Bound<'_, PyAny>,
+        cache_size: i64,
+    ) -> PyResult<(HashMap<String, Vec<String>>, Option<HashMap<String, usize>>)> {
+        let rp = py_to_sql_values(rows_params)?;
+        let vp = py_to_sql_values(valid_params)?;
+        let res = py.detach(|| {
+            crate::tags::tag_postings(&db_path, &rows_sql, &rp, &valid_sql, &vp, cache_size)
+        });
+        match res {
+            Ok(pr) => Ok((pr.postings, pr.term_df)),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
+    /// Run Tier-2 prefix-tag SQL in Rust and score `match_count * weight` with
+    /// the GIL released.
+    #[pyfunction]
+    fn tag_prefix_scan(
+        py: Python<'_>,
+        db_path: String,
+        sql: String,
+        params: &Bound<'_, PyAny>,
+        weight: f64,
+        cache_size: i64,
+    ) -> PyResult<Vec<(String, f64)>> {
+        let sp = py_to_sql_values(params)?;
+        let res = py.detach(|| crate::tags::tag_prefix(&db_path, &sql, &sp, weight, cache_size));
+        match res {
+            Ok(rows) => Ok(rows),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
     /// Drop pooled scan connections: one store path's, or all with `None`.
     #[pyfunction]
     #[pyo3(signature = (path=None))]
@@ -119,6 +191,8 @@ mod py {
         m.add("__version__", env!("CARGO_PKG_VERSION"))?;
         m.add_function(wrap_pyfunction!(authority_boosts, m)?)?;
         m.add_function(wrap_pyfunction!(authority_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_postings_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_prefix_scan, m)?)?;
         m.add_function(wrap_pyfunction!(clear_scan_pool, m)?)?;
         Ok(())
     }

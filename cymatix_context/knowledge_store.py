@@ -3420,6 +3420,67 @@ class KnowledgeStore:
         )
         return (rows_sql, valid_sql), (tuple(terms), valid_params)
 
+    def _native_scan_target(self, *, use_fit_cache: bool = False) -> Optional[Tuple[str, int]]:
+        """Return ``(db_path, cache_size)`` when plain on-disk native SQL scans are allowed.
+
+        ``use_fit_cache=True`` is reserved for ``authority_scan`` (which reads
+        ``idx_genes_authority``); tag scans use ``plan.reader_cache_size`` so
+        they do not allocate extra fitted caches or thrash ``PRAGMA cache_size``.
+        """
+        if getattr(self, "_replication_mgr", None) is not None:
+            return None
+        db_path = getattr(self, "path", None)
+        if (not isinstance(db_path, str) or db_path in ("", ":memory:")
+                or db_path.startswith("file:")):
+            return None
+        plan = getattr(self, "_sqlite_plan", None)
+        fit = getattr(self, "_reader_fit_size", None) if use_fit_cache else None
+        cache = fit or getattr(plan, "reader_cache_size", None) or -65536
+        return db_path, int(cache)
+
+    def _tag_postings_with_df(
+        self,
+        cur,
+        terms: List[str],
+        party_filter: str = "",
+        party_params: tuple = (),
+        prefilter_clause: str = "",
+        prefilter_params: tuple = (),
+    ) -> Tuple[Dict[str, List[str]], Optional[Dict[str, int]]]:
+        """``({term: [gene_id, ...]}, optional term_df)`` of live postings, gene_id ascending.
+
+        Identical (rows, order, per-gene duplicates) to the legacy per-term
+        ``promoter_index JOIN genes WHERE tag_value = ? AND chromatin < ?``
+        fetch it replaces; terms with no live posting are absent. When the
+        optional Rust extension is loaded on a plain on-disk store, runs both
+        queries and the validity filter/sort in Rust with the GIL released and
+        also returns ``term_df`` (distinct non-NULL gene_id count per term in
+        ``promoter_index``) so ``lex_anchor`` needs zero extra SQLite queries.
+        """
+        uniq = sorted(set(terms))
+        if not uniq:
+            return {}, {}
+        (rows_sql, valid_sql), (rows_params, valid_params) = self._tag_postings_sql(
+            uniq, party_filter, party_params, prefilter_clause, prefilter_params,
+        )
+        target = self._native_scan_target()
+        if target is not None:
+            native_res = _native.tag_postings_scan(
+                target[0], rows_sql, rows_params, valid_sql, valid_params, target[1],
+            )
+            if native_res is not None:
+                return native_res
+        valid = {r[0] for r in cur.execute(valid_sql, valid_params)}
+        out: Dict[str, List[str]] = {}
+        if not valid:
+            return out, None
+        for tag_value, gid in cur.execute(rows_sql, rows_params):
+            if gid in valid:
+                out.setdefault(tag_value, []).append(gid)
+        for lst in out.values():
+            lst.sort()
+        return out, None
+
     def _tag_postings(
         self,
         cur,
@@ -3429,28 +3490,11 @@ class KnowledgeStore:
         prefilter_clause: str = "",
         prefilter_params: tuple = (),
     ) -> Dict[str, List[str]]:
-        """``{term: [gene_id, ...]}`` of live postings, gene_id ascending.
-
-        Identical (rows, order, per-gene duplicates) to the legacy per-term
-        ``promoter_index JOIN genes WHERE tag_value = ? AND chromatin < ?``
-        fetch it replaces; terms with no live posting are absent.
-        """
-        uniq = sorted(set(terms))
-        if not uniq:
-            return {}
-        (rows_sql, valid_sql), (rows_params, valid_params) = self._tag_postings_sql(
-            uniq, party_filter, party_params, prefilter_clause, prefilter_params,
+        """``{term: [gene_id, ...]}`` of live postings, gene_id ascending."""
+        postings, _df = self._tag_postings_with_df(
+            cur, terms, party_filter, party_params, prefilter_clause, prefilter_params,
         )
-        valid = {r[0] for r in cur.execute(valid_sql, valid_params)}
-        out: Dict[str, List[str]] = {}
-        if not valid:
-            return out
-        for tag_value, gid in cur.execute(rows_sql, rows_params):
-            if gid in valid:
-                out.setdefault(tag_value, []).append(gid)
-        for lst in out.values():
-            lst.sort()
-        return out
+        return postings
 
     def _tier_overlap_pool(self):
         """The Tier-2/3 overlap pool, or None when fetches must stay serial.
@@ -3977,20 +4021,39 @@ class KnowledgeStore:
         _fts_query = " OR ".join(f'"{t}"' for t in query_terms if len(t) > 2)
         _fts_sql = _fts_match_sql(_prefilter_bare_clause)
         _fts_params = (_fts_query, *_prefilter_params, _fts_fetch_depth)
+        _tp_weight = self._tag_prefix_weight
+        _native_target = self._native_scan_target()
+
+        def _fetch_tag_prefix(conn_getter) -> List[Tuple[str, float]]:
+            if _native_target is not None:
+                scored = _native.tag_prefix_scan(
+                    _native_target[0], _tp_sql, _tp_params, _tp_weight, _native_target[1],
+                )
+                if scored is not None:
+                    return scored
+            return [
+                (r["gene_id"], r["match_count"] * _tp_weight)
+                for r in conn_getter().execute(_tp_sql, _tp_params).fetchall()
+            ]
+
         _tier_pool = self._tier_overlap_pool()
         _fts_fut = (
             self._tier_submit(_tier_pool, lambda c: c.execute(_fts_sql, _fts_params).fetchall())
             if self._fts_available and _fts_query else None
         )
-        _tp_fut = self._tier_submit(
-            _tier_pool, lambda c: c.execute(_tp_sql, _tp_params).fetchall())
+        _tp_fut = None
+        if _tier_pool is not None:
+            try:
+                _tp_fut = _tier_pool.submit(_fetch_tag_prefix, lambda: self.read_conn)
+            except RuntimeError:
+                _tp_fut = None
 
         # ── Tier 1: exact tag match (weight: tag_exact_weight) ────
         _tag_exact_t0 = time.monotonic()
         placeholders = ",".join("?" * len(query_terms))
         # perf/tier-sql: ONE posting fetch shared by Tier 1 and the lexical
         # anchor (genes probed per distinct gene, not per posting row).
-        _postings = self._tag_postings(
+        _postings, _native_term_df = self._tag_postings_with_df(
             cur, query_terms, _party_filter, tuple(_party_params),
             _prefilter_aliased_clause, tuple(_prefilter_params),
         )
@@ -4080,17 +4143,12 @@ class KnowledgeStore:
         # ── Tier 2: prefix tag match (weight: tag_prefix_weight) ───
         # "server" matches "serverconfig", "server_api", etc.
         _tag_prefix_t0 = time.monotonic()
-        rows = _resolve_overlap(
-            _tp_fut, lambda: cur.execute(_tp_sql, _tp_params).fetchall())
+        _tag_prefix_ranked: List[Tuple[str, float]] = _resolve_overlap(
+            _tp_fut, lambda: _fetch_tag_prefix(lambda: cur))
 
-        _tag_prefix_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
-        for r in rows:
-            gid = r["gene_id"]
-            # #202: tag_prefix_weight (default 1.5 == legacy literal).
-            prefix_score = r["match_count"] * self._tag_prefix_weight
+        for gid, prefix_score in _tag_prefix_ranked:
             gene_scores[gid] = gene_scores.get(gid, 0) + prefix_score
             tier_contrib.setdefault(gid, {})["tag_prefix"] = prefix_score
-            _tag_prefix_ranked.append((gid, prefix_score))
         fuser.add_tier("tag_prefix", _tag_prefix_ranked, weight=self._tag_prefix_weight)
         _sig("tag_prefix", _tag_prefix_t0)
 
@@ -4490,11 +4548,23 @@ class KnowledgeStore:
         # rank-feed it as one tier (a single tier name covering all
         # IDF-anchored documents — same semantics as the existing
         # tier_contrib["lex_anchor"] aggregation).
+        # #552: reuse term_df already counted during native tag_postings_scan,
+        # or fetch all unique terms in one batched GROUP BY query instead of N
+        # serial per-term queries.
+        if _native_term_df is not None:
+            _la_df = _native_term_df
+        else:
+            _la_df = {}
+            for _ph, _batch in _iter_in_batches(sorted(set(query_terms))):
+                for _tv, _df in cur.execute(
+                    f"SELECT tag_value, COUNT(DISTINCT gene_id) "
+                    f"FROM promoter_index WHERE tag_value IN ({_ph}) "
+                    f"GROUP BY tag_value",
+                    _batch,
+                ):
+                    _la_df[_tv] = _df
         for term in query_terms:
-            term_freq = cur.execute(
-                "SELECT COUNT(DISTINCT gene_id) FROM promoter_index WHERE tag_value = ?",
-                (term,),
-            ).fetchone()[0]
+            term_freq = _la_df.get(term, 0)
             if term_freq == 0:
                 continue
             # IDF boost: rare terms get up to the cap, common terms ~0.5.
@@ -7189,18 +7259,18 @@ class KnowledgeStore:
         _b = getattr(self, "_cover_index_builder", None)
         if _b is not None:
             _b.stop()
-        # #552: release the native authority scan's pooled connections to
-        # this file, so it can be deleted or replaced after close (Windows
-        # refuses while a handle is open).
-        try:
-            _native.clear_scan_pool(self.path)
-        except Exception:
-            log.debug("native scan pool release failed", exc_info=True)
-        # #552: stop the Tier-2/3 overlap workers before their readers close.
+        # #552: stop the Tier-2/3 overlap workers BEFORE clearing the native
+        # scan pool, so no worker can open a fresh pooled handle after clear.
         _pool = getattr(self, "_tier_pool", None)
         if _pool is not None:
             self._tier_pool = None
             _pool.shutdown(wait=True, cancel_futures=True)
+        # #552: release the native scan's pooled connections to this file, so
+        # it can be deleted or replaced after close (Windows refuses while open).
+        try:
+            _native.clear_scan_pool(self.path)
+        except Exception:
+            log.debug("native scan pool release failed", exc_info=True)
         self.checkpoint("TRUNCATE")  # Flush all WAL data before closing
         if self._reader is not None:
             try:

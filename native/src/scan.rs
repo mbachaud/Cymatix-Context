@@ -160,6 +160,24 @@ fn give(key: &str, conn: Connection, cache_size: i64, taken_gen: u64) {
     }
 }
 
+/// Borrow a pooled read-only connection for `path` (with `cache_size`),
+/// run `f`, and return the connection to the pool on `Ok` (respecting the
+/// path's generation counter). Shared by `authority_scan` and `tags`.
+pub(crate) fn with_conn<T, F>(path: &str, cache_size: i64, f: F) -> Result<T, String>
+where
+    F: FnOnce(&Connection) -> rusqlite::Result<T>,
+{
+    let key = norm_path_key(path);
+    let (conn, gen) = take(path, &key, cache_size).map_err(|e| e.to_string())?;
+    match f(&conn) {
+        Ok(val) => {
+            give(&key, conn, cache_size, gen);
+            Ok(val)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Drop every pooled connection and invalidate all in-flight generations.
 pub fn clear_pool() {
     let mut g = POOL.lock().unwrap_or_else(|e| e.into_inner());

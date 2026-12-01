@@ -51,7 +51,10 @@ def _is_match(s):
     return "genes_fts MATCH" in s and "ORDER BY rank" in s
 
 
-def test_prefix_and_fts_fetches_leave_the_callers_connection(tmp_path):
+def test_prefix_and_fts_fetches_leave_the_callers_connection(tmp_path, monkeypatch):
+    from cymatix_context import native
+
+    monkeypatch.setattr(native, "_mod", None)  # trace Python sqlite3 readers
     store = _make(tmp_path, tier_sql_overlap=True)
     try:
         _snap(store, QUERIES["plain"])  # mints the worker readers
@@ -76,7 +79,10 @@ def test_prefix_and_fts_fetches_leave_the_callers_connection(tmp_path):
         store.close()
 
 
-def test_overlap_off_keeps_every_tier_on_the_caller(tmp_path):
+def test_overlap_off_keeps_every_tier_on_the_caller(tmp_path, monkeypatch):
+    from cymatix_context import native
+
+    monkeypatch.setattr(native, "_mod", None)  # trace Python sqlite3 reader
     store = _make(tmp_path, tier_sql_overlap=False)
     try:
         caller = []
