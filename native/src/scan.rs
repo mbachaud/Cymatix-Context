@@ -108,6 +108,19 @@ fn norm_path_key(path: &str) -> String {
     raw_norm(path)
 }
 
+/// True when changing a connection from `old` to `new` would shrink SQLite's
+/// page cache (forcing page evictions). Negative values are KiB (more negative
+/// = larger cache); positive values are page counts.
+fn is_cache_shrink(old: i64, new: i64) -> bool {
+    if old < 0 && new < 0 {
+        new > old
+    } else if old > 0 && new > 0 {
+        new < old
+    } else {
+        old != new
+    }
+}
+
 fn take(path: &str, key: &str, cache_size: i64) -> rusqlite::Result<(Connection, u64)> {
     let (popped, gen) = {
         let mut g = POOL.lock().unwrap_or_else(|e| e.into_inner());
@@ -126,7 +139,30 @@ fn take(path: &str, key: &str, cache_size: i64) -> rusqlite::Result<(Connection,
                 generation: 0,
                 conns: Vec::new(),
             });
-        (entry.conns.pop(), entry.generation)
+        // 1. Prefer an idle connection with the exact requested cache_size
+        //    (zero PRAGMA calls, zero page-cache eviction).
+        // 2. Otherwise prefer a connection we can reuse without shrinking its
+        //    warm cache (growing cache_size never evicts pages).
+        // 3. Only shrink a warmer connection when the pool is already at cap;
+        //    otherwise leave it warm for its own lane and open a fresh handle.
+        let popped = if let Some(pos) = entry
+            .conns
+            .iter()
+            .rposition(|pc| pc.cache_size == cache_size)
+        {
+            Some(entry.conns.remove(pos))
+        } else if let Some(pos) = entry
+            .conns
+            .iter()
+            .rposition(|pc| !is_cache_shrink(pc.cache_size, cache_size))
+        {
+            Some(entry.conns.remove(pos))
+        } else if entry.conns.len() >= MAX_POOL_PER_PATH {
+            Some(entry.conns.remove(0))
+        } else {
+            None
+        };
+        (popped, entry.generation)
     };
     // Lock is released before any SQLite C-API call (open or PRAGMA).
     if let Some(pc) = popped {
@@ -659,5 +695,59 @@ mod tests {
         assert_eq!(per_worker_cache_size(-8192, 4), -4096); // floor at 4 MiB
         assert_eq!(per_worker_cache_size(-2000, 4), -2000); // never exceeds caller budget
         assert_eq!(per_worker_cache_size(2000, 4), 2000);   // positive page count untouched
+    }
+
+    #[test]
+    fn pool_preserves_large_cache_lane_without_shrinking() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        clear_pool();
+        let path = db("lanes", &[("a", Some("fusion.py"), None, None)]);
+        let key = norm_path_key(&path);
+
+        // Warm a large-cache serial connection (-16384 KiB).
+        let (c1, g1) = take(&path, &key, -16384).unwrap();
+        give(&key, c1, -16384, g1);
+
+        // Borrowing a smaller-cache parallel worker (-4096 KiB) must NOT shrink
+        // the warm -16384 connection while the pool has headroom.
+        let (c2, g2) = take(&path, &key, -4096).unwrap();
+        give(&key, c2, -4096, g2);
+
+        let sizes: Vec<i64> = POOL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .by_key
+            .get(&key)
+            .unwrap()
+            .conns
+            .iter()
+            .map(|pc| pc.cache_size)
+            .collect();
+        assert_eq!(sizes, vec![-16384, -4096]);
+
+        // Subsequent takes for either lane hit exact matches with zero growth.
+        for _ in 0..3 {
+            let (ca, ga) = take(&path, &key, -16384).unwrap();
+            give(&key, ca, -16384, ga);
+            let (cb, gb) = take(&path, &key, -4096).unwrap();
+            give(&key, cb, -4096, gb);
+        }
+        let n_after = POOL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .by_key
+            .get(&key)
+            .unwrap()
+            .conns
+            .len();
+        assert_eq!(n_after, 2);
+
+        clear_pool_path(&path);
+        std::fs::remove_file(&path).unwrap();
+        clear_pool();
     }
 }

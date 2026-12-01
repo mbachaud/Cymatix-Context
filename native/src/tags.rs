@@ -195,8 +195,16 @@ pub fn tag_exact_and_lex(
 
     // Step 1: Stream rows_sql once (~6 ms on 947k ERB), interning each unique
     // gene_id ONCE into `raw_gids` and storing postings as integer indices.
+    // Use the expected parallel worker cache lane so Step 1 shares a connection
+    // with Step 3 instead of contending with tag_prefix's full-cache lane.
+    let step1_eff = if workers == 0 {
+        4
+    } else {
+        workers.clamp(1, crate::scan::MAX_SCAN_WORKERS)
+    };
+    let step1_cache = per_worker_cache_size(cache_size, step1_eff);
     let (raw_gids, mut postings): (Vec<String>, Vec<Vec<u32>>) =
-        with_conn(path, cache_size, |conn| {
+        with_conn(path, step1_cache, |conn| {
             let mut stmt = conn.prepare(rows_sql)?;
             let mut rows = stmt.query(params_from_iter(rows_params.iter()))?;
             let mut gid_to_idx: HashMap<String, u32> = HashMap::new();
