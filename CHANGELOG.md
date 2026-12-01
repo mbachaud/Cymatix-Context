@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **perf(retrieval): Tier-2 prefix and Tier-3 FTS fetches overlap Tier 1
+  (#552).** `query_docs` starts the prefix-tag fetch and the FTS `MATCH`
+  fetch on a two-worker pool, each worker with its own read-only connection,
+  while Tier 1 runs on the caller's connection. Results merge in the
+  original order, so ranking, ties and contributions are unchanged. A queued
+  task that has not started runs inline, so a busy pool is never slower than
+  before. In-memory and replica-backed stores stay serial.
+  `CYMATIX_TIER_SQL_OVERLAP=0` turns it off. At 947k (40 ERB needles,
+  identical outputs) `query_docs` took 17% less time single-threaded: 364 to
+  303 s summed, median 8.7 to 7.4 s, 39 of 40 needles faster. Four
+  concurrent threads showed no clear change. Receipt:
+  `benchmarks/native/receipts/tier_sql_overlap_ab_erb947k_2026-11-30.json`.
+
 - **feat(native): `authority_scan`, the authority read done in Rust
   (EXPERIMENTAL prototype, #552).** With the optional extension installed
   and `idx_genes_authority` present, the authority step no longer builds a
