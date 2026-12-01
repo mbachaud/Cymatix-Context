@@ -240,7 +240,7 @@ mod py {
             self.inner.all_scores()
         }
 
-        fn scores_for_ids(&self, ids: Vec<String>) -> HashMap<String, f64> {
+        fn scores_for_ids(&self, ids: Vec<String>) -> Vec<(String, f64)> {
             self.inner.scores_for_ids(&ids)
         }
 

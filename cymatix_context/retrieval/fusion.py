@@ -239,10 +239,10 @@ class Fuser:
         return dict(self._scores)
 
     def scores_for_ids(self, ids: Iterable[str]) -> Dict[str, float]:
-        """Return fused scores for a specific subset of gene_ids (default 0.0)."""
+        """Return fused scores for a specific subset of gene_ids (default 0.0), preserving input order."""
         id_list = ids if isinstance(ids, list) else list(ids)
         if self._native is not None:
-            return self._native.scores_for_ids(id_list)
+            return dict(self._native.scores_for_ids(id_list))
         return {gid: self._scores.get(gid, 0.0) for gid in id_list}
 
     def tiers_seen(self) -> List[str]:
@@ -262,7 +262,7 @@ class Fuser:
     def __contains__(self, gene_id: str) -> bool:
         """Check whether a document received any tier contribution."""
         if self._native is not None:
-            return self._native.scores_for_ids([gene_id]).get(gene_id, 0.0) != 0.0 or gene_id in self._native.all_scores()
+            return self._native.scores_for_ids([gene_id])[0][1] != 0.0 or gene_id in self._native.all_scores()
         return gene_id in self._scores
 
 

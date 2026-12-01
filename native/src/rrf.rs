@@ -65,12 +65,10 @@ impl RrfAccumulator {
         self.scores.clone()
     }
 
-    pub fn scores_for_ids(&self, ids: &[String]) -> HashMap<String, f64> {
-        let mut out = HashMap::with_capacity(ids.len());
-        for gid in ids {
-            out.insert(gid.clone(), self.scores.get(gid).copied().unwrap_or(0.0));
-        }
-        out
+    pub fn scores_for_ids(&self, ids: &[String]) -> Vec<(String, f64)> {
+        ids.iter()
+            .map(|gid| (gid.clone(), self.scores.get(gid).copied().unwrap_or(0.0)))
+            .collect()
     }
 
     pub fn top_k(&self, limit: usize) -> Vec<(String, f64)> {
@@ -127,8 +125,7 @@ mod tests {
         assert_eq!(f.len(), 5);
 
         let sub = f.scores_for_ids(&["g02".into(), "missing".into()]);
-        assert_eq!(sub.get("g02"), Some(&(3.0 / 61.0)));
-        assert_eq!(sub.get("missing"), Some(&0.0));
+        assert_eq!(sub, vec![("g02".into(), 3.0 / 61.0), ("missing".into(), 0.0)]);
     }
 
     #[test]

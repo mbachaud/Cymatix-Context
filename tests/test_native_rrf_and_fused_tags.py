@@ -82,5 +82,5 @@ def test_native_rrf_fuser_bit_identical_to_python(monkeypatch, gate_top_m, gate_
     assert f_nat.all_scores() == f_py.all_scores()
     assert f_nat.top_k(5) == f_py.top_k(5)
     assert f_nat.top_k(0) == []
-    subset = ["g01", "g03", "g_missing"]
-    assert f_nat.scores_for_ids(subset) == f_py.scores_for_ids(subset)
+    subset = ["g03", "g01", "g_missing"]
+    assert list(f_nat.scores_for_ids(subset).items()) == list(f_py.scores_for_ids(subset).items())
