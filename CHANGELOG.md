@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.12.2 (2026-12-01)
+
+- **perf(native): Rust ABI v3–v6 parallel scans, fused tag_exact/RRF, FTS5
+  shortlist dedup, and warm cache-lane pooling (#552, PR #558).**
+  - Fused `access_rate` prefilter into `authority_scan` and added opt-in
+    parallel batch scanning (`CYMATIX_NATIVE_SCAN_WORKERS=1..8|auto`, default
+    `1`) with warm `cache_size` lane preservation and shared system
+    `libsqlite3` linkage on POSIX.
+  - Added Rust `tag_postings_scan`, `tag_prefix_scan`, fused inverted-parallel
+    `tag_exact_and_lex_scan`, and `NativeRrfFuser` (exact output + dict key
+    order identity).
+  - Eliminated duplicate full-corpus `genes_fts MATCH` query in
+    `bm25_shortlist` and skipped no-op OTel loops in `tier_telemetry`.
+  - **947k ERB 470-question witness (Kompress OFF, `w=4`, `cover-index`):**
+    exact 0/470 diffs vs Witness 557 (`r@12=0.681`, `fr@12=0.683`, delivered
+    `314/470 = 0.668`), p50 **3.55 s** (4.86× vs 17.30 s), p95 **6.15 s**,
+    total **29.0 min** (4.62× vs 134 min). Updated the 10-corpus README
+    retrieval board with p50/p95 wall-time receipts (`benchmarks/native/receipts/`).
+
 - **perf(retrieval): Tier-2 prefix and Tier-3 FTS fetches overlap Tier 1
   (#552).** `query_docs` starts the prefix-tag fetch and the FTS `MATCH`
   fetch on a two-worker pool, each worker with its own read-only connection,
@@ -81,6 +100,15 @@
   ABI mismatch disables it with a warning. `/admin/config-dump` now reports
   `engine.native`. Retrieval is unchanged. The A/B receipt is in
   `benchmarks/native/receipts/`.
+
+## 0.12.1 (2026-11-24)
+
+- **Hotfix: project links point at cymatix.tech.** Docs and package
+  metadata only; no code or default changes, so no witness run. The README
+  Website badge and the PyPI `Homepage` URL now point at
+  <https://cymatix.tech>; a new PyPI `Documentation` URL points at the
+  open-core docs, <https://cymatixcontext.com/wiki/>. The wiki home page and
+  footer list cymatix.tech first and cymatixcontext.com as the open-core docs.
 
 ## 0.12.0 (2026-11-21)
 
