@@ -1,0 +1,197 @@
+{
+ "what": "native authority_scan A/B (#552 prototype)",
+ "commit": "3142dde4d494c2a7d833e213f8c1de57c2d1c73c",
+ "dirty": false,
+ "behind_origin_beta": 0,
+ "bed": {
+  "path": "F:\\tmp\\scan-probe\\erb_blob_v09x.db",
+  "total_genes": 947531,
+  "gene_id_set_sha256": "6b530beb833237de6d72faeb43be43d8b03992398d834332049ec768997beba9"
+ },
+ "pool": 172000,
+ "seed": 0,
+ "reps": 3,
+ "calls_per_worker": 3,
+ "runtime": {
+  "native_status": {
+   "available": true,
+   "reason": "loaded",
+   "abi_version": 2,
+   "extension_version": "0.1.0"
+  },
+  "sqlite_version_python": "3.50.4",
+  "reader_cache_status": {
+   "fit_enabled": true,
+   "fitted_readers": 1,
+   "fitted_cache_size": -565761,
+   "plan_reader_cache_size": -65536
+  },
+  "read_conn_mmap_size": 2147418112
+ },
+ "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "part1_single_process": [
+  {
+   "terms": [
+    "energy"
+   ],
+   "boosted": 82,
+   "wall_s_python": [
+    1.1104,
+    1.1004,
+    1.166
+   ],
+   "wall_s_kernel": [
+    0.7897,
+    0.757,
+    0.7421
+   ],
+   "wall_s_scan": [
+    0.4965,
+    0.4972,
+    0.5113
+   ],
+   "cpu_s_median_python": 1.1094,
+   "cpu_s_median_kernel": 0.75,
+   "cpu_s_median_scan": 0.5,
+   "py_heap_peak_mb_python": 130.6,
+   "py_heap_peak_mb_kernel": 131.9,
+   "py_heap_peak_mb_scan": 16.1,
+   "outputs_identical_incl_order": true
+  },
+  {
+   "terms": [
+    "pipeline",
+    "contract"
+   ],
+   "boosted": 2647,
+   "wall_s_python": [
+    1.1463,
+    1.1251,
+    1.1358
+   ],
+   "wall_s_kernel": [
+    0.7333,
+    0.7575,
+    0.7449
+   ],
+   "wall_s_scan": [
+    0.5024,
+    0.502,
+    0.5071
+   ],
+   "cpu_s_median_python": 1.1406,
+   "cpu_s_median_kernel": 0.7344,
+   "cpu_s_median_scan": 0.5,
+   "py_heap_peak_mb_python": 130.6,
+   "py_heap_peak_mb_kernel": 131.9,
+   "py_heap_peak_mb_scan": 18.2,
+   "outputs_identical_incl_order": true
+  },
+  {
+   "terms": [
+    "enron",
+    "meeting",
+    "gas",
+    "price"
+   ],
+   "boosted": 590,
+   "wall_s_python": [
+    1.2187,
+    1.2233,
+    1.2104
+   ],
+   "wall_s_kernel": [
+    0.7321,
+    0.7348,
+    0.7355
+   ],
+   "wall_s_scan": [
+    0.5173,
+    0.5599,
+    0.528
+   ],
+   "cpu_s_median_python": 1.2188,
+   "cpu_s_median_kernel": 0.7344,
+   "cpu_s_median_scan": 0.5312,
+   "py_heap_peak_mb_python": 130.6,
+   "py_heap_peak_mb_kernel": 131.9,
+   "py_heap_peak_mb_scan": 16.5,
+   "outputs_identical_incl_order": true
+  },
+  {
+   "terms": [
+    "zzqx"
+   ],
+   "boosted": 0,
+   "wall_s_python": [
+    1.073,
+    1.085,
+    1.0786
+   ],
+   "wall_s_kernel": [
+    0.7626,
+    0.7516,
+    0.7434
+   ],
+   "wall_s_scan": [
+    0.4965,
+    0.4954,
+    0.5131
+   ],
+   "cpu_s_median_python": 1.0781,
+   "cpu_s_median_kernel": 0.75,
+   "cpu_s_median_scan": 0.5,
+   "py_heap_peak_mb_python": 130.6,
+   "py_heap_peak_mb_kernel": 131.9,
+   "py_heap_peak_mb_scan": 16.1,
+   "outputs_identical_incl_order": true
+  }
+ ],
+ "part2_workers": [
+  {
+   "arm": "python",
+   "workers": 1,
+   "throughput_calls_per_s": 0.806,
+   "wall_per_call_s": 1.23,
+   "cpu_per_call_s": 1.219,
+   "uss_mb_per_worker": 640,
+   "output_digests": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "scan",
+   "workers": 1,
+   "throughput_calls_per_s": 1.672,
+   "wall_per_call_s": 0.589,
+   "cpu_per_call_s": 0.594,
+   "uss_mb_per_worker": 609,
+   "output_digests": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "python",
+   "workers": 8,
+   "throughput_calls_per_s": 4.034,
+   "wall_per_call_s": 1.954,
+   "cpu_per_call_s": 1.906,
+   "uss_mb_per_worker": 639,
+   "output_digests": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  },
+  {
+   "arm": "scan",
+   "workers": 8,
+   "throughput_calls_per_s": 7.876,
+   "wall_per_call_s": 0.993,
+   "cpu_per_call_s": 0.992,
+   "uss_mb_per_worker": 608,
+   "output_digests": [
+    "e607e2047a69586991807e1afc9cb9fed5f0a876698a61c1ff2e1b71e8c00ad8"
+   ]
+  }
+ ]
+}
