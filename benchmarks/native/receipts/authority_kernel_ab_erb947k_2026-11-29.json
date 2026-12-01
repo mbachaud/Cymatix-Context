@@ -1,0 +1,120 @@
+{
+ "what": "native authority kernel A/B (#552 P1)",
+ "commit": "d2e4edffd7e21a5bc1c9ad0ad58dab9cd5f65e72",
+ "dirty": false,
+ "behind_origin_beta": 0,
+ "bed": {
+  "path": "F:/tmp/erb_blob_v09x.db",
+  "total_genes": 947531,
+  "gene_id_set_sha256": "6b530beb833237de6d72faeb43be43d8b03992398d834332049ec768997beba9"
+ },
+ "pool": 172000,
+ "seed": 0,
+ "reps": 3,
+ "native_status": {
+  "available": true,
+  "reason": "loaded",
+  "abi_version": 1,
+  "extension_version": "0.1.0"
+ },
+ "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "cells": [
+  {
+   "terms": [
+    "energy"
+   ],
+   "boosted": 82,
+   "call_s_native": [
+    3.0595,
+    3.0724,
+    3.0576
+   ],
+   "call_s_python": [
+    3.3913,
+    3.4677,
+    3.4801
+   ],
+   "call_median_delta_s": 0.4082,
+   "loop_s_python": 0.4236,
+   "loop_s_native": 0.0625,
+   "loop_speedup": 6.8,
+   "rows": 172000,
+   "native_undecided_rows": 0,
+   "outputs_identical": true
+  },
+  {
+   "terms": [
+    "pipeline",
+    "contract"
+   ],
+   "boosted": 2647,
+   "call_s_native": [
+    3.112,
+    3.0523,
+    3.0458
+   ],
+   "call_s_python": [
+    3.4441,
+    3.5491,
+    3.458
+   ],
+   "call_median_delta_s": 0.4056,
+   "loop_s_python": 0.4572,
+   "loop_s_native": 0.0678,
+   "loop_speedup": 6.7,
+   "rows": 172000,
+   "native_undecided_rows": 0,
+   "outputs_identical": true
+  },
+  {
+   "terms": [
+    "enron",
+    "meeting",
+    "gas",
+    "price"
+   ],
+   "boosted": 590,
+   "call_s_native": [
+    3.0848,
+    3.1352,
+    3.0662
+   ],
+   "call_s_python": [
+    3.649,
+    3.6036,
+    3.5536
+   ],
+   "call_median_delta_s": 0.5188,
+   "loop_s_python": 0.5399,
+   "loop_s_native": 0.0806,
+   "loop_speedup": 6.7,
+   "rows": 172000,
+   "native_undecided_rows": 0,
+   "outputs_identical": true
+  },
+  {
+   "terms": [
+    "zzqx"
+   ],
+   "boosted": 0,
+   "call_s_native": [
+    3.1026,
+    3.118,
+    3.1513
+   ],
+   "call_s_python": [
+    3.4604,
+    3.7502,
+    3.4239
+   ],
+   "call_median_delta_s": 0.3424,
+   "loop_s_python": 0.4061,
+   "loop_s_native": 0.0615,
+   "loop_speedup": 6.6,
+   "rows": 172000,
+   "native_undecided_rows": 0,
+   "outputs_identical": true
+  }
+ ]
+}

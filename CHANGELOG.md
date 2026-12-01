@@ -2,6 +2,105 @@
 
 ## Unreleased
 
+## 0.12.2 (2026-12-01)
+
+- **perf(native): Rust ABI v3–v6 parallel scans, fused tag_exact/RRF, FTS5
+  shortlist dedup, and warm cache-lane pooling (#552, PR #558).**
+  - Fused `access_rate` prefilter into `authority_scan` and added opt-in
+    parallel batch scanning (`CYMATIX_NATIVE_SCAN_WORKERS=1..8|auto`, default
+    `1`) with warm `cache_size` lane preservation and shared system
+    `libsqlite3` linkage on POSIX.
+  - Added Rust `tag_postings_scan`, `tag_prefix_scan`, fused inverted-parallel
+    `tag_exact_and_lex_scan`, and `NativeRrfFuser` (exact output + dict key
+    order identity).
+  - Eliminated duplicate full-corpus `genes_fts MATCH` query in
+    `bm25_shortlist` and skipped no-op OTel loops in `tier_telemetry`.
+  - **947k ERB 470-question witness (Kompress OFF, `w=4`, `cover-index`):**
+    exact 0/470 diffs vs Witness 557 (`r@12=0.681`, `fr@12=0.683`, delivered
+    `314/470 = 0.668`), p50 **3.55 s** (4.86× vs 17.30 s), p95 **6.15 s**,
+    total **29.0 min** (4.62× vs 134 min). Updated the 10-corpus README
+    retrieval board with p50/p95 wall-time receipts (`benchmarks/native/receipts/`).
+
+- **perf(retrieval): Tier-2 prefix and Tier-3 FTS fetches overlap Tier 1
+  (#552).** `query_docs` starts the prefix-tag fetch and the FTS `MATCH`
+  fetch on a two-worker pool, each worker with its own read-only connection,
+  while Tier 1 runs on the caller's connection. Results merge in the
+  original order, so ranking, ties and contributions are unchanged. A queued
+  task that has not started runs inline, so a busy pool is never slower than
+  before. In-memory and replica-backed stores stay serial.
+  `CYMATIX_TIER_SQL_OVERLAP=0` turns it off. At 947k (40 ERB needles,
+  identical outputs) `query_docs` took 17% less time single-threaded: 364 to
+  303 s summed, median 8.7 to 7.4 s, 39 of 40 needles faster. Four
+  concurrent threads showed no clear change. Receipt:
+  `benchmarks/native/receipts/tier_sql_overlap_ab_erb947k_2026-11-30.json`.
+
+- **feat(native): `authority_scan`, the authority read done in Rust
+  (EXPERIMENTAL prototype, #552).** With the optional extension installed
+  and `idx_genes_authority` present, the authority step no longer builds a
+  Python row per candidate. Rust opens its own read-only SQLite connection
+  (rusqlite, bundled SQLite, pooled and warm) and runs the same index-only
+  query in the same batches, with the GIL released. It scores rows with the
+  existing exact kernel and returns only rows with a positive boost or that
+  Python must decide, tagged with their row position so the original order
+  is kept. Every other case takes the unchanged Python path: no index,
+  selectivity on, `:memory:`/URI/replica stores, or any scan error. Native
+  ABI is now 2. Receipt:
+  `benchmarks/native/receipts/authority_scan_ab_erb947k_2026-11-30.json`.
+
+- **perf(retrieval): access-rate tiebreaker answered from the authority index
+  (#552 follow-up).** The tiebreaker skips candidates whose epigenetics
+  contains `"recent_accesses":[]`, and that filter read each candidate's full
+  JSON. Once the authority step stopped loading those rows (the 947k witness
+  measured `access_rate` going from 0.62 s to 1.45 s per query),
+  `access_rate` was reading them cold. `idx_genes_authority` now also stores
+  where that text occurs. Rows with an exact occurrence are dropped from the
+  index alone, and only the rest are read in full and filtered exactly as
+  before, in the same order. Results are unchanged. The index definition
+  changed, so an index built from the earlier #554 definition must be
+  dropped and rebuilt to get the saving. Receipt:
+  `benchmarks/native/receipts/access_rate_index_ab_erb947k_2026-11-30.json`.
+
+- **perf(sqlite): reader page cache sized to hold `idx_genes_authority`
+  (#552 follow-up).** SQLite caps the mmap window at 2 GiB and the index sits
+  past it, so with the default 64 MiB reader cache every query re-read ~800 MB
+  of index pages through the OS, and concurrent workers contended on those
+  reads. When the index exists, each reader connection now gets a cache that
+  holds it (≈ 550 MiB at 947k, at most 2 GiB). It is bounded by a RAM guard
+  across a process's readers. `CYMATIX_SQLITE_READER_CACHE_FIT=0`, the
+  `conservative` memory profile or an explicit `CYMATIX_SQLITE_CACHE_SIZE`
+  turn it off. `/admin/config-dump` reports it as `genome.reader_cache`.
+  Results are unchanged. Receipt:
+  `benchmarks/native/receipts/reader_cache_fit_ab_erb947k_2026-11-30.json`.
+
+- **perf(authority): read the authority inputs from a narrow index (#552
+  follow-up).** The authority signal now fetches each candidate's full
+  `source_id` plus short heads of `promoter` (up to the end of the domains
+  list) and `epigenetics` (first 48 characters) instead of the whole JSON
+  columns. A new opt-in covering index, `idx_genes_authority`, holds exactly
+  those heads, and the fetch names it with `INDEXED BY` when present. Rows
+  whose heads cannot settle the answer (non-compact JSON, a cut-short
+  `created_at`, non-text values) are re-read in full and decided by the
+  unchanged reference, so results are identical with or without the index.
+  The existing `cover_index_autobuild` background build and
+  `scripts/migrate_genes_cover_index.py` now build it after
+  `idx_genes_id_chromatin`; at 947k it takes ~106 s (write lock held) and
+  adds ~336 MB. Receipt:
+  `benchmarks/native/receipts/authority_head_index_ab_erb947k_2026-11-29.json`.
+
+- **feat(native): optional Rust kernels, first kernel = authority scoring
+  (EXPERIMENTAL, #552 P1).** A separate maturin/PyO3 package in `native/`
+  (import name `cymatix_native`, abi3 wheel for CPython 3.11+). It is not a
+  dependency: `pip install cymatix-context` stays pure Python, and nothing
+  changes without the extension. When it is installed, the authority boost
+  loop in `_apply_authority_boosts` runs in Rust. The kernel decides only
+  rows whose result it reproduces exactly and hands the rest back to the
+  Python reference (`_authority_row_boost`), so scores are identical either
+  way (parity tests in `tests/test_native_authority.py`; new CI job
+  `test-native` on Linux and Windows). `CYMATIX_NATIVE=0` disables it; an
+  ABI mismatch disables it with a warning. `/admin/config-dump` now reports
+  `engine.native`. Retrieval is unchanged. The A/B receipt is in
+  `benchmarks/native/receipts/`.
+
 ## 0.12.1 (2026-11-24)
 
 - **Hotfix: project links point at cymatix.tech.** Docs and package

@@ -107,6 +107,16 @@ class Fuser:
     # add_tier call order.
     _tiers_seen: List[str] = field(default_factory=list)
 
+    # Optional Rust RRF accumulator (#552, ABI v5). None when native is off.
+    _native: object = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self._scores:
+            from .. import native as _native_mod
+            self._native = _native_mod.new_rrf_fuser(
+                self.k, self.gate_top_m, self.gate_min_score,
+            )
+
     def add_tier(
         self,
         tier_name: str,
@@ -151,6 +161,17 @@ class Fuser:
         if not ranked_ids:
             return
 
+        if self._native is not None:
+            try:
+                pairs_list = ranked_ids if isinstance(ranked_ids, list) else list(ranked_ids)
+                self._native.add_tier(pairs_list, float(weight))
+                self._tiers_seen.append(tier_name)
+                return
+            except Exception:
+                # Fall back to Python seamlessly (e.g. NaN or non-str gene_id).
+                self._scores = self._native.all_scores()
+                self._native = None
+
         # Sort by (-score, gene_id) for stable, deterministic ranks.
         # Negating the score flips the natural ascending sort. Tying on
         # gene_id ascending breaks bitwise-equal scores deterministically.
@@ -193,6 +214,8 @@ class Fuser:
         """
         if limit <= 0:
             return []
+        if self._native is not None:
+            return self._native.top_k(limit)
         if not self._scores:
             return []
 
@@ -211,7 +234,16 @@ class Fuser:
         ``fusion_mode == "rrf"`` branch (spec §5). Returned dict is a
         copy — mutating it does not affect the Fuser.
         """
+        if self._native is not None:
+            return self._native.all_scores()
         return dict(self._scores)
+
+    def scores_for_ids(self, ids: Iterable[str]) -> Dict[str, float]:
+        """Return fused scores for a specific subset of gene_ids (default 0.0), preserving input order."""
+        id_list = ids if isinstance(ids, list) else list(ids)
+        if self._native is not None:
+            return dict(self._native.scores_for_ids(id_list))
+        return {gid: self._scores.get(gid, 0.0) for gid in id_list}
 
     def tiers_seen(self) -> List[str]:
         """Return the ordered list of tier names that contributed.
@@ -223,10 +255,14 @@ class Fuser:
 
     def __len__(self) -> int:
         """Number of distinct documents scored across all tiers."""
+        if self._native is not None:
+            return len(self._native)
         return len(self._scores)
 
     def __contains__(self, gene_id: str) -> bool:
         """Check whether a document received any tier contribution."""
+        if self._native is not None:
+            return self._native.scores_for_ids([gene_id])[0][1] != 0.0 or gene_id in self._native.all_scores()
         return gene_id in self._scores
 
 
