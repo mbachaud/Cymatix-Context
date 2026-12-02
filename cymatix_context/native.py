@@ -31,7 +31,9 @@ log = logging.getLogger(__name__)
 # 4: adds tag_postings_scan and tag_prefix_scan.
 # 5: adds tag_exact_and_lex_scan and NativeRrfFuser.
 # 6: inverted parallel valid + integer-interned tag_exact_and_lex_scan.
-ABI_VERSION = 6
+# 7: tag_exact_and_lex_scan supports tag_idf_enabled and tag_df_cap.
+# 8: adds Tantivy Block-Max WAND BM25 sidecar (bm25_build_from_sqlite, bm25_search, clear_bm25_pool).
+ABI_VERSION = 8
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -230,8 +232,10 @@ def tag_exact_and_lex_scan(
     *,
     batch: int = 500,
     workers: Optional[int] = None,
+    tag_idf_enabled: bool = False,
+    tag_df_cap: float = 0.0,
 ) -> Optional[Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]]:
-    """Fused Tier-1 exact-tag + lex_anchor scan in Rust (inverted parallel valid).
+    """Fused Tier-1 exact-tag (including optional IDF/df_cap) + lex_anchor scan in Rust.
 
     Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback.
     """
@@ -244,6 +248,7 @@ def tag_exact_and_lex_scan(
             db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params,
             list(query_terms), float(tag_exact_weight), float(lex_anchor_weight),
             int(total_genes_est), int(cache_size), int(batch), w,
+            bool(tag_idf_enabled), float(tag_df_cap),
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
         if not _tag_exact_lex_warned:
@@ -270,6 +275,51 @@ def clear_scan_pool(path: Optional[str] = None) -> None:
     """
     if _mod is not None:
         _mod.clear_scan_pool(path)
+
+
+_bm25_search_warned = False
+
+
+def bm25_build_from_sqlite(
+    db_path: str,
+    index_dir: str,
+    *,
+    num_threads: int = 4,
+    heap_mb: int = 512,
+) -> Optional[Tuple[int, float]]:
+    """Build a Tantivy Block-Max WAND BM25 sidecar index from SQLite ``genes``."""
+    if _mod is None:
+        return None
+    return _mod.bm25_build_from_sqlite(
+        str(db_path), str(index_dir), int(num_threads), int(heap_mb),
+    )
+
+
+def bm25_search(
+    index_dir: str,
+    terms: Sequence[str],
+    limit: int,
+) -> Optional[List[Tuple[str, float]]]:
+    """Search a Tantivy Block-Max WAND BM25 sidecar index.
+
+    Returns ``[(gene_id, -bm25_score), ...]`` or ``None`` on fallback.
+    """
+    global _bm25_search_warned
+    if _mod is None:
+        return None
+    try:
+        return _mod.bm25_search(str(index_dir), list(terms), int(limit))
+    except Exception as exc:  # noqa: BLE001 - any failure falls back to SQLite FTS5
+        if not _bm25_search_warned:
+            log.warning("native bm25_search failed, falling back to SQLite FTS5: %s", exc)
+            _bm25_search_warned = True
+        return None
+
+
+def clear_bm25_pool(index_dir: Optional[str] = None) -> None:
+    """Release cached Tantivy readers for ``index_dir`` (all with None)."""
+    if _mod is not None:
+        _mod.clear_bm25_pool(index_dir)
 
 
 reload()
