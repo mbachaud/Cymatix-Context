@@ -84,3 +84,29 @@ def test_native_rrf_fuser_bit_identical_to_python(monkeypatch, gate_top_m, gate_
     assert f_nat.top_k(0) == []
     subset = ["g03", "g01", "g_missing"]
     assert list(f_nat.scores_for_ids(subset).items()) == list(f_py.scores_for_ids(subset).items())
+
+
+@pytest.mark.parametrize("tag_idf_enabled", [False, True])
+@pytest.mark.parametrize("tag_df_cap", [0.0, 0.25])
+@pytest.mark.parametrize("q", list(QUERIES))
+def test_fused_tag_exact_idf_and_df_cap_match_python(tmp_path, monkeypatch, tag_idf_enabled, tag_df_cap, q):
+    """ABI v7: tag_exact_and_lex_scan with tag_idf_enabled / tag_df_cap matches Python bit-for-bit."""
+    _need_native()
+    store = _make(
+        tmp_path,
+        tier_sql_overlap=True,
+        tag_idf_enabled=tag_idf_enabled,
+        tag_df_cap=tag_df_cap,
+    )
+    try:
+        nat = _snap(store, QUERIES[q])
+        nat_scores = [[g, repr(v)] for g, v in store.last_query_scores.items()]
+
+        monkeypatch.setattr(native, "_mod", None)
+        py = _snap(store, QUERIES[q])
+        py_scores = [[g, repr(v)] for g, v in store.last_query_scores.items()]
+
+        assert nat == py
+        assert nat_scores == py_scores
+    finally:
+        store.close()
