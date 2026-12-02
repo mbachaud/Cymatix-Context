@@ -678,8 +678,8 @@ def _drain_with_batched_splade(
     from cymatix_context.backends import splade_backend
     from cymatix_context.schemas import Gene
 
-    # SPLADE kill-switch, honoured at drain time. ``CYMATIX_BFM_SPLADE=0`` (set
-    # by the lean/CI builder env and the parity tests) must skip the batched
+    # SPLADE switch, honoured at drain time. Off unless ``CYMATIX_BFM_SPLADE=1``
+    # (``_splade_build_enabled``); when off this must skip the batched
     # sparse encode entirely -- otherwise this drain loads the real SPLADE
     # model into the ``splade_backend`` process globals even when the caller
     # deliberately built a splade-dark genome (``build_profile`` passes the
@@ -687,7 +687,7 @@ def _drain_with_batched_splade(
     # call time via the same ``_env_flag`` idiom so spawn workers inherit it
     # through the process environment. When present, a genome that was itself
     # built with SPLADE disabled (``_splade_enabled``) also forces the skip.
-    splade_on = _env_flag("CYMATIX_BFM_SPLADE") and getattr(
+    splade_on = _splade_build_enabled() and getattr(
         genome, "_splade_enabled", True
     )
 
@@ -1287,8 +1287,8 @@ def _make_chunker():
 def _env_flag(name: str, default: str = "1") -> bool:
     """Read a boolean env toggle. Truthy unless set to 0/false/no/off.
 
-    Used for the test/CI kill-switches ``CYMATIX_BFM_SPLADE`` and
-    ``CYMATIX_BFM_DENSE_BACKFILL``. Read at call time (not import time) and
+    Used for builder toggles such as ``CYMATIX_BFM_DENSE_BACKFILL`` and,
+    with ``default="0"``, ``CYMATIX_BFM_SPLADE``. Read at call time (not import time) and
     inherited by spawn workers via the process environment, so a test can
     ``monkeypatch.setenv`` in the parent and have the ProcessPoolExecutor
     children honour it — monkeypatching module attributes does NOT cross
@@ -1297,6 +1297,17 @@ def _env_flag(name: str, default: str = "1") -> bool:
     return os.environ.get(name, default).strip().lower() not in (
         "0", "false", "no", "off",
     )
+
+
+def _splade_build_enabled() -> bool:
+    """SPLADE sparse encode during a bench build: OFF unless ``CYMATIX_BFM_SPLADE=1``.
+
+    Shipped ``[ingestion] splade_enabled`` is false (since 2026-08-16) and the
+    board beds are SPLADE-dark, so a build that forgot the pin used to load
+    the SPLADE model, ingest ~7x slower (LoCoMo: ~10 vs ~74 genes/s) and
+    write a splade_terms table its reference bed lacks.
+    """
+    return _env_flag("CYMATIX_BFM_SPLADE", default="0")
 
 
 def _build_cover_index(db_path: str) -> dict:
@@ -1457,7 +1468,7 @@ def build_profile(
     genome = Genome(
         path=db_path,
         synonym_map={},
-        splade_enabled=_env_flag("CYMATIX_BFM_SPLADE"),
+        splade_enabled=_splade_build_enabled(),
         entity_graph=True,
         # 2026-08-30 ingest-decay receipt: off skips per-insert COVER-edge
         # formation (89.5% of writer wall time at 289k genes on
@@ -1973,7 +1984,7 @@ def _build_one_shard(
 
     shard = Genome(
         path=str(p), synonym_map={},
-        splade_enabled=_env_flag("CYMATIX_BFM_SPLADE"), entity_graph=True,
+        splade_enabled=_splade_build_enabled(), entity_graph=True,
         entity_autolink=_env_flag("CYMATIX_BFM_ENTITY_AUTOLINK"),
         entity_autolink_hub_cutoff=_env_hub_cutoff(),
         # Lean beds: CYMATIX_BFM_PKI_WRITE=0 skips query-inert PKI rows.
