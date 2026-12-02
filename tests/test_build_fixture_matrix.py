@@ -51,6 +51,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 # cached in ``sys.modules`` by the time any test runs.
 import build_fixture_matrix as bfm
 
+from tests.conftest import requires_spacy_model
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Module-level helpers (divergent shapes across groups -- see docstring)
@@ -1930,6 +1932,9 @@ class TestSpladeDefaultOff:
         monkeypatch.setenv("CYMATIX_BFM_SPLADE", value)
         assert bfm._splade_build_enabled() is expected
 
+    # Needs the tagger to ingest anything; the no-spaCy CI step skips it and
+    # the step after `spacy download` runs it.
+    @requires_spacy_model
     def test_build_without_env_never_loads_splade(self, tmp_path, monkeypatch):
         from cymatix_context.backends import splade_backend
 
