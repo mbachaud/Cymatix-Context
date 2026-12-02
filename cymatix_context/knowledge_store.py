@@ -1478,6 +1478,7 @@ class KnowledgeStore:
             # share the scaled cache figure and the same mmap window.
             self._reader.execute(f"PRAGMA cache_size={self._sqlite_plan.reader_cache_size}")
             self._reader.execute(f"PRAGMA mmap_size={self._sqlite_plan.mmap_size}")
+            self._reader.execute("PRAGMA temp_store=MEMORY")
             self._fit_reader_cache(self._reader)
         else:
             self._reader = None
@@ -2188,6 +2189,7 @@ class KnowledgeStore:
         _plan = self._mem_plan if self._mem_plan is not None else sqlite_memory_budget(1)
         conn.execute(f"PRAGMA cache_size={_plan.reader_cache_size}")
         conn.execute(f"PRAGMA mmap_size={_plan.mmap_size}")
+        conn.execute("PRAGMA temp_store=MEMORY")
         self._fit_reader_cache(conn)
         return conn
 
@@ -3369,6 +3371,18 @@ class KnowledgeStore:
         bm25_terms = [t for t in query_terms if len(t) > 2]
         if not bm25_terms:
             return None
+        _nt = self._native_scan_target()
+        if (
+            _nt is not None
+            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
+        ):
+            _tdir = f"{_nt[0]}.tantivy"
+            if os.path.isdir(_tdir):
+                hits = _native.bm25_search(_tdir, bm25_terms, size)
+                if hits:
+                    return {gid for gid, _ in hits}
+                if hits is not None:
+                    return None
         cur = self.read_conn.cursor()
         try:
             bm25_match = " OR ".join(f'"{t.replace(chr(34), chr(34)*2)}"' for t in bm25_terms)
@@ -4018,7 +4032,34 @@ class KnowledgeStore:
             _prefilter_aliased_clause,
             tuple(_prefilter_params),
         )
-        _fts_query = " OR ".join(f'"{t}"' for t in query_terms if len(t) > 2)
+        _fts_terms = [t for t in query_terms if len(t) > 2]
+        _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()
+        if _fts_df_cap_env and _fts_terms:
+            try:
+                _fts_df_cap = float(_fts_df_cap_env)
+            except ValueError:
+                _fts_df_cap = 0.0
+            if 0.0 < _fts_df_cap < 1.0:
+                _uniq_ft = list(dict.fromkeys(_fts_terms))
+                _df_ph = ",".join("?" * len(_uniq_ft))
+                try:
+                    _corpus_n = max(self.corpus_size(), 1)
+                    _max_df = int(_corpus_n * _fts_df_cap)
+                    _df_rows = cur.execute(
+                        f"SELECT tag_value, COUNT(*) FROM promoter_index "
+                        f"WHERE tag_value IN ({_df_ph}) GROUP BY tag_value",
+                        tuple(_uniq_ft),
+                    ).fetchall()
+                    _df_map = {r[0]: r[1] for r in _df_rows}
+                    _kept = [t for t in _uniq_ft if _df_map.get(t, 0) <= _max_df]
+                    if _kept:
+                        _fts_terms = _kept
+                    else:
+                        # Safety fallback: never empty the FTS query if every term is common.
+                        _fts_terms = sorted(_uniq_ft, key=lambda t: _df_map.get(t, 0))[:3]
+                except Exception:
+                    pass
+        _fts_query = " OR ".join(f'"{t}"' for t in _fts_terms)
         _fts_sql = _fts_match_sql(_prefilter_bare_clause)
         # #552: when bm25_shortlist is enabled (without prefilter), it runs the
         # exact same unfiltered genes_fts MATCH query as Tier 3. Fetch
@@ -4053,8 +4094,27 @@ class KnowledgeStore:
             ]
 
         _tier_pool = self._tier_overlap_pool()
+        _tantivy_dir: Optional[str] = None
+        if (
+            _native_target is not None
+            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
+        ):
+            _cand_tdir = f"{_native_target[0]}.tantivy"
+            if os.path.isdir(_cand_tdir):
+                _tantivy_dir = _cand_tdir
+
+        def _run_fts_fetch(conn):
+            if _tantivy_dir is not None:
+                _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
+                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n)
+                if hits is not None:
+                    if _prefilter_set is not None:
+                        hits = [(g, s) for g, s in hits if g in _prefilter_set][:_fts_sql_limit]
+                    return [{"gene_id": gid, "rank": neg_score} for gid, neg_score in hits]
+            return conn.execute(_fts_sql, _fts_params).fetchall()
+
         _fts_fut = (
-            self._tier_submit(_tier_pool, lambda c: c.execute(_fts_sql, _fts_params).fetchall())
+            self._tier_submit(_tier_pool, _run_fts_fetch)
             if self._fts_available and _fts_query else None
         )
         _tp_fut = None
@@ -4072,13 +4132,12 @@ class KnowledgeStore:
         _native_lex_anchor: Optional[List[Tuple[str, float]]] = None
         _native_lex_total_est: int = 0
 
-        # #552 ABI v6 fast path: for the default (non-IDF, non-df_cap) Tier 1,
-        # stream rows_sql once in Rust, sort integer-interned gene_ids, validate
-        # against genes in contiguous 500-id batches (optionally parallel), and
-        # score both tag_exact and lex_anchor in dense Vecs.
+        # #552 ABI v7 fast path: stream rows_sql once in Rust, sort integer-interned
+        # gene_ids, validate against genes in contiguous 500-id batches (optionally
+        # parallel), and score both tag_exact (including tag_idf + tag_df_cap) and
+        # lex_anchor in dense Vecs.
         _fused_tag_res = None
-        if (self._tag_df_cap <= 0.0 and not self._tag_idf_enabled
-                and _native_target is not None and query_terms):
+        if _native_target is not None and query_terms:
             _uniq_t = sorted(set(query_terms))
             (_r_sql, _), (_r_p, _) = self._tag_postings_sql(
                 _uniq_t, _party_filter, tuple(_party_params),
@@ -4099,6 +4158,8 @@ class KnowledgeStore:
                 query_terms, self._tag_exact_weight, self._lex_anchor_weight,
                 _native_lex_total_est, _native_target[1],
                 batch=_IN_BATCH_SIZE,
+                tag_idf_enabled=self._tag_idf_enabled,
+                tag_df_cap=self._tag_df_cap,
             )
 
         if _fused_tag_res is not None:
@@ -4216,7 +4277,7 @@ class KnowledgeStore:
                 try:
                     _fts_all_rows = _resolve_overlap(
                         _fts_fut,
-                        lambda: cur.execute(_fts_sql, _fts_params).fetchall(),
+                        lambda: _run_fts_fetch(cur),
                     )
                     if _shortlist_can_reuse:
                         _shortlist_fts_rows = _fts_all_rows[:self._bm25_shortlist_size]
@@ -6798,6 +6859,10 @@ class KnowledgeStore:
             except Exception:
                 log.debug("Pre-VACUUM native scan pool release failed", exc_info=True)
             try:
+                _native.clear_bm25_pool(f"{self.path}.tantivy")
+            except Exception:
+                log.debug("Pre-VACUUM native bm25 pool release failed", exc_info=True)
+            try:
                 self.conn.close()
             except Exception:
                 pass
@@ -7343,6 +7408,7 @@ class KnowledgeStore:
         # it can be deleted or replaced after close (Windows refuses while open).
         try:
             _native.clear_scan_pool(self.path)
+            _native.clear_bm25_pool(f"{self.path}.tantivy")
         except Exception:
             log.debug("native scan pool release failed", exc_info=True)
         self.checkpoint("TRUNCATE")  # Flush all WAL data before closing

@@ -5,6 +5,7 @@
 //! Python caller can fall back per item. See `cymatix_context/native.py`.
 
 pub mod authority;
+pub mod bm25;
 pub mod rrf;
 pub mod scan;
 pub mod tags;
@@ -15,7 +16,9 @@ pub mod tags;
 /// 4: adds `tag_postings_scan` and `tag_prefix_scan`.
 /// 5: adds `tag_exact_and_lex_scan` and `NativeRrfFuser`.
 /// 6: inverted parallel `valid` + integer-interned `tag_exact_and_lex_scan`.
-pub const ABI_VERSION: u32 = 6;
+/// 7: `tag_exact_and_lex_scan` supports `tag_idf_enabled` and `tag_df_cap`.
+/// 8: adds Tantivy Block-Max WAND BM25 sidecar (`bm25_build_from_sqlite`, `bm25_search`, `clear_bm25_pool`).
+pub const ABI_VERSION: u32 = 8;
 
 #[cfg(feature = "python")]
 mod py {
@@ -181,7 +184,7 @@ mod py {
     /// Run exact-tag postings fetch + inverted parallel validity check +
     /// Tier-1 scoring + lex_anchor scoring in one Rust pass with GIL released.
     #[pyfunction]
-    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1))]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan(
         py: Python<'_>,
@@ -197,6 +200,8 @@ mod py {
         cache_size: i64,
         batch: usize,
         workers: usize,
+        tag_idf_enabled: bool,
+        tag_df_cap: f64,
     ) -> PyResult<(Vec<(String, f64)>, Vec<(String, f64)>)> {
         let rp = py_to_sql_values(rows_params)?;
         let vp = py_to_sql_values(valid_prefix_params)?;
@@ -214,6 +219,8 @@ mod py {
                 cache_size,
                 batch,
                 workers,
+                tag_idf_enabled,
+                tag_df_cap,
             )
         });
         match res {
@@ -269,6 +276,42 @@ mod py {
         }
     }
 
+    /// Build a Tantivy Block-Max WAND BM25 sidecar index from SQLite `genes`.
+    #[pyfunction]
+    #[pyo3(signature = (db_path, index_dir, num_threads=4, heap_mb=512))]
+    fn bm25_build_from_sqlite(
+        py: Python<'_>,
+        db_path: String,
+        index_dir: String,
+        num_threads: usize,
+        heap_mb: usize,
+    ) -> PyResult<(usize, f64)> {
+        let res = py.detach(|| {
+            crate::bm25::build_from_sqlite(&db_path, &index_dir, num_threads, heap_mb)
+        });
+        res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    /// Search a Tantivy Block-Max WAND BM25 sidecar index with OR-joined terms.
+    /// Returns `[(gene_id, -bm25_score), ...]` matching SQLite FTS5 `rank` sign.
+    #[pyfunction]
+    fn bm25_search(
+        py: Python<'_>,
+        index_dir: String,
+        terms: Vec<String>,
+        limit: usize,
+    ) -> PyResult<Vec<(String, f64)>> {
+        let res = py.detach(|| crate::bm25::search(&index_dir, &terms, limit));
+        res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    /// Drop cached Tantivy readers: one index_dir, or all with `None`.
+    #[pyfunction]
+    #[pyo3(signature = (index_dir=None))]
+    fn clear_bm25_pool(index_dir: Option<String>) {
+        crate::bm25::clear_pool(index_dir.as_deref());
+    }
+
     #[pymodule]
     fn cymatix_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("ABI_VERSION", crate::ABI_VERSION)?;
@@ -278,6 +321,9 @@ mod py {
         m.add_function(wrap_pyfunction!(tag_postings_scan, m)?)?;
         m.add_function(wrap_pyfunction!(tag_prefix_scan, m)?)?;
         m.add_function(wrap_pyfunction!(tag_exact_and_lex_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(bm25_build_from_sqlite, m)?)?;
+        m.add_function(wrap_pyfunction!(bm25_search, m)?)?;
+        m.add_function(wrap_pyfunction!(clear_bm25_pool, m)?)?;
         m.add_function(wrap_pyfunction!(clear_scan_pool, m)?)?;
         m.add_class::<PyRrfFuser>()?;
         Ok(())

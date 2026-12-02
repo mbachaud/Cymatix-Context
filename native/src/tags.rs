@@ -172,6 +172,8 @@ pub fn tag_exact_and_lex(
     cache_size: i64,
     batch: usize,
     workers: usize,
+    tag_idf_enabled: bool,
+    tag_df_cap: f64,
 ) -> Result<ExactAndLexResult, String> {
     if batch == 0 {
         return Err("batch size must be positive".into());
@@ -183,28 +185,41 @@ pub fn tag_exact_and_lex(
         });
     }
 
-    // Build compact unique term table (<= ~85 terms).
-    let mut term_to_idx: HashMap<&str, usize> = HashMap::with_capacity(query_terms.len());
-    let mut query_term_indices: Vec<usize> = Vec::with_capacity(query_terms.len());
-    for t in query_terms {
-        let next = term_to_idx.len();
-        let idx = *term_to_idx.entry(t.as_str()).or_insert(next);
-        query_term_indices.push(idx);
+    // Build compact unique term table sorted lexicographically so `0..num_uniq_terms`
+    // matches Python's `sorted(set(_effective_terms))` order for exact IDF accumulation
+    // and tie-breaking insertion order.
+    let mut uniq_terms: Vec<&str> = query_terms.iter().map(|s| s.as_str()).collect();
+    uniq_terms.sort_unstable();
+    uniq_terms.dedup();
+    let num_uniq_terms = uniq_terms.len();
+    let mut term_to_idx: HashMap<&str, usize> = HashMap::with_capacity(num_uniq_terms);
+    for (idx, &t) in uniq_terms.iter().enumerate() {
+        term_to_idx.insert(t, idx);
     }
-    let num_uniq_terms = term_to_idx.len();
+    let query_term_indices: Vec<usize> = query_terms
+        .iter()
+        .map(|t| term_to_idx[t.as_str()])
+        .collect();
 
     // Step 1: Stream rows_sql once (~6 ms on 947k ERB), interning each unique
     // gene_id ONCE into `raw_gids` and storing postings as integer indices.
     // Use the expected parallel worker cache lane so Step 1 shares a connection
     // with Step 3 instead of contending with tag_prefix's full-cache lane.
+    let need_exact_count = tag_idf_enabled || tag_df_cap > 0.0;
     let step1_eff = if workers == 0 {
         4
     } else {
         workers.clamp(1, crate::scan::MAX_SCAN_WORKERS)
     };
     let step1_cache = per_worker_cache_size(cache_size, step1_eff);
-    let (raw_gids, mut postings): (Vec<String>, Vec<Vec<u32>>) =
+    let (raw_gids, mut postings, exact_n_genes): (Vec<String>, Vec<Vec<u32>>, usize) =
         with_conn(path, step1_cache, |conn| {
+            let exact_n = if need_exact_count {
+                let n: i64 = conn.query_row("SELECT COUNT(*) FROM genes", [], |r| r.get(0))?;
+                n.max(0) as usize
+            } else {
+                0
+            };
             let mut stmt = conn.prepare(rows_sql)?;
             let mut rows = stmt.query(params_from_iter(rows_params.iter()))?;
             let mut gid_to_idx: HashMap<String, u32> = HashMap::new();
@@ -240,7 +255,7 @@ pub fn tag_exact_and_lex(
                     }
                 }
             }
-            Ok((raw_gids, postings))
+            Ok((raw_gids, postings, exact_n))
         })?;
 
     let n_genes = raw_gids.len();
@@ -360,20 +375,73 @@ pub fn tag_exact_and_lex(
     };
 
     // Step 4: Dense Vec scoring (zero HashMaps, zero String sorts).
-    // Tier 1 (tag_exact): count over unique terms, emitted in ascending gene_id order.
-    let mut counts: Vec<u32> = vec![0; n_genes];
-    for lst in &postings {
-        for &g in lst {
-            let gi = g as usize;
-            if valid[gi] {
-                counts[gi] += 1;
+    // Apply optional tag_df_cap filter (tags covering > tag_df_cap * exact_n_genes
+    // are dropped from Tier 1 while still contributing to lex_anchor below).
+    let mut term_active: Vec<bool> = vec![true; num_uniq_terms];
+    if tag_df_cap > 0.0 && exact_n_genes > 0 {
+        let cap_n = exact_n_genes as f64;
+        for t_idx in 0..num_uniq_terms {
+            if (term_df[t_idx] as f64) / cap_n > tag_df_cap {
+                term_active[t_idx] = false;
             }
         }
     }
+
     let mut tag_exact: Vec<(String, f64)> = Vec::new();
-    for (gi, &c) in counts.iter().enumerate() {
-        if c > 0 {
-            tag_exact.push((sorted_gids[gi].clone(), (c as f64) * tag_exact_weight));
+    if tag_idf_enabled {
+        // Exact match to Python's IDF loop over sorted(set(_effective_terms)):
+        // accumulate in lexicographical term order, preserving first-seen
+        // insertion order, then stable-sort descending by score.
+        let log_n = if exact_n_genes > 1 {
+            (exact_n_genes as f64).ln()
+        } else {
+            1.0
+        };
+        let mut tag_pos: Vec<u32> = vec![u32::MAX; n_genes];
+        for t_idx in 0..num_uniq_terms {
+            if !term_active[t_idx] {
+                continue;
+            }
+            let df = term_df[t_idx];
+            let idf = if exact_n_genes > 1 && df >= 1 {
+                ((exact_n_genes as f64) / (df as f64)).ln() / log_n
+            } else {
+                1.0
+            };
+            let w = idf * tag_exact_weight;
+            for &g in &postings[t_idx] {
+                let gi = g as usize;
+                if !valid[gi] {
+                    continue;
+                }
+                let tp = tag_pos[gi];
+                if tp != u32::MAX {
+                    tag_exact[tp as usize].1 += w;
+                } else {
+                    tag_pos[gi] = tag_exact.len() as u32;
+                    tag_exact.push((sorted_gids[gi].clone(), w));
+                }
+            }
+        }
+        tag_exact.sort_by(|a, b| b.1.total_cmp(&a.1));
+    } else {
+        // Non-IDF Tier 1: count over active unique terms, emitted in ascending gene_id order.
+        let mut counts: Vec<u32> = vec![0; n_genes];
+        for t_idx in 0..num_uniq_terms {
+            if !term_active[t_idx] {
+                continue;
+            }
+            for &g in &postings[t_idx] {
+                let gi = g as usize;
+                if valid[gi] {
+                    counts[gi] += 1;
+                }
+            }
+        }
+        for (gi, &c) in counts.iter().enumerate() {
+            if c > 0 {
+                tag_exact.push((sorted_gids[gi].clone(), (c as f64) * tag_exact_weight));
+            }
         }
     }
 
@@ -538,7 +606,7 @@ mod tests {
 
         let serial = tag_exact_and_lex(
             &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0,
         )
         .unwrap();
         // g1 has 2 postings for 'alpha' -> 6.0; g2 has 1 'alpha' + 1 'alphabet' -> 6.0
@@ -548,11 +616,25 @@ mod tests {
         for w in [2, 4] {
             let par = tag_exact_and_lex(
                 &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-                &qterms, 3.0, 1.5, 100, -2000, 1, w,
+                &qterms, 3.0, 1.5, 100, -2000, 1, w, false, 0.0,
             )
             .unwrap();
             assert_eq!(par, serial, "mismatch at workers={}", w);
         }
+
+        // Verify tag_idf_enabled + tag_df_cap: in make_db, total genes = 3 (g1, g2, g_cold).
+        // 'alpha' has df=3 (3/3 = 1.0 > 0.5 -> dropped by df_cap=0.5);
+        // 'alphabet' has df=1 (1/3 = 0.333 <= 0.5 -> kept, idf = ln(3/1)/ln(3) = 1.0 -> 3.0).
+        let idf_cap = tag_exact_and_lex(
+            &path, rows_sql, &rows_params, valid_prefix, &valid_params,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 2, true, 0.5,
+        )
+        .unwrap();
+        assert_eq!(idf_cap.tag_exact.len(), 1);
+        assert_eq!(idf_cap.tag_exact[0].0, "g2");
+        assert!((idf_cap.tag_exact[0].1 - 3.0).abs() < 1e-12);
+        // lex_anchor still sees all query_terms unaffected by tag_df_cap.
+        assert_eq!(idf_cap.lex_anchor, serial.lex_anchor);
 
         clear_pool_path(&path);
         for s in ["", "-wal", "-shm"] {

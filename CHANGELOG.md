@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.13.0 (2026-12-02)
+
+- **feat(native): ABI v7 `tag_idf_enabled` / `tag_df_cap` in fused Rust
+  `tag_exact_and_lex_scan` + ABI v8 opt-in Tantivy Block-Max WAND BM25 sidecar
+  (#552, PR #560).**
+  - Extended `tag_exact_and_lex_scan` to support `tag_idf_enabled`,
+    `tag_df_cap`, and `corpus_size` natively in Rust with 4-way bit-for-bit
+    parity against Python (`40/40` bit-identical on 947k ERB `qw2b`, `1.92×`
+    replay p50, `2.53×` `tag_exact`).
+  - Added an **opt-in** Tantivy 0.22 Block-Max WAND BM25 sidecar
+    (`bm25_build_from_sqlite`, `bm25_search`, `clear_bm25_pool`) activated only
+    when `<db_path>.tantivy` exists and `CYMATIX_TANTIVY != 0`. Uses a custom
+    `Unicode61Tokenizer` + `LowerCaser`, indexes `(content, complement)` with
+    positions for phrase queries, and caches mmap `IndexReader`s (released on
+    `close()` and `vacuum()`).
+  - Added `PRAGMA temp_store=MEMORY` on SQLite reader connections and opt-in
+    `CYMATIX_FTS_DF_CAP` (default off) for dropping ultra-high-DF boilerplate
+    terms from FTS5 `OR` queries.
+  - **10-corpus + lean 947k ERB Tantivy board (Ryzen 7 5800X, 48 GB DDR4,
+    Samsung 980 Pro 1 TB NVMe, CPU-only, shipped `cymatix.toml`, Kompress OFF,
+    `w=4`):** BM25 drops to `0.2–0.8 ms` across all 10 beds (**2,353×** faster
+    on 947k ERB: `1,882.5 ms → 0.8 ms`); end-to-end p50 improves `1.15×–3.88×`
+    (`947k ERB`: `3.56 s → 1.56 s` / `1.47 s` on lean 11.75 GiB bed;
+    `EnronQA padded 596k`: `716.8 ms → 184.5 ms`); 6/10 corpora improve in
+    delivered recall while long code-issue queries (`SWE-bench -7.4 pp`,
+    `MULoc -7.8 pp`) trail SQLite FTS5 due to Tantivy's `ln(1+...)` IDF and
+    quantized `fieldnorm` (tracked for follow-up; shipped defaults remain
+    SQLite FTS5).
+
 ## 0.12.2 (2026-12-01)
 
 - **perf(native): Rust ABI v3–v6 parallel scans, fused tag_exact/RRF, FTS5
