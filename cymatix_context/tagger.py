@@ -81,6 +81,16 @@ def _get_nlp():
     """Load spaCy model on first use. Cached for process lifetime."""
     global _nlp
     if _nlp is None:
+        # EXPERIMENTAL: CYMATIX_TAGGER_IMPL=rules swaps the spaCy pipeline for
+        # a regex/word-list stand-in (tagger_rules.py). It builds a different
+        # bed; it exists only to measure retrieval sensitivity to the tagger.
+        impl = os.environ.get("CYMATIX_TAGGER_IMPL", "spacy").strip().lower() or "spacy"
+        if impl == "rules":
+            from .tagger_rules import RuleNlp
+            _nlp = RuleNlp()
+            return _nlp
+        if impl != "spacy":
+            raise ValueError(f"CYMATIX_TAGGER_IMPL must be 'spacy' or 'rules', got {impl!r}")
         try:
             import spacy
         except ImportError as exc:
