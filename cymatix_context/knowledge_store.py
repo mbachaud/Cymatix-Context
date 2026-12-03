@@ -1095,6 +1095,9 @@ class KnowledgeStore:
         self.read_only = read_only
         self._cover_index_autobuild = cover_index_autobuild
         self._cover_index_builder = None
+        # Set only inside storage.bulk.deferred_secondary_indexes(): upserts
+        # then use delete paths that need no deferred (dropped) index.
+        self._bulk_deferred_indexes = False
         self._mem_plan = mem_plan
         self.synonym_map = synonym_map or {}
         self._sema_codec = sema_codec  # Optional SemaCodec for Tier 4 retrieval
@@ -2572,6 +2575,24 @@ class KnowledgeStore:
                     from .storage.indexes import fetch_fts_source_row
                     prior_fts_row = fetch_fts_source_row(cur, gene_id)
 
+                # Bulk mode (storage.bulk.deferred_secondary_indexes): the
+                # gene_id-keyed secondary indexes on entity_graph and
+                # filename_index are dropped, so their `WHERE gene_id = ?`
+                # deletes would scan the whole table. A new gene has no rows
+                # to delete; a re-upsert deletes by primary key instead, keyed
+                # from the prior row's entity tags and source_id (captured
+                # here, before the promoter rows are rebuilt).
+                bulk = self._bulk_deferred_indexes
+                bulk_prior_entities = None
+                bulk_prior_source = None
+                if bulk and prior is not None:
+                    bulk_prior_entities = [r[0] for r in cur.execute(
+                        "SELECT tag_value FROM promoter_index "
+                        "WHERE gene_id = ? AND tag_type = 'entity'",
+                        (gene_id,),
+                    ).fetchall()]
+                    bulk_prior_source = prior["source_id"]
+
                 cur.execute(
                     "INSERT OR REPLACE INTO genes "
                     "(gene_id, content, complement, codons, promoter, epigenetics, "
@@ -2622,7 +2643,12 @@ class KnowledgeStore:
                     sync_splade_index,
                     resolve_splade_enabled,
                 )
-                rebuild_promoter_index(cur, gene_id, gene)
+                # Bulk-only kwargs are passed only in bulk mode, so the normal
+                # path calls each helper exactly as before.
+                if bulk and prior is None:
+                    rebuild_promoter_index(cur, gene_id, gene, delete_first=False)
+                else:
+                    rebuild_promoter_index(cur, gene_id, gene)
                 sync_fts5(
                     cur, gene_id, gene, self._fts_available,
                     delete_first=prior is not None,
@@ -2633,10 +2659,19 @@ class KnowledgeStore:
                     cur, gene_id, gene, self._entity_graph_enabled,
                     autolink_enabled=self._entity_autolink_enabled,
                     hub_cutoff=self._entity_autolink_hub_cutoff,
+                    **({"bulk": True, "bulk_prior_entities": bulk_prior_entities}
+                       if bulk else {}),
                 )
                 if self._pki_write:
                     sync_path_key_index(cur, gene_id, gene)
-                sync_filename_index(cur, gene_id, gene.source_id)
+                if bulk:
+                    sync_filename_index(
+                        cur, gene_id, gene.source_id, bulk=True,
+                        bulk_prior_source=bulk_prior_source,
+                        bulk_is_new=prior is None,
+                    )
+                else:
+                    sync_filename_index(cur, gene_id, gene.source_id)
                 # Issue #164: size-aware SPLADE auto-toggle. Refresh the cached
                 # gene_count whenever EITHER threshold is opted in; otherwise
                 # the resolver short-circuits to the static flag and the count

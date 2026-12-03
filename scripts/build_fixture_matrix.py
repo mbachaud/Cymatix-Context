@@ -67,6 +67,7 @@ of the resulting files into a running server without restarting.
 from __future__ import annotations
 
 import argparse
+import contextlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import json
 import logging
@@ -1514,50 +1515,61 @@ def build_profile(
     if os.environ.get("CYMATIX_LEAN_INDEXES", "").strip().lower() in ("1", "true", "yes", "on"):
         stats["lean_indexes"] = True
 
-    if parallel:
-        from cymatix_context.parallel import auto_workers
-        if n_workers <= 0:
-            n_workers = auto_workers()
-        files = _iter_ingestable_files(
-            profile["roots"], skip_dirs, extra_filename_filters, stats,
-            min_bytes=min_bytes,
-        )
-        stats["discovered_files"] = len(files)
-        # Scale-test cap (2026-08-27): keep only the first N files of the
-        # deterministic discovery order, so a capped build is byte-wise a
-        # PREFIX of the full build (same roots, same sort). 0 = no cap.
-        max_files = int(os.environ.get("CYMATIX_BFM_MAX_FILES", "0") or 0)
-        if max_files > 0:
-            files = files[:max_files]
-            stats["max_files_cap"] = max_files
-            log.info("max-files cap: building first %d of %d discovered",
-                     len(files), stats["discovered_files"])
-        if not rebuild:
-            files = _filter_to_unseen(files, db_path)
-            stats["resumed_files_remaining"] = len(files)
-        _parallel_ingest_to_genome(
-            files=files,
-            genome=genome,
-            stats=stats,
-            n_workers=n_workers,
-            batch_size=batch_size,
-            chunksize=chunksize,
-        )
-        stats["workers"] = n_workers
-    else:
-        tagger = CpuTagger()
-        chunker = _make_chunker()
-        for root in profile["roots"]:
-            ingest_tree(
-                root=root,
-                genome=genome,
-                tagger=tagger,
-                chunker=chunker,
-                stats=stats,
-                skip_dirs=skip_dirs,
-                extra_filename_filters=extra_filename_filters,
+    # Bulk mode (CYMATIX_BFM_DEFER_INDEXES=1, default off): drop the deferrable
+    # secondary indexes for the whole ingest and rebuild each once at the end.
+    # Rows are identical to a normal build; the rebuild time is inside
+    # elapsed_s. See cymatix_context/storage/bulk.py for the receipts.
+    defer_stack = contextlib.ExitStack()
+    if _env_flag("CYMATIX_BFM_DEFER_INDEXES", default="0"):
+        from cymatix_context.storage.bulk import deferred_secondary_indexes
+        stats["deferred_indexes"] = defer_stack.enter_context(
+            deferred_secondary_indexes(genome))
+
+    with defer_stack:
+        if parallel:
+            from cymatix_context.parallel import auto_workers
+            if n_workers <= 0:
+                n_workers = auto_workers()
+            files = _iter_ingestable_files(
+                profile["roots"], skip_dirs, extra_filename_filters, stats,
                 min_bytes=min_bytes,
             )
+            stats["discovered_files"] = len(files)
+            # Scale-test cap (2026-08-27): keep only the first N files of the
+            # deterministic discovery order, so a capped build is byte-wise a
+            # PREFIX of the full build (same roots, same sort). 0 = no cap.
+            max_files = int(os.environ.get("CYMATIX_BFM_MAX_FILES", "0") or 0)
+            if max_files > 0:
+                files = files[:max_files]
+                stats["max_files_cap"] = max_files
+                log.info("max-files cap: building first %d of %d discovered",
+                         len(files), stats["discovered_files"])
+            if not rebuild:
+                files = _filter_to_unseen(files, db_path)
+                stats["resumed_files_remaining"] = len(files)
+            _parallel_ingest_to_genome(
+                files=files,
+                genome=genome,
+                stats=stats,
+                n_workers=n_workers,
+                batch_size=batch_size,
+                chunksize=chunksize,
+            )
+            stats["workers"] = n_workers
+        else:
+            tagger = CpuTagger()
+            chunker = _make_chunker()
+            for root in profile["roots"]:
+                ingest_tree(
+                    root=root,
+                    genome=genome,
+                    tagger=tagger,
+                    chunker=chunker,
+                    stats=stats,
+                    skip_dirs=skip_dirs,
+                    extra_filename_filters=extra_filename_filters,
+                    min_bytes=min_bytes,
+                )
 
     elapsed = time.perf_counter() - stats["t0"]
     stats["elapsed_s"] = round(elapsed, 1)

@@ -141,6 +141,16 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--defer-indexes",
+        action="store_true",
+        help=(
+            "Bulk mode: drop the deferrable secondary indexes during the build "
+            "and rebuild each once at the end (CYMATIX_BFM_DEFER_INDEXES=1). "
+            "Rows identical; writer 8.36 -> 3.04 ms/gene at 947k depth "
+            "(2026-12-02 receipt, cymatix_context/storage/bulk.py)."
+        ),
+    )
+    p.add_argument(
         "--dry-run", action="store_true", help="Print the plan and exit."
     )
     return p
@@ -209,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
     env["CYMATIX_BFM_COMMIT_BATCH"] = str(max(0, int(args.commit_batch)))
     if args.max_files > 0:
         env["CYMATIX_BFM_MAX_FILES"] = str(args.max_files)
+    if args.defer_indexes:
+        env["CYMATIX_BFM_DEFER_INDEXES"] = "1"
 
     cmd = [
         sys.executable,
@@ -241,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{args.sqlite_mmap_gb} GiB" if args.sqlite_mmap_gb else "(profile)",
         args.commit_batch,
     )
+    log.info("defer indexes: %s", bool(args.defer_indexes))
     log.info("command      : %s", " ".join(cmd))
     if args.dry_run:
         return 0
