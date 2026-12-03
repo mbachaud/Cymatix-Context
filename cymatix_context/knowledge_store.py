@@ -6889,7 +6889,7 @@ class KnowledgeStore:
 
     # ── Stats ───────────────────────────────────────────────────────
 
-    def total_genes(self) -> int:
+    def total_genes(self, exact: bool = False) -> int:
         """Bare gene count for the request path.
 
         2026-08-03 ERB fix: every hot-path consumer of ``stats()``
@@ -6898,7 +6898,16 @@ class KnowledgeStore:
         SUM(LENGTH(content))/SUM(LENGTH(complement)) full scans too:
         11.1s warm / 72.7s cold per call on the 829k-gene / 49GB bed.
         COUNT(*) alone measured 29ms on the same bed.
+
+        2026-12-03: the per-query COUNT(*) was still ~23 ms of a ~485 ms
+        ERB 947k query, for a number that only feeds ``genes_available``
+        and the empty-store check. By default this now shares the
+        ``corpus_size()`` memo (exact after this store's own writes; other
+        processes' writes seen within ``_CORPUS_SIZE_TTL``). ``exact=True``
+        refreshes the snapshot and recounts, for admin routes.
         """
+        if not exact:
+            return self.corpus_size()
         self._refresh_snapshot()
         return int(
             self.read_conn.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
@@ -7170,6 +7179,9 @@ class KnowledgeStore:
 
         Fallback: if the connection is in a bad state, close and reopen.
         """
+        # External writers may have changed the row count: drop the
+        # corpus_size()/total_genes() memo too.
+        self._invalidate_corpus_size()
         try:
             self._refresh_snapshot()
             # Verify the connection is healthy
