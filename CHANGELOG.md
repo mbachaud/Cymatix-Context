@@ -16,14 +16,20 @@
   rank prior on the fused position (`cov + 20/(20 + pos + 1)`); no model is
   loaded. Rust kernel `coverage_features` when the native extension has it
   (`native.has()`, no ABI bump), else a bit-identical Python reference
-  (`retrieval/coverage_rerank.py`). Pair with `rerank_depth = 200` and
-  `bm25_shortlist_size = 200`. ERB 947k, 470 needles, 10 workers, vs the
-  shipped profile: r@1 .326 → .470, r@2 .464 → .532, gold delivered
-  .666 → .689 (+15/−4), gold first in the packet 161 → 208; 470 queries in
-  65.1 s vs 52.9 s. Answer A/B (gemma4:e2b reader, local judge over ERB answer
-  facts, all 470): 4-document packets 447 vs 281 facts supported of 2,377
-  (+111/−32 needles), 3-document 408 vs 289. Default off; the other board
-  beds are not yet measured with the flag.
+  (`retrieval/coverage_rerank.py`). Use it at the shipped width
+  (`rerank_depth = 50`, shipped `bm25_shortlist_size`). Ten-bed board,
+  10 workers, gold delivered vs the shipped profile: ERB 947k .666 → .692
+  (+12/−0; r@1 .326 → .466; 470 queries in 52.4 s vs 52.9 s), LoCoMo
+  .509 → .534 (+70/−12), CosQA .370 → .396 (+24/−11), EnronQA v2
+  .890 → .920 (+17/−2), EnronQA padded .812 → .844 (+17/−1), CodeRAG
+  solutions .982 → .999 (+11/−0), MULoc .385 → .390 (+9/−6), SWE-bench
+  .546 → .548 (+4/−3), FinanceBench .133 → .140 (+1/−0); CodeRAG docs loses,
+  .260 → .250 (+9/−16). A width-200 pool lost delivered gold on LoCoMo,
+  CosQA and CodeRAG docs. Receipt:
+  `benchmarks/native/receipts/coverage_rerank_width50_board10_2026-12-03.json`.
+  Answer A/B (gemma4:e2b reader, local judge over ERB answer facts, all 470,
+  width-200 pools): 4-document packets 447 vs 281 facts supported of 2,377
+  (+111/−32 needles), 3-document 408 vs 289. Default off.
 - **perf(retrieval): score only what the BM25 shortlist can rank; tag tiers
   stay in Rust (native ABI 9).** Under RRF with `bm25_shortlist_enabled`
   (shipped), the final ranking is limited to the BM25 top 50, yet authority,

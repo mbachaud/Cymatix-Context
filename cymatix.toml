@@ -641,10 +641,13 @@ coact_link_boost = 0.5                  # linked-doc score = boost × source sco
 # EXPERIMENTAL model-free variant: rerank_model = "coverage" scores the head
 # by IDF-weighted query-term coverage over full content plus a rank prior on
 # the fused position (retrieval/coverage_rerank.py; Rust kernel when the
-# native extension has it, ~11 ms/query over 200 candidates). No model is
-# loaded. Pair with a wider pool, e.g. rerank_depth = 200 and
-# [retrieval] bm25_shortlist_size = 200 — the ERB 947k probe (held-out r@2
-# .402 -> .533) reranked a width-200 shortlist; at width 50 it has little room.
+# native extension has it). No model is loaded. Use it at the shipped width:
+# rerank_enabled = true, rerank_model = "coverage", rerank_depth = 50, shipped
+# bm25_shortlist_size (50). Ten-bed board, 10 workers: gold delivered up on 9
+# of 10 beds (ERB 947k .666 -> .692, +12/-0, no added wall time; LoCoMo
+# +70/-12; CodeRAG docs is the one loser, +9/-16). Widening to 200 lost
+# delivered gold on LoCoMo, CosQA and CodeRAG docs. Receipt:
+# benchmarks/native/receipts/coverage_rerank_width50_board10_2026-12-03.json.
 
 [plr]
 # Stacked PLR query-confidence head (STATISTICAL_FUSION.md §C3).
