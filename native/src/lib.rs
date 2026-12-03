@@ -9,6 +9,7 @@ pub mod bm25;
 pub mod rrf;
 pub mod scan;
 pub mod tags;
+pub mod tier;
 
 /// Bump together with `ABI_VERSION` in `cymatix_context/native.py`.
 /// 2: adds `authority_scan`.
@@ -18,7 +19,9 @@ pub mod tags;
 /// 6: inverted parallel `valid` + integer-interned `tag_exact_and_lex_scan`.
 /// 7: `tag_exact_and_lex_scan` supports `tag_idf_enabled` and `tag_df_cap`.
 /// 8: adds Tantivy Block-Max WAND BM25 sidecar (`bm25_build_from_sqlite`, `bm25_search`, `clear_bm25_pool`).
-pub const ABI_VERSION: u32 = 8;
+/// 9: adds Rust-held tier handles (`NativeTier`, `tag_exact_and_lex_scan_h`,
+///    `tag_prefix_scan_h`, `tier_union_len`) and `NativeLazyRrf`.
+pub const ABI_VERSION: u32 = 9;
 
 #[cfg(feature = "python")]
 mod py {
@@ -229,6 +232,146 @@ mod py {
         }
     }
 
+    /// A tier's `(gene_id, score)` pairs held in Rust, original order.
+    #[pyclass(name = "NativeTier", frozen)]
+    struct PyTier {
+        pairs: crate::tier::Pairs,
+    }
+
+    #[pymethods]
+    impl PyTier {
+        fn __len__(&self) -> usize {
+            self.pairs.len()
+        }
+
+        /// Materialize as a Python list (the legacy return shape).
+        fn to_list(&self) -> Vec<(String, f64)> {
+            self.pairs.as_ref().clone()
+        }
+
+        /// `[(index, score) | None]`: first occurrence of each id.
+        fn lookup(&self, py: Python<'_>, ids: Vec<String>) -> Vec<Option<(usize, f64)>> {
+            let pairs = self.pairs.clone();
+            py.detach(|| crate::tier::lookup(&pairs, &ids))
+        }
+    }
+
+    fn tier(pairs: Vec<(String, f64)>) -> PyTier {
+        PyTier { pairs: std::sync::Arc::new(pairs) }
+    }
+
+    /// `tag_prefix_scan` returning a `NativeTier` handle.
+    #[pyfunction]
+    fn tag_prefix_scan_h(
+        py: Python<'_>,
+        db_path: String,
+        sql: String,
+        params: &Bound<'_, PyAny>,
+        weight: f64,
+        cache_size: i64,
+    ) -> PyResult<PyTier> {
+        let sp = py_to_sql_values(params)?;
+        py.detach(|| crate::tags::tag_prefix(&db_path, &sql, &sp, weight, cache_size))
+            .map(tier)
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    /// `tag_exact_and_lex_scan` returning `(NativeTier, NativeTier)` handles.
+    #[pyfunction]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn tag_exact_and_lex_scan_h(
+        py: Python<'_>,
+        db_path: String,
+        rows_sql: String,
+        rows_params: &Bound<'_, PyAny>,
+        valid_prefix_sql: String,
+        valid_prefix_params: &Bound<'_, PyAny>,
+        query_terms: Vec<String>,
+        tag_exact_weight: f64,
+        lex_anchor_weight: f64,
+        total_genes_est: usize,
+        cache_size: i64,
+        batch: usize,
+        workers: usize,
+        tag_idf_enabled: bool,
+        tag_df_cap: f64,
+    ) -> PyResult<(PyTier, PyTier)> {
+        let rp = py_to_sql_values(rows_params)?;
+        let vp = py_to_sql_values(valid_prefix_params)?;
+        let res = py.detach(|| {
+            crate::tags::tag_exact_and_lex(
+                &db_path, &rows_sql, &rp, &valid_prefix_sql, &vp, &query_terms,
+                tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size,
+                batch, workers, tag_idf_enabled, tag_df_cap,
+            )
+        });
+        match res {
+            Ok(r) => Ok((tier(r.tag_exact), tier(r.lex_anchor))),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
+    /// Distinct gene_ids across tiers.
+    #[pyfunction]
+    fn tier_union_len(py: Python<'_>, tiers: Vec<Py<PyTier>>) -> usize {
+        let lists: Vec<crate::tier::Pairs> = tiers.iter().map(|t| t.get().pairs.clone()).collect();
+        py.detach(|| crate::tier::union_len(&lists))
+    }
+
+    /// RRF that keeps tiers and scores only the ids asked for (exact vs
+    /// `NativeRrfFuser`). Tiers come in as handles or plain lists.
+    #[pyclass(name = "NativeLazyRrf")]
+    struct PyLazyRrf {
+        inner: crate::tier::LazyRrf,
+    }
+
+    #[pymethods]
+    impl PyLazyRrf {
+        #[new]
+        fn new(k: usize, gate_top_m: usize, gate_min_score: f64) -> Self {
+            Self { inner: crate::tier::LazyRrf::new(k, gate_top_m, gate_min_score) }
+        }
+
+        fn add_tier(&mut self, pairs: Vec<(String, f64)>, weight: f64) -> PyResult<()> {
+            self.inner
+                .add_tier(std::sync::Arc::new(pairs), weight)
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        }
+
+        fn add_tier_handle(&mut self, tier: &Bound<'_, PyTier>, weight: f64) -> PyResult<()> {
+            self.inner
+                .add_tier(tier.get().pairs.clone(), weight)
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        }
+
+        fn scores_for_ids(&self, py: Python<'_>, ids: Vec<String>) -> Vec<(String, f64)> {
+            let inner = &self.inner;
+            py.detach(|| inner.scores_for_ids(&ids))
+        }
+
+        fn all_scores(&self) -> PyResult<HashMap<String, f64>> {
+            self.inner
+                .to_eager()
+                .map(|f| f.all_scores())
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        }
+
+        fn top_k(&self, limit: usize) -> PyResult<Vec<(String, f64)>> {
+            self.inner
+                .to_eager()
+                .map(|f| f.top_k(limit))
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        }
+
+        fn __len__(&self) -> PyResult<usize> {
+            self.inner
+                .to_eager()
+                .map(|f| f.len())
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        }
+    }
+
     #[pyclass(name = "NativeRrfFuser")]
     struct PyRrfFuser {
         inner: crate::rrf::RrfAccumulator,
@@ -326,6 +469,11 @@ mod py {
         m.add_function(wrap_pyfunction!(clear_bm25_pool, m)?)?;
         m.add_function(wrap_pyfunction!(clear_scan_pool, m)?)?;
         m.add_class::<PyRrfFuser>()?;
+        m.add_class::<PyTier>()?;
+        m.add_class::<PyLazyRrf>()?;
+        m.add_function(wrap_pyfunction!(tag_prefix_scan_h, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_exact_and_lex_scan_h, m)?)?;
+        m.add_function(wrap_pyfunction!(tier_union_len, m)?)?;
         Ok(())
     }
 }

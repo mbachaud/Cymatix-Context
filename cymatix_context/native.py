@@ -33,7 +33,8 @@ log = logging.getLogger(__name__)
 # 6: inverted parallel valid + integer-interned tag_exact_and_lex_scan.
 # 7: tag_exact_and_lex_scan supports tag_idf_enabled and tag_df_cap.
 # 8: adds Tantivy Block-Max WAND BM25 sidecar (bm25_build_from_sqlite, bm25_search, clear_bm25_pool).
-ABI_VERSION = 8
+# 9: adds Rust-held tier handles (NativeTier, *_scan_h, tier_union_len) and NativeLazyRrf.
+ABI_VERSION = 9
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -197,17 +198,21 @@ def tag_prefix_scan(
     params: Sequence[Any],
     weight: float,
     cache_size: int,
-) -> Optional[List[Tuple[str, float]]]:
+    *,
+    handle: bool = False,
+) -> Optional[Any]:
     """Tier-2 prefix-tag SQL + scoring read in Rust with the GIL released.
 
     Returns ``None`` when native is unavailable or the scan fails, and the
-    caller takes the Python path.
+    caller takes the Python path. ``handle=True`` returns a ``NativeTier``
+    (pairs kept in Rust) instead of a list.
     """
     global _tag_prefix_warned
     if _mod is None:
         return None
     try:
-        return _mod.tag_prefix_scan(db_path, sql, params, float(weight), int(cache_size))
+        fn = _mod.tag_prefix_scan_h if handle else _mod.tag_prefix_scan
+        return fn(db_path, sql, params, float(weight), int(cache_size))
     except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
         if not _tag_prefix_warned:
             log.warning("native tag_prefix_scan failed, using Python: %s", exc)
@@ -234,17 +239,20 @@ def tag_exact_and_lex_scan(
     workers: Optional[int] = None,
     tag_idf_enabled: bool = False,
     tag_df_cap: float = 0.0,
-) -> Optional[Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]]:
+    handles: bool = False,
+) -> Optional[Tuple[Any, Any]]:
     """Fused Tier-1 exact-tag (including optional IDF/df_cap) + lex_anchor scan in Rust.
 
-    Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback.
+    Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback;
+    with ``handles=True`` both are ``NativeTier`` handles instead of lists.
     """
     global _tag_exact_lex_warned
     if _mod is None:
         return None
     w = _scan_workers_from_env() if workers is None else max(0, int(workers))
     try:
-        return _mod.tag_exact_and_lex_scan(
+        fn = _mod.tag_exact_and_lex_scan_h if handles else _mod.tag_exact_and_lex_scan
+        return fn(
             db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params,
             list(query_terms), float(tag_exact_weight), float(lex_anchor_weight),
             int(total_genes_est), int(cache_size), int(batch), w,
@@ -255,6 +263,21 @@ def tag_exact_and_lex_scan(
             log.warning("native tag_exact_and_lex_scan failed, using Python: %s", exc)
             _tag_exact_lex_warned = True
         return None
+
+
+def new_lazy_rrf(k: int, gate_top_m: int = 0, gate_min_score: float = 0.0) -> Any:
+    """Create a ``NativeLazyRrf`` (keeps tiers, scores only requested ids), else ``None``."""
+    if _mod is None:
+        return None
+    try:
+        return _mod.NativeLazyRrf(int(k), int(gate_top_m), float(gate_min_score))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def tier_union_len(tiers: Sequence[Any]) -> int:
+    """Distinct gene_ids across ``NativeTier`` handles (requires native)."""
+    return int(_mod.tier_union_len(list(tiers)))
 
 
 def new_rrf_fuser(k: int, gate_top_m: int = 0, gate_min_score: float = 0.0) -> Any:

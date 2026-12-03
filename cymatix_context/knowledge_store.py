@@ -565,6 +565,50 @@ def _source_boost(
     return 0.0
 
 
+def _ordered_hits(handle, ids: List[str]) -> List[Tuple[str, float]]:
+    """``(gene_id, score)`` of the ids present in a ``NativeTier``, in the
+    tier's own order (the order the materialized path inserts them)."""
+    found = {}
+    for gid, hit in zip(ids, handle.lookup(ids)):
+        if hit is not None:
+            found[hit[0]] = (gid, hit[1])
+    return [found[i] for i in sorted(found)]
+
+
+def _shortlist_ids(rows) -> set:
+    """gene_id set of the BM25 shortlist rows (FTS5 rows or Tantivy dicts)."""
+    return {r["gene_id"] for r in rows}
+
+
+# Tiers query_docs records for a document AFTER authority and BEFORE the
+# access-rate tiebreaker, in pipeline order. _insert_scoped_contribs uses it
+# to put late-computed authority / access_rate entries where the unscoped
+# pipeline would have written them, so per-document key order (which breaks
+# ties in the legibility "fired=" list) is unchanged.
+_TIERS_BETWEEN_AUTHORITY_AND_ACCESS = ("harmonic", "sr", "entity_graph", "party_attr")
+
+
+def _insert_scoped_contribs(
+    contribs: Dict[str, float],
+    authority: Optional[float],
+    access_rate: Optional[float],
+) -> Dict[str, float]:
+    """Return *contribs* with authority / access_rate in pipeline position.
+
+    ``None`` leaves that key out, as the pipeline does for a zero boost.
+    """
+    head = {k: v for k, v in contribs.items()
+            if k not in _TIERS_BETWEEN_AUTHORITY_AND_ACCESS}
+    if authority is not None:
+        head["authority"] = authority
+    for k, v in contribs.items():
+        if k in _TIERS_BETWEEN_AUTHORITY_AND_ACCESS:
+            head[k] = v
+    if access_rate is not None:
+        head["access_rate"] = access_rate
+    return head
+
+
 def _authority_row_boost(
     source_id: Optional[str],
     raw_promoter: Optional[str],
@@ -2816,6 +2860,7 @@ class KnowledgeStore:
         rerank_by_class: Dict[str, Dict[str, float]],
         *,
         prefetched_access_maybe: Optional[Tuple[List[str], List[str]]] = None,
+        scope_ids: Optional[List[str]] = None,
     ) -> None:
         """Access-rate tiebreaker: score += 0.05 * min(accesses in the last
         hour, 5). Max 0.25; only breaks ties between equal scores.
@@ -2829,12 +2874,15 @@ class KnowledgeStore:
         through the same filter, visited in the same order as before. When
         ``prefetched_access_maybe`` (``(scanned_ids, maybe_ids)``) matches
         ``list(gene_scores.keys())`` exactly, the second index scan is skipped.
+        ``scope_ids`` restricts the pass to those keys, as for authority.
         """
         if not gene_scores:
             return
+        if scope_ids is not None and not scope_ids:
+            return
         from .storage.ddl import GENES_AUTHORITY_INDEX
 
-        rate_ids = list(gene_scores.keys())
+        rate_ids = list(gene_scores.keys()) if scope_ids is None else list(scope_ids)
         full_filter = (
             "SELECT gene_id, epigenetics FROM genes "
             "WHERE gene_id IN ({}) AND epigenetics IS NOT NULL "
@@ -2899,6 +2947,7 @@ class KnowledgeStore:
         rerank_by_class: Optional[Dict[str, Dict[str, float]]] = None,
         *,
         return_access_maybe: bool = False,
+        scope_ids: Optional[List[str]] = None,
     ) -> Optional[Tuple[List[str], List[str]]]:
         """
         Post-rank boosts that distinguish authoritative documents from tangential ones.
@@ -2913,15 +2962,21 @@ class KnowledgeStore:
 
         All boosts are additive to existing scores. Low risk — only raises
         the ceiling on already-scored documents, never adds new candidates.
+
+        ``scope_ids`` (a subset of ``gene_scores``' keys, in key order)
+        restricts the work to those documents; query_docs passes the pool
+        members inside the BM25 shortlist when only they can be ranked.
         """
         if not gene_scores:
             return
+        if scope_ids is not None and not scope_ids:
+            return None
 
         import time as _time
         now = _time.time()
         recency_window = 48 * 3600  # 48 hours in seconds
 
-        gene_ids = list(gene_scores.keys())
+        gene_ids = list(gene_scores.keys()) if scope_ids is None else list(scope_ids)
         lower_terms = [t.lower() for t in query_terms]
 
         # #327: the source-authority signal below matches query terms against
@@ -3105,6 +3160,150 @@ class KnowledgeStore:
                         tier_contrib.get(gid, {}).get("authority", 0.0) + boost
                     )
         return prefetched_access if return_access_maybe else None
+
+    def _compact_tiers_possible(
+        self,
+        party_id: Optional[str],
+        measurement: Any,
+        use_sr: Optional[bool],
+        use_entity_graph: Optional[bool],
+    ) -> bool:
+        """Whether this call may keep the tag tiers in Rust ("compact" mode).
+
+        Compact mode needs every consumer of the full candidate pool to be
+        off, so that only shortlisted documents' scores are ever read: RRF
+        with the BM25 shortlist, no tier that adds candidates or reads the
+        pool (PKI, SPLADE, ΣĒMA, dense, SR, entity graph,
+        party attribution, harmonic batching, layered fingerprints), no
+        per-stage capture and no live tier telemetry. Anything else keeps
+        the materialized path. ``CYMATIX_COMPACT_TIERS=0`` turns it off.
+        """
+        if os.environ.get("CYMATIX_COMPACT_TIERS", "1").strip().lower() in (
+            "0", "false", "off", "no",
+        ):
+            return False
+        if getattr(_native, "_mod", None) is None or not hasattr(
+            _native._mod, "tag_exact_and_lex_scan_h"
+        ):
+            return False
+        if self._fusion_mode != "rrf" or measurement is not None:
+            return False
+        if (not getattr(self, "_bm25_shortlist_enabled", False)
+                or self._bm25_prefilter_enabled or not self._fts_available):
+            return False
+        if party_id is not None:
+            return False
+        sr_on = self._sr_enabled if use_sr is None else bool(use_sr)
+        eg_on = (self._entity_graph_retrieval_enabled if use_entity_graph is None
+                 else bool(use_entity_graph))
+        if (sr_on or eg_on or self._pki_enabled
+                or self._splade_enabled or self._sema_codec is not None
+                or self._dense_embedding_enabled
+                or self._harmonic_batching_enabled):
+            return False
+        if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
+            return False
+        try:
+            from .telemetry import tier_contribution_histogram, tier_fired_counter
+            from .telemetry.otel import _NoopInstrument
+            if not (isinstance(tier_contribution_histogram(), _NoopInstrument)
+                    and isinstance(tier_fired_counter(), _NoopInstrument)):
+                return False
+        except Exception:
+            return False
+        return True
+
+    def _shortlist_scope_set(
+        self, shortlist_rows: Optional[list], query_terms: List[str],
+    ) -> Optional[set]:
+        """The BM25 shortlist id set when the shortlist is certain to filter
+        this call's RRF ranking, else None (score the whole pool).
+
+        Mirrors the shortlist block's own gates so that a non-None result
+        means the block will apply exactly this set. ``CYMATIX_SHORTLIST_SCOPE=0``
+        turns the scoped path off.
+        """
+        if os.environ.get("CYMATIX_SHORTLIST_SCOPE", "1").strip().lower() in (
+            "0", "false", "off", "no",
+        ):
+            return None
+        if self._fusion_mode != "rrf":
+            return None
+        if (not getattr(self, "_bm25_shortlist_enabled", False)
+                or self._bm25_prefilter_enabled or not self._fts_available):
+            return None
+        # Parent aggregation reads every candidate's accumulated score.
+        if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
+            return None
+        if not shortlist_rows or not [t for t in query_terms if len(t) > 2]:
+            return None
+        try:
+            ids = _shortlist_ids(shortlist_rows)
+        except Exception:
+            log.warning("shortlist scope unavailable; scoring the whole pool",
+                        exc_info=True)
+            return None
+        return ids or None
+
+    def _backfill_scoped_contribs(
+        self,
+        cur,
+        delivered_ids: List[str],
+        scope_set: set,
+        pool_scores: Dict[str, float],
+        pool_tc: Dict[str, Dict[str, float]],
+        n_keys_at_authority: int,
+        query_terms: List[str],
+        tier_handles: Optional[List[Tuple[str, Any]]] = None,
+    ) -> None:
+        """Give delivered pool documents outside the shortlist (co-activation
+        pull-ins) the authority / access_rate contributions the unscoped
+        pipeline would have published for them. Their ranking is unaffected
+        (they were not eligible); this keeps ``last_tier_contributions`` —
+        and so the legibility headers — identical.
+
+        ``tier_handles`` (compact mode): ``[(tier_name, NativeTier), ...]`` in
+        pipeline order for pool documents that were never copied into
+        ``pool_scores``; their tag-tier contributions are rebuilt from them.
+        """
+        cand = [g for g in delivered_ids if g not in scope_set]
+        if not cand:
+            return
+        rebuilt: Dict[str, Dict[str, float]] = {}
+        if tier_handles:
+            missing = [g for g in cand if g not in pool_scores]
+            if missing:
+                for name, handle in tier_handles:
+                    for g, hit in zip(missing, handle.lookup(missing)):
+                        if hit is not None:
+                            rebuilt.setdefault(g, {})[name] = hit[1]
+        todo = [g for g in cand if g in pool_scores or g in rebuilt]
+        if not todo:
+            return
+        import itertools
+        late = set(itertools.islice(pool_scores, n_keys_at_authority, None))
+        auth_ids = [g for g in todo if g not in late]
+        auth_tc: Dict[str, Dict[str, float]] = {}
+        if auth_ids:
+            self._apply_authority_boosts(
+                cur, {g: 0.0 for g in auth_ids}, query_terms, tier_contrib=auth_tc,
+            )
+        acc_tc: Dict[str, Dict[str, float]] = {}
+        try:
+            self._apply_access_rate_boosts(
+                cur, {g: 0.0 for g in todo}, acc_tc, {}, {},
+            )
+        except Exception:
+            log.debug("Access-rate backfill failed", exc_info=True)
+            acc_tc = {}
+        with self._last_query_scores_lock:
+            for g in todo:
+                auth = auth_tc.get(g, {}).get("authority")
+                acc = acc_tc.get(g, {}).get("access_rate")
+                base = pool_tc.get(g) if g in pool_tc else rebuilt.get(g)
+                if auth is None and acc is None and g not in rebuilt:
+                    continue
+                pool_tc[g] = _insert_scoped_contribs(base or {}, auth, acc)
 
     # ── Core retrieval (Step 2) — hybrid tags + FTS5 ────────────
 
@@ -3856,10 +4055,17 @@ class KnowledgeStore:
         # bit-for-bit as before — the master switch is what makes this knob
         # default-inert regardless of the two threshold values.
         _gate_top_m, _gate_min_score = self._rrf_gate_params()
+        # Compact mode (speed): tag tiers stay in Rust; see
+        # _compact_tiers_possible. Decided again below once the native
+        # target and the overlap pool are known.
+        _compact = self._compact_tiers_possible(
+            party_id, _measurement, use_sr, use_entity_graph,
+        )
         fuser = _Fuser(
             k=self._rrf_k,
             gate_top_m=_gate_top_m,
             gate_min_score=_gate_min_score,
+            lazy=_compact,
         )
 
         # ── Stage 3: re-rank-class additive collector ──────────────
@@ -4115,11 +4321,15 @@ class KnowledgeStore:
         _shortlist_fts_rows: Optional[list] = None
         _tp_weight = self._tag_prefix_weight
         _native_target = self._native_scan_target()
+        _tier_pool = self._tier_overlap_pool()
+        if _native_target is None or _tier_pool is None or not (self._fts_available and _fts_query):
+            _compact = False
 
-        def _fetch_tag_prefix(conn_getter) -> List[Tuple[str, float]]:
+        def _fetch_tag_prefix(conn_getter) -> Any:
             if _native_target is not None:
                 scored = _native.tag_prefix_scan(
                     _native_target[0], _tp_sql, _tp_params, _tp_weight, _native_target[1],
+                    handle=_compact,
                 )
                 if scored is not None:
                     return scored
@@ -4128,7 +4338,6 @@ class KnowledgeStore:
                 for r in conn_getter().execute(_tp_sql, _tp_params).fetchall()
             ]
 
-        _tier_pool = self._tier_overlap_pool()
         _tantivy_dir: Optional[str] = None
         if (
             _native_target is not None
@@ -4195,9 +4404,22 @@ class KnowledgeStore:
                 batch=_IN_BATCH_SIZE,
                 tag_idf_enabled=self._tag_idf_enabled,
                 tag_df_cap=self._tag_df_cap,
+                handles=_compact,
             )
 
-        if _fused_tag_res is not None:
+        # Compact mode: the tag tiers' pairs stay in Rust as NativeTier
+        # handles; only shortlisted documents are copied into gene_scores /
+        # tier_contrib (at Tier 3, once the shortlist is known).
+        _te_handle = _tp_handle = _lex_handle = None
+        if _compact and _fused_tag_res is not None:
+            _te_handle, _lex_handle = _fused_tag_res
+            _tag_exact_ranked = None
+        elif _compact:
+            _compact = False
+
+        if _te_handle is not None:
+            pass
+        elif _fused_tag_res is not None:
             _tag_exact_ranked, _native_lex_anchor = _fused_tag_res
             for _gid, tag_score in _tag_exact_ranked:
                 gene_scores[_gid] = tag_score
@@ -4289,20 +4511,101 @@ class KnowledgeStore:
         # tag_exact_weight)
         # which is monotone in match_count, so the rank order matches
         # the spec's "rank by match_count descending" rule (§4).
-        fuser.add_tier("tag_exact", _tag_exact_ranked, weight=self._tag_exact_weight)
+        if _te_handle is not None:
+            fuser.add_tier_native("tag_exact", _te_handle, weight=self._tag_exact_weight)
+        else:
+            fuser.add_tier("tag_exact", _tag_exact_ranked, weight=self._tag_exact_weight)
         _sig("tag_exact", _tag_exact_t0)
+
+        def _materialize_tag_exact() -> None:
+            """Leave compact mode: replay Tier 1 as the materialized path does."""
+            nonlocal _te_handle, _lex_handle, _native_lex_anchor
+            if _te_handle is None:
+                return
+            for _gid, _ts in _te_handle.to_list():
+                gene_scores[_gid] = _ts
+                tier_contrib.setdefault(_gid, {})["tag_exact"] = _ts
+            _native_lex_anchor = _lex_handle.to_list()
+            _te_handle = _lex_handle = None
 
         # ── Tier 2: prefix tag match (weight: tag_prefix_weight) ───
         # "server" matches "serverconfig", "server_api", etc.
         _tag_prefix_t0 = time.monotonic()
-        _tag_prefix_ranked: List[Tuple[str, float]] = _resolve_overlap(
+        _tag_prefix_ranked = _resolve_overlap(
             _tp_fut, lambda: _fetch_tag_prefix(lambda: cur))
 
-        for gid, prefix_score in _tag_prefix_ranked:
-            gene_scores[gid] = gene_scores.get(gid, 0) + prefix_score
-            tier_contrib.setdefault(gid, {})["tag_prefix"] = prefix_score
-        fuser.add_tier("tag_prefix", _tag_prefix_ranked, weight=self._tag_prefix_weight)
+        def _apply_tag_prefix(pairs) -> None:
+            for gid, prefix_score in pairs:
+                gene_scores[gid] = gene_scores.get(gid, 0) + prefix_score
+                tier_contrib.setdefault(gid, {})["tag_prefix"] = prefix_score
+
+        if not isinstance(_tag_prefix_ranked, list):
+            if _te_handle is not None:
+                _tp_handle = _tag_prefix_ranked
+                _tag_prefix_ranked = None
+                fuser.add_tier_native(
+                    "tag_prefix", _tp_handle, weight=self._tag_prefix_weight)
+            else:
+                _tag_prefix_ranked = _tag_prefix_ranked.to_list()
+        if _tag_prefix_ranked is not None:
+            if _te_handle is not None:
+                # Tier 1 stayed in Rust but Tier 2 fell back to Python.
+                _materialize_tag_exact()
+                _compact = False
+            _apply_tag_prefix(_tag_prefix_ranked)
+            fuser.add_tier("tag_prefix", _tag_prefix_ranked, weight=self._tag_prefix_weight)
         _sig("tag_prefix", _tag_prefix_t0)
+
+        def _leave_compact() -> None:
+            """Materialize both tag tiers into gene_scores / tier_contrib."""
+            nonlocal _compact, _tp_handle
+            _materialize_tag_exact()
+            if _tp_handle is not None:
+                _apply_tag_prefix(_tp_handle.to_list())
+                _tp_handle = None
+            _compact = False
+
+        # Compact mode: settle the shortlist now (Tier 3 reuses these rows).
+        _fts_prefetched: Optional[Tuple[Optional[list], Optional[BaseException]]] = None
+        _compact_hits: set = set()
+        _compact_ids: List[str] = []
+        if _compact:
+            try:
+                _fts_prefetched = (
+                    _resolve_overlap(_fts_fut, lambda: _run_fts_fetch(cur)), None)
+            except Exception as _fts_exc:  # re-raised inside Tier 3's handler
+                _fts_prefetched = (None, _fts_exc)
+            _cp_rows = _fts_prefetched[0]
+            _cp_union = _native.tier_union_len(
+                [h for h in (_te_handle, _tp_handle) if h is not None])
+            _bind_limit = _sqlite_variable_limit(getattr(cur, "connection", None))
+            # Ids copied out of the handles: everything the shortlist or the
+            # FTS tier can touch, plus documents an earlier tier (filename
+            # anchor) already put in the pool, whose tag scores overwrite /
+            # add exactly as in the materialized path.
+            _cp_ids = list(dict.fromkeys(
+                list(gene_scores)
+                + [r["gene_id"] for r in (_cp_rows or [])[:max(
+                    _fts_fetch_depth, self._bm25_shortlist_size)]]
+            ))
+            if (not _cp_rows
+                    or self._shortlist_scope_set(
+                        _cp_rows[:self._bm25_shortlist_size], query_terms) is None
+                    or 2 * _cp_union <= _bind_limit
+                    or max(self.corpus_size(), 100) < _cp_union + len(_cp_ids)):
+                # The shortlist might not filter, the pool is small enough
+                # for Tier 5 to read it, or lex_anchor's IDF total could move:
+                # take the materialized path.
+                _leave_compact()
+            else:
+                _te_hits = _ordered_hits(_te_handle, _cp_ids)
+                _tp_hits = _ordered_hits(_tp_handle, _cp_ids) if _tp_handle is not None else []
+                for _gid, _ts in _te_hits:
+                    gene_scores[_gid] = _ts
+                    tier_contrib.setdefault(_gid, {})["tag_exact"] = _ts
+                _apply_tag_prefix(_tp_hits)
+                _compact_hits = {g for g, _ in _te_hits} | {g for g, _ in _tp_hits}
+                _compact_ids = _cp_ids
 
         # ── Tier 3: FTS5 content search (cap: 2.0 × fts5_weight) ───
         if self._fts_available:
@@ -4310,10 +4613,15 @@ class KnowledgeStore:
             _fts5_t0 = time.monotonic()
             if _fts_query:
                 try:
-                    _fts_all_rows = _resolve_overlap(
-                        _fts_fut,
-                        lambda: _run_fts_fetch(cur),
-                    )
+                    if _fts_prefetched is not None:
+                        if _fts_prefetched[1] is not None:
+                            raise _fts_prefetched[1]
+                        _fts_all_rows = _fts_prefetched[0]
+                    else:
+                        _fts_all_rows = _resolve_overlap(
+                            _fts_fut,
+                            lambda: _run_fts_fetch(cur),
+                        )
                     if _shortlist_can_reuse:
                         _shortlist_fts_rows = _fts_all_rows[:self._bm25_shortlist_size]
                     fts_rows = _fts_all_rows[:_fts_fetch_depth]
@@ -4706,12 +5014,20 @@ class KnowledgeStore:
         # #552: reuse term_df already counted during native tag_postings_scan,
         # or fetch all unique terms in one batched GROUP BY query instead of N
         # serial per-term queries.
-        if (_native_lex_anchor is not None
+        _lex_anchor_ranked: Optional[List[Tuple[str, float]]] = None
+        if _lex_handle is not None:
+            # Compact: the decision at Tier 2 guaranteed corpus_size() covers
+            # the pool, so total_genes_est == _native_lex_total_est here.
+            for gid, boost in _ordered_hits(_lex_handle, _compact_ids):
+                gene_scores[gid] = gene_scores.get(gid, 0) + boost
+                tier_contrib.setdefault(gid, {})["lex_anchor"] = boost
+                _compact_hits.add(gid)
+        elif (_native_lex_anchor is not None
                 and total_genes_est == _native_lex_total_est):
             for gid, boost in _native_lex_anchor:
                 gene_scores[gid] = gene_scores.get(gid, 0) + boost
                 tier_contrib.setdefault(gid, {})["lex_anchor"] = boost
-            _lex_anchor_ranked: List[Tuple[str, float]] = _native_lex_anchor
+            _lex_anchor_ranked = _native_lex_anchor
         else:
             if _postings is None:
                 _postings, _native_term_df = self._tag_postings_with_df(
@@ -4755,21 +5071,43 @@ class KnowledgeStore:
                 for gid, contribs in tier_contrib.items()
                 if "lex_anchor" in contribs
             ]
-        fuser.add_tier(
-            "lex_anchor", _lex_anchor_ranked, weight=self._lex_anchor_weight,
-        )
+        if _lex_handle is not None:
+            fuser.add_tier_native(
+                "lex_anchor", _lex_handle, weight=self._lex_anchor_weight,
+            )
+        else:
+            fuser.add_tier(
+                "lex_anchor", _lex_anchor_ranked, weight=self._lex_anchor_weight,
+            )
         _sig("lex_anchor", _lex_anchor_t0)
+
+        # Compact: the pool size every pool reader below would have seen.
+        _compact_pool_total: Optional[int] = None
+        if _compact:
+            _compact_pool_total = _native.tier_union_len(
+                [h for h in (_te_handle, _tp_handle, _lex_handle) if h is not None]
+            ) + sum(1 for g in gene_scores if g not in _compact_hits)
 
         # ── Authority boosts: distinguish "about X" from "mentions X" ──
         # Stage 3: thread rerank_additive + tier_contrib so RRF mode
         # can apply the authority bonus on top of the fused score.
         _authority_t0 = time.monotonic()
+        # Shortlist scope: when the BM25 shortlist will restrict the RRF
+        # ranking, authority and access-rate (post-fusion additives) only
+        # matter for pool members inside it — compute them there alone.
+        _scope_set = self._shortlist_scope_set(_shortlist_fts_rows, query_terms)
+        _n_keys_at_authority = len(gene_scores)
+        _authority_scope = (
+            None if _scope_set is None
+            else [g for g in gene_scores if g in _scope_set]
+        )
         _prefetched_access_maybe = self._apply_authority_boosts(
             cur, gene_scores, query_terms,
             rerank_additive=rerank_additive,
             tier_contrib=tier_contrib,
             rerank_by_class=rerank_by_class,
             return_access_maybe=True,
+            scope_ids=_authority_scope,
         )
         _sig("authority", _authority_t0)
 
@@ -4778,9 +5116,31 @@ class KnowledgeStore:
         # harmonically linked to OTHER candidates (mutual reinforcement).
         # Weight: harmonic_weight per link (default 1.0), capped at a
         # total bonus of 3.0 × harmonic_weight (default 3.0) — #202.
-        _pool_total = len(gene_scores)  # #493: pool reaching Tier 5
+        _pool_total = (  # #493: pool reaching Tier 5
+            len(gene_scores) if _compact_pool_total is None else _compact_pool_total
+        )
         _harmonic_t0 = time.monotonic()
-        if use_harmonic and gene_scores:
+        if use_harmonic and _compact_pool_total is not None:
+            # Compact mode is only taken when the pool binds more parameters
+            # than SQLite allows and harmonic batching is off: Tier 5 skips.
+            try:
+                _has_harmonic = cur.execute(
+                    "SELECT COUNT(*) FROM sqlite_master "
+                    "WHERE type='table' AND name='harmonic_links'"
+                ).fetchone()[0]
+            except Exception:
+                _has_harmonic = False
+            if _has_harmonic and not self._harmonic_limit_warned:
+                self._harmonic_limit_warned = True
+                log.warning(
+                    "Harmonic tier skipped: %d candidates would "
+                    "bind %d parameters, over "
+                    "SQLITE_LIMIT_VARIABLE_NUMBER=%d (#431); "
+                    "further skips on this store are silent",
+                    _pool_total, 2 * _pool_total,
+                    _sqlite_variable_limit(getattr(cur, "connection", None)),
+                )
+        elif use_harmonic and gene_scores:
             try:
                 _has_harmonic = cur.execute(
                     "SELECT COUNT(*) FROM sqlite_master "
@@ -4936,6 +5296,10 @@ class KnowledgeStore:
                 self._apply_access_rate_boosts(
                     cur, gene_scores, tier_contrib, rerank_additive, rerank_by_class,
                     prefetched_access_maybe=_prefetched_access_maybe,
+                    scope_ids=(
+                        None if _scope_set is None
+                        else [g for g in gene_scores if g in _scope_set]
+                    ),
                 )
             except Exception:
                 log.debug("Access-rate tiebreaker failed", exc_info=True)
@@ -4990,6 +5354,10 @@ class KnowledgeStore:
 
         if _measurement is not None:
             _measurement.record("pre_shortlist", gene_scores)
+        # Pool-wide maps as published above (the shortlist rebinds the
+        # locals); the scoped path backfills delivered documents into them.
+        _pool_scores = gene_scores
+        _pool_tc = tier_contrib
         _shortlist_status = "not_applied"
         # Why the filter did not run: a configuration gate that never opened
         # is a different fact from a query with no usable terms (#453).
@@ -5021,16 +5389,20 @@ class KnowledgeStore:
             try:
                 bm25_terms = [t for t in query_terms if len(t) > 2]
                 if bm25_terms:
-                    if _shortlist_fts_rows is not None:
-                        shortlist_rows = _shortlist_fts_rows
+                    if _scope_set is not None:
+                        # Same rows, already turned into the id set above.
+                        shortlist = _scope_set
                     else:
-                        bm25_match = " OR ".join(f'"{t}"' for t in bm25_terms)
-                        shortlist_rows = cur.execute(
-                            "SELECT gene_id FROM genes_fts "
-                            "WHERE genes_fts MATCH ? ORDER BY rank LIMIT ?",
-                            (bm25_match, self._bm25_shortlist_size),
-                        ).fetchall()
-                    shortlist = {r["gene_id"] for r in shortlist_rows}
+                        if _shortlist_fts_rows is not None:
+                            shortlist_rows = _shortlist_fts_rows
+                        else:
+                            bm25_match = " OR ".join(f'"{t}"' for t in bm25_terms)
+                            shortlist_rows = cur.execute(
+                                "SELECT gene_id FROM genes_fts "
+                                "WHERE genes_fts MATCH ? ORDER BY rank LIMIT ?",
+                                (bm25_match, self._bm25_shortlist_size),
+                            ).fetchall()
+                        shortlist = _shortlist_ids(shortlist_rows)
                     # Empty shortlist (BM25 found nothing) → don't filter;
                     # the tier-only ranking is better than nothing.
                     if shortlist:
@@ -5425,6 +5797,18 @@ class KnowledgeStore:
             if g.gene_id not in seen:
                 seen.add(g.gene_id)
                 result.append(g)
+
+        if _scope_set is not None:
+            self._backfill_scoped_contribs(
+                cur, [g.gene_id for g in result[:limit]], _scope_set,
+                _pool_scores, _pool_tc, _n_keys_at_authority, query_terms,
+                tier_handles=(
+                    [(n, h) for n, h in (("tag_exact", _te_handle),
+                                         ("tag_prefix", _tp_handle),
+                                         ("lex_anchor", _lex_handle)) if h is not None]
+                    if _compact else None
+                ),
+            )
 
         with self._last_query_scores_lock:
             self.last_signal_timings = dict(_sig_ms)
