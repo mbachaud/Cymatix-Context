@@ -45,6 +45,7 @@ from .accel import (
     clear_parse_caches,
     batch_update_epigenetics,
 )
+from . import native as _native
 from .exceptions import PromoterMismatch
 from .hardware import SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
@@ -71,6 +72,43 @@ _COVERAGE_TOKEN_RE = re.compile(r"[a-z0-9_/\-]+")
 # SQLite's default SQLITE_LIMIT_COMPOUND_SELECT: max members of one
 # compound SELECT. _tag_prefix_sql nests its per-term UNION ALL to stay under it.
 _COMPOUND_SELECT_LIMIT = 500
+
+# #552 tag-search: Tier-2 prefix and Tier-3 FTS MATCH fetches run on a small
+# per-store worker pool (own mode=ro reader per worker thread) while Tier 1
+# runs on the caller. Two workers = the two overlapped fetches of one query;
+# under concurrent queries a task that has not started is run inline instead
+# of queueing, so a busy pool is never slower than the serial path.
+# CYMATIX_TIER_SQL_OVERLAP=0 (or the tier_sql_overlap kwarg) turns it off.
+_TIER_POOL_WORKERS = 2
+_OFF_VALUES = ("0", "false", "no", "off")
+
+
+def _tier_sql_overlap_from_env() -> bool:
+    return os.environ.get("CYMATIX_TIER_SQL_OVERLAP", "1").strip().lower() not in _OFF_VALUES
+
+
+def _fts_match_sql(prefilter_bare_clause: str) -> str:
+    """Tier-3 MATCH fetch; one text for the serial and the overlapped path."""
+    return f"""
+                        SELECT gene_id, rank
+                        FROM genes_fts
+                        WHERE genes_fts MATCH ?
+                        {prefilter_bare_clause}
+                        ORDER BY rank
+                        LIMIT ?
+                        """
+
+
+def _resolve_overlap(fut, inline):
+    """Result of an overlapped fetch, or ``inline()`` when it never started.
+
+    A task still queued (pool busy with other queries) is cancelled and run on
+    the caller, so a saturated pool degrades to the serial path, not worse.
+    A worker's exception re-raises here, where the serial fetch would raise.
+    """
+    if fut is not None and fut.cancel():
+        fut = None
+    return inline() if fut is None else fut.result()
 
 
 # ── Struggle 1 fix: source-path deny list ───────────────────────────────
@@ -396,6 +434,49 @@ _CORPUS_SIZE_TTL = 60.0
 # loops when callers pass huge candidate sets).
 _IN_BATCH_SIZE = 500
 
+
+def _authority_head_select(use_index: bool, include_access_rate: bool = False) -> str:
+    """Authority fetch: full source_id plus the promoter/epigenetics heads.
+
+    Spelled exactly as ``storage.ddl.GENES_AUTHORITY_INDEX`` indexes them so
+    SQLite can answer it from that index. ``use_index`` adds ``INDEXED BY``:
+    without it the planner picks the unique primary-key index for the
+    ``gene_id`` lookup and reads the full rows anyway (observed on the 947k
+    ERB bed, SQLite 3.50, no ``sqlite_stat1``). When ``include_access_rate``
+    is True, also projects the 5th index column
+    (``AUTHORITY_EMPTY_ACCESSES_SQL``) so the native scan can prefilter
+    ``access_rate`` in the same single index pass. Concatenated, not formatted:
+    the promoter expression contains literal braces. Callers append
+    ``"<placeholders>)"``. (Imported lazily: ``storage`` imports this module.)
+    """
+    from .storage import ddl
+
+    hint = f" INDEXED BY {ddl.GENES_AUTHORITY_INDEX}" if use_index else ""
+    extra = f", {ddl.AUTHORITY_EMPTY_ACCESSES_SQL}" if include_access_rate else ""
+    return (
+        "SELECT gene_id, " + ddl.AUTHORITY_SOURCE_SQL + ", "
+        + ddl.AUTHORITY_PROMOTER_HEAD_SQL + ", " + ddl.AUTHORITY_EPI_HEAD_SQL
+        + extra
+        + " FROM genes" + hint + " WHERE gene_id IN ("
+    )
+
+
+def _access_rate_index_select() -> str:
+    """Index-only access-rate prefilter: candidates that MAY have accesses.
+
+    Drops rows whose epigenetics contains the exact ``"recent_accesses":[]``
+    (the legacy ``NOT LIKE`` filter drops them too) and NULL epigenetics,
+    answered from ``storage.ddl.GENES_AUTHORITY_INDEX``. Callers append
+    ``"<placeholders>)"``.
+    """
+    from .storage import ddl
+
+    return (
+        f"SELECT gene_id FROM genes INDEXED BY {ddl.GENES_AUTHORITY_INDEX} "
+        f"WHERE {ddl.AUTHORITY_EMPTY_ACCESSES_SQL} = 0 AND gene_id IN ("
+    )
+
+
 # created_at as serialized by DocumentSignals.model_dump_json (first key,
 # compact form). Anything not in exactly this shape takes the model parse.
 _CREATED_AT_RE = re.compile(
@@ -403,6 +484,48 @@ _CREATED_AT_RE = re.compile(
 )
 # domains as serialized by DocumentTags.model_dump_json (first key).
 _DOMAINS_RE = re.compile(r'\{"domains":\[([^\]]*)\]')
+
+
+def _domain_hit_fast(raw_promoter, lower_terms: List[str]) -> Optional[bool]:
+    """Domain-primacy answer from the compact serialized prefix, or None.
+
+    None means the prefix does not settle it and the model parse must. The
+    answer depends only on the text up to the first ``]``, so it is the same
+    for the full promoter and for its head as stored in the authority index
+    (``storage.ddl.AUTHORITY_PROMOTER_HEAD_SQL``). A non-str value raises
+    TypeError, as the regex always has.
+    """
+    m = _DOMAINS_RE.match(raw_promoter)
+    if m is None:
+        return None
+    g = m.group(1)
+    if g.isascii() and "\\" not in g:
+        gl = g.lower()
+        if not any(t in gl for t in lower_terms):
+            return False
+    try:
+        doms = json_loads("[" + g + "]")
+    except ValueError:
+        return None  # e.g. a domain containing "]" truncated the match
+    if doms is not None and all(isinstance(d, str) for d in doms):
+        top = {d.lower() for d in doms[:3]}
+        return any(t in top for t in lower_terms)
+    return None
+
+
+def _created_at_fast(raw_epigenetics) -> Optional[float]:
+    """created_at read from the compact serialized prefix, or None.
+
+    None means the model parse must decide. The regex match ends at the
+    first ``,`` or ``}`` after the number, so a head of the epigenetics text
+    that contains that character gives the same answer as the full text, and
+    a shorter head gives None (``storage.ddl.AUTHORITY_EPI_HEAD_SQL``).
+    """
+    m = (_CREATED_AT_RE.match(raw_epigenetics)
+         if raw_epigenetics.startswith('{"created_at"') else None)
+    if m is None:
+        return None
+    return float(m.group(1))
 
 
 def _primary_domain_hit(raw_promoter: str, lower_terms: List[str]) -> bool:
@@ -413,25 +536,124 @@ def _primary_domain_hit(raw_promoter: str, lower_terms: List[str]) -> bool:
     domains list is read directly (and rejected by substring before decoding).
     Any other shape falls back to the model parse.
     """
-    m = _DOMAINS_RE.match(raw_promoter)
-    if m is not None:
-        g = m.group(1)
-        if g.isascii() and "\\" not in g:
-            gl = g.lower()
-            if not any(t in gl for t in lower_terms):
-                return False
-        try:
-            doms = json_loads("[" + g + "]")
-        except ValueError:
-            doms = None  # e.g. a domain containing "]" truncated the match
-        if doms is not None and all(isinstance(d, str) for d in doms):
-            top = {d.lower() for d in doms[:3]}
-            return any(t in top for t in lower_terms)
+    hit = _domain_hit_fast(raw_promoter, lower_terms)
+    if hit is not None:
+        return hit
     prom = parse_promoter(raw_promoter)
     if prom and prom.domains:
         top = {d.lower() for d in prom.domains[:3]}
         return any(t in top for t in lower_terms)
     return False
+
+
+def _source_boost(
+    source_id: Optional[str],
+    lower_terms: List[str],
+    term_weight: Optional[Callable[[str], float]] = None,
+) -> float:
+    """Source-authority part of the authority boost (+2.0, or weighted)."""
+    source = (source_id or "").lower()
+    if source:
+        matched = [t for t in lower_terms if t in source]
+        if matched:
+            if term_weight is not None:
+                # Credit the most selective term that matched, rather than
+                # summing: a path matching both "cymatix" and "fusion" is
+                # authoritative because of "fusion".
+                return 2.0 * max(term_weight(t) for t in matched)
+            return 2.0
+    return 0.0
+
+
+def _authority_row_boost(
+    source_id: Optional[str],
+    raw_promoter: Optional[str],
+    raw_epigenetics: Optional[str],
+    lower_terms: List[str],
+    now: float,
+    recency_window: float,
+    term_weight: Optional[Callable[[str], float]] = None,
+) -> float:
+    """Authority boost for one candidate: the Python reference (#552).
+
+    The native kernel (``cymatix_context.native.authority_boosts``) must
+    match this exactly on every row it decides. Three additive signals:
+
+      1. Source authority (+2.0): a query term occurs in the source path.
+         With ``term_weight`` (authority_path_selectivity on), +2.0 times
+         the weight of the most selective matched term instead.
+      2. Domain primacy (+1.5): a query term equals a top-3 tags domain.
+      3. Creation recency (+0.5): created within ``recency_window`` seconds.
+
+    Malformed promoter/epigenetics JSON adds nothing for that signal.
+    """
+    boost = 0.0
+    boost += _source_boost(source_id, lower_terms, term_weight)
+
+    # Perf (perf/fusion-pool): a pydantic parse per candidate is the
+    # dominant post-tier cost on 100k+ pools; see _primary_domain_hit.
+    try:
+        if raw_promoter and _primary_domain_hit(raw_promoter, lower_terms):
+            boost += 1.5
+    except Exception:
+        pass
+
+    # Read created_at straight from the serialized JSON (same float the
+    # model would parse); fall back to the model parse when the key is not
+    # found in the expected form.
+    try:
+        if raw_epigenetics:
+            created_at = _created_at_fast(raw_epigenetics)
+            if created_at is None:
+                created_at = parse_epigenetics(raw_epigenetics).created_at
+            if created_at > 0:
+                age = now - created_at
+                if 0 < age < recency_window:
+                    boost += 0.5
+    except Exception:
+        pass
+
+    return boost
+
+
+def _authority_head_boost(
+    source_id: Optional[str],
+    promoter_head,
+    epi_head,
+    lower_terms: List[str],
+    now: float,
+    recency_window: float,
+    term_weight: Optional[Callable[[str], float]] = None,
+) -> Optional[float]:
+    """Authority boost from the indexed heads, or None to use the full row.
+
+    The heads are the short prefixes of ``promoter`` and ``epigenetics``
+    that ``storage.ddl`` indexes (``AUTHORITY_*_HEAD_SQL``). Returns the
+    value ``_authority_row_boost`` gives for the full row whenever both
+    fast paths settle on the heads, and None otherwise (the model parse is
+    needed, the head was cut short, or a value is not str). An empty head
+    means the full value was empty too, which adds nothing, as in the
+    reference. ``source_id`` is the full value; the index reports any
+    non-text source as a placeholder blob, which also yields None here.
+    """
+    if source_id is not None and not isinstance(source_id, str):
+        return None
+    try:
+        dom = _domain_hit_fast(promoter_head, lower_terms) if promoter_head else False
+        created = _created_at_fast(epi_head) if epi_head else 0.0
+    except Exception:
+        return None
+    if dom is None or created is None:
+        return None
+    boost = 0.0
+    boost += _source_boost(source_id, lower_terms, term_weight)
+    if dom:
+        boost += 1.5
+    if created > 0:
+        age = now - created
+        if 0 < age < recency_window:
+            boost += 0.5
+    return boost
 
 
 def _iter_in_batches(items, batch_size: int = _IN_BATCH_SIZE):
@@ -776,6 +998,9 @@ class KnowledgeStore:
         splade_weight: float = 3.5,
         tag_exact_weight: float = 3.0,
         tag_prefix_weight: float = 1.5,
+        # #552: overlap the Tier-2/3 fetches with Tier 1 on worker readers.
+        # None = env CYMATIX_TIER_SQL_OVERLAP (default on). Output-identical.
+        tier_sql_overlap: Optional[bool] = None,
         # Issue #327: Tier-1 tag-IDF discipline (default off — flat legacy
         # scoring). See RetrievalConfig.tag_idf_enabled for the receipt.
         tag_idf_enabled: bool = False,
@@ -870,6 +1095,9 @@ class KnowledgeStore:
         self.read_only = read_only
         self._cover_index_autobuild = cover_index_autobuild
         self._cover_index_builder = None
+        # Set only inside storage.bulk.deferred_secondary_indexes(): upserts
+        # then use delete paths that need no deferred (dropped) index.
+        self._bulk_deferred_indexes = False
         self._mem_plan = mem_plan
         self.synonym_map = synonym_map or {}
         self._sema_codec = sema_codec  # Optional SemaCodec for Tier 4 retrieval
@@ -1022,6 +1250,12 @@ class KnowledgeStore:
         self._tag_df_cap: float = float(tag_df_cap)
         self._splade_df_cap_fraction: float = float(splade_df_cap_fraction)
         self._tag_prefix_weight: float = float(tag_prefix_weight)
+        self._tier_sql_overlap: bool = (
+            _tier_sql_overlap_from_env() if tier_sql_overlap is None
+            else bool(tier_sql_overlap)
+        )
+        self._tier_pool = None
+        self._tier_pool_lock = threading.Lock()
         self._sema_boost_weight: float = float(sema_boost_weight)
         self._sema_cold_weight: float = float(sema_cold_weight)
         self._lex_anchor_weight: float = float(lex_anchor_weight)
@@ -1228,6 +1462,11 @@ class KnowledgeStore:
         # BEGIN around SELECTs. Without it, the first read pins a WAL snapshot
         # for the lifetime of the process and prevents wal_checkpoint(TRUNCATE)
         # from advancing — which is the dominant cause of WAL bloat.
+        # #552 follow-up: readers get a page cache that holds
+        # idx_genes_authority when the store has it (hardware.reader_cache_fit).
+        self._reader_fit_lock = threading.Lock()
+        self._reader_fit_count = 0
+        self._reader_fit_size: Optional[int] = None
         if self.path != ":memory:":
             self._reader = sqlite3.connect(
                 f"file:{self.path}?mode=ro", uri=True,
@@ -1242,6 +1481,8 @@ class KnowledgeStore:
             # share the scaled cache figure and the same mmap window.
             self._reader.execute(f"PRAGMA cache_size={self._sqlite_plan.reader_cache_size}")
             self._reader.execute(f"PRAGMA mmap_size={self._sqlite_plan.mmap_size}")
+            self._reader.execute("PRAGMA temp_store=MEMORY")
+            self._fit_reader_cache(self._reader)
         else:
             self._reader = None
         # Perf slice 2: per-thread reader connections (see read_conn).
@@ -1951,7 +2192,56 @@ class KnowledgeStore:
         _plan = self._mem_plan if self._mem_plan is not None else sqlite_memory_budget(1)
         conn.execute(f"PRAGMA cache_size={_plan.reader_cache_size}")
         conn.execute(f"PRAGMA mmap_size={_plan.mmap_size}")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        self._fit_reader_cache(conn)
         return conn
+
+    def _fit_reader_cache(self, conn: sqlite3.Connection) -> None:
+        """Enlarge a reader's page cache to hold idx_genes_authority.
+
+        No-op unless the index exists and ``hardware.reader_cache_fit``
+        grants a size (env switch, memory profile, RAM budget). Readers
+        opened before an autobuild finishes keep their cache until reopened.
+        Never raises: a failed probe leaves the plan's cache in place.
+        """
+        from .hardware import reader_cache_fit
+        from .storage.ddl import GENES_AUTHORITY_INDEX
+
+        try:
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                (GENES_AUTHORITY_INDEX,),
+            ).fetchone() is None:
+                return
+            rows = conn.execute("SELECT MAX(rowid) FROM genes").fetchone()[0] or 0
+            base = conn.execute("PRAGMA cache_size").fetchone()[0]
+            with self._reader_fit_lock:
+                size = reader_cache_fit(base, rows, self._reader_fit_count)
+                if size is None:
+                    return
+                conn.execute(f"PRAGMA cache_size={size}")
+                self._reader_fit_count += 1
+                self._reader_fit_size = size
+            if self._reader_fit_count == 1:
+                log.info(
+                    "reader page cache sized to hold %s: cache_size=%d (base %d, "
+                    "%d rows); disable with %s=0",
+                    GENES_AUTHORITY_INDEX, size, base, rows, "CYMATIX_SQLITE_READER_CACHE_FIT",
+                )
+        except sqlite3.Error:
+            log.warning("reader cache fit skipped", exc_info=True)
+
+    def reader_cache_status(self) -> Dict[str, Any]:
+        """What the reader cache fit did, for /admin/config-dump and receipts."""
+        from .hardware import READER_CACHE_FIT_ENV
+
+        env = os.environ.get(READER_CACHE_FIT_ENV, "").strip().lower()
+        return {
+            "fit_enabled": env not in ("0", "false", "off", "no"),
+            "fitted_readers": self._reader_fit_count,
+            "fitted_cache_size": self._reader_fit_size,
+            "plan_reader_cache_size": self._sqlite_plan.reader_cache_size,
+        }
 
     @contextmanager
     def _harmonic_candidate_rows(self, cur, candidate_ids, *, batched=False):
@@ -2285,6 +2575,24 @@ class KnowledgeStore:
                     from .storage.indexes import fetch_fts_source_row
                     prior_fts_row = fetch_fts_source_row(cur, gene_id)
 
+                # Bulk mode (storage.bulk.deferred_secondary_indexes): the
+                # gene_id-keyed secondary indexes on entity_graph and
+                # filename_index are dropped, so their `WHERE gene_id = ?`
+                # deletes would scan the whole table. A new gene has no rows
+                # to delete; a re-upsert deletes by primary key instead, keyed
+                # from the prior row's entity tags and source_id (captured
+                # here, before the promoter rows are rebuilt).
+                bulk = self._bulk_deferred_indexes
+                bulk_prior_entities = None
+                bulk_prior_source = None
+                if bulk and prior is not None:
+                    bulk_prior_entities = [r[0] for r in cur.execute(
+                        "SELECT tag_value FROM promoter_index "
+                        "WHERE gene_id = ? AND tag_type = 'entity'",
+                        (gene_id,),
+                    ).fetchall()]
+                    bulk_prior_source = prior["source_id"]
+
                 cur.execute(
                     "INSERT OR REPLACE INTO genes "
                     "(gene_id, content, complement, codons, promoter, epigenetics, "
@@ -2335,7 +2643,12 @@ class KnowledgeStore:
                     sync_splade_index,
                     resolve_splade_enabled,
                 )
-                rebuild_promoter_index(cur, gene_id, gene)
+                # Bulk-only kwargs are passed only in bulk mode, so the normal
+                # path calls each helper exactly as before.
+                if bulk and prior is None:
+                    rebuild_promoter_index(cur, gene_id, gene, delete_first=False)
+                else:
+                    rebuild_promoter_index(cur, gene_id, gene)
                 sync_fts5(
                     cur, gene_id, gene, self._fts_available,
                     delete_first=prior is not None,
@@ -2346,10 +2659,19 @@ class KnowledgeStore:
                     cur, gene_id, gene, self._entity_graph_enabled,
                     autolink_enabled=self._entity_autolink_enabled,
                     hub_cutoff=self._entity_autolink_hub_cutoff,
+                    **({"bulk": True, "bulk_prior_entities": bulk_prior_entities}
+                       if bulk else {}),
                 )
                 if self._pki_write:
                     sync_path_key_index(cur, gene_id, gene)
-                sync_filename_index(cur, gene_id, gene.source_id)
+                if bulk:
+                    sync_filename_index(
+                        cur, gene_id, gene.source_id, bulk=True,
+                        bulk_prior_source=bulk_prior_source,
+                        bulk_is_new=prior is None,
+                    )
+                else:
+                    sync_filename_index(cur, gene_id, gene.source_id)
                 # Issue #164: size-aware SPLADE auto-toggle. Refresh the cached
                 # gene_count whenever EITHER threshold is opted in; otherwise
                 # the resolver short-circuits to the static flag and the count
@@ -2485,6 +2807,88 @@ class KnowledgeStore:
             out[gid] = float(sum(1 for t in term_set if t in tokens))
         return out
 
+    def _apply_access_rate_boosts(
+        self,
+        cur,
+        gene_scores: Dict[str, float],
+        tier_contrib: Dict[str, Dict[str, float]],
+        rerank_additive: Dict[str, float],
+        rerank_by_class: Dict[str, Dict[str, float]],
+        *,
+        prefetched_access_maybe: Optional[Tuple[List[str], List[str]]] = None,
+    ) -> None:
+        """Access-rate tiebreaker: score += 0.05 * min(accesses in the last
+        hour, 5). Max 0.25; only breaks ties between equal scores.
+
+        Perf (perf/fusion-pool): rows serialized with an empty
+        ``recent_accesses`` have access_rate() == 0.0 and can never earn a
+        bonus, so SQLite drops them before Python sees them; differently
+        formatted rows are kept and parsed. #552 follow-up: when
+        ``idx_genes_authority`` exists, rows with an exact empty list are
+        dropped from the index alone, and only the rest are read in full
+        through the same filter, visited in the same order as before. When
+        ``prefetched_access_maybe`` (``(scanned_ids, maybe_ids)``) matches
+        ``list(gene_scores.keys())`` exactly, the second index scan is skipped.
+        """
+        if not gene_scores:
+            return
+        from .storage.ddl import GENES_AUTHORITY_INDEX
+
+        rate_ids = list(gene_scores.keys())
+        full_filter = (
+            "SELECT gene_id, epigenetics FROM genes "
+            "WHERE gene_id IN ({}) AND epigenetics IS NOT NULL "
+            "AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'"
+        )
+        maybe: Optional[List[str]] = None
+        if (prefetched_access_maybe is not None
+                and prefetched_access_maybe[0] == rate_ids):
+            maybe = prefetched_access_maybe[1]
+        else:
+            use_index = cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                (GENES_AUTHORITY_INDEX,),
+            ).fetchone() is not None
+            if use_index:
+                try:
+                    sel = _access_rate_index_select()
+                    maybe = []
+                    for _ph, _batch in _iter_in_batches(rate_ids):
+                        maybe.extend(r[0] for r in cur.execute(sel + _ph + ")", _batch))
+                except sqlite3.OperationalError as exc:
+                    if "no such index" not in str(exc).lower():
+                        raise
+                    maybe = None  # dropped after the check above
+
+        epi_rows: list = []
+        if maybe is not None:
+            if maybe:
+                by_id = {}
+                for _ph, _batch in _iter_in_batches(maybe):
+                    for r in cur.execute(full_filter.format(_ph), _batch):
+                        by_id[r[0]] = r
+                epi_rows = [by_id[g] for g in maybe if g in by_id]
+        else:
+            for _ph, _batch in _iter_in_batches(rate_ids):
+                epi_rows.extend(cur.execute(full_filter.format(_ph), _batch).fetchall())
+
+        for er in epi_rows:
+            try:
+                epi = parse_epigenetics(er[1])
+                rate = epi.access_rate(3600.0)
+                if rate > 0:
+                    bonus = 0.05 * min(rate * 3600.0, 5.0)
+                    gid = er[0]
+                    gene_scores[gid] += bonus
+                    tier_contrib.setdefault(gid, {})["access_rate"] = bonus
+                    # Stage 3: post-fusion additive (tiebreaker class).
+                    rerank_additive[gid] = rerank_additive.get(gid, 0.0) + bonus
+                    # Issue #255 (PR-2): mirror into per-class map.
+                    _acc_cls = rerank_by_class.setdefault("access_rate", {})
+                    _acc_cls[gid] = _acc_cls.get(gid, 0.0) + bonus
+            except Exception:
+                continue
+
     def _apply_authority_boosts(
         self,
         cur,
@@ -2493,7 +2897,9 @@ class KnowledgeStore:
         rerank_additive: Optional[Dict[str, float]] = None,
         tier_contrib: Optional[Dict[str, Dict[str, float]]] = None,
         rerank_by_class: Optional[Dict[str, Dict[str, float]]] = None,
-    ) -> None:
+        *,
+        return_access_maybe: bool = False,
+    ) -> Optional[Tuple[List[str], List[str]]]:
         """
         Post-rank boosts that distinguish authoritative documents from tangential ones.
 
@@ -2564,63 +2970,123 @@ class KnowledgeStore:
             _sel_cache[term] = weight
             return weight
 
-        # Fetch source_id, tags, signals for all candidates. Batched to stay
-        # under SQLite's IN-clause placeholder cap — see _iter_in_batches.
-        rows = []
-        for _ph, _batch in _iter_in_batches(gene_ids):
-            rows.extend(cur.execute(
-                f"SELECT gene_id, source_id, promoter, epigenetics "
-                f"FROM genes WHERE gene_id IN ({_ph})",
-                _batch,
-            ).fetchall())
+        # Fetch source_id and the promoter/epigenetics heads for all
+        # candidates (storage.ddl.GENES_AUTHORITY_INDEX answers this from the
+        # index alone when present). Batched to stay under SQLite's IN-clause
+        # placeholder cap — see _iter_in_batches.
+        from .storage.ddl import GENES_AUTHORITY_INDEX
+        _use_index = cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+            (GENES_AUTHORITY_INDEX,),
+        ).fetchone() is not None
 
-        for r in rows:
-            gid = r["gene_id"]
-            boost = 0.0
+        _term_weight = _term_selectivity if _selectivity_on else None
 
-            # 1. Source authority: query term in path
-            source = (r["source_id"] or "").lower()
-            if source:
-                matched = [t for t in lower_terms if t in source]
-                if matched:
-                    if _selectivity_on:
-                        # Credit the most selective term that matched, rather
-                        # than summing: a path matching both "cymatix" and
-                        # "fusion" is authoritative because of "fusion".
-                        boost += 2.0 * max(_term_selectivity(t) for t in matched)
-                    else:
-                        boost += 2.0
+        def _fetch_heads(ids, use_index: bool):
+            sel = _authority_head_select(use_index)
+            out = []
+            for _ph, _batch in _iter_in_batches(ids):
+                out.extend(cur.execute(sel + _ph + ")", _batch).fetchall())
+            return out
 
-            # 2. Domain primacy: query term in top-3 tags domains
-            # Perf (perf/fusion-pool): a pydantic parse per candidate is the
-            # dominant post-tier cost on 100k+ pools; see _primary_domain_hit.
+        def _decide_rows(rows) -> List[Tuple[str, float]]:
+            """(gene_id, boost) per head row, in row order (Python path)."""
+            # #552: optional Rust kernel. It decides each row exactly as
+            # _authority_row_boost would, or yields None for that row (which
+            # the Python head path then tries). Selectivity weighting is not
+            # ported; that path stays pure Python.
+            _native_boosts = (
+                None if _selectivity_on
+                else _native.authority_boosts(rows, lower_terms, now, recency_window)
+            )
+            boosts: List[Optional[float]] = []
+            refetch: List[str] = []
+            for _i, r in enumerate(rows):
+                boost = _native_boosts[_i] if _native_boosts is not None else None
+                if boost is None:
+                    boost = _authority_head_boost(
+                        r[1], r[2], r[3],
+                        lower_terms, now, recency_window, term_weight=_term_weight,
+                    )
+                if boost is None:
+                    refetch.append(r[0])
+                boosts.append(boost)
+
+            # Rows the heads cannot settle are re-read in full and decided by
+            # the reference, so the result never depends on the heads.
+            if refetch:
+                full: Dict[str, float] = {}
+                for _ph, _batch in _iter_in_batches(refetch):
+                    for fr in cur.execute(
+                        f"SELECT gene_id, source_id, promoter, epigenetics "
+                        f"FROM genes WHERE gene_id IN ({_ph})",
+                        _batch,
+                    ):
+                        full[fr[0]] = _authority_row_boost(
+                            fr[1], fr[2], fr[3],
+                            lower_terms, now, recency_window, term_weight=_term_weight,
+                        )
+                boosts = [
+                    full.get(r[0], 0.0) if b is None else b
+                    for r, b in zip(rows, boosts)
+                ]
+            return [(r[0], b) for r, b in zip(rows, boosts)]
+
+        # #552 prototype: the native scan reads the heads from the store file
+        # itself (same SQL, same batches, so the same row order) and returns
+        # only rows with a positive boost or that Python must decide, so the
+        # other ~all rows never become Python objects. Plain on-disk stores
+        # with the index only; anything else, or any scan failure, takes the
+        # Python path below.
+        pairs: Optional[List[Tuple[str, float]]] = None
+        prefetched_access: Optional[Tuple[List[str], List[str]]] = None
+        _db_path = getattr(self, "path", None)
+        if (_use_index and not _selectivity_on
+                and getattr(self, "_replication_mgr", None) is None
+                and isinstance(_db_path, str)
+                and _db_path not in ("", ":memory:")
+                and not _db_path.startswith("file:")):
+            _plan = getattr(self, "_sqlite_plan", None)
+            _cache = (getattr(self, "_reader_fit_size", None)
+                      or getattr(_plan, "reader_cache_size", None) or -65536)
+            _scan_res = _native.authority_scan(
+                _db_path,
+                _authority_head_select(True, include_access_rate=return_access_maybe),
+                gene_ids, lower_terms,
+                now, recency_window, _cache, _IN_BATCH_SIZE,
+                include_access_rate=return_access_maybe,
+            )
+            if _scan_res is not None:
+                _hits, _access_maybe = _scan_res
+                undecided = [h[1] for h in _hits if h[2] is None]
+                decided: Dict[str, float] = {}
+                try:
+                    if undecided:
+                        decided = dict(_decide_rows(_fetch_heads(undecided, True)))
+                    pairs = [
+                        (gid, b if b is not None else decided.get(gid, 0.0))
+                        for _pos, gid, b in _hits
+                    ]
+                    if return_access_maybe:
+                        prefetched_access = (gene_ids, _access_maybe)
+                except sqlite3.OperationalError as exc:
+                    # The index was dropped after the scan: redo it all below.
+                    if "no such index" not in str(exc).lower():
+                        raise
+                    pairs = None
+                    prefetched_access = None
+
+        if pairs is None:
             try:
-                raw_prom = r["promoter"]
-                if raw_prom and _primary_domain_hit(raw_prom, lower_terms):
-                    boost += 1.5
-            except Exception:
-                pass
+                rows = _fetch_heads(gene_ids, _use_index)
+            except sqlite3.OperationalError as exc:
+                # The index was dropped after the check above.
+                if not _use_index or "no such index" not in str(exc).lower():
+                    raise
+                rows = _fetch_heads(gene_ids, False)
+            pairs = _decide_rows(rows)
 
-            # 3. Creation recency: document created in last 48h
-            # Read created_at straight from the serialized JSON (same float
-            # the model would parse); fall back to the model parse when the
-            # key is not found in the expected form.
-            try:
-                raw_epi = r["epigenetics"]
-                if raw_epi:
-                    _m = (_CREATED_AT_RE.match(raw_epi)
-                          if raw_epi.startswith('{"created_at"') else None)
-                    if _m is not None:
-                        created_at = float(_m.group(1))
-                    else:
-                        created_at = parse_epigenetics(raw_epi).created_at
-                    if created_at > 0:
-                        age = now - created_at
-                        if 0 < age < recency_window:
-                            boost += 0.5
-            except Exception:
-                pass
-
+        for gid, boost in pairs:
             if boost > 0:
                 gene_scores[gid] += boost
                 # Stage 3: dual-write to the post-fusion additives map
@@ -2638,6 +3104,7 @@ class KnowledgeStore:
                     tier_contrib.setdefault(gid, {})["authority"] = (
                         tier_contrib.get(gid, {}).get("authority", 0.0) + boost
                     )
+        return prefetched_access if return_access_maybe else None
 
     # ── Core retrieval (Step 2) — hybrid tags + FTS5 ────────────
 
@@ -2939,6 +3406,18 @@ class KnowledgeStore:
         bm25_terms = [t for t in query_terms if len(t) > 2]
         if not bm25_terms:
             return None
+        _nt = self._native_scan_target()
+        if (
+            _nt is not None
+            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
+        ):
+            _tdir = f"{_nt[0]}.tantivy"
+            if os.path.isdir(_tdir):
+                hits = _native.bm25_search(_tdir, bm25_terms, size)
+                if hits:
+                    return {gid for gid, _ in hits}
+                if hits is not None:
+                    return None
         cur = self.read_conn.cursor()
         try:
             bm25_match = " OR ".join(f'"{t.replace(chr(34), chr(34)*2)}"' for t in bm25_terms)
@@ -2990,6 +3469,67 @@ class KnowledgeStore:
         )
         return (rows_sql, valid_sql), (tuple(terms), valid_params)
 
+    def _native_scan_target(self, *, use_fit_cache: bool = False) -> Optional[Tuple[str, int]]:
+        """Return ``(db_path, cache_size)`` when plain on-disk native SQL scans are allowed.
+
+        ``use_fit_cache=True`` is reserved for ``authority_scan`` (which reads
+        ``idx_genes_authority``); tag scans use ``plan.reader_cache_size`` so
+        they do not allocate extra fitted caches or thrash ``PRAGMA cache_size``.
+        """
+        if getattr(self, "_replication_mgr", None) is not None:
+            return None
+        db_path = getattr(self, "path", None)
+        if (not isinstance(db_path, str) or db_path in ("", ":memory:")
+                or db_path.startswith("file:")):
+            return None
+        plan = getattr(self, "_sqlite_plan", None)
+        fit = getattr(self, "_reader_fit_size", None) if use_fit_cache else None
+        cache = fit or getattr(plan, "reader_cache_size", None) or -65536
+        return db_path, int(cache)
+
+    def _tag_postings_with_df(
+        self,
+        cur,
+        terms: List[str],
+        party_filter: str = "",
+        party_params: tuple = (),
+        prefilter_clause: str = "",
+        prefilter_params: tuple = (),
+    ) -> Tuple[Dict[str, List[str]], Optional[Dict[str, int]]]:
+        """``({term: [gene_id, ...]}, optional term_df)`` of live postings, gene_id ascending.
+
+        Identical (rows, order, per-gene duplicates) to the legacy per-term
+        ``promoter_index JOIN genes WHERE tag_value = ? AND chromatin < ?``
+        fetch it replaces; terms with no live posting are absent. When the
+        optional Rust extension is loaded on a plain on-disk store, runs both
+        queries and the validity filter/sort in Rust with the GIL released and
+        also returns ``term_df`` (distinct non-NULL gene_id count per term in
+        ``promoter_index``) so ``lex_anchor`` needs zero extra SQLite queries.
+        """
+        uniq = sorted(set(terms))
+        if not uniq:
+            return {}, {}
+        (rows_sql, valid_sql), (rows_params, valid_params) = self._tag_postings_sql(
+            uniq, party_filter, party_params, prefilter_clause, prefilter_params,
+        )
+        target = self._native_scan_target()
+        if target is not None:
+            native_res = _native.tag_postings_scan(
+                target[0], rows_sql, rows_params, valid_sql, valid_params, target[1],
+            )
+            if native_res is not None:
+                return native_res
+        valid = {r[0] for r in cur.execute(valid_sql, valid_params)}
+        out: Dict[str, List[str]] = {}
+        if not valid:
+            return out, None
+        for tag_value, gid in cur.execute(rows_sql, rows_params):
+            if gid in valid:
+                out.setdefault(tag_value, []).append(gid)
+        for lst in out.values():
+            lst.sort()
+        return out, None
+
     def _tag_postings(
         self,
         cur,
@@ -2999,28 +3539,42 @@ class KnowledgeStore:
         prefilter_clause: str = "",
         prefilter_params: tuple = (),
     ) -> Dict[str, List[str]]:
-        """``{term: [gene_id, ...]}`` of live postings, gene_id ascending.
-
-        Identical (rows, order, per-gene duplicates) to the legacy per-term
-        ``promoter_index JOIN genes WHERE tag_value = ? AND chromatin < ?``
-        fetch it replaces; terms with no live posting are absent.
-        """
-        uniq = sorted(set(terms))
-        if not uniq:
-            return {}
-        (rows_sql, valid_sql), (rows_params, valid_params) = self._tag_postings_sql(
-            uniq, party_filter, party_params, prefilter_clause, prefilter_params,
+        """``{term: [gene_id, ...]}`` of live postings, gene_id ascending."""
+        postings, _df = self._tag_postings_with_df(
+            cur, terms, party_filter, party_params, prefilter_clause, prefilter_params,
         )
-        valid = {r[0] for r in cur.execute(valid_sql, valid_params)}
-        out: Dict[str, List[str]] = {}
-        if not valid:
-            return out
-        for tag_value, gid in cur.execute(rows_sql, rows_params):
-            if gid in valid:
-                out.setdefault(tag_value, []).append(gid)
-        for lst in out.values():
-            lst.sort()
-        return out
+        return postings
+
+    def _tier_overlap_pool(self):
+        """The Tier-2/3 overlap pool, or None when fetches must stay serial.
+
+        Serial for: overlap off, :memory: stores (one shared connection),
+        replica-backed reads (the replica owns reader routing).
+        """
+        if (not self._tier_sql_overlap or self._reader is None
+                or self._replication_mgr is not None):
+            return None
+        pool = self._tier_pool
+        if pool is None:
+            with self._tier_pool_lock:
+                pool = self._tier_pool
+                if pool is None:
+                    from concurrent.futures import ThreadPoolExecutor
+                    pool = ThreadPoolExecutor(
+                        max_workers=_TIER_POOL_WORKERS,
+                        thread_name_prefix="cymatix-tier-sql",
+                    )
+                    self._tier_pool = pool
+        return pool
+
+    def _tier_submit(self, pool, fn, *args):
+        """Submit ``fn(read_conn_of_worker, *args)``; None when not overlapping."""
+        if pool is None:
+            return None
+        try:
+            return pool.submit(lambda: fn(self.read_conn, *args))
+        except RuntimeError:  # pool shut down by a concurrent close()
+            return None
 
     def _tag_prefix_sql(
         self,
@@ -3503,91 +4057,234 @@ class KnowledgeStore:
             except Exception as exc:
                 log.debug("filename_anchor tier skipped: %s", exc)
 
+        # #552 tag-search: start the Tier-2 prefix and Tier-3 FTS MATCH
+        # fetches on worker readers now; Tier 1 runs below on ``cur`` and the
+        # merges stay at their original positions (see _resolve_overlap).
+        _tp_sql, _tp_params = self._tag_prefix_sql(
+            query_terms,
+            _party_filter,
+            tuple(_party_params),
+            _prefilter_aliased_clause,
+            tuple(_prefilter_params),
+        )
+        _fts_terms = [t for t in query_terms if len(t) > 2]
+        _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()
+        if _fts_df_cap_env and _fts_terms:
+            try:
+                _fts_df_cap = float(_fts_df_cap_env)
+            except ValueError:
+                _fts_df_cap = 0.0
+            if 0.0 < _fts_df_cap < 1.0:
+                _uniq_ft = list(dict.fromkeys(_fts_terms))
+                _df_ph = ",".join("?" * len(_uniq_ft))
+                try:
+                    _corpus_n = max(self.corpus_size(), 1)
+                    _max_df = int(_corpus_n * _fts_df_cap)
+                    _df_rows = cur.execute(
+                        f"SELECT tag_value, COUNT(*) FROM promoter_index "
+                        f"WHERE tag_value IN ({_df_ph}) GROUP BY tag_value",
+                        tuple(_uniq_ft),
+                    ).fetchall()
+                    _df_map = {r[0]: r[1] for r in _df_rows}
+                    _kept = [t for t in _uniq_ft if _df_map.get(t, 0) <= _max_df]
+                    if _kept:
+                        _fts_terms = _kept
+                    else:
+                        # Safety fallback: never empty the FTS query if every term is common.
+                        _fts_terms = sorted(_uniq_ft, key=lambda t: _df_map.get(t, 0))[:3]
+                except Exception:
+                    pass
+        _fts_query = " OR ".join(f'"{t}"' for t in _fts_terms)
+        _fts_sql = _fts_match_sql(_prefilter_bare_clause)
+        # #552: when bm25_shortlist is enabled (without prefilter), it runs the
+        # exact same unfiltered genes_fts MATCH query as Tier 3. Fetch
+        # max(_fts_fetch_depth, bm25_shortlist_size) rows once in Tier 3 and
+        # slice for both consumers, eliminating a duplicate full-corpus FTS5 scan.
+        _shortlist_can_reuse = (
+            getattr(self, "_bm25_shortlist_enabled", False)
+            and not self._bm25_prefilter_enabled
+            and self._fts_available
+            and isinstance(self._bm25_shortlist_size, int)
+            and 0 < self._bm25_shortlist_size <= 0x7FFF_FFFF_FFFF_FFFF
+        )
+        _fts_sql_limit = (
+            max(_fts_fetch_depth, self._bm25_shortlist_size)
+            if _shortlist_can_reuse else _fts_fetch_depth
+        )
+        _fts_params = (_fts_query, *_prefilter_params, _fts_sql_limit)
+        _shortlist_fts_rows: Optional[list] = None
+        _tp_weight = self._tag_prefix_weight
+        _native_target = self._native_scan_target()
+
+        def _fetch_tag_prefix(conn_getter) -> List[Tuple[str, float]]:
+            if _native_target is not None:
+                scored = _native.tag_prefix_scan(
+                    _native_target[0], _tp_sql, _tp_params, _tp_weight, _native_target[1],
+                )
+                if scored is not None:
+                    return scored
+            return [
+                (r["gene_id"], r["match_count"] * _tp_weight)
+                for r in conn_getter().execute(_tp_sql, _tp_params).fetchall()
+            ]
+
+        _tier_pool = self._tier_overlap_pool()
+        _tantivy_dir: Optional[str] = None
+        if (
+            _native_target is not None
+            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
+        ):
+            _cand_tdir = f"{_native_target[0]}.tantivy"
+            if os.path.isdir(_cand_tdir):
+                _tantivy_dir = _cand_tdir
+
+        def _run_fts_fetch(conn):
+            if _tantivy_dir is not None:
+                _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
+                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n)
+                if hits is not None:
+                    if _prefilter_set is not None:
+                        hits = [(g, s) for g, s in hits if g in _prefilter_set][:_fts_sql_limit]
+                    return [{"gene_id": gid, "rank": neg_score} for gid, neg_score in hits]
+            return conn.execute(_fts_sql, _fts_params).fetchall()
+
+        _fts_fut = (
+            self._tier_submit(_tier_pool, _run_fts_fetch)
+            if self._fts_available and _fts_query else None
+        )
+        _tp_fut = None
+        if _tier_pool is not None:
+            try:
+                _tp_fut = _tier_pool.submit(_fetch_tag_prefix, lambda: self.read_conn)
+            except RuntimeError:
+                _tp_fut = None
+
         # ── Tier 1: exact tag match (weight: tag_exact_weight) ────
         _tag_exact_t0 = time.monotonic()
         placeholders = ",".join("?" * len(query_terms))
-        # perf/tier-sql: ONE posting fetch shared by Tier 1 and the lexical
-        # anchor (genes probed per distinct gene, not per posting row).
-        _postings = self._tag_postings(
-            cur, query_terms, _party_filter, tuple(_party_params),
-            _prefilter_aliased_clause, tuple(_prefilter_params),
-        )
-        _effective_terms = list(query_terms)
-        if self._tag_df_cap > 0.0:
-            # #327 iteration 2: membership relief. Tags covering more than
-            # cap×N genes are index noise, not signal — they are removed
-            # from the tier's term set entirely, so flood-tied genes whose
-            # only match was the flooded tag drop out of the tier instead
-            # of staying tied at a scaled score (the measured failure of
-            # IDF scaling under RRF).
-            _cap_df_rows = cur.execute(
-                f"""
-                SELECT tag_value, COUNT(DISTINCT gene_id) AS df
-                FROM promoter_index
-                WHERE tag_value IN ({placeholders})
-                GROUP BY tag_value
-                """,
-                tuple(query_terms),
-            ).fetchall()
-            _cap_n = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
-            if _cap_n > 0:
-                _flooded = {r["tag_value"] for r in _cap_df_rows
-                            if r["df"] / _cap_n > self._tag_df_cap}
-                if _flooded:
-                    _effective_terms = [t for t in query_terms
-                                        if t not in _flooded]
-        if not _effective_terms:
-            _tag_exact_ranked: List[Tuple[str, float]] = []
-        elif self._tag_idf_enabled:
-            # Issue #327: per-tag selectivity scaling. A tag on 25%+ of
-            # the corpus ('cymatix' on 1,596/6,276 genes — the verified
-            # tag-flood mechanism, docs/benchmarks/2026-07-31-tagger-ab-
-            # tag-flood.md) contributes ~0 instead of a full weight;
-            # df=1 tags contribute the full weight. Scale, don't drop.
-            _eff_placeholders = ",".join("?" * len(_effective_terms))
-            _df_rows = cur.execute(
-                f"""
-                SELECT tag_value, COUNT(DISTINCT gene_id) AS df
-                FROM promoter_index
-                WHERE tag_value IN ({_eff_placeholders})
-                GROUP BY tag_value
-                """,
-                tuple(_effective_terms),
-            ).fetchall()
-            _n_genes = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
-            _log_n = math.log(_n_genes) if _n_genes > 1 else 1.0
-            _idf = {
-                r["tag_value"]: (
-                    math.log(_n_genes / r["df"]) / _log_n
-                    if _n_genes > 1 and r["df"] >= 1 else 1.0
-                )
-                for r in _df_rows
-            }
-            _idf_scores: Dict[str, float] = {}
-            for _t in sorted(set(_effective_terms)):
-                _w = _idf.get(_t, 1.0) * self._tag_exact_weight
-                for _gid in _postings.get(_t, ()):
-                    _idf_scores[_gid] = _idf_scores.get(_gid, 0.0) + _w
-            _tag_exact_ranked = sorted(
-                _idf_scores.items(), key=lambda kv: kv[1], reverse=True
-            )
-            for gid, tag_score in _tag_exact_ranked:
-                gene_scores[gid] = tag_score
-                tier_contrib.setdefault(gid, {})["tag_exact"] = tag_score
-        else:
-            _match_counts: Dict[str, int] = {}
-            for _t in set(_effective_terms):
-                for _gid in _postings.get(_t, ()):
-                    _match_counts[_gid] = _match_counts.get(_gid, 0) + 1
+        _postings: Optional[Dict[str, List[str]]] = None
+        _native_term_df: Optional[Dict[str, int]] = None
+        _native_lex_anchor: Optional[List[Tuple[str, float]]] = None
+        _native_lex_total_est: int = 0
 
-            _tag_exact_ranked = []  # Stage 3 RRF
-            # gene_id ascending == the legacy GROUP BY g.gene_id order.
-            for _gid in sorted(_match_counts):
-                # #202: tag_exact_weight (default 3.0 == legacy literal).
-                tag_score = _match_counts[_gid] * self._tag_exact_weight
+        # #552 ABI v7 fast path: stream rows_sql once in Rust, sort integer-interned
+        # gene_ids, validate against genes in contiguous 500-id batches (optionally
+        # parallel), and score both tag_exact (including tag_idf + tag_df_cap) and
+        # lex_anchor in dense Vecs.
+        _fused_tag_res = None
+        if _native_target is not None and query_terms:
+            _uniq_t = sorted(set(query_terms))
+            (_r_sql, _), (_r_p, _) = self._tag_postings_sql(
+                _uniq_t, _party_filter, tuple(_party_params),
+                _prefilter_aliased_clause, tuple(_prefilter_params),
+            )
+            _vp_sql = (
+                f"SELECT g.gene_id FROM genes g "
+                f"WHERE g.chromatin < ? {_party_filter} {_prefilter_aliased_clause} "
+                f"AND g.gene_id IN ("
+            )
+            _vp_params = (
+                int(ChromatinState.HETEROCHROMATIN),
+                *_party_params, *_prefilter_params,
+            )
+            _native_lex_total_est = max(self.corpus_size(), 100)
+            _fused_tag_res = _native.tag_exact_and_lex_scan(
+                _native_target[0], _r_sql, _r_p, _vp_sql, _vp_params,
+                query_terms, self._tag_exact_weight, self._lex_anchor_weight,
+                _native_lex_total_est, _native_target[1],
+                batch=_IN_BATCH_SIZE,
+                tag_idf_enabled=self._tag_idf_enabled,
+                tag_df_cap=self._tag_df_cap,
+            )
+
+        if _fused_tag_res is not None:
+            _tag_exact_ranked, _native_lex_anchor = _fused_tag_res
+            for _gid, tag_score in _tag_exact_ranked:
                 gene_scores[_gid] = tag_score
                 tier_contrib.setdefault(_gid, {})["tag_exact"] = tag_score
-                _tag_exact_ranked.append((_gid, tag_score))
+        else:
+            # perf/tier-sql: ONE posting fetch shared by Tier 1 and the lexical
+            # anchor (genes probed per distinct gene, not per posting row).
+            _postings, _native_term_df = self._tag_postings_with_df(
+                cur, query_terms, _party_filter, tuple(_party_params),
+                _prefilter_aliased_clause, tuple(_prefilter_params),
+            )
+            _effective_terms = list(query_terms)
+            if self._tag_df_cap > 0.0:
+                # #327 iteration 2: membership relief. Tags covering more than
+                # cap×N genes are index noise, not signal — they are removed
+                # from the tier's term set entirely, so flood-tied genes whose
+                # only match was the flooded tag drop out of the tier instead
+                # of staying tied at a scaled score (the measured failure of
+                # IDF scaling under RRF).
+                _cap_df_rows = cur.execute(
+                    f"""
+                    SELECT tag_value, COUNT(DISTINCT gene_id) AS df
+                    FROM promoter_index
+                    WHERE tag_value IN ({placeholders})
+                    GROUP BY tag_value
+                    """,
+                    tuple(query_terms),
+                ).fetchall()
+                _cap_n = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
+                if _cap_n > 0:
+                    _flooded = {r["tag_value"] for r in _cap_df_rows
+                                if r["df"] / _cap_n > self._tag_df_cap}
+                    if _flooded:
+                        _effective_terms = [t for t in query_terms
+                                            if t not in _flooded]
+            if not _effective_terms:
+                _tag_exact_ranked = []
+            elif self._tag_idf_enabled:
+                # Issue #327: per-tag selectivity scaling. A tag on 25%+ of
+                # the corpus ('cymatix' on 1,596/6,276 genes — the verified
+                # tag-flood mechanism, docs/benchmarks/2026-07-31-tagger-ab-
+                # tag-flood.md) contributes ~0 instead of a full weight;
+                # df=1 tags contribute the full weight. Scale, don't drop.
+                _eff_placeholders = ",".join("?" * len(_effective_terms))
+                _df_rows = cur.execute(
+                    f"""
+                    SELECT tag_value, COUNT(DISTINCT gene_id) AS df
+                    FROM promoter_index
+                    WHERE tag_value IN ({_eff_placeholders})
+                    GROUP BY tag_value
+                    """,
+                    tuple(_effective_terms),
+                ).fetchall()
+                _n_genes = cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
+                _log_n = math.log(_n_genes) if _n_genes > 1 else 1.0
+                _idf = {
+                    r["tag_value"]: (
+                        math.log(_n_genes / r["df"]) / _log_n
+                        if _n_genes > 1 and r["df"] >= 1 else 1.0
+                    )
+                    for r in _df_rows
+                }
+                _idf_scores: Dict[str, float] = {}
+                for _t in sorted(set(_effective_terms)):
+                    _w = _idf.get(_t, 1.0) * self._tag_exact_weight
+                    for _gid in _postings.get(_t, ()):
+                        _idf_scores[_gid] = _idf_scores.get(_gid, 0.0) + _w
+                _tag_exact_ranked = sorted(
+                    _idf_scores.items(), key=lambda kv: kv[1], reverse=True
+                )
+                for gid, tag_score in _tag_exact_ranked:
+                    gene_scores[gid] = tag_score
+                    tier_contrib.setdefault(gid, {})["tag_exact"] = tag_score
+            else:
+                _match_counts: Dict[str, int] = {}
+                for _t in set(_effective_terms):
+                    for _gid in _postings.get(_t, ()):
+                        _match_counts[_gid] = _match_counts.get(_gid, 0) + 1
+
+                _tag_exact_ranked = []  # Stage 3 RRF
+                # gene_id ascending == the legacy GROUP BY g.gene_id order.
+                for _gid in sorted(_match_counts):
+                    # #202: tag_exact_weight (default 3.0 == legacy literal).
+                    tag_score = _match_counts[_gid] * self._tag_exact_weight
+                    gene_scores[_gid] = tag_score
+                    tier_contrib.setdefault(_gid, {})["tag_exact"] = tag_score
+                    _tag_exact_ranked.append((_gid, tag_score))
         # Stage 3: count tier — rank by raw score (= match_count ×
         # tag_exact_weight)
         # which is monotone in match_count, so the rank order matches
@@ -3598,23 +4295,12 @@ class KnowledgeStore:
         # ── Tier 2: prefix tag match (weight: tag_prefix_weight) ───
         # "server" matches "serverconfig", "server_api", etc.
         _tag_prefix_t0 = time.monotonic()
-        _tp_sql, _tp_params = self._tag_prefix_sql(
-            query_terms,
-            _party_filter,
-            tuple(_party_params),
-            _prefilter_aliased_clause,
-            tuple(_prefilter_params),
-        )
-        rows = cur.execute(_tp_sql, _tp_params).fetchall()
+        _tag_prefix_ranked: List[Tuple[str, float]] = _resolve_overlap(
+            _tp_fut, lambda: _fetch_tag_prefix(lambda: cur))
 
-        _tag_prefix_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
-        for r in rows:
-            gid = r["gene_id"]
-            # #202: tag_prefix_weight (default 1.5 == legacy literal).
-            prefix_score = r["match_count"] * self._tag_prefix_weight
+        for gid, prefix_score in _tag_prefix_ranked:
             gene_scores[gid] = gene_scores.get(gid, 0) + prefix_score
             tier_contrib.setdefault(gid, {})["tag_prefix"] = prefix_score
-            _tag_prefix_ranked.append((gid, prefix_score))
         fuser.add_tier("tag_prefix", _tag_prefix_ranked, weight=self._tag_prefix_weight)
         _sig("tag_prefix", _tag_prefix_t0)
 
@@ -3622,22 +4308,15 @@ class KnowledgeStore:
         if self._fts_available:
             # Build FTS5 query: OR-join all terms
             _fts5_t0 = time.monotonic()
-            fts_query = " OR ".join(
-                f'"{t}"' for t in query_terms if len(t) > 2
-            )
-            if fts_query:
+            if _fts_query:
                 try:
-                    fts_rows = cur.execute(
-                        f"""
-                        SELECT gene_id, rank
-                        FROM genes_fts
-                        WHERE genes_fts MATCH ?
-                        {_prefilter_bare_clause}
-                        ORDER BY rank
-                        LIMIT ?
-                        """,
-                        (fts_query, *_prefilter_params, _fts_fetch_depth),
-                    ).fetchall()
+                    _fts_all_rows = _resolve_overlap(
+                        _fts_fut,
+                        lambda: _run_fts_fetch(cur),
+                    )
+                    if _shortlist_can_reuse:
+                        _shortlist_fts_rows = _fts_all_rows[:self._bm25_shortlist_size]
+                    fts_rows = _fts_all_rows[:_fts_fetch_depth]
 
                     # Filter by lifecycle tier (batch lookup)
                     if _measurement is not None:
@@ -4024,34 +4703,58 @@ class KnowledgeStore:
         # rank-feed it as one tier (a single tier name covering all
         # IDF-anchored documents — same semantics as the existing
         # tier_contrib["lex_anchor"] aggregation).
-        for term in query_terms:
-            term_freq = cur.execute(
-                "SELECT COUNT(DISTINCT gene_id) FROM promoter_index WHERE tag_value = ?",
-                (term,),
-            ).fetchone()[0]
-            if term_freq == 0:
-                continue
-            # IDF boost: rare terms get up to the cap, common terms ~0.5.
-            # #202: leading coefficient = lex_anchor_weight (default 1.5 ==
-            # legacy literal); the cap scales proportionally at 2.0 × weight
-            # (default 3.0 == the legacy cap, which had been lowered from
-            # 5.0 to reduce tangential rare-term over-boost).
-            idf = _math.log(total_genes_est / term_freq) if term_freq > 0 else 0
-            boost = min(idf * self._lex_anchor_weight, 2.0 * self._lex_anchor_weight)
-            if boost > 1.0:
-                for gid in _postings.get(term, ()):
-                    gene_scores[gid] = gene_scores.get(gid, 0) + boost
-                    # Anchor IDF can fire for multiple terms in same query; sum them.
-                    tc = tier_contrib.setdefault(gid, {})
-                    tc["lex_anchor"] = tc.get("lex_anchor", 0.0) + boost
-        # Stage 3: feed accumulated lex_anchor totals into the Fuser.
-        # Aggregated total IS the per-document strength of the IDF signal,
-        # so ranking by it is the right thing.
-        _lex_anchor_ranked: List[Tuple[str, float]] = [
-            (gid, contribs["lex_anchor"])
-            for gid, contribs in tier_contrib.items()
-            if "lex_anchor" in contribs
-        ]
+        # #552: reuse term_df already counted during native tag_postings_scan,
+        # or fetch all unique terms in one batched GROUP BY query instead of N
+        # serial per-term queries.
+        if (_native_lex_anchor is not None
+                and total_genes_est == _native_lex_total_est):
+            for gid, boost in _native_lex_anchor:
+                gene_scores[gid] = gene_scores.get(gid, 0) + boost
+                tier_contrib.setdefault(gid, {})["lex_anchor"] = boost
+            _lex_anchor_ranked: List[Tuple[str, float]] = _native_lex_anchor
+        else:
+            if _postings is None:
+                _postings, _native_term_df = self._tag_postings_with_df(
+                    cur, query_terms, _party_filter, tuple(_party_params),
+                    _prefilter_aliased_clause, tuple(_prefilter_params),
+                )
+            if _native_term_df is not None:
+                _la_df = _native_term_df
+            else:
+                _la_df = {}
+                for _ph, _batch in _iter_in_batches(sorted(set(query_terms))):
+                    for _tv, _df in cur.execute(
+                        f"SELECT tag_value, COUNT(DISTINCT gene_id) "
+                        f"FROM promoter_index WHERE tag_value IN ({_ph}) "
+                        f"GROUP BY tag_value",
+                        _batch,
+                    ):
+                        _la_df[_tv] = _df
+            for term in query_terms:
+                term_freq = _la_df.get(term, 0)
+                if term_freq == 0:
+                    continue
+                # IDF boost: rare terms get up to the cap, common terms ~0.5.
+                # #202: leading coefficient = lex_anchor_weight (default 1.5 ==
+                # legacy literal); the cap scales proportionally at 2.0 × weight
+                # (default 3.0 == the legacy cap, which had been lowered from
+                # 5.0 to reduce tangential rare-term over-boost).
+                idf = _math.log(total_genes_est / term_freq) if term_freq > 0 else 0
+                boost = min(idf * self._lex_anchor_weight, 2.0 * self._lex_anchor_weight)
+                if boost > 1.0:
+                    for gid in _postings.get(term, ()):
+                        gene_scores[gid] = gene_scores.get(gid, 0) + boost
+                        # Anchor IDF can fire for multiple terms in same query; sum them.
+                        tc = tier_contrib.setdefault(gid, {})
+                        tc["lex_anchor"] = tc.get("lex_anchor", 0.0) + boost
+            # Stage 3: feed accumulated lex_anchor totals into the Fuser.
+            # Aggregated total IS the per-document strength of the IDF signal,
+            # so ranking by it is the right thing.
+            _lex_anchor_ranked = [
+                (gid, contribs["lex_anchor"])
+                for gid, contribs in tier_contrib.items()
+                if "lex_anchor" in contribs
+            ]
         fuser.add_tier(
             "lex_anchor", _lex_anchor_ranked, weight=self._lex_anchor_weight,
         )
@@ -4061,11 +4764,12 @@ class KnowledgeStore:
         # Stage 3: thread rerank_additive + tier_contrib so RRF mode
         # can apply the authority bonus on top of the fused score.
         _authority_t0 = time.monotonic()
-        self._apply_authority_boosts(
+        _prefetched_access_maybe = self._apply_authority_boosts(
             cur, gene_scores, query_terms,
             rerank_additive=rerank_additive,
             tier_contrib=tier_contrib,
             rerank_by_class=rerank_by_class,
+            return_access_maybe=True,
         )
         _sig("authority", _authority_t0)
 
@@ -4229,36 +4933,10 @@ class KnowledgeStore:
         _access_rate_t0 = time.monotonic()
         if gene_scores:
             try:
-                rate_ids = list(gene_scores.keys())
-                # Batched IN-clause — see _iter_in_batches.
-                epi_rows = []
-                # Perf (perf/fusion-pool): rows serialized with an empty
-                # ``recent_accesses`` have access_rate() == 0.0 and can never
-                # earn a bonus, so SQLite drops them before Python sees them.
-                # Differently formatted rows are kept and parsed as before.
-                for _ph, _batch in _iter_in_batches(rate_ids):
-                    epi_rows.extend(cur.execute(
-                        f"SELECT gene_id, epigenetics FROM genes "
-                        f"WHERE gene_id IN ({_ph}) AND epigenetics IS NOT NULL "
-                        f"AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'",
-                        _batch,
-                    ).fetchall())
-                for er in epi_rows:
-                    try:
-                        epi = parse_epigenetics(er["epigenetics"])
-                        rate = epi.access_rate(3600.0)
-                        if rate > 0:
-                            bonus = 0.05 * min(rate * 3600.0, 5.0)
-                            gid = er["gene_id"]
-                            gene_scores[gid] += bonus
-                            tier_contrib.setdefault(gid, {})["access_rate"] = bonus
-                            # Stage 3: post-fusion additive (tiebreaker class).
-                            rerank_additive[gid] = rerank_additive.get(gid, 0.0) + bonus
-                            # Issue #255 (PR-2): mirror into per-class map.
-                            _acc_cls = rerank_by_class.setdefault("access_rate", {})
-                            _acc_cls[gid] = _acc_cls.get(gid, 0.0) + bonus
-                    except Exception:
-                        continue
+                self._apply_access_rate_boosts(
+                    cur, gene_scores, tier_contrib, rerank_additive, rerank_by_class,
+                    prefetched_access_maybe=_prefetched_access_maybe,
+                )
             except Exception:
                 log.debug("Access-rate tiebreaker failed", exc_info=True)
         _sig("access_rate", _access_rate_t0)
@@ -4292,15 +4970,17 @@ class KnowledgeStore:
         _tier_tel_t0 = time.monotonic()
         try:
             from .telemetry import tier_contribution_histogram, tier_fired_counter
+            from .telemetry.otel import _NoopInstrument
             hist = tier_contribution_histogram()
             cnt = tier_fired_counter()
-            tiers_seen: set = set()
-            for contribs in tier_contrib.values():
-                for tier, score in contribs.items():
-                    hist.record(float(score), {"tier": tier})
-                    tiers_seen.add(tier)
-            for tier in tiers_seen:
-                cnt.add(1, {"tier": tier})
+            if not (isinstance(hist, _NoopInstrument) and isinstance(cnt, _NoopInstrument)):
+                tiers_seen: set = set()
+                for contribs in tier_contrib.values():
+                    for tier, score in contribs.items():
+                        hist.record(float(score), {"tier": tier})
+                        tiers_seen.add(tier)
+                for tier in tiers_seen:
+                    cnt.add(1, {"tier": tier})
         except Exception:
             # Promoted to warning so silent histogram failures surface.
             # The tier-activation + per-tier-contribution panels go dark
@@ -4341,12 +5021,15 @@ class KnowledgeStore:
             try:
                 bm25_terms = [t for t in query_terms if len(t) > 2]
                 if bm25_terms:
-                    bm25_match = " OR ".join(f'"{t}"' for t in bm25_terms)
-                    shortlist_rows = cur.execute(
-                        "SELECT gene_id FROM genes_fts "
-                        "WHERE genes_fts MATCH ? ORDER BY rank LIMIT ?",
-                        (bm25_match, self._bm25_shortlist_size),
-                    ).fetchall()
+                    if _shortlist_fts_rows is not None:
+                        shortlist_rows = _shortlist_fts_rows
+                    else:
+                        bm25_match = " OR ".join(f'"{t}"' for t in bm25_terms)
+                        shortlist_rows = cur.execute(
+                            "SELECT gene_id FROM genes_fts "
+                            "WHERE genes_fts MATCH ? ORDER BY rank LIMIT ?",
+                            (bm25_match, self._bm25_shortlist_size),
+                        ).fetchall()
                     shortlist = {r["gene_id"] for r in shortlist_rows}
                     # Empty shortlist (BM25 found nothing) → don't filter;
                     # the tier-only ranking is better than nothing.
@@ -4406,7 +5089,6 @@ class KnowledgeStore:
         _cover_diag: Dict[str, Any] = {}
         _fusion_t0 = time.monotonic()
         if self._fusion_mode == "rrf":
-            fused_scores = fuser.all_scores()
             # The bm25_shortlist filter mutated gene_scores above; honor
             # that filter under RRF too — only documents still in
             # gene_scores are eligible. Documents dense-recall surfaced but
@@ -4414,10 +5096,9 @@ class KnowledgeStore:
             # output.
             eligible_ids = set(gene_scores.keys())
             # Restrict all three combinator inputs to the eligible set BEFORE
-            # combining (issue #255, PR-2). fused / rr are the flat maps;
-            # rr_by_class is the per-class breakdown the fused_tier combinator
-            # ranks independently.
-            fused = {gid: fused_scores.get(gid, 0.0) for gid in eligible_ids}
+            # combining (issue #255, PR-2). scores_for_ids avoids materializing
+            # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
+            fused = fuser.scores_for_ids(eligible_ids)
             rr = {gid: rerank_additive.get(gid, 0.0) for gid in eligible_ids}
             rr_by_class = {
                 cls: {g: v for g, v in members.items() if g in eligible_ids}
@@ -6209,6 +6890,14 @@ class KnowledgeStore:
             except Exception:
                 log.warning("Pre-VACUUM WAL checkpoint failed", exc_info=True)
             try:
+                _native.clear_scan_pool(self.path)
+            except Exception:
+                log.debug("Pre-VACUUM native scan pool release failed", exc_info=True)
+            try:
+                _native.clear_bm25_pool(f"{self.path}.tantivy")
+            except Exception:
+                log.debug("Pre-VACUUM native bm25 pool release failed", exc_info=True)
+            try:
                 self.conn.close()
             except Exception:
                 pass
@@ -6744,6 +7433,19 @@ class KnowledgeStore:
         _b = getattr(self, "_cover_index_builder", None)
         if _b is not None:
             _b.stop()
+        # #552: stop the Tier-2/3 overlap workers BEFORE clearing the native
+        # scan pool, so no worker can open a fresh pooled handle after clear.
+        _pool = getattr(self, "_tier_pool", None)
+        if _pool is not None:
+            self._tier_pool = None
+            _pool.shutdown(wait=True, cancel_futures=True)
+        # #552: release the native scan's pooled connections to this file, so
+        # it can be deleted or replaced after close (Windows refuses while open).
+        try:
+            _native.clear_scan_pool(self.path)
+            _native.clear_bm25_pool(f"{self.path}.tantivy")
+        except Exception:
+            log.debug("native scan pool release failed", exc_info=True)
         self.checkpoint("TRUNCATE")  # Flush all WAL data before closing
         if self._reader is not None:
             try:

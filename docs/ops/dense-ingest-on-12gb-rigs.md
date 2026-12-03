@@ -71,11 +71,14 @@ Until PR #177 is merged, there is no automatic cache release on the production c
 
 ### `CYMATIX_BFM_SPLADE` and `CYMATIX_BFM_DENSE_BACKFILL`
 
-**Status: announced in release notes (`.qa-rel065.py`) and CLAUDE.md; not yet present in Python source as of 2026-06-07.**
+**Status: implemented in the bench builder (`scripts/build_fixture_matrix.py`).** It reads both variables at call time, so spawn workers inherit them.
 
-These are lean-ingest kill-switches intended to prevent the multi-CUDA-context WDDM-spill livelock (issue #176) during test runs and parallel worker scenarios. When implemented, setting either to `0` will force the lean path — omitting SPLADE encoding or inline BGE-M3 backfill respectively — so that only one CUDA context is active at a time.
+- `CYMATIX_BFM_SPLADE` is **off unless set to `1`** (since 2026-12-02). This matches the shipped `[ingestion] splade_enabled = false`. When off, the builder never loads the SPLADE model.
+- `CYMATIX_BFM_DENSE_BACKFILL` is on unless set to `0`.
 
-Until the implementation lands, the equivalent is to set in `cymatix.toml`:
+Together they keep a build to one CUDA context, which avoids the multi-context WDDM-spill livelock (issue #176).
+
+For the server's own ingest path (not the bench builder), the equivalent is set in `cymatix.toml`:
 
 ```toml
 [ingestion]

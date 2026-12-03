@@ -1,6 +1,6 @@
 # Cymatix Context
 
-Knowledge-store-based context compression for local LLMs. v0.10.0 (clean break in 0.8.5: renamed from helix-context in July 2026; the old helix CLI/env/import names, `helix.toml`, and `helix_*` MCP tools are removed — cymatix only).
+Knowledge-store-based context compression for local LLMs. v0.12.0 (clean break in 0.8.5: renamed from helix-context in July 2026; the old helix CLI/env/import names, `helix.toml`, and `helix_*` MCP tools are removed — cymatix only).
 
 ## Quick Start
 
@@ -31,6 +31,11 @@ with native guides for [Claude Code](docs/clients/claude-code.md),
 [Codex](docs/clients/codex.md), [Gemini CLI](docs/clients/gemini-cli.md),
 and [Antigravity](docs/clients/antigravity.md). Direct MCP needs neither the
 model proxy nor the tray; a healthy headless server is sufficient.
+`cymatix mcp serve --http` serves the same tools over loopback-only
+streamable HTTP (port 11441, `--profile lean|full|remote-read`; identity via
+`X-Cymatix-Agent/User/Party` headers; optional bearer token
+`CYMATIX_MCP_HTTP_TOKEN`; a caller's `session_id` is ignored and delivery
+elision is off over HTTP); stdio stays the default.
 
 ## How It Works
 
@@ -86,9 +91,9 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 |---------|-------------|
 | `[ribosome]` | model, backend (`"none"` default / `"litellm"` / `"deberta"` — only litellm and deberta are honored when enabled; any other value, including legacy `"ollama"` and `"claude"`, dispatches the no-op DisabledBackend), timeout, query_expansion_enabled |
 | `[hardware]` | device auto-detection (CUDA, MPS, ROCm, CPU) |
-| `[budget]` | expression_tokens (default 7000 — code and cymatix.toml unified in the 2026-06-12 default-honesty pass), max_genes_per_turn, splice_aggressiveness, decoder_mode, legibility_enabled, session_delivery_enabled, min_delivered_docs (**default 12 since 2026-08-30**, W2.4 seat-floor graduation, commit subject-tagged [w24-floor-flip] — lifts the classifier's per-rule assembly cap to at least N and switches the Stage-5 trimmer to largest-part truncation instead of whole-document eviction, the token budget still wins last; receipt-gated on three corpora with zero paired delivered losses: ERB 829k .630→.668 (+18/−0), EnronQA v2 .820→.856 (+18/−0), EnronQA padded 597k .776→.792 (+8/−0), ranking bases untouched in every cell; 0 = legacy eviction-only trim; revert = git revert of the flip commit) |
+| `[budget]` | expression_tokens (default 7000 — code and cymatix.toml unified in the 2026-06-12 default-honesty pass), max_genes_per_turn, splice_aggressiveness, decoder_mode, legibility_enabled, session_delivery_enabled, min_delivered_docs (**default 12 since 2026-08-30**, W2.4 seat-floor graduation, commit subject-tagged [w24-floor-flip] — lifts the classifier's per-rule assembly cap to at least N and switches the Stage-5 trimmer to largest-part truncation instead of whole-document eviction, the token budget still wins last; receipt-gated on three corpora with zero paired delivered losses: ERB 829k .630→.668 (+18/−0), EnronQA v2 .820→.856 (+18/−0), EnronQA padded 597k .776→.792 (+8/−0), ranking bases untouched in every cell; 0 = legacy eviction-only trim; revert = git revert of the flip commit), tier_seat_floor_enabled (**default true since 2026-12-02**, #430 / #469 gate, commit subject-tagged [seat-floor-flip] — the floor also lifts the TIGHT/FOCUSED budget-tier cuts (3/6 seats) to min_delivered_docs, tier labels kept, token budget still wins; ERB 947k delivered .668→.681 (+6/−0), zero losses on eight paired beds (LoCoMo +121/−0, CosQA +38/−0, EnronQA v2 +13/−0), r@12 unchanged, clean-host p50 3,219→3,205 ms, ~+5% chars/packet; BASELINES row 2026-12-02-seat-floor-flip; false = legacy cut) |
 | `[session]` | synthetic_session_enabled, synthetic_session_window_s, default_party_id |
-| `[genome]` | path (`genomes/main/genome.db`), compact_interval, cold_start_threshold, replicas, cover_index_autobuild (**default true**; background-builds the genes cover index after a writable open of a 50k+ row store, own connection, holds the write lock ~38 s at 947k; false or env `CYMATIX_COVER_INDEX_AUTOBUILD=0` disables; `scripts/migrate_genes_cover_index.py` builds it explicitly) |
+| `[genome]` | path (`genomes/main/genome.db`), compact_interval, cold_start_threshold, replicas, cover_index_autobuild (**default true**; background-builds the genes cover indexes — idx_genes_id_chromatin, then idx_genes_authority (narrow heads for the authority fetch) — after a writable open of a 50k+ row store missing either, own connection, holds the write lock ~38 s + ~106 s at 947k; false or env `CYMATIX_COVER_INDEX_AUTOBUILD=0` disables; `scripts/migrate_genes_cover_index.py` builds them explicitly; results identical with or without) |
 | `[server]` | host, port, upstream |
 | `[lanes]` | name, port, genome_path, role, python_executable, engine_path, config_path, autostart, genome_source (`"snapshot:<lane>"` serves a consistent copy of another lane's store; diff two lanes with `cymatix compare`). Written as the array of tables `[[lanes]]`: each entry is one extra launcher-supervised server on its own port and store directory. The primary lane ("stable") comes from `[server]` + `[genome]` and the bench lane from `[server] bench_*`. Chats pick a lane via `cymatix mcp install --lane NAME` |
 | `[telemetry]` | OTel export defaults: enabled (default false), endpoint (`"localhost:4317"`), insecure, sampler_ratio, redact_query, logs_enabled, logs_level. Precedence: `CYMATIX_OTEL_*` env > toml > default (env wins both directions); the tray launcher auto-exports `CYMATIX_OTEL_ENABLED=1` once the observability stack's collector port is up |
@@ -104,6 +109,7 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 | `[system_one]` | EXPERIMENTAL optional System One packet judge (TypeSafe Jev is the reference provider), **default off**: enabled, url, model, api_key_env (`TYPESAFE_API_KEY`; the key itself is not read from TOML), timeout_s, min_interval_s, know_threshold, rerank_items, max_item_chars (on = an additive system_one block on `/context/packet` from 2 provider calls per packet; rerank_items adds 1 call per item and reorders items inside each bucket; items are not dropped and know/miss is unchanged; the query and item text go to the provider; receipts: ERB 947k packet know/miss AUROC 0.900 vs contract 0.50 and gold MRR 0.69 to 0.91 under the reorder, see `docs/benchmarks/2026-10-23-jev-system-one-packet-judge.md`) |
 | `[know]` | KnowBlock confidence logistic: emit_floor, betas, s_ref, g_ref, stale_after_days (+ calibrated_at / calibrated_on_n written by scripts/calibrate_know_confidence.py) |
 | `[sync]` | enabled (default false), roots, include, exclude, interval_s, max_delete_fraction, max_files_per_pass, max_file_bytes. In-process delta sync of tracked folders: changed files are re-ingested and their stale chunks tombstoned (soft) and so are the chunks of deleted files; a missing root or a mass delete touches nothing. Supersedes `[mem_sync]` for repo folders |
+| `[plugins]` | enabled (default true; false = no discovery, nothing imported), disabled (names to skip, default `[]`), dir (plugin directory override; `""` = `<user data dir>/cymatix/plugins`). Optional add-ons found via the `cymatix.plugins` entry-point group or the plugin directory; core is fully functional with none. Directory plugins are signature-gated in every build; unsigned only with `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`. An exception in a plugin hook disables that plugin for the process. `cymatix plugins list` shows status; the launcher serves `GET /api/plugins` and `POST /api/plugins/{name}/actions/{id}` (needs header `X-Cymatix-Action: 1`) |
 | `[mem_sync]` | Auto-memory-to-cymatix sync: watch_dirs, sync_interval_s |
 | `[synonyms]` | Lightweight query expansion (e.g., "cache" -> ["redis", "ttl", "invalidation"]) |
 | `[abstain]` | Abstention thresholds for low-confidence responses |
@@ -157,7 +163,7 @@ GET  /vault/status         — Obsidian vault export state
 ## Testing
 
 ```bash
-# ~4,165 tests, no external services needed
+# ~5,900 tests (~9 min serial), no external services needed
 python -m pytest tests/ -m "not live" -v
 
 # Live tests (requires Ollama running)

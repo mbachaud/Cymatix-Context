@@ -1,0 +1,331 @@
+//! Optional Rust kernels for cymatix-context (EXPERIMENTAL, issue #552).
+//!
+//! Every kernel decides an input only where it reproduces the Python
+//! reference exactly and answers "undecided" (`None`) otherwise, so the
+//! Python caller can fall back per item. See `cymatix_context/native.py`.
+
+pub mod authority;
+pub mod bm25;
+pub mod rrf;
+pub mod scan;
+pub mod tags;
+
+/// Bump together with `ABI_VERSION` in `cymatix_context/native.py`.
+/// 2: adds `authority_scan`.
+/// 3: `authority_scan` returns `(hits, access_maybe)` with parallel workers.
+/// 4: adds `tag_postings_scan` and `tag_prefix_scan`.
+/// 5: adds `tag_exact_and_lex_scan` and `NativeRrfFuser`.
+/// 6: inverted parallel `valid` + integer-interned `tag_exact_and_lex_scan`.
+/// 7: `tag_exact_and_lex_scan` supports `tag_idf_enabled` and `tag_df_cap`.
+/// 8: adds Tantivy Block-Max WAND BM25 sidecar (`bm25_build_from_sqlite`, `bm25_search`, `clear_bm25_pool`).
+pub const ABI_VERSION: u32 = 8;
+
+#[cfg(feature = "python")]
+mod py {
+    use std::collections::HashMap;
+
+    use pyo3::prelude::*;
+    use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyString};
+    use rusqlite::types::Value as SqlValue;
+
+    use crate::authority::{row_boost, Col};
+
+    fn py_to_sql_values(params: &Bound<'_, PyAny>) -> PyResult<Vec<SqlValue>> {
+        let mut out = Vec::with_capacity(params.len().unwrap_or(0));
+        for item in params.try_iter()? {
+            let v = item?;
+            if v.is_none() {
+                out.push(SqlValue::Null);
+            } else if let Ok(b) = v.cast::<PyBool>() {
+                out.push(SqlValue::Integer(if b.is_true() { 1 } else { 0 }));
+            } else if let Ok(i) = v.cast::<PyInt>() {
+                out.push(SqlValue::Integer(i.extract::<i64>()?));
+            } else if let Ok(f) = v.cast::<PyFloat>() {
+                out.push(SqlValue::Real(f.extract::<f64>()?));
+            } else if let Ok(s) = v.cast::<PyString>() {
+                out.push(SqlValue::Text(s.to_str()?.to_string()));
+            } else if let Ok(b) = v.cast::<PyBytes>() {
+                out.push(SqlValue::Blob(b.as_bytes().to_vec()));
+            } else {
+                return Err(pyo3::exceptions::PyTypeError::new_err(
+                    "unsupported SQL parameter type",
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    fn col<'a>(v: &'a Bound<'_, PyAny>) -> Col<'a> {
+        if v.is_none() {
+            return Col::Missing;
+        }
+        match v.cast::<PyString>() {
+            // to_str fails on lone surrogates: leave those to Python.
+            Ok(s) => match s.to_str() {
+                Ok(t) => Col::Text(t),
+                Err(_) => Col::Other,
+            },
+            Err(_) => Col::Other,
+        }
+    }
+
+    /// Per-row authority boost; `None` where Python must decide.
+    ///
+    /// `rows` items are indexable as (gene_id, source_id, promoter,
+    /// epigenetics): `sqlite3.Row` or tuples.
+    #[pyfunction]
+    fn authority_boosts(
+        rows: &Bound<'_, PyAny>,
+        lower_terms: Vec<String>,
+        now: f64,
+        window: f64,
+    ) -> PyResult<Vec<Option<f64>>> {
+        let mut out = Vec::with_capacity(rows.len().unwrap_or(0));
+        for row in rows.try_iter()? {
+            let row = row?;
+            let s = row.get_item(1)?;
+            let p = row.get_item(2)?;
+            let e = row.get_item(3)?;
+            out.push(row_boost(col(&s), col(&p), col(&e), &lower_terms, now, window));
+        }
+        Ok(out)
+    }
+
+    /// Read the authority heads from `db_path` and score them in Rust.
+    ///
+    /// Runs `sql_prefix` + placeholders + `)` over `gene_ids` in contiguous
+    /// batches of `batch`, exactly as the Python fetch does, with the GIL
+    /// released. Returns `(hits, access_maybe)` where `hits` holds
+    /// `(row_position, gene_id, boost)` for rows with a positive boost and
+    /// `(row_position, gene_id, None)` for rows Python must decide, and
+    /// `access_maybe` holds gene_ids whose 5th column (`recent_accesses` empty
+    /// check) is 0 when `include_access_rate=true`.
+    #[pyfunction]
+    #[pyo3(signature = (db_path, sql_prefix, gene_ids, lower_terms, now, window, cache_size, batch, include_access_rate=false, workers=0))]
+    #[allow(clippy::too_many_arguments)]
+    fn authority_scan(
+        py: Python<'_>,
+        db_path: String,
+        sql_prefix: String,
+        gene_ids: Vec<String>,
+        lower_terms: Vec<String>,
+        now: f64,
+        window: f64,
+        cache_size: i64,
+        batch: usize,
+        include_access_rate: bool,
+        workers: usize,
+    ) -> PyResult<(Vec<(usize, String, Option<f64>)>, Vec<String>)> {
+        let res = py.detach(|| {
+            crate::scan::scan(
+                &db_path,
+                &sql_prefix,
+                &gene_ids,
+                &lower_terms,
+                now,
+                window,
+                cache_size,
+                batch,
+                include_access_rate,
+                workers,
+            )
+        });
+        match res {
+            Ok(sr) => Ok((
+                sr.hits.into_iter().map(|h| (h.pos, h.gene_id, h.boost)).collect(),
+                sr.access_maybe,
+            )),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
+    /// Run exact-tag postings fetch + validity filter + per-term sort + term_df
+    /// in Rust with the GIL released.
+    #[pyfunction]
+    fn tag_postings_scan(
+        py: Python<'_>,
+        db_path: String,
+        rows_sql: String,
+        rows_params: &Bound<'_, PyAny>,
+        valid_sql: String,
+        valid_params: &Bound<'_, PyAny>,
+        cache_size: i64,
+    ) -> PyResult<(HashMap<String, Vec<String>>, Option<HashMap<String, usize>>)> {
+        let rp = py_to_sql_values(rows_params)?;
+        let vp = py_to_sql_values(valid_params)?;
+        let res = py.detach(|| {
+            crate::tags::tag_postings(&db_path, &rows_sql, &rp, &valid_sql, &vp, cache_size)
+        });
+        match res {
+            Ok(pr) => Ok((pr.postings, pr.term_df)),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
+    /// Run Tier-2 prefix-tag SQL in Rust and score `match_count * weight` with
+    /// the GIL released.
+    #[pyfunction]
+    fn tag_prefix_scan(
+        py: Python<'_>,
+        db_path: String,
+        sql: String,
+        params: &Bound<'_, PyAny>,
+        weight: f64,
+        cache_size: i64,
+    ) -> PyResult<Vec<(String, f64)>> {
+        let sp = py_to_sql_values(params)?;
+        let res = py.detach(|| crate::tags::tag_prefix(&db_path, &sql, &sp, weight, cache_size));
+        match res {
+            Ok(rows) => Ok(rows),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
+    /// Run exact-tag postings fetch + inverted parallel validity check +
+    /// Tier-1 scoring + lex_anchor scoring in one Rust pass with GIL released.
+    #[pyfunction]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn tag_exact_and_lex_scan(
+        py: Python<'_>,
+        db_path: String,
+        rows_sql: String,
+        rows_params: &Bound<'_, PyAny>,
+        valid_prefix_sql: String,
+        valid_prefix_params: &Bound<'_, PyAny>,
+        query_terms: Vec<String>,
+        tag_exact_weight: f64,
+        lex_anchor_weight: f64,
+        total_genes_est: usize,
+        cache_size: i64,
+        batch: usize,
+        workers: usize,
+        tag_idf_enabled: bool,
+        tag_df_cap: f64,
+    ) -> PyResult<(Vec<(String, f64)>, Vec<(String, f64)>)> {
+        let rp = py_to_sql_values(rows_params)?;
+        let vp = py_to_sql_values(valid_prefix_params)?;
+        let res = py.detach(|| {
+            crate::tags::tag_exact_and_lex(
+                &db_path,
+                &rows_sql,
+                &rp,
+                &valid_prefix_sql,
+                &vp,
+                &query_terms,
+                tag_exact_weight,
+                lex_anchor_weight,
+                total_genes_est,
+                cache_size,
+                batch,
+                workers,
+                tag_idf_enabled,
+                tag_df_cap,
+            )
+        });
+        match res {
+            Ok(r) => Ok((r.tag_exact, r.lex_anchor)),
+            Err(msg) => Err(pyo3::exceptions::PyRuntimeError::new_err(msg)),
+        }
+    }
+
+    #[pyclass(name = "NativeRrfFuser")]
+    struct PyRrfFuser {
+        inner: crate::rrf::RrfAccumulator,
+    }
+
+    #[pymethods]
+    impl PyRrfFuser {
+        #[new]
+        fn new(k: usize, gate_top_m: usize, gate_min_score: f64) -> Self {
+            Self {
+                inner: crate::rrf::RrfAccumulator::new(k, gate_top_m, gate_min_score),
+            }
+        }
+
+        fn add_tier(&mut self, py: Python<'_>, pairs: Vec<(String, f64)>, weight: f64) -> PyResult<()> {
+            let inner = &mut self.inner;
+            py.detach(|| inner.add_tier(pairs, weight))
+                .map_err(pyo3::exceptions::PyValueError::new_err)
+        }
+
+        fn all_scores(&self) -> HashMap<String, f64> {
+            self.inner.all_scores()
+        }
+
+        fn scores_for_ids(&self, ids: Vec<String>) -> Vec<(String, f64)> {
+            self.inner.scores_for_ids(&ids)
+        }
+
+        fn top_k(&self, limit: usize) -> Vec<(String, f64)> {
+            self.inner.top_k(limit)
+        }
+
+        fn __len__(&self) -> usize {
+            self.inner.len()
+        }
+    }
+
+    /// Drop pooled scan connections: one store path's, or all with `None`.
+    #[pyfunction]
+    #[pyo3(signature = (path=None))]
+    fn clear_scan_pool(path: Option<String>) {
+        match path {
+            Some(p) => crate::scan::clear_pool_path(&p),
+            None => crate::scan::clear_pool(),
+        }
+    }
+
+    /// Build a Tantivy Block-Max WAND BM25 sidecar index from SQLite `genes`.
+    #[pyfunction]
+    #[pyo3(signature = (db_path, index_dir, num_threads=4, heap_mb=512))]
+    fn bm25_build_from_sqlite(
+        py: Python<'_>,
+        db_path: String,
+        index_dir: String,
+        num_threads: usize,
+        heap_mb: usize,
+    ) -> PyResult<(usize, f64)> {
+        let res = py.detach(|| {
+            crate::bm25::build_from_sqlite(&db_path, &index_dir, num_threads, heap_mb)
+        });
+        res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    /// Search a Tantivy Block-Max WAND BM25 sidecar index with OR-joined terms.
+    /// Returns `[(gene_id, -bm25_score), ...]` matching SQLite FTS5 `rank` sign.
+    #[pyfunction]
+    fn bm25_search(
+        py: Python<'_>,
+        index_dir: String,
+        terms: Vec<String>,
+        limit: usize,
+    ) -> PyResult<Vec<(String, f64)>> {
+        let res = py.detach(|| crate::bm25::search(&index_dir, &terms, limit));
+        res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    /// Drop cached Tantivy readers: one index_dir, or all with `None`.
+    #[pyfunction]
+    #[pyo3(signature = (index_dir=None))]
+    fn clear_bm25_pool(index_dir: Option<String>) {
+        crate::bm25::clear_pool(index_dir.as_deref());
+    }
+
+    #[pymodule]
+    fn cymatix_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add("ABI_VERSION", crate::ABI_VERSION)?;
+        m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+        m.add_function(wrap_pyfunction!(authority_boosts, m)?)?;
+        m.add_function(wrap_pyfunction!(authority_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_postings_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_prefix_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_exact_and_lex_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(bm25_build_from_sqlite, m)?)?;
+        m.add_function(wrap_pyfunction!(bm25_search, m)?)?;
+        m.add_function(wrap_pyfunction!(clear_bm25_pool, m)?)?;
+        m.add_function(wrap_pyfunction!(clear_scan_pool, m)?)?;
+        m.add_class::<PyRrfFuser>()?;
+        Ok(())
+    }
+}

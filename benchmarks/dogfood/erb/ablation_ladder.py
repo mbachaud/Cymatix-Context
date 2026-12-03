@@ -960,14 +960,14 @@ def _load_migrate_cover_index():
     return mod.migrate
 
 
-def _index_present(db_path: str) -> bool:
+def _index_present(db_path: str, name: Optional[str] = None) -> bool:
     import sqlite3
     from cymatix_context.storage.ddl import GENES_COVER_INDEX
     conn = sqlite3.connect(db_path, timeout=60)
     try:
         return conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-            (GENES_COVER_INDEX,),
+            (name or GENES_COVER_INDEX,),
         ).fetchone() is not None
     finally:
         conn.close()
@@ -998,6 +998,10 @@ def apply_cover_index_mode(mode: str, genome_path: str) -> Dict[str, Any]:
         rec["prebuild_elapsed_s"] = round(time.perf_counter() - t0, 3)
         rec["prebuild_status"] = report["status"]
     rec["index_present_at_start"] = _index_present(genome_path)
+    from cymatix_context.storage.ddl import GENES_COVER_INDEXES
+    rec["indexes_present_at_start"] = {
+        name: _index_present(genome_path, name) for name, _ in GENES_COVER_INDEXES
+    }
     return rec
 
 

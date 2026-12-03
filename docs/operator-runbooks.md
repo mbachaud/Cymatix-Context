@@ -857,7 +857,8 @@ breakout). See Stage 7 spec §11 for the round-trip mapping between
    replica snapshot under `[genome] replicas`.
 4. Re-ingest from source paths: each document carries a `source_id`
    pointing back at the file or URL it was extracted from. Bulk path:
-   `python scripts/ingest_all.py <source_root>` against the recovered
+   `cymatix ingest <source_root> --recursive` (or
+   `python scripts/ingest_all.py --sources <source_root>=<label>`) against the recovered
    knowledge store. Single-source: POST `/consolidate` (Runbook 6), which uses
    each document's `source_id` fingerprint to rewrite the body.
 5. Re-run all three calibration runbooks — the `genome_calibration`
@@ -1020,7 +1021,7 @@ curl -s -X POST http://127.0.0.1:11437/context \
 
 ---
 
-## Runbook 11: `idx_genes_id_chromatin` covering index (background build)
+## Runbook 11: `genes` covering indexes (background build)
 
 The tag tiers probe `genes` once per matched gene only to test
 `chromatin < 2`. A covering index answers that from a small hot b-tree (947k:
@@ -1052,4 +1053,47 @@ python scripts/migrate_genes_cover_index.py --db genomes/main/genome.db
 ```
 
 The JSON report gives `status` (`created` / `already_present` / `dry_run`) and
-`elapsed_s`. Rollback: `DROP INDEX idx_genes_id_chromatin;` (no result change).
+`elapsed_s`, plus the same per index under `indexes`. Rollback: `DROP INDEX
+idx_genes_id_chromatin;` (no result change).
+
+### `idx_genes_authority` (same build, same switches)
+
+The authority signal reads each candidate's source path, top-3 tag domains
+and `created_at` (172k rows per query at the 947k p50 pool). Without this
+index that fetch reads the full `promoter`/`epigenetics` JSON, about 183 MB
+per query. The index stores only short heads of those columns, and the query
+names it with `INDEXED BY`, so the fetch reads about 53 MB from the index
+instead. Rows whose heads cannot settle the answer are re-read in full, so
+results are identical with or without it. The same index also stores where
+`"recent_accesses":[]` occurs in each row's epigenetics. The access-rate
+tiebreaker uses that to skip rows with no recorded accesses without reading
+them. At 947k the build takes about
+106 s (write lock held, as above) and adds about 336 MB. The autobuild and
+the migration script above build it after `idx_genes_id_chromatin`; a store
+that already has only the first gets the second on its next writable open.
+Rollback: `DROP INDEX idx_genes_authority;` (no result change).
+
+### Reader page cache sized to `idx_genes_authority`
+
+SQLite caps the mmap window at 2 GiB (a compile-time limit; a larger
+`mmap_size` reads back as 2 GiB), and the index sits past it on large
+stores. With the default 64 MiB reader cache, each query therefore re-reads
+~800 MB of index pages through the OS, and concurrent workers contend on
+those reads. When a store has the index, every reader connection the store
+opens gets a page cache of `base + 1.5 × rows × 360 bytes` (≈ 550 MiB at
+947k, at most 2 GiB per connection). Pages are allocated as they are read,
+so a reader uses that memory only once it has touched the index.
+
+- **RAM guard:** together, the enlarged readers in one process may claim at
+  most half of (available RAM − the memory profile's reserve), read at each
+  open. A reader past that budget keeps the plan's cache.
+- **Off switches:** `CYMATIX_SQLITE_READER_CACHE_FIT=0`, the
+  `CYMATIX_MEM_PROFILE=conservative` profile, or any explicit
+  `CYMATIX_SQLITE_CACHE_SIZE` (which also keeps pinned bench runs unchanged).
+- **Visible in** `GET /admin/config-dump` as `genome.reader_cache`, and in one
+  info log line, `reader page cache sized to hold idx_genes_authority`.
+- **Timing:** readers opened before an autobuild finishes keep their cache
+  until the store is reopened.
+
+Results are unchanged. Writer connections and shard connections are not
+affected.

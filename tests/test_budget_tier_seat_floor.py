@@ -159,7 +159,9 @@ def test_context_delivery_applies_tier_floor_only_when_enabled(
 
         window = mgr.build_context("Calculate the total cost of migration.")
 
-        expected_count = 12 if enabled and floor else legacy_count
+        # enabled=None exercises the shipped default (on since the #469 flip).
+        effective = True if enabled is None else enabled
+        expected_count = 12 if effective and floor else legacy_count
         assert window.metadata["budget_tier"] == tier
         assert window.expressed_gene_ids == [
             g.gene_id for g in candidates[:expected_count]
