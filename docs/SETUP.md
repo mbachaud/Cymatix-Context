@@ -627,10 +627,51 @@ the row is missing. See
 
 Stage 6 introduces the KnowBlock / MissBlock contract on `/context` and
 `/context/packet` — every retrieval emits exactly one of two top-level
-blocks. The `[know]` table in [`cymatix.toml`](../cymatix.toml) lines
-313–343 ships ship-time defaults that work on a generic corpus; the
-calibration step refits the four logistic coefficients from a labeled
-bench run.
+blocks.
+
+**At shipped settings, `know` does not fire until you calibrate a store
+(#535).** The `[know]` block in [`cymatix.toml`](../cymatix.toml) was fit on
+2026-07-06 against a stack that no longer matches the defaults: its
+`s_ref = 4.2503` is on the old additive score scale (RRF top scores are
+about 0.15–0.46), and its `lexical_dense_agree` term needs dense retrieval,
+which has been off by default since 2026-08-15. Measured: on ERB 947k no
+query reaches `emit_floor = 0.45` (max confidence 0.329), and across 30
+corpora the shipped betas rank right-vs-wrong answers worse than chance
+(AUC 0.41). So every response is a `miss`; with nothing calibrated, a
+`miss(reason="sparse")` means "not calibrated", not "nothing relevant
+found". Agents should act on the `miss` reason and the delivered context,
+not on `know` appearing. This is a documented limitation, not a planned
+default change: refitting or switching models changes a default and needs
+a paired receipt first.
+
+To make `know` fire on your own store, all opt-in:
+
+1. **Freshness.** On a store whose files don't change, set
+   `[context] freshness_basis = "source"`. Under the default `"clock"` a
+   static store goes all-stale about 15 days after ingest, and every query
+   becomes `miss(reason="stale")` before confidence is read.
+2. **Confidence model.** Set `[know] model = "lanes"` and fit it with
+   `scripts/fit_know_lanes.py` from `know_abstain_replay` receipts
+   (`benchmarks/dogfood/erb/know_abstain_replay.py` over labelled queries).
+   It uses inputs every query has (score shape, `coordinate_confidence`,
+   lane agreement), not dense.
+3. **Per-store floor.** Run `scripts/calibrate_know_store.py` on that
+   store's own labelled replay. It fits a Platt rescale
+   (`lanes_platt_a` / `lanes_platt_b`) and an `emit_floor` with k-fold
+   cross-validation, and **refuses (exit 2, `no_usable_floor`) when the
+   held-out precision misses your target**. Expect refusals on large
+   prose corpora: ERB 947k and most text beds cannot support a confident
+   `know`, while coderag_solutions reaches 0.80 held-out precision at 37%
+   coverage. Adding the cross-encoder input (`[know] lanes_ce_model`, one
+   extra model call per query) lifted ERB 947k to 0.766 precision at
+   16.4% coverage.
+
+Both scripts write a `[know]` block to a separate file and never edit
+`cymatix.toml`; paste it in once you accept the report.
+
+The legacy refit below still works for the `"legacy"` model, but it was
+built for the additive, dense-on stack; prefer the lanes path above on
+current defaults.
 
 Prerequisite: a JSONL file from a Stage 1 bench run (the output of
 `benchmarks/located_n1000.py`).
