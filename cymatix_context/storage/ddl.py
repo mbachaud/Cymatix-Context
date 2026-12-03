@@ -34,9 +34,24 @@ log = logging.getLogger(__name__)
 #: on a multi-million-row store takes minutes; the writer busy timeout (30 s)
 #: is far shorter, so concurrent openers used to crash with "database is
 #: locked" instead of waiting for the first opener's build.
+#: Override with env ``CYMATIX_INIT_DB_LOCK_WAIT_S`` (seconds; ``0`` = do not
+#: retry, the pre-#573 fail-fast behaviour). Read-only opens are unaffected:
+#: their bootstrap writes fail with "readonly database", which is not retried.
 INIT_DB_LOCK_WAIT_S = 3600.0
+INIT_DB_LOCK_WAIT_ENV = "CYMATIX_INIT_DB_LOCK_WAIT_S"
 _INIT_DB_RETRY_FIRST_S = 0.5
 _INIT_DB_RETRY_MAX_S = 5.0
+
+
+def _init_db_lock_wait_s() -> float:
+    raw = os.environ.get(INIT_DB_LOCK_WAIT_ENV, "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            log.warning("%s=%r is not a number; using %.0fs",
+                        INIT_DB_LOCK_WAIT_ENV, raw, INIT_DB_LOCK_WAIT_S)
+    return INIT_DB_LOCK_WAIT_S
 
 
 def _is_lock_error(exc: sqlite3.OperationalError) -> bool:
@@ -54,7 +69,8 @@ def init_db(conn: sqlite3.Connection) -> bool:
     fail with SQLITE_BUSY at once, without the busy handler ever waiting.
     Other errors propagate unchanged.
     """
-    deadline = time.monotonic() + INIT_DB_LOCK_WAIT_S
+    wait_s = _init_db_lock_wait_s()
+    deadline = time.monotonic() + wait_s
     delay = _INIT_DB_RETRY_FIRST_S
     warned = False
     while True:
@@ -74,8 +90,8 @@ def init_db(conn: sqlite3.Connection) -> bool:
                 log.warning(
                     "store open is waiting: another connection holds the write "
                     "lock (likely building a missing index on this store); "
-                    "retrying for up to %.0fs (#573): %s",
-                    INIT_DB_LOCK_WAIT_S, exc)
+                    "retrying for up to %.0fs (#573; %s overrides): %s",
+                    wait_s, INIT_DB_LOCK_WAIT_ENV, exc)
                 warned = True
             time.sleep(min(delay, remaining))
             delay = min(delay * 2, _INIT_DB_RETRY_MAX_S)

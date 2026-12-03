@@ -22,6 +22,11 @@ from cymatix_context.storage import ddl
 from tests.test_tier_sql_rank_identical import _make
 
 
+@pytest.fixture(autouse=True)
+def _no_env_override(monkeypatch):
+    monkeypatch.delenv("CYMATIX_INIT_DB_LOCK_WAIT_S", raising=False)
+
+
 def _store_missing_index(tmp_path):
     s = _make(tmp_path)
     s.conn.commit()
@@ -103,6 +108,24 @@ def test_init_db_retries_lock_errors_until_the_deadline(monkeypatch):
     assert time.monotonic() - t0 >= 0.5
     assert conn.attempts >= 3          # it retried
     assert conn.rollbacks >= 2         # and dropped its stale snapshot each time
+
+
+def test_env_zero_restores_fail_fast(monkeypatch):
+    monkeypatch.setenv("CYMATIX_INIT_DB_LOCK_WAIT_S", "0")
+    conn = _AlwaysLocked()
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        ddl.init_db(conn)
+    assert conn.attempts == 1
+
+
+def test_env_bounds_the_wait(monkeypatch):
+    monkeypatch.setenv("CYMATIX_INIT_DB_LOCK_WAIT_S", "0.3")
+    monkeypatch.setattr(ddl, "_INIT_DB_RETRY_FIRST_S", 0.05, raising=False)
+    conn = _AlwaysLocked()
+    t0 = time.monotonic()
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        ddl.init_db(conn)
+    assert 0.25 <= time.monotonic() - t0 < 2.0
 
 
 def test_init_db_does_not_retry_other_errors():
