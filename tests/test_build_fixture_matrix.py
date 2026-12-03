@@ -1913,6 +1913,66 @@ class TestCoverIndex:
         assert self._has_index(str(db))
 
 
+class TestDeferIndexes:
+    """``CYMATIX_BFM_DEFER_INDEXES=1``: bulk mode drops the deferrable
+    secondary indexes for the ingest and rebuilds them at the end. The bed must
+    be row-identical to a normal build and end with the same index set."""
+
+    @staticmethod
+    def _rows(db):
+        con = sqlite3.connect(db)
+        try:
+            q = {
+                "genes": "SELECT gene_id, content_hash, source_id FROM genes ORDER BY 1",
+                "promoter": "SELECT gene_id, tag_type, tag_value FROM promoter_index ORDER BY 1, 2, 3",
+                "entities": "SELECT entity, gene_id FROM entity_graph ORDER BY 1, 2",
+                "filenames": "SELECT filename_stem, gene_id FROM filename_index ORDER BY 1, 2",
+                "indexes": "SELECT name, sql FROM sqlite_master WHERE type='index' ORDER BY 1",
+            }
+            return {k: con.execute(s).fetchall() for k, s in q.items()}
+        finally:
+            con.close()
+
+    def test_deferred_build_matches_normal_build(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CYMATIX_BFM_SPLADE", "0")
+        monkeypatch.setenv("CYMATIX_BFM_DENSE_BACKFILL", "0")
+        corpus = tmp_path / "corpus"
+        corpus.mkdir()
+        for i in range(6):
+            (corpus / f"plan_{i}.md").write_text(
+                f"Acme rollout plan {i} for the Payments team in Berlin. " * 30, encoding="utf-8")
+        # Same bytes under a second name: content-addressed dedup re-upserts.
+        (corpus / "copy_of_plan_2.md").write_text(
+            (corpus / "plan_2.md").read_text(encoding="utf-8"), encoding="utf-8")
+        monkeypatch.setattr(bfm, "PROFILES", {"tinydefer": {
+            "label": "defer indexes test", "active_roots": 1, "roots": [str(corpus)],
+            "extra_skip_dirs": set(), "extra_filename_filters": [],
+        }})
+        monkeypatch.delenv("CYMATIX_BFM_DEFER_INDEXES", raising=False)
+        normal = tmp_path / "normal.db"
+        bfm.build_profile("tinydefer", str(normal), parallel=False)
+        monkeypatch.setenv("CYMATIX_BFM_DEFER_INDEXES", "1")
+        deferred = tmp_path / "deferred.db"
+        stats = bfm.build_profile("tinydefer", str(deferred), parallel=False)
+        assert stats["deferred_indexes"]["dropped"], "bulk mode should drop indexes"
+        assert set(stats["deferred_indexes"]["rebuild_s"]) == set(stats["deferred_indexes"]["dropped"])
+        assert self._rows(str(deferred)) == self._rows(str(normal))
+
+    def test_off_by_default(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CYMATIX_BFM_SPLADE", "0")
+        monkeypatch.setenv("CYMATIX_BFM_DENSE_BACKFILL", "0")
+        monkeypatch.delenv("CYMATIX_BFM_DEFER_INDEXES", raising=False)
+        corpus = tmp_path / "corpus"
+        corpus.mkdir()
+        (corpus / "a.txt").write_text("default path document " * 40, encoding="utf-8")
+        monkeypatch.setattr(bfm, "PROFILES", {"tinydefault": {
+            "label": "default", "active_roots": 1, "roots": [str(corpus)],
+            "extra_skip_dirs": set(), "extra_filename_filters": [],
+        }})
+        stats = bfm.build_profile("tinydefault", str(tmp_path / "d.db"), parallel=False)
+        assert "deferred_indexes" not in stats
+
+
 class TestSpladeDefaultOff:
     """Bench builds are SPLADE-dark unless ``CYMATIX_BFM_SPLADE=1``.
 
