@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **perf(retrieval): score only what the BM25 shortlist can rank; tag tiers
+  stay in Rust (native ABI 9).** Under RRF with `bm25_shortlist_enabled`
+  (shipped), the final ranking is limited to the BM25 top 50, yet authority,
+  access-rate and the tag tiers did their work on the whole candidate pool
+  (~116k documents per ERB 947k query). Now:
+  - authority and access-rate run only for pool members inside the
+    shortlist; co-activation pull-ins still get their contributions, so
+    `last_tier_contributions` and the legibility headers are unchanged
+    (`CYMATIX_SHORTLIST_SCOPE=0` restores the whole-pool pass);
+  - when nothing else reads the full pool (no party filter, PKI, SPLADE,
+    ΣĒMA, dense, SR, entity-graph retrieval, harmonic batching, stage
+    capture or live tier telemetry, and a pool above the SQLite bind
+    limit), `tag_exact`, `tag_prefix` and `lex_anchor` stay in Rust as
+    `NativeTier` handles and a new `NativeLazyRrf` computes ranks only for
+    the requested ids (`CYMATIX_COMPACT_TIERS=0` turns it off).
+  Outputs are identical: 0/470 differences in delivered ids, final ranking
+  and delivered-context hash against beta at 1, 2, 4, 8 and 10 workers.
+  ERB 947k, Kompress off, Tantivy on: 470 questions 837 → 243 s on one
+  worker and 177 → 53 s on ten (51 s on twelve); CPU per run 1,532 → 420 s.
+  Receipt `benchmarks/native/receipts/shortlist_scope_compact_tiers_erb947k_2026-12-03.json`.
+  The extension ABI moves 8 → 9, so an ABI-8 wheel is ignored (pure Python)
+  until a rebuilt wheel is installed. Widening the shortlist was re-measured
+  at the same time and still dilutes the head (100: r@2 −3.6 pts; 200:
+  −6.2 pts; delivered within ±3 needles), so 50 stays.
+
 - **Default change: the tier seat floor is on (`[budget]
   tier_seat_floor_enabled = true`, #430, gate #469).** TIGHT and FOCUSED
   budget-tier cuts now honor `min_delivered_docs` (12), so a query no longer

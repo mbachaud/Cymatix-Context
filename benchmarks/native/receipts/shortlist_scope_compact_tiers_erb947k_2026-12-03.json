@@ -1,0 +1,484 @@
+{
+ "tool": "F:/tmp/speed-deep-2026-12-03/throughput.py (multi-process, build_context per needle)",
+ "stamp": "2026-12-03",
+ "bed": "F:\\tmp\\board10-v0130-2026-12-02\\erb947k\\erb_blob_v09x.db",
+ "bed_bytes": 25077616640,
+ "genes": 947531,
+ "needles": "benchmarks/dogfood/erb/needles_resolved_v09x_full.json (470)",
+ "gold": "benchmarks/dogfood/erb/gold_by_needle_v09x.json",
+ "config": "cymatix.toml (shipped), k=12, Kompress off (CYMATIX_DISABLE_HEADROOM=1), learn off, Tantivy sidecar on, PYTHONHASHSEED=0",
+ "base_code": {
+  "sha": "c9efc417f457f7382c0e0fd8faba779965591ed3",
+  "native_abi": 8,
+  "note": "origin/beta at c9efc417, pinned worktree"
+ },
+ "candidate_code": {
+  "base_sha": "c9efc417f457f7382c0e0fd8faba779965591ed3",
+  "native_abi": 9,
+  "note": "this branch's working tree at run time (commit SHA in the PR); ABI-9 wheel built from it"
+ },
+ "timing_note": "query_wall_s = GO barrier -> last worker done (process load excluded, reported as load_wall_s). base-w1 overlapped with test runs on the same host; base w12 was stopped by the owner (w10 finished).",
+ "runs": {
+  "base-w1": {
+   "workers": 1,
+   "n": 470,
+   "query_wall_s": 836.73,
+   "qps": 0.562,
+   "p50_ms": 1577.35,
+   "p95_ms": 3489.61,
+   "mean_ms": 1779.5,
+   "cpu_s_total": 1532.3,
+   "load_wall_s": 4.4,
+   "env": {
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [],
+   "native_abi_loaded": [
+    8
+   ]
+  },
+  "base-w10": {
+   "workers": 10,
+   "n": 470,
+   "query_wall_s": 177.21,
+   "qps": 2.652,
+   "p50_ms": 3342.46,
+   "p95_ms": 6765.44,
+   "mean_ms": 3588.9,
+   "cpu_s_total": 2238.2,
+   "load_wall_s": 12.9,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "0",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "0",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    8
+   ]
+  },
+  "base-w2": {
+   "workers": 2,
+   "n": 470,
+   "query_wall_s": 482.25,
+   "qps": 0.975,
+   "p50_ms": 1904.29,
+   "p95_ms": 4035.72,
+   "mean_ms": 2017.4,
+   "cpu_s_total": 1672.8,
+   "load_wall_s": 5.2,
+   "env": {
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "0",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [],
+   "native_abi_loaded": [
+    8
+   ]
+  },
+  "base-w4": {
+   "workers": 4,
+   "n": 470,
+   "query_wall_s": 277.71,
+   "qps": 1.692,
+   "p50_ms": 2119.15,
+   "p95_ms": 4264.58,
+   "mean_ms": 2266.7,
+   "cpu_s_total": 1836.7,
+   "load_wall_s": 8.4,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "0",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "0",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [],
+   "native_abi_loaded": [
+    8
+   ]
+  },
+  "base-w8": {
+   "workers": 8,
+   "n": 470,
+   "query_wall_s": 200.53,
+   "qps": 2.344,
+   "p50_ms": 2883.83,
+   "p95_ms": 6097.55,
+   "mean_ms": 3146.0,
+   "cpu_s_total": 2184.5,
+   "load_wall_s": 10.6,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "0",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "0",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    8
+   ]
+  },
+  "cand-w1": {
+   "workers": 1,
+   "n": 470,
+   "query_wall_s": 243.48,
+   "qps": 1.93,
+   "p50_ms": 414.04,
+   "p95_ms": 1251.71,
+   "mean_ms": 517.6,
+   "cpu_s_total": 420.4,
+   "load_wall_s": 3.8,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  },
+  "cand-w10": {
+   "workers": 10,
+   "n": 470,
+   "query_wall_s": 52.95,
+   "qps": 8.876,
+   "p50_ms": 943.37,
+   "p95_ms": 2190.13,
+   "mean_ms": 1065.1,
+   "cpu_s_total": 658.4,
+   "load_wall_s": 12.4,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  },
+  "cand-w12": {
+   "workers": 12,
+   "n": 470,
+   "query_wall_s": 51.17,
+   "qps": 9.185,
+   "p50_ms": 1053.83,
+   "p95_ms": 2477.13,
+   "mean_ms": 1196.7,
+   "cpu_s_total": 660.6,
+   "load_wall_s": 13.0,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  },
+  "cand-w2": {
+   "workers": 2,
+   "n": 470,
+   "query_wall_s": 165.12,
+   "qps": 2.846,
+   "p50_ms": 583.03,
+   "p95_ms": 1573.54,
+   "mean_ms": 695.9,
+   "cpu_s_total": 525.7,
+   "load_wall_s": 4.6,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  },
+  "cand-w4": {
+   "workers": 4,
+   "n": 470,
+   "query_wall_s": 94.85,
+   "qps": 4.955,
+   "p50_ms": 647.49,
+   "p95_ms": 1733.57,
+   "mean_ms": 772.6,
+   "cpu_s_total": 575.4,
+   "load_wall_s": 5.4,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  },
+  "cand-w8": {
+   "workers": 8,
+   "n": 470,
+   "query_wall_s": 61.8,
+   "qps": 7.606,
+   "p50_ms": 831.5,
+   "p95_ms": 1996.81,
+   "mean_ms": 953.7,
+   "cpu_s_total": 642.8,
+   "load_wall_s": 9.6,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 50, \"fts5_candidate_depth\": 0}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  },
+  "sl100-w8": {
+   "workers": 8,
+   "n": 470,
+   "query_wall_s": 64.51,
+   "qps": 7.285,
+   "p50_ms": 846.31,
+   "p95_ms": 2100.63,
+   "mean_ms": 998.4,
+   "cpu_s_total": 660.7,
+   "load_wall_s": 10.0,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 100, \"fts5_candidate_depth\": 100}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  },
+  "sl200-w8": {
+   "workers": 8,
+   "n": 470,
+   "query_wall_s": 64.86,
+   "qps": 7.247,
+   "p50_ms": 882.41,
+   "p95_ms": 2048.13,
+   "mean_ms": 999.3,
+   "cpu_s_total": 671.7,
+   "load_wall_s": 9.0,
+   "env": {
+    "CYMATIX_COMPACT_TIERS": "1",
+    "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+    "CYMATIX_DISABLE_HEADROOM": "1",
+    "CYMATIX_DISABLE_LEARN": "1",
+    "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+    "CYMATIX_SHORTLIST_SCOPE": "1",
+    "CYMATIX_TANTIVY": "1",
+    "PYTHONHASHSEED": "0"
+   },
+   "loaded_knobs": [
+    "{\"bm25_shortlist_size\": 200, \"fts5_candidate_depth\": 200}"
+   ],
+   "native_abi_loaded": [
+    9
+   ]
+  }
+ },
+ "exactness": [
+  {
+   "a": "base-w1",
+   "b": "cand-w1",
+   "n": 470,
+   "delivered": 0,
+   "ranked": 0,
+   "ctx_sha1": 0,
+   "delivered_same_set": 0
+  },
+  {
+   "a": "base-w2",
+   "b": "cand-w2",
+   "n": 470,
+   "delivered": 0,
+   "ranked": 0,
+   "ctx_sha1": 0,
+   "delivered_same_set": 0
+  },
+  {
+   "a": "base-w4",
+   "b": "cand-w4",
+   "n": 470,
+   "delivered": 0,
+   "ranked": 0,
+   "ctx_sha1": 0,
+   "delivered_same_set": 0
+  },
+  {
+   "a": "base-w8",
+   "b": "cand-w8",
+   "n": 470,
+   "delivered": 0,
+   "ranked": 0,
+   "ctx_sha1": 0,
+   "delivered_same_set": 0
+  },
+  {
+   "a": "base-w10",
+   "b": "cand-w10",
+   "n": 470,
+   "delivered": 0,
+   "ranked": 0,
+   "ctx_sha1": 0,
+   "delivered_same_set": 0
+  },
+  {
+   "a": "base-w1",
+   "b": "base-w8",
+   "n": 470,
+   "delivered": 59,
+   "ranked": 0,
+   "ctx_sha1": 59,
+   "delivered_same_set": 59
+  },
+  {
+   "a": "cand-w1",
+   "b": "cand-w12",
+   "n": 470,
+   "delivered": 75,
+   "ranked": 0,
+   "ctx_sha1": 75,
+   "delivered_same_set": 75
+  }
+ ],
+ "exactness_note": "Same worker count: 0 diffs. Across worker counts BOTH codes reorder delivered docs on 45-75 needles (same set, same chars, identical ranked ids): pre-existing per-process query-history dependence, not this change.",
+ "shortlist_width": {
+  "sl50 (cand-w8)": {
+   "r1": 0.3255,
+   "r2": 0.4638,
+   "r12": 0.666,
+   "delivered": 0.666
+  },
+  "sl100": {
+   "r1": 0.3043,
+   "r2": 0.4277,
+   "r12": 0.666,
+   "delivered": 0.6681,
+   "r1_gain_loss_vs_cand-w8": [
+    1,
+    11
+   ],
+   "r2_gain_loss_vs_cand-w8": [
+    2,
+    19
+   ],
+   "r12_gain_loss_vs_cand-w8": [
+    3,
+    3
+   ],
+   "delivered_gain_loss_vs_cand-w8": [
+    3,
+    2
+   ]
+  },
+  "sl200": {
+   "r1": 0.2915,
+   "r2": 0.4021,
+   "r12": 0.6638,
+   "delivered": 0.6617,
+   "r1_gain_loss_vs_cand-w8": [
+    2,
+    18
+   ],
+   "r2_gain_loss_vs_cand-w8": [
+    3,
+    32
+   ],
+   "r12_gain_loss_vs_cand-w8": [
+    3,
+    4
+   ],
+   "delivered_gain_loss_vs_cand-w8": [
+    3,
+    5
+   ]
+  }
+ },
+ "shortlist_note": "Width moved with fts5_candidate_depth (100/100, 200/200), loaded values recorded per worker. Widening dilutes the head (r@1, r@2); r@12 and delivered move by a few needles."
+}
