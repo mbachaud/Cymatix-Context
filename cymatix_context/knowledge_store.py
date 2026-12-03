@@ -859,6 +859,10 @@ def apply_ann_gate(
 # the semantic truncation point.
 _RERANK_TEXT_MAX = 2000
 
+# ``[retrieval] rerank_model`` value that selects the model-free coverage
+# scorer (retrieval/coverage_rerank.py) instead of a cross-encoder.
+COVERAGE_RERANK_MODEL = "coverage"
+
 
 def _rerank_doc_text(doc) -> str:
     """The text the cross-encoder scores for ``doc``.
@@ -3877,8 +3881,12 @@ class KnowledgeStore:
         the process of a store that isn't reranking.
         """
         try:
-            texts = [_rerank_doc_text(d) for d in docs]
             scorer = self._rerank_scorer
+            if scorer is None and self._rerank_model == COVERAGE_RERANK_MODEL:
+                # Model-free coverage rerank: full content, docs in fused order.
+                from .retrieval.coverage_rerank import coverage_scores
+                return coverage_scores(query_text, [d.content or "" for d in docs])
+            texts = [_rerank_doc_text(d) for d in docs]
             if scorer is None:
                 from .backends.rerank_backend import score_pairs
                 scores = score_pairs(query_text, texts, model_name=self._rerank_model)
@@ -5662,6 +5670,21 @@ class KnowledgeStore:
                 for slot, gid in zip(slots, reordered):
                     new_head[slot] = gid
                 ranked_ids = new_head + ranked_ids[depth:]
+                # Downstream re-sorts by last_query_scores (context_manager
+                # candidate refiners, tier cuts), which would undo the rerank.
+                # Permute the head's own score values onto the reranked
+                # order: the multiset is unchanged, so ratio/abstain gates see
+                # the same numbers, and the order now agrees. The head is the
+                # top of the published order, so every head value still
+                # outranks the tail.
+                with self._last_query_scores_lock:
+                    _pub = dict(self.last_query_scores or {})
+                    _scored = [g for g in new_head if g in _pub]
+                    for _gid, _val in zip(
+                        _scored, sorted((_pub[g] for g in _scored), reverse=True)
+                    ):
+                        _pub[_gid] = _val
+                    self.last_query_scores = _pub
             ranked_ids = ranked_ids[:limit]
             # Timing goes through the LOCAL per-signal collector: this
             # function publishes _sig_ms wholesale into last_signal_timings on
