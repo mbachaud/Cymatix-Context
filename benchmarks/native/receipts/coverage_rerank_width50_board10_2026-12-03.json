@@ -1,11 +1,12 @@
 {
   "what": "Opt-in coverage rerank ([retrieval] rerank_enabled=true, rerank_model='coverage') at the shipped width vs shipped and vs width 200",
   "date": "2026-12-03",
-  "commit": "418133f294a8de854bab03430e1dfe63425502a8",
+  "commit": "3f725ed84442e7e2885ade6a2d4c1cacc13023d3",
   "code_note": "coverage arms ran the PR #569 code (418133f2) with native ABI 9 from native_site; shipped arms same code, flag off",
   "harness": "F:/tmp/speed-deep-2026-12-03/throughput.py (multi-process, 10 workers), quality.py for r@k/delivered and paired +/- vs shipped",
   "knobs_note": "knobs = values each worker read back after load; arms differ only in [retrieval] overrides",
   "erb_baseline_note": "ERB shipped arm = cand-w8 (8 workers); delivered set is worker-count independent (base-wN vs cand-wN exact at N=1,2,4,8); its 10-worker wall was 52.9 s",
+  "coderag_solutions_leak": "NOT EVIDENCE: all 663/663 queries (HumanEval/MBPP prompts) appear verbatim in their gold document (prompt + solution); 1,127 documents; checked with F:/tmp/speed-deep-2026-12-03/leak_check.py",
   "answer_ab_note": "the 470-question answer A/B in the CHANGELOG ranked width-200 pools; not rerun at width 50",
   "beds": {
     "locomo": {

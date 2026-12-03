@@ -22,7 +22,8 @@
   (+12/−0; r@1 .326 → .466; 470 queries in 52.4 s vs 52.9 s), LoCoMo
   .509 → .534 (+70/−12), CosQA .370 → .396 (+24/−11), EnronQA v2
   .890 → .920 (+17/−2), EnronQA padded .812 → .844 (+17/−1), CodeRAG
-  solutions .982 → .999 (+11/−0), MULoc .385 → .390 (+9/−6), SWE-bench
+  solutions .982 → .999 (+11/−0; not evidence: every query appears verbatim
+  in its gold document, 663/663), MULoc .385 → .390 (+9/−6), SWE-bench
   .546 → .548 (+4/−3), FinanceBench .133 → .140 (+1/−0); CodeRAG docs loses,
   .260 → .250 (+9/−16). A width-200 pool lost delivered gold on LoCoMo,
   CosQA and CodeRAG docs. Receipt:
