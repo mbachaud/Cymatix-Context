@@ -86,9 +86,9 @@ full_text_delivery = false              # Opt in to complete stored bodies and c
 companion_chunks = 4                    # Same-source additions after primary selection; 0 disables.
 context_max_chars = 100000              # Hard serialized evidence ceiling.
 min_delivered_docs = 12                 # W2.4 delivered-seat floor — GRADUATED 2026-08-30 ([w24-floor-flip]): +18/−0, +18/−0, +8/−0 paired delivered on ERB 829k / EnronQA v2 / EnronQA padded; 0 = legacy eviction-only trim
-# Measurement arms (#417/#430); defaults stay legacy until paired gates pass.
+# Measurement arm (#417); stays legacy until its paired gate passes.
 wire_format = "legacy"                  # "canonical" enables software vocabulary on the wire
-tier_seat_floor_enabled = false          # Floor TIGHT/FOCUSED tier cuts at min_delivered_docs
+tier_seat_floor_enabled = true          # #430 floor TIGHT/FOCUSED cuts at min_delivered_docs — ON since 2026-12-02 (#469 gate, [seat-floor-flip]): ERB 947k +6/−0 to +11/−0 delivered on four beds, r@12 unchanged, ~+5% chars/packet; false = legacy 6-seat FOCUSED cut
 max_genes_per_turn = 12
 max_fingerprints_per_turn = 40          # navigation-first fingerprint payload cap (final returned count, not frontier width)
 splice_aggressiveness = 0.3             # 0=keep all, 1=ruthless trim (lower preserves more literal detail)
