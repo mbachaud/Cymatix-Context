@@ -29,8 +29,59 @@ log = logging.getLogger(__name__)
 # Public entry point
 # ---------------------------------------------------------------------------
 
+#: How long a writable open keeps retrying the bootstrap while another
+#: connection holds the write lock (#573). Rebuilding a missing secondary index
+#: on a multi-million-row store takes minutes; the writer busy timeout (30 s)
+#: is far shorter, so concurrent openers used to crash with "database is
+#: locked" instead of waiting for the first opener's build.
+INIT_DB_LOCK_WAIT_S = 3600.0
+_INIT_DB_RETRY_FIRST_S = 0.5
+_INIT_DB_RETRY_MAX_S = 5.0
+
+
+def _is_lock_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
 def init_db(conn: sqlite3.Connection) -> bool:
-    """Create / migrate all schema objects.  Returns ``fts_available``."""
+    """Create / migrate all schema objects.  Returns ``fts_available``.
+
+    Every step is idempotent (``IF NOT EXISTS`` / guarded migrations), so on a
+    lock error the whole bootstrap is rolled back and retried with backoff
+    until ``INIT_DB_LOCK_WAIT_S`` passes (#573). The rollback also ends this
+    connection's stale read snapshot, which in WAL mode makes a later write
+    fail with SQLITE_BUSY at once, without the busy handler ever waiting.
+    Other errors propagate unchanged.
+    """
+    deadline = time.monotonic() + INIT_DB_LOCK_WAIT_S
+    delay = _INIT_DB_RETRY_FIRST_S
+    warned = False
+    while True:
+        try:
+            return _init_db_once(conn)
+        except sqlite3.OperationalError as exc:
+            if not _is_lock_error(exc):
+                raise
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            if not warned:
+                log.warning(
+                    "store open is waiting: another connection holds the write "
+                    "lock (likely building a missing index on this store); "
+                    "retrying for up to %.0fs (#573): %s",
+                    INIT_DB_LOCK_WAIT_S, exc)
+                warned = True
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, _INIT_DB_RETRY_MAX_S)
+
+
+def _init_db_once(conn: sqlite3.Connection) -> bool:
     cur = conn.cursor()
     _create_genes_table(cur)
     _migrate_genes_columns(cur, conn)
