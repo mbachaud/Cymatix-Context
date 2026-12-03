@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Default change: the tier seat floor is on (`[budget]
+  tier_seat_floor_enabled = true`, #430, gate #469).** TIGHT and FOCUSED
+  budget-tier cuts now honor `min_delivered_docs` (12), so a query no longer
+  drops to 3 or 6 delivered documents when the score profile looks peaked.
+  Ranking is untouched. Paired receipts (BASELINES row
+  `2026-12-02-seat-floor-flip`): ERB 947k delivered 0.668 → 0.681 (+6/−0),
+  recall@12 unchanged, no first-gold rank changes; clean-host p50 3,219 →
+  3,205 ms (no measurable cost); packets about 5% larger (27.4k → 28.8k
+  characters). Zero delivered losses on all eight paired beds, including
+  LoCoMo +121/−0, CosQA +38/−0 and EnronQA v2 +13/−0. Set the knob to
+  `false` to restore the legacy cut.
+
 ## 0.13.0 (2026-12-02)
 
 - **feat(native): ABI v7 `tag_idf_enabled` / `tag_df_cap` in fused Rust
