@@ -637,6 +637,14 @@ coact_link_boost = 0.5                  # linked-doc score = boost × source sco
 # rerank_depth = 50                       # Candidates fed through the cross-encoder before the pool is cut back to max_genes
 # rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # HF cross-encoder model ID (shared literal with [ingestion] rerank_model)
 # rerank_enabled_by_class = {}            # Per-query-class override map; explicit class key wins, else "default", else the global flag above
+#
+# EXPERIMENTAL model-free variant: rerank_model = "coverage" scores the head
+# by IDF-weighted query-term coverage over full content plus a rank prior on
+# the fused position (retrieval/coverage_rerank.py; Rust kernel when the
+# native extension has it, ~11 ms/query over 200 candidates). No model is
+# loaded. Pair with a wider pool, e.g. rerank_depth = 200 and
+# [retrieval] bm25_shortlist_size = 200 — the ERB 947k probe (held-out r@2
+# .402 -> .533) reranked a width-200 shortlist; at width 50 it has little room.
 
 [plr]
 # Stacked PLR query-confidence head (STATISTICAL_FUSION.md §C3).

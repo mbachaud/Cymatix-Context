@@ -280,6 +280,20 @@ def tier_union_len(tiers: Sequence[Any]) -> int:
     return int(_mod.tier_union_len(list(tiers)))
 
 
+def has(name: str) -> bool:
+    """True when the loaded extension exports ``name``.
+
+    For additive EXPERIMENTAL kernels that every caller guards with a Python
+    fallback, so an older ABI-compatible build simply lacks them.
+    """
+    return _mod is not None and hasattr(_mod, name)
+
+
+def coverage_features(query: str, docs: List[str]) -> List[Tuple[float, float]]:
+    """``(cov, prox)`` per document (EXPERIMENTAL; guard with ``has``)."""
+    return [(float(c), float(p)) for c, p in _mod.coverage_features(query, docs)]
+
+
 def new_rrf_fuser(k: int, gate_top_m: int = 0, gate_min_score: float = 0.0) -> Any:
     """Create a ``NativeRrfFuser`` instance when native is available, else ``None``."""
     if _mod is None:

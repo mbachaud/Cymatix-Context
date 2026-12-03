@@ -6,6 +6,7 @@
 
 pub mod authority;
 pub mod bm25;
+pub mod coverage;
 pub mod rrf;
 pub mod scan;
 pub mod tags;
@@ -312,6 +313,25 @@ mod py {
         }
     }
 
+    /// EXPERIMENTAL probe: `(cov, prox)` per id, reading `content` from the store.
+    #[pyfunction]
+    fn coverage_scan(
+        py: Python<'_>,
+        db_path: String,
+        ids: Vec<String>,
+        query: String,
+        cache_size: i64,
+    ) -> PyResult<Vec<(f64, f64)>> {
+        py.detach(|| crate::coverage::coverage_scan(&db_path, &ids, &query, cache_size))
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    /// EXPERIMENTAL probe: `(cov, prox)` per given document text.
+    #[pyfunction]
+    fn coverage_features(py: Python<'_>, query: String, docs: Vec<String>) -> Vec<(f64, f64)> {
+        py.detach(|| crate::coverage::coverage_features(&query, &docs))
+    }
+
     /// Distinct gene_ids across tiers.
     #[pyfunction]
     fn tier_union_len(py: Python<'_>, tiers: Vec<Py<PyTier>>) -> usize {
@@ -474,6 +494,8 @@ mod py {
         m.add_function(wrap_pyfunction!(tag_prefix_scan_h, m)?)?;
         m.add_function(wrap_pyfunction!(tag_exact_and_lex_scan_h, m)?)?;
         m.add_function(wrap_pyfunction!(tier_union_len, m)?)?;
+        m.add_function(wrap_pyfunction!(coverage_scan, m)?)?;
+        m.add_function(wrap_pyfunction!(coverage_features, m)?)?;
         Ok(())
     }
 }

@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **fix(rerank): the context manager no longer undoes a store-side rerank.**
+  The #341 pre-cap rerank reordered the store's ranking, but the candidate
+  refiners and tier cuts re-sort by `last_query_scores`, which still held the
+  pre-rerank order, so the delivered documents were the fused choice
+  (measured: 447/470 ERB 947k packets identical with the rerank on). The seam
+  now moves the head's own score values onto the reranked order: same values,
+  so ratio and abstain gates are unchanged, and the order agrees. Affects only
+  stores with `[retrieval] rerank_enabled = true` (default off).
+- **feat(retrieval, EXPERIMENTAL, opt-in): model-free coverage rerank,
+  `[retrieval] rerank_model = "coverage"`.** The #341 seam scores its head by
+  IDF-weighted query-term coverage over each candidate's full content plus a
+  rank prior on the fused position (`cov + 20/(20 + pos + 1)`); no model is
+  loaded. Rust kernel `coverage_features` when the native extension has it
+  (`native.has()`, no ABI bump), else a bit-identical Python reference
+  (`retrieval/coverage_rerank.py`). Pair with `rerank_depth = 200` and
+  `bm25_shortlist_size = 200`. ERB 947k, 470 needles, 10 workers, vs the
+  shipped profile: r@1 .326 → .470, r@2 .464 → .532, gold delivered
+  .666 → .689 (+15/−4), gold first in the packet 161 → 208; 470 queries in
+  65.1 s vs 52.9 s. Answer A/B (gemma4:e2b reader, local judge over ERB answer
+  facts, all 470): 4-document packets 447 vs 281 facts supported of 2,377
+  (+111/−32 needles), 3-document 408 vs 289. Default off; the other board
+  beds are not yet measured with the flag.
 - **perf(retrieval): score only what the BM25 shortlist can rank; tag tiers
   stay in Rust (native ABI 9).** Under RRF with `bm25_shortlist_enabled`
   (shipped), the final ranking is limited to the BM25 top 50, yet authority,
