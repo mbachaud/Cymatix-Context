@@ -83,7 +83,7 @@ impl Tier {
             Tier::Str(p) => lookup(p, ids),
             Tier::Ord { idx, pairs } => {
                 let keys: Vec<Option<u32>> = ids.iter().map(|g| idx.find_doc(g)).collect();
-                lookup_by(pairs, &keys)
+                lookup_by(pairs.len(), |i| pairs[i], &keys)
             }
         }
     }
@@ -91,13 +91,12 @@ impl Tier {
     fn target_ranks(&self, targets: &[String]) -> Vec<(usize, usize, f64)> {
         match self {
             Tier::Str(p) => {
-                let view: Vec<(&str, f64)> = p.iter().map(|(g, s)| (g.as_str(), *s)).collect();
                 let keys: Vec<Option<&str>> = targets.iter().map(|t| Some(t.as_str())).collect();
-                target_ranks_by(&view, &keys)
+                target_ranks_by(p.len(), |i| (p[i].0.as_str(), p[i].1), &keys)
             }
             Tier::Ord { idx, pairs } => {
                 let keys: Vec<Option<u32>> = targets.iter().map(|t| idx.find_doc(t)).collect();
-                target_ranks_by(pairs, &keys)
+                target_ranks_by(pairs.len(), |i| pairs[i], &keys)
             }
         }
     }
@@ -105,13 +104,18 @@ impl Tier {
 
 /// First index and score of each requested id in `pairs` (None if absent).
 pub fn lookup(pairs: &[(String, f64)], ids: &[String]) -> Vec<Option<(usize, f64)>> {
-    let view: Vec<(&str, f64)> = pairs.iter().map(|(g, s)| (g.as_str(), *s)).collect();
     let keys: Vec<Option<&str>> = ids.iter().map(|t| Some(t.as_str())).collect();
-    lookup_by(&view, &keys)
+    lookup_by(pairs.len(), |i| (pairs[i].0.as_str(), pairs[i].1), &keys)
 }
 
-/// `lookup` over any id type; a `None` key is an id the tier cannot contain.
-fn lookup_by<K: Copy + Eq + Hash>(pairs: &[(K, f64)], keys: &[Option<K>]) -> Vec<Option<(usize, f64)>> {
+/// `lookup` over any id type: `at(i)` is the tier's i-th `(id, score)`
+/// (read in place, no copy of the tier); a `None` key is an id the tier
+/// cannot contain.
+fn lookup_by<K: Copy + Eq + Hash>(
+    n: usize,
+    at: impl Fn(usize) -> (K, f64),
+    keys: &[Option<K>],
+) -> Vec<Option<(usize, f64)>> {
     let mut want: HashMap<K, usize> = HashMap::with_capacity(keys.len());
     for (i, k) in keys.iter().enumerate() {
         if let Some(k) = k {
@@ -120,13 +124,14 @@ fn lookup_by<K: Copy + Eq + Hash>(pairs: &[(K, f64)], keys: &[Option<K>]) -> Vec
     }
     let mut out: Vec<Option<(usize, f64)>> = vec![None; keys.len()];
     let mut remaining = want.len();
-    for (idx, (gid, score)) in pairs.iter().enumerate() {
+    for idx in 0..n {
         if remaining == 0 {
             break;
         }
-        if let Some(&slot) = want.get(gid) {
+        let (gid, score) = at(idx);
+        if let Some(&slot) = want.get(&gid) {
             if out[slot].is_none() {
-                out[slot] = Some((idx, *score));
+                out[slot] = Some((idx, score));
                 remaining -= 1;
             }
         }
@@ -153,7 +158,8 @@ fn norm_bits(x: f64) -> u64 {
 /// gene_id order (`&str`, or sidecar document numbers); a `None` target has no
 /// occurrence.
 fn target_ranks_by<K: Copy + Ord + Hash>(
-    pairs: &[(K, f64)],
+    n: usize,
+    at: impl Fn(usize) -> (K, f64),
     targets: &[Option<K>],
 ) -> Vec<(usize, usize, f64)> {
     let mut slot_of: HashMap<K, usize> = HashMap::with_capacity(targets.len());
@@ -164,9 +170,10 @@ fn target_ranks_by<K: Copy + Ord + Hash>(
     }
     // Occurrences: (slot, orig_idx, score, gid)
     let mut occ: Vec<(usize, usize, f64, K)> = Vec::new();
-    for (idx, (gid, score)) in pairs.iter().enumerate() {
-        if let Some(&slot) = slot_of.get(gid) {
-            occ.push((slot, idx, *score, *gid));
+    for idx in 0..n {
+        let (gid, score) = at(idx);
+        if let Some(&slot) = slot_of.get(&gid) {
+            occ.push((slot, idx, score, gid));
         }
     }
     if occ.is_empty() {
@@ -183,8 +190,8 @@ fn target_ranks_by<K: Copy + Ord + Hash>(
     for (i, o) in occ.iter().enumerate() {
         buckets.entry(norm_bits(o.2)).or_default().push(i);
     }
-    for (idx, (gid, score)) in pairs.iter().enumerate() {
-        let x = *score;
+    for idx in 0..n {
+        let (gid, x) = at(idx);
         // Targets with score < x are ahead-of by this entry.
         let pos = sorted_scores.partition_point(|&ts| ts < x);
         hits[pos] += 1;
