@@ -15,25 +15,116 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::Arc;
 
 use crate::rrf::RrfAccumulator;
+use crate::tagidx::TagIdx;
 
 pub type Pairs = Arc<Vec<(String, f64)>>;
 
+/// A tier's `(id, score)` pairs, in the tier's original order.
+///
+/// `Str` holds gene_id strings (SQL scans). `Ord` holds document numbers of a
+/// tag index sidecar (`tagidx`), whose order is gene_id byte order, so every
+/// rank, tie-break, lookup and union count is the same as on the strings; only
+/// ids that are asked for, or a full `to_pairs`, become strings.
+#[derive(Clone)]
+pub enum Tier {
+    Str(Pairs),
+    Ord { idx: Arc<TagIdx>, pairs: Arc<Vec<(u32, f64)>> },
+}
+
+impl std::fmt::Debug for Tier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Tier::{}({} pairs)", self.kind(), self.len())
+    }
+}
+
+impl Tier {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Tier::Str(_) => "str",
+            Tier::Ord { .. } => "ord",
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Tier::Str(p) => p.len(),
+            Tier::Ord { pairs, .. } => pairs.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn has_nan(&self) -> bool {
+        match self {
+            Tier::Str(p) => p.iter().any(|(_, s)| s.is_nan()),
+            Tier::Ord { pairs, .. } => pairs.iter().any(|(_, s)| s.is_nan()),
+        }
+    }
+
+    /// The pairs with gene_id strings, original order.
+    pub fn to_pairs(&self) -> Pairs {
+        match self {
+            Tier::Str(p) => p.clone(),
+            Tier::Ord { idx, pairs } => Arc::new(
+                pairs.iter().map(|&(o, s)| (idx.doc(o as usize).to_string(), s)).collect(),
+            ),
+        }
+    }
+
+    /// First index and score of each requested id (None if absent).
+    pub fn lookup(&self, ids: &[String]) -> Vec<Option<(usize, f64)>> {
+        match self {
+            Tier::Str(p) => lookup(p, ids),
+            Tier::Ord { idx, pairs } => {
+                let keys: Vec<Option<u32>> = ids.iter().map(|g| idx.find_doc(g)).collect();
+                lookup_by(pairs, &keys)
+            }
+        }
+    }
+
+    fn target_ranks(&self, targets: &[String]) -> Vec<(usize, usize, f64)> {
+        match self {
+            Tier::Str(p) => {
+                let view: Vec<(&str, f64)> = p.iter().map(|(g, s)| (g.as_str(), *s)).collect();
+                let keys: Vec<Option<&str>> = targets.iter().map(|t| Some(t.as_str())).collect();
+                target_ranks_by(&view, &keys)
+            }
+            Tier::Ord { idx, pairs } => {
+                let keys: Vec<Option<u32>> = targets.iter().map(|t| idx.find_doc(t)).collect();
+                target_ranks_by(pairs, &keys)
+            }
+        }
+    }
+}
+
 /// First index and score of each requested id in `pairs` (None if absent).
 pub fn lookup(pairs: &[(String, f64)], ids: &[String]) -> Vec<Option<(usize, f64)>> {
-    let mut want: HashMap<&str, usize> = HashMap::with_capacity(ids.len());
-    for (i, id) in ids.iter().enumerate() {
-        want.entry(id.as_str()).or_insert(i);
+    let view: Vec<(&str, f64)> = pairs.iter().map(|(g, s)| (g.as_str(), *s)).collect();
+    let keys: Vec<Option<&str>> = ids.iter().map(|t| Some(t.as_str())).collect();
+    lookup_by(&view, &keys)
+}
+
+/// `lookup` over any id type; a `None` key is an id the tier cannot contain.
+fn lookup_by<K: Copy + Eq + Hash>(pairs: &[(K, f64)], keys: &[Option<K>]) -> Vec<Option<(usize, f64)>> {
+    let mut want: HashMap<K, usize> = HashMap::with_capacity(keys.len());
+    for (i, k) in keys.iter().enumerate() {
+        if let Some(k) = k {
+            want.entry(*k).or_insert(i);
+        }
     }
-    let mut out: Vec<Option<(usize, f64)>> = vec![None; ids.len()];
+    let mut out: Vec<Option<(usize, f64)>> = vec![None; keys.len()];
     let mut remaining = want.len();
     for (idx, (gid, score)) in pairs.iter().enumerate() {
         if remaining == 0 {
             break;
         }
-        if let Some(&slot) = want.get(gid.as_str()) {
+        if let Some(&slot) = want.get(gid) {
             if out[slot].is_none() {
                 out[slot] = Some((idx, *score));
                 remaining -= 1;
@@ -41,10 +132,12 @@ pub fn lookup(pairs: &[(String, f64)], ids: &[String]) -> Vec<Option<(usize, f64
         }
     }
     // Duplicate requested ids share the first slot's answer.
-    for (i, id) in ids.iter().enumerate() {
-        let first = want[id.as_str()];
-        if first != i {
-            out[i] = out[first];
+    for (i, k) in keys.iter().enumerate() {
+        if let Some(k) = k {
+            let first = want[k];
+            if first != i {
+                out[i] = out[first];
+            }
         }
     }
     out
@@ -56,17 +149,24 @@ fn norm_bits(x: f64) -> u64 {
 }
 
 /// 1-based stable-sort rank of every occurrence of every target id.
-/// Returns `(target_slot, rank, score)` per occurrence.
-fn target_ranks(pairs: &[(String, f64)], targets: &[String]) -> Vec<(usize, usize, f64)> {
-    let mut slot_of: HashMap<&str, usize> = HashMap::with_capacity(targets.len());
+/// Returns `(target_slot, rank, score)` per occurrence. `K`'s order must be the
+/// gene_id order (`&str`, or sidecar document numbers); a `None` target has no
+/// occurrence.
+fn target_ranks_by<K: Copy + Ord + Hash>(
+    pairs: &[(K, f64)],
+    targets: &[Option<K>],
+) -> Vec<(usize, usize, f64)> {
+    let mut slot_of: HashMap<K, usize> = HashMap::with_capacity(targets.len());
     for (i, t) in targets.iter().enumerate() {
-        slot_of.entry(t.as_str()).or_insert(i);
+        if let Some(t) = t {
+            slot_of.entry(*t).or_insert(i);
+        }
     }
     // Occurrences: (slot, orig_idx, score, gid)
-    let mut occ: Vec<(usize, usize, f64, &str)> = Vec::new();
+    let mut occ: Vec<(usize, usize, f64, K)> = Vec::new();
     for (idx, (gid, score)) in pairs.iter().enumerate() {
-        if let Some(&slot) = slot_of.get(gid.as_str()) {
-            occ.push((slot, idx, *score, gid.as_str()));
+        if let Some(&slot) = slot_of.get(gid) {
+            occ.push((slot, idx, *score, *gid));
         }
     }
     if occ.is_empty() {
@@ -91,7 +191,7 @@ fn target_ranks(pairs: &[(String, f64)], targets: &[String]) -> Vec<(usize, usiz
         if let Some(b) = buckets.get(&norm_bits(x)) {
             for &oi in b {
                 let o = &occ[oi];
-                match gid.as_str().cmp(o.3) {
+                match gid.cmp(&o.3) {
                     Ordering::Less => ahead[oi] += 1,
                     Ordering::Equal if idx < o.1 => ahead[oi] += 1,
                     _ => {}
@@ -121,7 +221,7 @@ pub struct LazyRrf {
     k: f64,
     gate_top_m: usize,
     gate_min_score: f64,
-    tiers: Vec<(Pairs, f64)>,
+    tiers: Vec<(Tier, f64)>,
 }
 
 impl LazyRrf {
@@ -130,21 +230,25 @@ impl LazyRrf {
     }
 
     pub fn add_tier(&mut self, pairs: Pairs, weight: f64) -> Result<(), String> {
-        if weight == 0.0 || pairs.is_empty() {
+        self.add(Tier::Str(pairs), weight)
+    }
+
+    pub fn add(&mut self, tier: Tier, weight: f64) -> Result<(), String> {
+        if weight == 0.0 || tier.is_empty() {
             return Ok(());
         }
-        if pairs.iter().any(|(_, s)| s.is_nan()) {
+        if tier.has_nan() {
             return Err("NaN score in RRF tier".into());
         }
-        self.tiers.push((pairs, weight));
+        self.tiers.push((tier, weight));
         Ok(())
     }
 
     pub fn scores_for_ids(&self, ids: &[String]) -> Vec<(String, f64)> {
         let mut acc = vec![0.0f64; ids.len()];
-        for (pairs, weight) in &self.tiers {
+        for (tier, weight) in &self.tiers {
             // Per id, contributions in this tier in stable-sort order.
-            let mut ranks = target_ranks(pairs, ids);
+            let mut ranks = tier.target_ranks(ids);
             ranks.sort_by_key(|r| r.1);
             for (slot, rank, score) in ranks {
                 if self.gate_top_m != 0 && rank > self.gate_top_m {
@@ -170,8 +274,8 @@ impl LazyRrf {
     /// Full eager replay (fallback / debugging).
     pub fn to_eager(&self) -> Result<RrfAccumulator, String> {
         let mut f = RrfAccumulator::new(self.k as usize, self.gate_top_m, self.gate_min_score);
-        for (pairs, weight) in &self.tiers {
-            f.add_tier(pairs.as_ref().clone(), *weight)?;
+        for (tier, weight) in &self.tiers {
+            f.add_tier(tier.to_pairs().as_ref().clone(), *weight)?;
         }
         Ok(f)
     }
@@ -179,14 +283,59 @@ impl LazyRrf {
 
 /// Number of distinct ids across several pair lists.
 pub fn union_len(lists: &[Pairs]) -> usize {
-    let cap = lists.iter().map(|l| l.len()).max().unwrap_or(0);
-    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::with_capacity(cap);
-    for l in lists {
-        for (g, _) in l.iter() {
-            seen.insert(g.as_str());
+    let tiers: Vec<Tier> = lists.iter().map(|l| Tier::Str(l.clone())).collect();
+    union_len_tiers(&tiers)
+}
+
+/// Number of distinct gene_ids across tiers of either kind. Document numbers
+/// of the first sidecar seen go into a bitmap; strings that sidecar knows map
+/// onto it, anything else (and other sidecars' ids) is counted by string.
+pub fn union_len_tiers(tiers: &[Tier]) -> usize {
+    let base: Option<Arc<TagIdx>> = tiers.iter().find_map(|t| match t {
+        Tier::Ord { idx, .. } => Some(idx.clone()),
+        Tier::Str(_) => None,
+    });
+    let mut bits: Vec<bool> = vec![false; base.as_ref().map_or(0, |b| b.n_docs)];
+    let mut n_bits = 0usize;
+    let mut strings: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut add_str = |g: &str, bits: &mut Vec<bool>, n_bits: &mut usize| {
+        match base.as_ref().and_then(|b| b.find_doc(g)) {
+            Some(o) => {
+                if !bits[o as usize] {
+                    bits[o as usize] = true;
+                    *n_bits += 1;
+                }
+            }
+            None => {
+                if !strings.contains(g) {
+                    strings.insert(g.to_string());
+                }
+            }
+        }
+    };
+    for t in tiers {
+        match t {
+            Tier::Ord { idx, pairs } if base.as_ref().is_some_and(|b| Arc::ptr_eq(b, idx)) => {
+                for &(o, _) in pairs.iter() {
+                    if !bits[o as usize] {
+                        bits[o as usize] = true;
+                        n_bits += 1;
+                    }
+                }
+            }
+            Tier::Ord { idx, pairs } => {
+                for &(o, _) in pairs.iter() {
+                    add_str(idx.doc(o as usize), &mut bits, &mut n_bits);
+                }
+            }
+            Tier::Str(p) => {
+                for (g, _) in p.iter() {
+                    add_str(g, &mut bits, &mut n_bits);
+                }
+            }
         }
     }
-    seen.len()
+    n_bits + strings.len()
 }
 
 #[cfg(test)]

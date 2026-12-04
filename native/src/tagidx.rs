@@ -421,6 +421,25 @@ impl TagIdx {
         self.postings_raw(s, e)
     }
 
+    /// Document number of `gene_id`, if the sidecar has it.
+    pub fn find_doc(&self, gene_id: &str) -> Option<u32> {
+        let key = gene_id.as_bytes();
+        let (mut lo, mut hi) = (0usize, self.n_docs);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self.string(self.doc_off_pos, self.doc_bytes_pos, mid).cmp(key) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return Some(mid as u32),
+            }
+        }
+        None
+    }
+
+    fn named(&self, pairs: Vec<(u32, f64)>) -> Vec<(String, f64)> {
+        pairs.into_iter().map(|(o, s)| (self.doc(o as usize).to_string(), s)).collect()
+    }
+
     /// Tier 1 (tag_exact) + lex_anchor, identical to `tags::tag_exact_and_lex`
     /// with `skip_validation` on a store this sidecar matches.
     #[allow(clippy::too_many_arguments)]
@@ -433,7 +452,26 @@ impl TagIdx {
         tag_idf_enabled: bool,
         tag_df_cap: f64,
     ) -> ExactAndLexResult {
-        let empty = || ExactAndLexResult { tag_exact: Vec::new(), lex_anchor: Vec::new() };
+        let (te, la) = self.exact_and_lex_ord(
+            query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est,
+            tag_idf_enabled, tag_df_cap,
+        );
+        ExactAndLexResult { tag_exact: self.named(te), lex_anchor: self.named(la) }
+    }
+
+    /// `exact_and_lex` with document numbers instead of gene_id strings (same
+    /// rows, same order).
+    #[allow(clippy::too_many_arguments)]
+    pub fn exact_and_lex_ord(
+        &self,
+        query_terms: &[String],
+        tag_exact_weight: f64,
+        lex_anchor_weight: f64,
+        total_genes_est: usize,
+        tag_idf_enabled: bool,
+        tag_df_cap: f64,
+    ) -> (Vec<(u32, f64)>, Vec<(u32, f64)>) {
+        let empty = || (Vec::new(), Vec::new());
         if query_terms.is_empty() {
             return empty();
         }
@@ -456,10 +494,10 @@ impl TagIdx {
                 slot[o as usize] = 1;
             }
         }
-        let mut sorted_gids: Vec<String> = Vec::new();
+        let mut sorted_gids: Vec<u32> = Vec::new();
         for (o, s) in slot.iter_mut().enumerate() {
             if *s != 0 {
-                sorted_gids.push(self.doc(o).to_string());
+                sorted_gids.push(o as u32);
                 *s = sorted_gids.len() as u32;
             }
         }
@@ -495,6 +533,11 @@ impl TagIdx {
     /// the number of postings whose tag lies in any `[lo, hi)` range (ranges
     /// counted separately, as UNION ALL does), gene_id ascending.
     pub fn prefix(&self, bounds: &[(String, String)], weight: f64) -> Vec<(String, f64)> {
+        self.named(self.prefix_ord(bounds, weight))
+    }
+
+    /// `prefix` with document numbers instead of gene_id strings.
+    pub fn prefix_ord(&self, bounds: &[(String, String)], weight: f64) -> Vec<(u32, f64)> {
         let mut counts: Vec<u32> = vec![0; self.n_docs];
         let mut any = false;
         for (lo, hi) in bounds {
@@ -514,7 +557,7 @@ impl TagIdx {
             .iter()
             .enumerate()
             .filter(|(_, &c)| c > 0)
-            .map(|(o, &c)| (self.doc(o).to_string(), (c as i64 as f64) * weight))
+            .map(|(o, &c)| (o as u32, (c as i64 as f64) * weight))
             .collect()
     }
 }
@@ -632,6 +675,58 @@ mod tests {
             let bounds = vec![(a.0.to_string(), a.1.to_string()), (b.0.to_string(), b.1.to_string())];
             assert_eq!(ix.prefix(&bounds, 1.5), want, "{a:?} {b:?}");
         }
+        drop(ix);
+        cleanup(&db, &idx);
+    }
+
+    #[test]
+    fn ord_tiers_match_their_string_twins() {
+        use crate::tier::{union_len_tiers, LazyRrf, Tier};
+
+        let (db, idx) = make("ordtier");
+        build(&db, &idx, 3).unwrap();
+        let ix = get(&idx, 3).unwrap();
+        let q: Vec<String> = ["alpha", "alphabet", "beta", "zeta", "alpha"].iter().map(|s| s.to_string()).collect();
+        let (te, la) = ix.exact_and_lex_ord(&q, 3.0, 1.5, 100, false, 0.0);
+        let pre = ix.prefix_ord(&[("a".into(), "b".into()), ("b".into(), "c".into()), ("z".into(), "{".into())], 1.5);
+        let ords: Vec<Tier> = [te, la, pre]
+            .into_iter()
+            .map(|p| Tier::Ord { idx: ix.clone(), pairs: Arc::new(p) })
+            .collect();
+        let strs: Vec<Tier> = ords.iter().map(|t| Tier::Str(t.to_pairs())).collect();
+        // A string tier with ids the sidecar has and one it does not, plus ties.
+        let extra = Tier::Str(Arc::new(vec![
+            ("g3".into(), 1.5), ("not_in_idx".into(), 1.5), ("g1".into(), 9.0), ("é9".into(), 1.5),
+        ]));
+        let targets: Vec<String> =
+            ["g1", "g2", "g3", "é9", "not_in_idx", "missing", "g1"].iter().map(|s| s.to_string()).collect();
+        for (k, top, min) in [(20, 0, 0.0), (60, 2, 0.0), (20, 0, 2.0)] {
+            let (mut a, mut b) = (LazyRrf::new(k, top, min), LazyRrf::new(k, top, min));
+            for (w, (o, s)) in [3.0, 1.0, 0.7].iter().zip(ords.iter().zip(strs.iter())) {
+                a.add(o.clone(), *w).unwrap();
+                b.add(s.clone(), *w).unwrap();
+            }
+            a.add(extra.clone(), 2.0).unwrap();
+            b.add(extra.clone(), 2.0).unwrap();
+            let (sa, sb) = (a.scores_for_ids(&targets), b.scores_for_ids(&targets));
+            assert_eq!(sa.len(), sb.len());
+            for ((ga, xa), (gb, xb)) in sa.iter().zip(sb.iter()) {
+                assert_eq!(ga, gb);
+                assert_eq!(xa.to_bits(), xb.to_bits(), "{ga}");
+            }
+            assert_eq!(a.to_eager().unwrap().top_k(10), b.to_eager().unwrap().top_k(10));
+        }
+        for (o, s) in ords.iter().zip(strs.iter()) {
+            assert_eq!(o.kind(), "ord");
+            assert_eq!(o.lookup(&targets), s.lookup(&targets));
+            assert_eq!(o.to_pairs(), s.to_pairs());
+        }
+        let mut mixed = ords.clone();
+        mixed.push(extra.clone());
+        let mut mixed_s = strs.clone();
+        mixed_s.push(extra);
+        assert_eq!(union_len_tiers(&mixed), union_len_tiers(&mixed_s));
+        assert_eq!(union_len_tiers(&mixed), 5);
         drop(ix);
         cleanup(&db, &idx);
     }
