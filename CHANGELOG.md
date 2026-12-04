@@ -10,6 +10,23 @@
   `docs/SETUP.md` ("Confidence calibration") and a new TROUBLESHOOTING entry
   now say so and give the opt-in route (`freshness_basis = "source"`,
   `[know] model = "lanes"`, `scripts/calibrate_know_store.py`).
+- **perf(retrieval): tag tiers skip per-document validity checks on a clean
+  store.** Tier 1 (tag_exact + lex_anchor) and Tier 2 (tag_prefix) checked every
+  matched id against `genes` (not cold, row exists): 30k-220k ids per query at
+  947k, all passing. The store now snapshots "no cold documents and no orphan
+  postings" and, while that holds and the query has no party filter or
+  prefilter, skips the check (Rust `skip_validation`, additive, no ABI bump).
+  The snapshot is keyed on a new one-row counter `tag_clean_gen`, bumped by six
+  triggers only on writes that can change the fact (document insert/delete, a
+  real chromatin or id change, postings whose document row is missing), so
+  per-query health_log and touch writes leave it valid. Each tier re-reads the
+  key after its scan and redoes it validated if it moved. Created on the first
+  writable open (a read-first check, so re-opens take no write lock); bare
+  bulk-insert cost 14.3 -> 16.8 us/row. Off with `CYMATIX_TAG_CLEAN_FASTPATH=0`.
+  4 workers, 470 ERB needles, vs beta 0b528d83: 947k 89.9 -> 64.5 s (CPU 550 ->
+  350 s), c580 (5.15M chunks) 392 -> 277 s (CPU 2442 -> 1476 s); delivered,
+  ranked and context identical on all 470 on both beds
+  (`benchmarks/native/receipts/tag_clean_fastpath_2026-12-03.json`).
 - **fix(rerank): the context manager no longer undoes a store-side rerank.**
   The #341 pre-cap rerank reordered the store's ranking, but the candidate
   refiners and tier cuts re-sort by `last_query_scores`, which still held the

@@ -693,7 +693,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         cymatix.genome.refresh()
         cymatix.genome._invalidate_dense_matrix(force=True)
         getattr(cymatix, "_mtime_cache", {}).clear()
-        new_count = cymatix.genome.total_genes()
+        new_count = cymatix.genome.total_genes(exact=True)
         return {"refreshed": True, "genes": new_count}
 
     @app.post("/admin/genes/tombstone", dependencies=_admin_auth)
@@ -1382,7 +1382,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             elapsed_ms = round((_time.time() - t0) * 1000, 1)
             # 2026-08-03 ERB fix: stats() here cost 72.7s cold on a 49GB bed and
             # broke the bench 60s swap timeout; only the count is reported.
-            genes = new_store.total_genes()
+            genes = new_store.total_genes(exact=True)
 
             log.info(
                 "swap-db: %s -> %s (%d genes, read_only=%s, %.1fms)",

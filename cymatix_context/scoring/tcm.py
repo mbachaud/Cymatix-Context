@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from ..schemas import Gene
@@ -135,13 +136,19 @@ def gene_input_vector(gene: Gene) -> List[float]:
 
     vec = [0.0] * N_DIMS
     for tag in tags:
-        h = hashlib.md5(_HASH_SEED + tag.lower().encode("utf-8")).digest()
-        dim = int.from_bytes(h[:2], "little") % N_DIMS
-        # Use bytes 2-4 to get a weight in [0.5, 1.5]
-        weight = 0.5 + (int.from_bytes(h[2:4], "little") % 1000) / 1000.0
+        dim, weight = _tag_dim_weight(tag.lower())
         vec[dim] += weight
 
     return _normalize(vec)
+
+
+@lru_cache(maxsize=1 << 16)
+def _tag_dim_weight(tag_lower: str) -> Tuple[int, float]:
+    """(dimension, weight in [0.5, 1.5]) for one tag; memoized (2026-12-03)."""
+    h = hashlib.md5(_HASH_SEED + tag_lower.encode("utf-8")).digest()
+    dim = int.from_bytes(h[:2], "little") % N_DIMS
+    weight = 0.5 + (int.from_bytes(h[2:4], "little") % 1000) / 1000.0
+    return dim, weight
 
 
 # -- SessionContext ---------------------------------------------

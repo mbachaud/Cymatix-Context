@@ -360,12 +360,13 @@ class ShardedGenomeAdapter:
                 continue
         return list(seen)
 
-    def total_genes(self) -> int:
+    def total_genes(self, exact: bool = False) -> int:
         """Bare gene count (2026-08-03 hot-path accessor, blob parity).
 
         Sharded stats() is already registry-sums — cheap — so this simply
         narrows it; the method exists so every hot-path consumer works
-        against either backend.
+        against either backend. ``exact`` is accepted for signature parity
+        with KnowledgeStore; the registry sum is always current.
         """
         return int(self.stats().get("total_genes", 0))
 

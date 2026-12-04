@@ -29,13 +29,81 @@ log = logging.getLogger(__name__)
 # Public entry point
 # ---------------------------------------------------------------------------
 
+#: How long a writable open keeps retrying the bootstrap while another
+#: connection holds the write lock (#573). Rebuilding a missing secondary index
+#: on a multi-million-row store takes minutes; the writer busy timeout (30 s)
+#: is far shorter, so concurrent openers used to crash with "database is
+#: locked" instead of waiting for the first opener's build.
+#: Override with env ``CYMATIX_INIT_DB_LOCK_WAIT_S`` (seconds; ``0`` = do not
+#: retry, the pre-#573 fail-fast behaviour). Read-only opens are unaffected:
+#: their bootstrap writes fail with "readonly database", which is not retried.
+INIT_DB_LOCK_WAIT_S = 3600.0
+INIT_DB_LOCK_WAIT_ENV = "CYMATIX_INIT_DB_LOCK_WAIT_S"
+_INIT_DB_RETRY_FIRST_S = 0.5
+_INIT_DB_RETRY_MAX_S = 5.0
+
+
+def _init_db_lock_wait_s() -> float:
+    raw = os.environ.get(INIT_DB_LOCK_WAIT_ENV, "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            log.warning("%s=%r is not a number; using %.0fs",
+                        INIT_DB_LOCK_WAIT_ENV, raw, INIT_DB_LOCK_WAIT_S)
+    return INIT_DB_LOCK_WAIT_S
+
+
+def _is_lock_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
 def init_db(conn: sqlite3.Connection) -> bool:
-    """Create / migrate all schema objects.  Returns ``fts_available``."""
+    """Create / migrate all schema objects.  Returns ``fts_available``.
+
+    Every step is idempotent (``IF NOT EXISTS`` / guarded migrations), so on a
+    lock error the whole bootstrap is rolled back and retried with backoff
+    until ``INIT_DB_LOCK_WAIT_S`` passes (#573). The rollback also ends this
+    connection's stale read snapshot, which in WAL mode makes a later write
+    fail with SQLITE_BUSY at once, without the busy handler ever waiting.
+    Other errors propagate unchanged.
+    """
+    wait_s = _init_db_lock_wait_s()
+    deadline = time.monotonic() + wait_s
+    delay = _INIT_DB_RETRY_FIRST_S
+    warned = False
+    while True:
+        try:
+            return _init_db_once(conn)
+        except sqlite3.OperationalError as exc:
+            if not _is_lock_error(exc):
+                raise
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            if not warned:
+                log.warning(
+                    "store open is waiting: another connection holds the write "
+                    "lock (likely building a missing index on this store); "
+                    "retrying for up to %.0fs (#573; %s overrides): %s",
+                    wait_s, INIT_DB_LOCK_WAIT_ENV, exc)
+                warned = True
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, _INIT_DB_RETRY_MAX_S)
+
+
+def _init_db_once(conn: sqlite3.Connection) -> bool:
     cur = conn.cursor()
     _create_genes_table(cur)
     _migrate_genes_columns(cur, conn)
     _create_genes_indexes(cur)
     _create_promoter_index(cur)
+    _create_tag_clean_gen(cur)
     _create_health_log(cur)
     _create_gene_relations(cur)
     _create_entity_graph(cur)
@@ -473,6 +541,64 @@ def _create_promoter_index(cur: sqlite3.Cursor) -> None:
         "CREATE INDEX IF NOT EXISTS idx_promoter_cover "
         "ON promoter_index(tag_value, gene_id)"
     )
+
+
+# ---------------------------------------------------------------------------
+# tag_clean_gen: generation counter for the tag clean fast path
+# ---------------------------------------------------------------------------
+
+# The tag tiers may skip their per-gene validity check while the store has no
+# cold genes and no orphan promoter_index postings. That fact is snapshotted
+# and keyed on this counter, which the triggers below bump on every write that
+# could change it (and on nothing else: health_log, epigenetics-only and
+# same-chromatin updates leave it alone). The schema_version is part of the key
+# too, so a dropped trigger invalidates the snapshot; the snapshot rebuild then
+# finds the trigger missing and reports not-clean.
+#
+# A posting changes the fact only if its gene row is missing (an orphan), so
+# the promoter_index triggers fire only then: a PK probe per posting instead
+# of a counter write. Ingest writes the gene row before its postings, so they
+# never fire there (bare bulk inserts: 12.8 us/row without triggers, 22.1
+# unguarded). Gene inserts and deletes always bump (a delete can orphan
+# postings; an insert can adopt them).
+_ORPHAN_NEW = "NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = NEW.gene_id)"
+_ORPHAN_OLD = "NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = OLD.gene_id)"
+TAG_CLEAN_GEN_TRIGGERS = {
+    "trg_tag_gen_genes_ins": "AFTER INSERT ON genes",
+    "trg_tag_gen_genes_del": "AFTER DELETE ON genes",
+    "trg_tag_gen_genes_upd": (
+        "AFTER UPDATE OF chromatin, gene_id ON genes "
+        "WHEN OLD.chromatin IS NOT NEW.chromatin OR OLD.gene_id IS NOT NEW.gene_id"
+    ),
+    "trg_tag_gen_promoter_ins": f"AFTER INSERT ON promoter_index WHEN {_ORPHAN_NEW}",
+    "trg_tag_gen_promoter_del": f"AFTER DELETE ON promoter_index WHEN {_ORPHAN_OLD}",
+    "trg_tag_gen_promoter_upd": (
+        f"AFTER UPDATE OF gene_id ON promoter_index WHEN {_ORPHAN_NEW} OR {_ORPHAN_OLD}"
+    ),
+}
+
+
+def _create_tag_clean_gen(cur: sqlite3.Cursor) -> None:
+    # Read first: once installed, opening a store must not take the write lock
+    # (INSERT OR IGNORE does, even as a no-op; concurrent opens then failed with
+    # "database is locked").
+    have = {r[0] for r in cur.execute(
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') "
+        "AND (name = 'tag_clean_gen' OR name LIKE 'trg_tag_gen_%')"
+    ).fetchall()}
+    if "tag_clean_gen" in have and set(TAG_CLEAN_GEN_TRIGGERS) <= have:
+        if cur.execute("SELECT 1 FROM tag_clean_gen WHERE id = 0").fetchone():
+            return
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS tag_clean_gen ("
+        "id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)"
+    )
+    cur.execute("INSERT OR IGNORE INTO tag_clean_gen(id, n) VALUES (0, 0)")
+    for name, when in TAG_CLEAN_GEN_TRIGGERS.items():
+        cur.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {name} {when} BEGIN "
+            f"UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+        )
 
 
 # ---------------------------------------------------------------------------

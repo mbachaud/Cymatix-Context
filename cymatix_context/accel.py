@@ -93,7 +93,10 @@ def estimate_tokens(text: str) -> int:
     spaces = text.count(" ")
     newlines = text.count("\n")
     # Punctuation and special chars tend to be single tokens
-    punct = sum(1 for c in text if c in _PUNCT_SET)
+    # Same count as ``sum(1 for c in text if c in _PUNCT_SET)``, done in C:
+    # deleting every punctuation character shortens the string by exactly
+    # that many characters.
+    punct = n - len(text.translate(_PUNCT_DELETE))
 
     # Words (space-separated) approximate token count well for English
     # BPE typically splits: word → 1 token, long_word → 2 tokens
@@ -111,6 +114,7 @@ def estimate_tokens(text: str) -> int:
 
 
 _PUNCT_SET = frozenset("{}[]()<>|\\/@#$%^&*+=~`\"':;,!?.-_")
+_PUNCT_DELETE = {ord(c): None for c in _PUNCT_SET}
 
 
 # ── Stop-word filter (frozen, pre-built) ───────────────────────────
