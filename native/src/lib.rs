@@ -188,7 +188,7 @@ mod py {
     /// Run exact-tag postings fetch + inverted parallel validity check +
     /// Tier-1 scoring + lex_anchor scoring in one Rust pass with GIL released.
     #[pyfunction]
-    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0))]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan(
         py: Python<'_>,
@@ -206,6 +206,7 @@ mod py {
         workers: usize,
         tag_idf_enabled: bool,
         tag_df_cap: f64,
+        skip_validation: bool,
     ) -> PyResult<(Vec<(String, f64)>, Vec<(String, f64)>)> {
         let rp = py_to_sql_values(rows_params)?;
         let vp = py_to_sql_values(valid_prefix_params)?;
@@ -225,6 +226,7 @@ mod py {
                 workers,
                 tag_idf_enabled,
                 tag_df_cap,
+                skip_validation,
             )
         });
         match res {
@@ -279,7 +281,7 @@ mod py {
 
     /// `tag_exact_and_lex_scan` returning `(NativeTier, NativeTier)` handles.
     #[pyfunction]
-    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0))]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan_h(
         py: Python<'_>,
@@ -297,6 +299,7 @@ mod py {
         workers: usize,
         tag_idf_enabled: bool,
         tag_df_cap: f64,
+        skip_validation: bool,
     ) -> PyResult<(PyTier, PyTier)> {
         let rp = py_to_sql_values(rows_params)?;
         let vp = py_to_sql_values(valid_prefix_params)?;
@@ -304,7 +307,7 @@ mod py {
             crate::tags::tag_exact_and_lex(
                 &db_path, &rows_sql, &rp, &valid_prefix_sql, &vp, &query_terms,
                 tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size,
-                batch, workers, tag_idf_enabled, tag_df_cap,
+                batch, workers, tag_idf_enabled, tag_df_cap, skip_validation,
             )
         });
         match res {
@@ -330,6 +333,13 @@ mod py {
     #[pyfunction]
     fn coverage_features(py: Python<'_>, query: String, docs: Vec<String>) -> Vec<(f64, f64)> {
         py.detach(|| crate::coverage::coverage_features(&query, &docs))
+    }
+
+    /// Feature marker: the tag_exact_and_lex scans accept `skip_validation`
+    /// (additive; `native.has("tag_scan_skip_validation")`, no ABI bump).
+    #[pyfunction]
+    fn tag_scan_skip_validation() -> bool {
+        true
     }
 
     /// Distinct gene_ids across tiers.
@@ -496,6 +506,7 @@ mod py {
         m.add_function(wrap_pyfunction!(tier_union_len, m)?)?;
         m.add_function(wrap_pyfunction!(coverage_scan, m)?)?;
         m.add_function(wrap_pyfunction!(coverage_features, m)?)?;
+    m.add_function(wrap_pyfunction!(tag_scan_skip_validation, m)?)?;
         Ok(())
     }
 }
