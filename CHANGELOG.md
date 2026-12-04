@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **perf(native): tag index tiers hold document numbers, not `gene_id`
+  strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
+  handles) now carry sidecar document numbers, whose order is `gene_id` byte
+  order. Scoring, RRF ranks and tie-breaks, lookups and the union count work
+  on them directly, and only documents that are asked for become strings. No
+  Python change; `NativeTier.kind` reports `"str"` or `"ord"`. 4 workers, 470
+  ERB needles: 947k 30.9 s (sidecar with string tiers) -> 12.2 s (beta
+  91.3 s); c580 (5.15M chunks) 138.2 -> 35.6 s (beta 398.7 s); delivered,
+  ranked and context identical on all 470 in every arm on both beds
+  (`benchmarks/native/receipts/tag_ordinal_tiers_2026-12-04.json`).
 - **perf(retrieval, EXPERIMENTAL, opt-in by building it): tag index sidecar
   `<db>.tagidx`.** The tag tiers read their postings from a memory-mapped file
   (the sorted `gene_id` table, the sorted tag dictionary, each tag's postings
