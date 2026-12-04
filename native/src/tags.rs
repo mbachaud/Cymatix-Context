@@ -398,7 +398,7 @@ pub fn tag_exact_and_lex(
 /// Step 4 of `tag_exact_and_lex`: Tier-1 and lex_anchor scoring over the
 /// validity mask (shared by the validated and `skip_validation` paths).
 #[allow(clippy::too_many_arguments)]
-fn score_exact_and_lex(
+pub(crate) fn score_exact_and_lex(
     valid: &[bool],
     sorted_gids: &[String],
     postings: &[Vec<u32>],
