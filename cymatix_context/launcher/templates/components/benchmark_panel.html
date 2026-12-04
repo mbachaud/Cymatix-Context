@@ -10,6 +10,13 @@
     </div>
 
     <div class="bench-inputs">
+      <label class="bench-field bench-field--wide">
+        <span>Benchmark suite <span class="muted">(GitHub-accessible datasets)</span></span>
+        <select id="bench-suite">
+          <option value="builtin_smoke">Built-in Smoke Set (Offline — 5 queries)</option>
+        </select>
+        <span id="bench-suite-meta" class="muted bench-suite-meta"></span>
+      </label>
       <label class="bench-field">
         <span>Lane</span>
         <select id="bench-lane">
@@ -19,7 +26,7 @@
         </select>
       </label>
       <label class="bench-field bench-field--wide">
-        <span>Query set path <span class="muted">(optional — blank uses built-in smoke queries)</span></span>
+        <span>Query set path <span class="muted">(auto-filled by suite or custom override)</span></span>
         <input id="bench-queries-path" type="text" placeholder="benchmarks/dogfood/erb/needles_resolved_erb10k.json" />
       </label>
       <label class="bench-field bench-field--wide">

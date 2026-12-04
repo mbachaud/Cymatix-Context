@@ -10,6 +10,7 @@ Provides:
   SSE progress streaming and side-by-side baseline comparison.
 """
 
+from .catalog import BENCHMARK_SUITES, BenchmarkSuite, list_benchmark_suites, resolve_suite
 from .models import (
     AuthMode,
     BaselineReceipt,
@@ -31,10 +32,12 @@ from .runner import BenchRunner
 
 __all__ = [
     "AuthMode",
+    "BENCHMARK_SUITES",
     "BaselineReceipt",
     "BenchConfig",
     "BenchRunner",
     "BenchStateStore",
+    "BenchmarkSuite",
     "ConnectedReceipt",
     "ConnectorClient",
     "ConnectorError",
@@ -42,6 +45,8 @@ __all__ = [
     "ConnectorVerifyResult",
     "ProviderKind",
     "extract_safe_headers",
+    "list_benchmark_suites",
     "redact_url",
+    "resolve_suite",
     "validate_connector_url",
 ]

@@ -38,6 +38,82 @@
 
   let sseController = null;
   let logLines = [];
+  let suitesCatalog = [];
+  const BENCH_TAB_KEY = "cymatix-bench-tab-visible";
+
+  function applyBenchTabVisibility(visible) {
+    const show = visible !== false;
+    if (document.body) {
+      document.body.dataset.benchHidden = show ? "false" : "true";
+    }
+    document.querySelectorAll("[data-action='bench-tab-toggle']").forEach((box) => {
+      if (box instanceof HTMLInputElement) box.checked = show;
+    });
+    if (!show && !view.hidden) {
+      const overviewBtn = document.querySelector("[data-tab='overview']");
+      if (overviewBtn && typeof overviewBtn.click === "function") overviewBtn.click();
+    }
+    try {
+      if (window.localStorage) window.localStorage.setItem(BENCH_TAB_KEY, show ? "true" : "false");
+    } catch (_err) {
+      // Storage optional.
+    }
+  }
+
+  let initialBenchVisible = true;
+  try {
+    if (window.localStorage && window.localStorage.getItem(BENCH_TAB_KEY) === "false") {
+      initialBenchVisible = false;
+    }
+  } catch (_err) {
+    // Ignore storage failures.
+  }
+  applyBenchTabVisibility(initialBenchVisible);
+
+  document.addEventListener("change", (ev) => {
+    const target = ev.target;
+    if (target instanceof HTMLInputElement && target.getAttribute("data-action") === "bench-tab-toggle") {
+      applyBenchTabVisibility(target.checked);
+    }
+  });
+
+  function renderSuites(suites) {
+    const sel = el("bench-suite");
+    if (!sel || !Array.isArray(suites) || !suites.length) return;
+    suitesCatalog = suites;
+    const prev = sel.value;
+    sel.innerHTML = "";
+    for (const s of suites) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      const avail = s.available_locally ? "ready" : "needs dataset";
+      opt.textContent = `[${s.category}] ${s.name} (~${s.approx_queries}q · ${avail})`;
+      sel.appendChild(opt);
+    }
+    if (prev && suites.some((s) => s.id === prev)) {
+      sel.value = prev;
+    } else {
+      const firstReady = suites.find((s) => s.available_locally) || suites[0];
+      if (firstReady) sel.value = firstReady.id;
+    }
+    syncSuiteMeta(false);
+  }
+
+  function syncSuiteMeta(overwritePaths) {
+    const sel = el("bench-suite");
+    const meta = el("bench-suite-meta");
+    if (!sel) return;
+    const s = suitesCatalog.find((x) => x.id === sel.value);
+    if (!s) return;
+    if (meta) {
+      const badgeTxt = s.available_locally ? "local dataset ready" : "download from GitHub to run locally";
+      meta.innerHTML = `${escapeHtml(s.description)} — <a href="${escapeHtml(s.source_url)}" target="_blank" rel="noopener">${escapeHtml(s.source_repo)}</a> (${badgeTxt})`;
+    }
+    if (overwritePaths) {
+      if (el("bench-queries-path")) el("bench-queries-path").value = s.default_queries_path || "";
+      if (el("bench-gold-path")) el("bench-gold-path").value = s.default_gold_path || "";
+    }
+  }
 
   function appendLog(line) {
     const ts = new Date().toLocaleTimeString();
@@ -75,10 +151,12 @@
   }
 
   function buildRunPayload() {
+    const suiteSel = el("bench-suite");
     const qPath = (el("bench-queries-path")?.value || "").trim();
     const gPath = (el("bench-gold-path")?.value || "").trim();
     const maxQRaw = (el("bench-max-queries")?.value || "").trim();
     const payload = { lane: selectedLane() };
+    if (suiteSel && suiteSel.value) payload.suite_id = suiteSel.value;
     if (qPath) payload.queries_path = qPath;
     if (gPath) payload.gold_path = gPath;
     if (maxQRaw) {
@@ -253,6 +331,9 @@
     if (st.connectors) {
       hydrateSlotMeta("red", st.connectors.reducer_slot);
       hydrateSlotMeta("ans", st.connectors.responder_slot);
+    }
+    if (st.suites && !suitesCatalog.length) {
+      renderSuites(st.suites);
     }
     if (st.active_run) {
       updateProgressFromEvent(st.active_run);
@@ -490,6 +571,9 @@
 
   if (el("bench-lane")) {
     el("bench-lane").addEventListener("change", refreshStatus);
+  }
+  if (el("bench-suite")) {
+    el("bench-suite").addEventListener("change", () => syncSuiteMeta(true));
   }
 
   // Activate SSE & refresh whenever the Benchmark tab becomes visible.

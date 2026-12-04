@@ -467,3 +467,53 @@ def test_cli_bench_subcommand_registered(capsys):
     assert exc.value.code == 0
     out = capsys.readouterr().out
     assert "EnterpriseRAG-Bench" in out
+
+
+def test_github_benchmark_suites_catalog_and_suite_id_routing(tmp_path: Path):
+    from cymatix_context.bench.catalog import list_benchmark_suites, resolve_suite
+
+    suites = list_benchmark_suites()
+    ids = {s["id"] for s in suites}
+    for expected in (
+        "enterpriserag_10k",
+        "enterpriserag_50k",
+        "enterpriserag_full",
+        "beir_scifact",
+        "beir_fiqa",
+        "beir_nfcorpus",
+        "beir_arguana",
+        "beir_trec_covid",
+        "repobench",
+        "coderag",
+        "builtin_smoke",
+    ):
+        assert expected in ids
+    assert resolve_suite("builtin_smoke") == ("", "")
+    assert resolve_suite("nonexistent_suite") is None
+
+    db_file = tmp_path / "suite.genome.db"
+    db_file.write_bytes(b"sqlite")
+    runner = BenchRunner(
+        state_store=BenchStateStore(state_dir=tmp_path / "st"),
+        cymatix=_FakeContextManager({}),
+        config=_FakeConfig(genome=_FakeGenomeCfg(path=str(db_file))),
+    )
+    app = _build_launcher_test_app(tmp_path, runner)
+    action = {"X-Cymatix-Action": "1"}
+
+    with TestClient(app) as client:
+        html = client.get("/?embedded=1").text
+        assert 'id="bench-suite"' in html
+        assert 'data-action="bench-tab-toggle"' in html
+
+        st = client.get("/api/bench/status").json()
+        assert len(st["suites"]) >= 11
+
+        bad = client.post("/api/bench/run-baseline", headers=action, json={"suite_id": "unknown_suite"})
+        assert bad.status_code == 400
+
+        ok = client.post("/api/bench/run-baseline", headers=action, json={"suite_id": "builtin_smoke", "max_queries": 2})
+        assert ok.status_code == 200
+        done = _wait_until_idle(client)
+        assert done["baseline_ready"] is True
+        assert done["baseline"]["queries_completed"] == 2

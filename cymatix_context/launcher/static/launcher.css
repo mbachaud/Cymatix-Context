@@ -1990,3 +1990,18 @@ body.rail-collapsed .desktop-rail__body {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+
+body[data-bench-hidden="true"] .tab-bar [data-tab="benchmark"] {
+  display: none !important;
+}
+
+.bench-suite-meta {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.bench-suite-meta a {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+}

@@ -26,6 +26,7 @@ from typing import Any, AsyncIterator, Callable, Deque, Dict, List, Optional, Tu
 import httpx
 
 from ..cli.cmd_compare import load_queries
+from .catalog import list_benchmark_suites, resolve_suite
 from .connectors import ConnectorClient, ConnectorError
 from .models import (
     BaselineQueryRecord,
@@ -334,6 +335,7 @@ class BenchRunner:
             "active_run": dict(self._active_run) if self._active_run else None,
             "lane_error": lane_error,
             "recent_events": list(self._recent_events)[-20:],
+            "suites": list_benchmark_suites(),
         }
 
     async def verify_connector(
@@ -448,6 +450,7 @@ class BenchRunner:
         self,
         *,
         lane_name: Optional[str] = None,
+        suite_id: Optional[str] = None,
         queries_path: Optional[str] = None,
         gold_path: Optional[str] = None,
         max_queries: Optional[int] = None,
@@ -455,6 +458,14 @@ class BenchRunner:
         """Start a 1st-pass deterministic retrieval baseline run in the background."""
         if self.is_running:
             raise BenchConflictError("A benchmark run is already in progress")
+
+        if suite_id and not (queries_path and queries_path.strip()):
+            resolved = resolve_suite(suite_id)
+            if resolved is None:
+                raise BenchConfigError(f"Unknown benchmark suite: {suite_id!r}")
+            queries_path, resolved_gold = resolved
+            if not (gold_path and gold_path.strip()):
+                gold_path = resolved_gold
 
         queries, needle_set_id = _resolve_queries(queries_path, max_queries)
         gold_map = _load_gold_map(Path(gold_path)) if gold_path and gold_path.strip() else {}
@@ -605,6 +616,7 @@ class BenchRunner:
         self,
         *,
         lane_name: Optional[str] = None,
+        suite_id: Optional[str] = None,
         queries_path: Optional[str] = None,
         gold_path: Optional[str] = None,
         max_queries: Optional[int] = None,
@@ -621,6 +633,14 @@ class BenchRunner:
         connectors = self.state.load_connectors()
         if connectors is None:
             raise BenchConfigError("Connectors must be configured before running connected benchmark")
+
+        if suite_id and not (queries_path and queries_path.strip()):
+            resolved = resolve_suite(suite_id)
+            if resolved is None:
+                raise BenchConfigError(f"Unknown benchmark suite: {suite_id!r}")
+            queries_path, resolved_gold = resolved
+            if not (gold_path and gold_path.strip()):
+                gold_path = resolved_gold
 
         queries, needle_set_id = _resolve_queries(queries_path, max_queries)
         gold_map = _load_gold_map(Path(gold_path)) if gold_path and gold_path.strip() else {}

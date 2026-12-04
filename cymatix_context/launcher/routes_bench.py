@@ -24,6 +24,7 @@ from ..bench.runner import (
 
 class BenchRunRequest(BaseModel):
     lane: Optional[str] = None
+    suite_id: Optional[str] = None
     queries_path: Optional[str] = None
     gold_path: Optional[str] = None
     max_queries: Optional[int] = Field(default=None, ge=1, le=50000)
@@ -96,6 +97,7 @@ def install_bench_routes(app: FastAPI, bench_runner: BenchRunner) -> None:
         try:
             return await bench_runner.start_baseline(
                 lane_name=req.lane,
+                suite_id=req.suite_id,
                 queries_path=req.queries_path,
                 gold_path=req.gold_path,
                 max_queries=req.max_queries,
@@ -128,6 +130,7 @@ def install_bench_routes(app: FastAPI, bench_runner: BenchRunner) -> None:
         try:
             return await bench_runner.start_connected(
                 lane_name=req.lane,
+                suite_id=req.suite_id,
                 queries_path=req.queries_path,
                 gold_path=req.gold_path,
                 max_queries=req.max_queries,
