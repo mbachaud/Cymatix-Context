@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.13.1 (2026-12-04)
+
+- **Release gate: merged-stack witness PASS, exact on all 11 beds.** The
+  merged stack (`ba0d3819`, the same tree as this release's beta) with its
+  shipped `cymatix.toml` and a native extension built from the same tree
+  reproduces the 2026-12-02 v0.13.1 candidate witness exactly on the 10 README
+  board beds plus the lean ERB 947k bed: 0 differences on every ranking and
+  delivered field over 6,509 questions (ERB 947k delivered 0.6809). No default
+  changes in this release. BASELINES row
+  `2026-12-04-v0131-merged-stack-witness-native`.
 - **docs(know): `know` needs per-store calibration at shipped settings
   (#535).** The shipped `[know]` betas predate RRF-scale scores and dense-off,
   so confidence never reaches `emit_floor` and every response is a `miss`
