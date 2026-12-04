@@ -9,8 +9,11 @@
   shipped `cymatix.toml` and a native extension built from the same tree
   reproduces the 2026-12-02 v0.13.1 candidate witness exactly on the 10 README
   board beds plus the lean ERB 947k bed: 0 differences on every ranking and
-  delivered field over 6,509 questions (ERB 947k delivered 0.6809). No default
-  changes in this release. BASELINES row
+  delivered field over 6,509 questions (ERB 947k delivered 0.6809). The one
+  default change in this release, the tier seat floor (below), is inside both
+  witnesses; the 12-02 witness measured it against v0.13.0 (+240/−0 delivered
+  over nine beds, ranking exact). BASELINES rows
+  `2026-12-02-v0131-merged-stack-witness` and
   `2026-12-04-v0131-merged-stack-witness-native`.
 - **docs(know): `know` needs per-store calibration at shipped settings
   (#535).** The shipped `[know]` betas predate RRF-scale scores and dense-off,
