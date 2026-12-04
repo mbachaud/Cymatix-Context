@@ -99,6 +99,12 @@ class Fuser:
     gate_top_m: int = 0
     gate_min_score: float = 0.0
 
+    # Speed path (ABI v9): a native accumulator that keeps tiers and scores
+    # only the ids ``scores_for_ids`` asks for. Exact against the eager one;
+    # ``all_scores`` / ``top_k`` / ``len`` replay every tier, so use it only
+    # where the caller projects a subset (query_docs' RRF branch).
+    lazy: bool = False
+
     # gene_id -> accumulated fused score
     _scores: Dict[str, float] = field(default_factory=dict)
 
@@ -113,9 +119,33 @@ class Fuser:
     def __post_init__(self) -> None:
         if not self._scores:
             from .. import native as _native_mod
-            self._native = _native_mod.new_rrf_fuser(
-                self.k, self.gate_top_m, self.gate_min_score,
-            )
+            self._native = None
+            if self.lazy:
+                self._native = _native_mod.new_lazy_rrf(
+                    self.k, self.gate_top_m, self.gate_min_score,
+                )
+            if self._native is None:
+                self._native = _native_mod.new_rrf_fuser(
+                    self.k, self.gate_top_m, self.gate_min_score,
+                )
+
+    def add_tier_native(self, tier_name: str, tier: object, weight: float = 1.0) -> None:
+        """Register a tier held as a ``NativeTier`` handle.
+
+        Passed to a lazy native accumulator without crossing into Python;
+        any other accumulator gets the materialized list via ``add_tier``.
+        """
+        if weight == 0.0 or not len(tier):
+            return
+        if self._native is not None and hasattr(self._native, "add_tier_handle"):
+            try:
+                self._native.add_tier_handle(tier, float(weight))
+                self._tiers_seen.append(tier_name)
+                return
+            except Exception:
+                self._scores = self._native.all_scores()
+                self._native = None
+        self.add_tier(tier_name, tier.to_list(), weight)
 
     def add_tier(
         self,

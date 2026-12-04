@@ -146,8 +146,17 @@ confidence = 1.0 / (1.0 + exp(-z))
 
 Cold-start defaults shipped in code: `β = (-2.0, +2.0, +1.5, +0.7, +1.8, +1.5)`,
 `s_ref = 1.0`, `g_ref = 0.5`. A `KnowBlock` is only emitted when
-`confidence >= know.emit_floor` (default `0.55`); below that the
-discriminator falls through to `MissBlock(reason="sparse")`.
+`confidence >= know.emit_floor` (code default `0.55`; the shipped
+`cymatix.toml` sets `0.45`); below that the discriminator falls through to
+`MissBlock(reason="sparse")`.
+
+> **Shipped settings (#535):** the `[know]` betas in `cymatix.toml` were fit
+> on the additive, dense-on stack and do not reach `emit_floor` under RRF
+> with dense off, so every response is a `miss` until the store is
+> calibrated. An uncalibrated `miss(reason="sparse")` therefore does not mean
+> nothing relevant was found. Per-store calibration (`[know] model =
+> "lanes"`, `scripts/calibrate_know_store.py`) is described in
+> [SETUP.md, "Confidence calibration"](../SETUP.md#confidence-calibration-optional-recommended-after-stage-1-bench-output-exists).
 
 `freshness_min` falls back to `decay_score` when `last_verified_at IS NULL`
 on legacy rows. When `freshness_min` is `None` (no candidates), the term

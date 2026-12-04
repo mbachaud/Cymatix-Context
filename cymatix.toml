@@ -86,9 +86,9 @@ full_text_delivery = false              # Opt in to complete stored bodies and c
 companion_chunks = 4                    # Same-source additions after primary selection; 0 disables.
 context_max_chars = 100000              # Hard serialized evidence ceiling.
 min_delivered_docs = 12                 # W2.4 delivered-seat floor — GRADUATED 2026-08-30 ([w24-floor-flip]): +18/−0, +18/−0, +8/−0 paired delivered on ERB 829k / EnronQA v2 / EnronQA padded; 0 = legacy eviction-only trim
-# Measurement arms (#417/#430); defaults stay legacy until paired gates pass.
+# Measurement arm (#417); stays legacy until its paired gate passes.
 wire_format = "legacy"                  # "canonical" enables software vocabulary on the wire
-tier_seat_floor_enabled = false          # Floor TIGHT/FOCUSED tier cuts at min_delivered_docs
+tier_seat_floor_enabled = true          # #430 floor TIGHT/FOCUSED cuts at min_delivered_docs — ON since 2026-12-02 (#469 gate, [seat-floor-flip]): ERB 947k +6/−0 to +11/−0 delivered on four beds, r@12 unchanged, ~+5% chars/packet; false = legacy 6-seat FOCUSED cut
 max_genes_per_turn = 12
 max_fingerprints_per_turn = 40          # navigation-first fingerprint payload cap (final returned count, not frontier width)
 splice_aggressiveness = 0.3             # 0=keep all, 1=ruthless trim (lower preserves more literal detail)
@@ -637,6 +637,17 @@ coact_link_boost = 0.5                  # linked-doc score = boost × source sco
 # rerank_depth = 50                       # Candidates fed through the cross-encoder before the pool is cut back to max_genes
 # rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # HF cross-encoder model ID (shared literal with [ingestion] rerank_model)
 # rerank_enabled_by_class = {}            # Per-query-class override map; explicit class key wins, else "default", else the global flag above
+#
+# EXPERIMENTAL model-free variant: rerank_model = "coverage" scores the head
+# by IDF-weighted query-term coverage over full content plus a rank prior on
+# the fused position (retrieval/coverage_rerank.py; Rust kernel when the
+# native extension has it). No model is loaded. Use it at the shipped width:
+# rerank_enabled = true, rerank_model = "coverage", rerank_depth = 50, shipped
+# bm25_shortlist_size (50). Ten-bed board, 10 workers: gold delivered up on 9
+# of 10 beds (ERB 947k .666 -> .692, +12/-0, no added wall time; LoCoMo
+# +70/-12; CodeRAG docs is the one loser, +9/-16). Widening to 200 lost
+# delivered gold on LoCoMo, CosQA and CodeRAG docs. Receipt:
+# benchmarks/native/receipts/coverage_rerank_width50_board10_2026-12-03.json.
 
 [plr]
 # Stacked PLR query-confidence head (STATISTICAL_FUSION.md §C3).
@@ -692,6 +703,13 @@ max_item_chars = 8000                   # Per-item text cap sent to the provider
 # point precision 0.826 @ coverage 1.4% on the union set ("know means
 # >4-in-5 right, rarely fires"). See
 # docs/benchmarks/2026-07-06-know-logistic-calibration.md.
+#
+# STATUS (#535): these betas predate RRF-scale scores and dense-off, so at
+# shipped settings confidence never reaches emit_floor and every response is
+# a miss (ERB 947k max 0.329; AUC 0.41 across 30 corpora). know fires only
+# after per-store calibration: model = "lanes" + scripts/calibrate_know_store.py
+# (and freshness_basis = "source" on static stores). See docs/SETUP.md,
+# "Confidence calibration".
 emit_floor      = 0.45
 s_ref           = 4.2503
 g_ref           = 0.4386

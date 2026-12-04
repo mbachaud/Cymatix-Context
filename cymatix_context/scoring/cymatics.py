@@ -88,9 +88,15 @@ def term_to_frequency(term: str) -> int:
 
     Uses MD5 for cross-platform consistency (Python's hash() varies
     between runs with PYTHONHASHSEED). Same term always lands at
-    the same bin.
+    the same bin. Memoized on the lowercased term (2026-12-03: one MD5
+    per tag per candidate per query was ~1.5 ms/query on ERB 947k).
     """
-    h = hashlib.md5(_HASH_SEED + term.lower().encode("utf-8")).digest()
+    return _term_bin(term.lower())
+
+
+@lru_cache(maxsize=1 << 16)
+def _term_bin(term_lower: str) -> int:
+    h = hashlib.md5(_HASH_SEED + term_lower.encode("utf-8")).digest()
     return int.from_bytes(h[:2], "little") % N_BINS
 
 
@@ -154,17 +160,41 @@ def _build_spectrum_numpy(
     decay: float,
     peak_width: float,
 ) -> List[float]:
-    """Vectorized spectrum construction using numpy."""
+    """Vectorized spectrum construction using numpy.
+
+    Each term adds ``amplitude * peak(freq, width)``. The peak depends only
+    on (freq, width), so it is computed once, by the same numpy expression
+    as before, and reused: results are bit-identical (2026-12-03; per-query
+    spectra missed the per-document LRU and re-ran np.exp for every term).
+    """
     spectrum = np.zeros(N_BINS, dtype=np.float64)
-    bins = np.arange(N_BINS, dtype=np.float64)
 
     for term, weight in zip(terms, weights):
         freq = term_to_frequency(term)
         amplitude = weight * decay
-        dist = (bins - freq) / max(peak_width, 0.1)
-        spectrum += amplitude * np.exp(-0.5 * dist * dist)
+        spectrum += amplitude * _gaussian_kernel(freq, peak_width)
 
     return spectrum.tolist()
+
+
+_KERNELS: Dict[Tuple[int, float], "np.ndarray"] = {}
+
+
+def _gaussian_kernel(freq: int, peak_width: float) -> "np.ndarray":
+    """``exp(-0.5 * ((bins - freq) / width)^2)`` over all bins, memoized.
+
+    Read-only array shared across calls; at most N_BINS entries per width.
+    """
+    key = (freq, peak_width)
+    k = _KERNELS.get(key)
+    if k is None:
+        bins = np.arange(N_BINS, dtype=np.float64)
+        dist = (bins - freq) / max(peak_width, 0.1)
+        k = np.exp(-0.5 * dist * dist)
+        k.setflags(write=False)
+        if len(_KERNELS) < 16 * N_BINS:
+            _KERNELS[key] = k
+    return k
 
 
 def query_spectrum(

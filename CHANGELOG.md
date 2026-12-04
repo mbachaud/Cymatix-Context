@@ -2,6 +2,163 @@
 
 ## Unreleased
 
+## 0.13.1 (2026-12-04)
+
+- **Release gate: merged-stack witness PASS, exact on all 11 beds.** The
+  merged stack (`ba0d3819`, the same tree as this release's beta) with its
+  shipped `cymatix.toml` and a native extension built from the same tree
+  reproduces the 2026-12-02 v0.13.1 candidate witness exactly on the 10 README
+  board beds plus the lean ERB 947k bed: 0 differences on every ranking and
+  delivered field over 6,509 questions (ERB 947k delivered 0.6809). The one
+  default change in this release, the tier seat floor (below), is inside both
+  witnesses; the 12-02 witness measured it against v0.13.0 (+240/−0 delivered
+  over nine beds, ranking exact). BASELINES rows
+  `2026-12-02-v0131-merged-stack-witness` and
+  `2026-12-04-v0131-merged-stack-witness-native`.
+- **docs(know): `know` needs per-store calibration at shipped settings
+  (#535).** The shipped `[know]` betas predate RRF-scale scores and dense-off,
+  so confidence never reaches `emit_floor` and every response is a `miss`
+  (ERB 947k max 0.329; AUC 0.41 across 30 corpora). No default changes: the
+  README contract note, `cymatix.toml`, `docs/api/context-endpoint.md`,
+  `docs/SETUP.md` ("Confidence calibration") and a new TROUBLESHOOTING entry
+  now say so and give the opt-in route (`freshness_basis = "source"`,
+  `[know] model = "lanes"`, `scripts/calibrate_know_store.py`).
+- **perf(retrieval): the tag fast path excludes a store's few cold documents
+  instead of turning off.** The tag clean fast path, the tag index sidecar and
+  the integer-ID tiers needed a store with no cold documents; five of the ten
+  README beds hold 3-381 among 30k-600k, so none of it ran there. The snapshot
+  now lists the cold documents (up to `CYMATIX_TAG_CLEAN_MAX_EXCLUDED`, default
+  10,000) and the tag tiers exclude them; they stay in the per-term document
+  counts, as on the validating path, so the output is identical. Orphan
+  postings still turn the fast path off. 10 workers, shipped config, vs beta:
+  MULoc 16.1 -> 4.4 s, EnronQA padded 17.2 -> 7.5 s, SWE-bench 7.3 -> 4.3 s,
+  CodeRAG docs 8.1 -> 6.0 s, EnronQA v2 3.7 -> 2.2 s; delivered, ranked and
+  context identical on every question of all five beds
+  (`benchmarks/native/receipts/tag_clean_exclusions_2026-12-04.json`).
+- **fix(deps): cap `opentelemetry-api<1.46`.** FastAPI 0.165 depends on
+  `opentelemetry-api` and its request telemetry passes `get_logger` arguments
+  positionally, which 1.46 made keyword-only, so on a fresh install every
+  HTTP request raised `TypeError`. The cap restores it; lift it once FastAPI
+  ships a fix.
+- **perf(ingest): `cymatix ingest --workers N` tags files in parallel.** Pass 1
+  (chunk + CPU tagger, which is ~87% spaCy) runs in a spawn process pool; Pass
+  2 (the store write) stays in the main process and commits in input order, so
+  the store is identical to a serial ingest — every table, rowid order
+  included. `--workers 0` sizes the pool from the CPU count; default 1 keeps
+  the old serial path. Python API: `CymatixSession.ingest_many(items,
+  workers=N)` / `CymatixContextManager.ingest_many`, one result per item with a
+  per-item `error` (a bad file does not stop the rest). Falls back to serial
+  when the ingest needs the main process (non-CPU tagger backend, or the SEMA
+  or dense encoders on). 2,000 CodeSearchNet Go files: 38.3 s serial -> 16.3 s
+  at 8 workers (2.35x), 20/20 tables identical, on a host shared with a bench
+  build.
+- **perf(native): tag index tiers hold document numbers, not `gene_id`
+  strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
+  handles) now carry sidecar document numbers, whose order is `gene_id` byte
+  order. Scoring, RRF ranks and tie-breaks, lookups and the union count work
+  on them directly, and only documents that are asked for become strings. No
+  Python change; `NativeTier.kind` reports `"str"` or `"ord"`. 4 workers, 470
+  ERB needles: 947k 30.9 s (sidecar with string tiers) -> 12.2 s (beta
+  91.3 s); c580 (5.15M chunks) 138.2 -> 35.6 s (beta 398.7 s); delivered,
+  ranked and context identical on all 470 in every arm on both beds
+  (`benchmarks/native/receipts/tag_ordinal_tiers_2026-12-04.json`).
+- **perf(retrieval, EXPERIMENTAL, opt-in by building it): tag index sidecar
+  `<db>.tagidx`.** The tag tiers read their postings from a memory-mapped file
+  (the sorted `gene_id` table, the sorted tag dictionary, each tag's postings
+  as integer document numbers in `gene_id` order) instead of `promoter_index`,
+  with identical output. Build with `scripts/build_tag_index.py <db>` (947k:
+  31 s, 217 MB; c580: 95 s, 529 MB). It is read only on a store that passes the
+  tag clean check and is unchanged since the build: `tagidx_state(gen, dirty)`
+  plus six triggers mark it stale on the first document or postings write, and
+  queries read SQL until the next build. The reader validates the whole file
+  on open. Off with `CYMATIX_TAGIDX=0`. 4 workers, 470 ERB needles: 947k
+  92.4 s (beta) / 66.1 s (tag clean fast path) -> 30.4 s; c580 (5.15M chunks)
+  390.3 / 279.6 -> 130.3 s; delivered, ranked and context identical on all 470
+  in every arm on both beds
+  (`benchmarks/native/receipts/tag_index_sidecar_2026-12-03.json`).
+- **perf(retrieval): tag tiers skip per-document validity checks on a clean
+  store.** Tier 1 (tag_exact + lex_anchor) and Tier 2 (tag_prefix) checked every
+  matched id against `genes` (not cold, row exists): 30k-220k ids per query at
+  947k, all passing. The store now snapshots "no cold documents and no orphan
+  postings" and, while that holds and the query has no party filter or
+  prefilter, skips the check (Rust `skip_validation`, additive, no ABI bump).
+  The snapshot is keyed on a new one-row counter `tag_clean_gen`, bumped by six
+  triggers only on writes that can change the fact (document insert/delete, a
+  real chromatin or id change, postings whose document row is missing), so
+  per-query health_log and touch writes leave it valid. Each tier re-reads the
+  key after its scan and redoes it validated if it moved. Created on the first
+  writable open (a read-first check, so re-opens take no write lock); bare
+  bulk-insert cost 14.3 -> 16.8 us/row. Off with `CYMATIX_TAG_CLEAN_FASTPATH=0`.
+  4 workers, 470 ERB needles, vs beta 0b528d83: 947k 89.9 -> 64.5 s (CPU 550 ->
+  350 s), c580 (5.15M chunks) 392 -> 277 s (CPU 2442 -> 1476 s); delivered,
+  ranked and context identical on all 470 on both beds
+  (`benchmarks/native/receipts/tag_clean_fastpath_2026-12-03.json`).
+- **fix(rerank): the context manager no longer undoes a store-side rerank.**
+  The #341 pre-cap rerank reordered the store's ranking, but the candidate
+  refiners and tier cuts re-sort by `last_query_scores`, which still held the
+  pre-rerank order, so the delivered documents were the fused choice
+  (measured: 447/470 ERB 947k packets identical with the rerank on). The seam
+  now moves the head's own score values onto the reranked order: same values,
+  so ratio and abstain gates are unchanged, and the order agrees. Affects only
+  stores with `[retrieval] rerank_enabled = true` (default off).
+- **feat(retrieval, EXPERIMENTAL, opt-in): model-free coverage rerank,
+  `[retrieval] rerank_model = "coverage"`.** The #341 seam scores its head by
+  IDF-weighted query-term coverage over each candidate's full content plus a
+  rank prior on the fused position (`cov + 20/(20 + pos + 1)`); no model is
+  loaded. Rust kernel `coverage_features` when the native extension has it
+  (`native.has()`, no ABI bump), else a bit-identical Python reference
+  (`retrieval/coverage_rerank.py`). Use it at the shipped width
+  (`rerank_depth = 50`, shipped `bm25_shortlist_size`). Ten-bed board,
+  10 workers, gold delivered vs the shipped profile: ERB 947k .666 → .692
+  (+12/−0; r@1 .326 → .466; 470 queries in 52.4 s vs 52.9 s), LoCoMo
+  .509 → .534 (+70/−12), CosQA .370 → .396 (+24/−11), EnronQA v2
+  .890 → .920 (+17/−2), EnronQA padded .812 → .844 (+17/−1), CodeRAG
+  solutions .982 → .999 (+11/−0; not evidence: every query appears verbatim
+  in its gold document, 663/663), MULoc .385 → .390 (+9/−6), SWE-bench
+  .546 → .548 (+4/−3), FinanceBench .133 → .140 (+1/−0); CodeRAG docs loses,
+  .260 → .250 (+9/−16). A width-200 pool lost delivered gold on LoCoMo,
+  CosQA and CodeRAG docs. Receipt:
+  `benchmarks/native/receipts/coverage_rerank_width50_board10_2026-12-03.json`.
+  Answer A/B (gemma4:e2b reader, local judge over ERB answer facts, all 470,
+  width-200 pools): 4-document packets 447 vs 281 facts supported of 2,377
+  (+111/−32 needles), 3-document 408 vs 289. Default off.
+- **perf(retrieval): score only what the BM25 shortlist can rank; tag tiers
+  stay in Rust (native ABI 9).** Under RRF with `bm25_shortlist_enabled`
+  (shipped), the final ranking is limited to the BM25 top 50, yet authority,
+  access-rate and the tag tiers did their work on the whole candidate pool
+  (~116k documents per ERB 947k query). Now:
+  - authority and access-rate run only for pool members inside the
+    shortlist; co-activation pull-ins still get their contributions, so
+    `last_tier_contributions` and the legibility headers are unchanged
+    (`CYMATIX_SHORTLIST_SCOPE=0` restores the whole-pool pass);
+  - when nothing else reads the full pool (no party filter, PKI, SPLADE,
+    ΣĒMA, dense, SR, entity-graph retrieval, harmonic batching, stage
+    capture or live tier telemetry, and a pool above the SQLite bind
+    limit), `tag_exact`, `tag_prefix` and `lex_anchor` stay in Rust as
+    `NativeTier` handles and a new `NativeLazyRrf` computes ranks only for
+    the requested ids (`CYMATIX_COMPACT_TIERS=0` turns it off).
+  Outputs are identical: 0/470 differences in delivered ids, final ranking
+  and delivered-context hash against beta at 1, 2, 4, 8 and 10 workers.
+  ERB 947k, Kompress off, Tantivy on: 470 questions 837 → 243 s on one
+  worker and 177 → 53 s on ten (51 s on twelve); CPU per run 1,532 → 420 s.
+  Receipt `benchmarks/native/receipts/shortlist_scope_compact_tiers_erb947k_2026-12-03.json`.
+  The extension ABI moves 8 → 9, so an ABI-8 wheel is ignored (pure Python)
+  until a rebuilt wheel is installed. Widening the shortlist was re-measured
+  at the same time and still dilutes the head (100: r@2 −3.6 pts; 200:
+  −6.2 pts; delivered within ±3 needles), so 50 stays.
+
+- **Default change: the tier seat floor is on (`[budget]
+  tier_seat_floor_enabled = true`, #430, gate #469).** TIGHT and FOCUSED
+  budget-tier cuts now honor `min_delivered_docs` (12), so a query no longer
+  drops to 3 or 6 delivered documents when the score profile looks peaked.
+  Ranking is untouched. Paired receipts (BASELINES row
+  `2026-12-02-seat-floor-flip`): ERB 947k delivered 0.668 → 0.681 (+6/−0),
+  recall@12 unchanged, no first-gold rank changes; clean-host p50 3,219 →
+  3,205 ms (no measurable cost); packets about 5% larger (27.4k → 28.8k
+  characters). Zero delivered losses on all eight paired beds, including
+  LoCoMo +121/−0, CosQA +38/−0 and EnronQA v2 +13/−0. Set the knob to
+  `false` to restore the legacy cut.
+
 ## 0.13.0 (2026-12-02)
 
 - **feat(native): ABI v7 `tag_idf_enabled` / `tag_df_cap` in fused Rust

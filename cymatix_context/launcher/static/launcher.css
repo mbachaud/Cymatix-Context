@@ -1705,3 +1705,425 @@ body.rail-collapsed .desktop-rail__body {
 .database-entry__tag--frozen {
   color: var(--color-party);
 }
+
+
+/* ── EnterpriseRAG-Bench Harness tab ──────────────────────────────── */
+
+.bench-view {
+  display: grid;
+  gap: var(--gap);
+}
+
+.bench-view[hidden] {
+  display: none;
+}
+
+.bench-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.bench-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  border: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.bench-badge--locked {
+  background: var(--color-elevated);
+  color: var(--color-muted);
+}
+
+.bench-badge--unlocked {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+  border-color: var(--color-accent);
+}
+
+.bench-badge--ready {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  border-color: var(--color-success);
+}
+
+.bench-badge--running {
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+  border-color: var(--color-warn);
+}
+
+.bench-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.bench-field {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+.bench-field input,
+.bench-field select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.bench-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.bench-tip {
+  position: relative;
+  display: inline-block;
+}
+
+.bench-tip[data-locked="true"]:hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  background: var(--color-elevated);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  z-index: 20;
+  box-shadow: var(--shadow-panel);
+  pointer-events: none;
+}
+
+.bench-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bench-alert {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+  margin-bottom: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-elevated);
+}
+
+.bench-alert--ok {
+  border-color: var(--color-success);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.bench-alert--warn {
+  border-color: var(--color-warn);
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+}
+
+.bench-alert--error {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.bench-progress-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border);
+}
+
+.bench-progress-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-sm);
+}
+
+.bench-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-bg);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+}
+
+.bench-bar__fill {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 160ms ease-out;
+}
+
+.bench-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.bench-metric {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-size: var(--fs-sm);
+}
+
+.bench-metric strong {
+  font-family: var(--font-mono);
+  font-size: var(--fs-base);
+}
+
+.bench-log {
+  margin: 0;
+  padding: 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  border-radius: 6px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--color-muted);
+  white-space: pre-wrap;
+}
+
+.bench-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.bench-slot {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--color-border);
+  background: var(--color-elevated);
+}
+
+.bench-slot legend {
+  font-weight: 600;
+  padding: 0 6px;
+}
+
+.bench-slot__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+}
+
+.bench-cfg-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bench-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+
+.bench-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.bench-compare-col {
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border);
+}
+
+.bench-compare-col h3 {
+  font-size: var(--fs-base);
+  margin-bottom: 8px;
+}
+
+.bench-compare-col dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.bench-compare-col dt {
+  color: var(--color-muted);
+}
+
+.bench-compare-col dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+
+body[data-bench-hidden="true"] .tab-bar [data-tab="benchmark"] {
+  display: none !important;
+}
+
+.bench-suite-meta {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.bench-suite-meta a {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+}
+
+
+/* ── Simple (Default) vs Advanced UI Mode + Storage Bar + File Filters ── */
+
+.header-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+body[data-ui-mode="simple"] .tab-bar [data-tab="agents"],
+body[data-ui-mode="simple"] .tab-bar [data-tab="genome"],
+body[data-ui-mode="simple"] .tab-bar [data-tab="monitoring"],
+body[data-bench-hidden="true"] .tab-bar [data-tab="benchmark"],
+body[data-ui-mode="simple"] .header-port,
+body[data-ui-mode="simple"] .panel--switchboard,
+body[data-ui-mode="simple"] .panel--graph-summary,
+body[data-ui-mode="simple"] .panel--parties,
+body[data-ui-mode="simple"] .panel--participants,
+body[data-ui-mode="simple"] .panel--agents,
+body[data-ui-mode="simple"] .panel--models,
+body[data-ui-mode="simple"] .panel--tools,
+body[data-ui-mode="simple"] .panel--genes,
+body[data-ui-mode="simple"] .panel--delivery,
+body[data-ui-mode="simple"] .panel--pipeline,
+body[data-ui-mode="simple"] .panel--bench,
+body[data-ui-mode="simple"] .panel--observability,
+body[data-ui-mode="simple"] .panel--diagnostics {
+  display: none !important;
+}
+
+body[data-ui-mode="simple"] .panel--database,
+body[data-ui-mode="simple"] .panel--host-status,
+body[data-ui-mode="simple"] .panel--empty,
+body[data-ui-mode="simple"] .panel--starting,
+body[data-ui-mode="simple"] .panel--health-warning {
+  display: grid;
+}
+
+.storage-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border);
+  font-size: var(--fs-sm);
+}
+
+.storage-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.storage-card__label {
+  font-weight: 600;
+}
+
+.storage-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.storage-bar__fill {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 160ms ease-out;
+}
+
+.modal--filters {
+  max-width: 520px;
+}
+
+.filter-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.filters-form {
+  display: grid;
+  gap: 10px;
+}
+
+.filters-field {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+.filters-field input,
+.filters-field select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.filters-size-row {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 10px;
+}
+
+.filters-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}

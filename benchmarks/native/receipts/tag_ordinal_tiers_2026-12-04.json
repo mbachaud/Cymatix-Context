@@ -1,0 +1,258 @@
+{
+  "what": "integer-ID tag tiers vs #577 vs beta (old and new native build), 4 workers, shipped config",
+  "date": "2026-12-03",
+  "head_branch": "claude/tag-ordinal-tiers",
+  "head_sha": "0c607f35",
+  "native_build": "base_old and p577 on native built from #577 (4f52c4c6); base_new and ord on native built from the head tree",
+  "beds_run_on": "byte copies (db + -wal + Tantivy sidecar); sidecar built on the copy",
+  "harness": "F:/tmp/speed-deep-2026-12-03/throughput.py via tp.ps1 (Scope 1, Compact 1)",
+  "notes": "One pass per arm, fixed order after a 60-query untimed warm-up. base_new was slower than base_old (947k 91.3 -> 106.9 s, c580 398.7 -> 499.9 s), but every retrieval stage (all native tier code) matched within a few ms; the whole gap is time outside retrieval (947k 138 -> 282 ms/query, c580 643 -> 1457 ms), which the change does not touch: attributed to machine contention during that arm (another agent was working on the host), not to the change.",
+  "beds": {
+    "erb_947k": {
+      "bed": "F:\\tmp\\board10-v0130-2026-12-02\\erb947k\\erb_blob_v09x.db",
+      "bed_bytes": 25079242752,
+      "needles": "benchmarks/dogfood/erb/needles_resolved_v09x_full.json",
+      "gold": "benchmarks/dogfood/erb/gold_by_needle_v09x.json",
+      "tagidx_build": {
+        "gen": 1,
+        "n_docs": 947531,
+        "n_tags": 2767325,
+        "n_postings": 20103017,
+        "n_skipped": 0,
+        "bytes": 217107316,
+        "seconds": 22.82
+      },
+      "arms": {
+        "beta_0b528d83_oldnative": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 91.25,
+          "qps": 5.151,
+          "p50_ms": 616.49,
+          "p95_ms": 1730.29,
+          "mean_ms": 740.4,
+          "cpu_s_total": 559.0,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        },
+        "beta_0b528d83_newnative": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 106.93,
+          "qps": 4.396,
+          "p50_ms": 733.23,
+          "p95_ms": 1968.83,
+          "mean_ms": 867.7,
+          "cpu_s_total": 617.3,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        },
+        "pr577_4f52c4c6": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 30.85,
+          "qps": 15.234,
+          "p50_ms": 219.0,
+          "p95_ms": 555.49,
+          "mean_ms": 249.8,
+          "cpu_s_total": 151.8,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        },
+        "ordinal_0c607f35": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 12.22,
+          "qps": 38.451,
+          "p50_ms": 73.66,
+          "p95_ms": 192.37,
+          "mean_ms": 100.2,
+          "cpu_s_total": 66.5,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        }
+      },
+      "diffs_vs_ord": {
+        "beta_oldnative": {
+          "n_common": 470,
+          "only_a": 0,
+          "only_b": 0,
+          "delivered": 0,
+          "ranked": 0,
+          "ctx_sha1": 0
+        },
+        "beta_newnative": {
+          "n_common": 470,
+          "only_a": 0,
+          "only_b": 0,
+          "delivered": 0,
+          "ranked": 0,
+          "ctx_sha1": 0
+        },
+        "pr577": {
+          "n_common": 470,
+          "only_a": 0,
+          "only_b": 0,
+          "delivered": 0,
+          "ranked": 0,
+          "ctx_sha1": 0
+        }
+      }
+    },
+    "erb_c580": {
+      "bed": "F:\\tmp\\grain_erb_full_c580_2026-10-16\\erb_full_c580_lean.db",
+      "bed_bytes": 37135077376,
+      "needles": "benchmarks/dogfood/erb/needles_resolved_grain580_full.json",
+      "gold": "archive/benchmarks/dogfood/erb/gold_by_needle_grain580.json",
+      "tagidx_build": {
+        "gen": 1,
+        "n_docs": 5139415,
+        "n_tags": 3409869,
+        "n_postings": 66832977,
+        "n_skipped": 0,
+        "bytes": 528516660,
+        "seconds": 96.44
+      },
+      "arms": {
+        "beta_0b528d83_oldnative": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 398.67,
+          "qps": 1.179,
+          "p50_ms": 2627.87,
+          "p95_ms": 8892.06,
+          "mean_ms": 3238.2,
+          "cpu_s_total": 2495.2,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        },
+        "beta_0b528d83_newnative": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 499.88,
+          "qps": 0.94,
+          "p50_ms": 3391.31,
+          "p95_ms": 10292.21,
+          "mean_ms": 4052.2,
+          "cpu_s_total": 2858.9,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        },
+        "pr577_4f52c4c6": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 138.24,
+          "qps": 3.4,
+          "p50_ms": 987.57,
+          "p95_ms": 2493.5,
+          "mean_ms": 1133.5,
+          "cpu_s_total": 659.7,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        },
+        "ordinal_0c607f35": {
+          "workers": 4,
+          "n": 470,
+          "query_wall_s": 35.6,
+          "qps": 13.2,
+          "p50_ms": 199.26,
+          "p95_ms": 493.35,
+          "mean_ms": 296.8,
+          "cpu_s_total": 229.2,
+          "env": {
+            "CYMATIX_COMPACT_TIERS": "1",
+            "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+            "CYMATIX_DISABLE_HEADROOM": "1",
+            "CYMATIX_DISABLE_LEARN": "1",
+            "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+            "CYMATIX_SHORTLIST_SCOPE": "1",
+            "CYMATIX_TANTIVY": "1",
+            "PYTHONHASHSEED": "0"
+          }
+        }
+      },
+      "diffs_vs_ord": {
+        "beta_oldnative": {
+          "n_common": 470,
+          "only_a": 0,
+          "only_b": 0,
+          "delivered": 0,
+          "ranked": 0,
+          "ctx_sha1": 0
+        },
+        "beta_newnative": {
+          "n_common": 470,
+          "only_a": 0,
+          "only_b": 0,
+          "delivered": 0,
+          "ranked": 0,
+          "ctx_sha1": 0
+        },
+        "pr577": {
+          "n_common": 470,
+          "only_a": 0,
+          "only_b": 0,
+          "delivered": 0,
+          "ranked": 0,
+          "ctx_sha1": 0
+        }
+      }
+    }
+  }
+}

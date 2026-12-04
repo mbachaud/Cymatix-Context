@@ -1,0 +1,817 @@
+{
+  "what": "Opt-in coverage rerank ([retrieval] rerank_enabled=true, rerank_model='coverage') at the shipped width vs shipped and vs width 200",
+  "date": "2026-12-03",
+  "commit": "3f725ed84442e7e2885ade6a2d4c1cacc13023d3",
+  "code_note": "coverage arms ran the PR #569 code (418133f2) with native ABI 9 from native_site; shipped arms same code, flag off",
+  "harness": "F:/tmp/speed-deep-2026-12-03/throughput.py (multi-process, 10 workers), quality.py for r@k/delivered and paired +/- vs shipped",
+  "knobs_note": "knobs = values each worker read back after load; arms differ only in [retrieval] overrides",
+  "erb_baseline_note": "ERB shipped arm = cand-w8 (8 workers); delivered set is worker-count independent (base-wN vs cand-wN exact at N=1,2,4,8); its 10-worker wall was 52.9 s",
+  "coderag_solutions_leak": "NOT EVIDENCE: all 663/663 queries (HumanEval/MBPP prompts) appear verbatim in their gold document (prompt + solution); 1,127 documents; checked with F:/tmp/speed-deep-2026-12-03/leak_check.py",
+  "answer_ab_note": "the 470-question answer A/B in the CHANGELOG ranked width-200 pools; not rerun at width 50",
+  "beds": {
+    "locomo": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\locomo\\locomo.db",
+      "bed_bytes": 26411008,
+      "needles": "benchmarks/dogfood/locomo/needles_resolved_locomo_full.json",
+      "shipped": {
+        "run": "base9-locomo-w10",
+        "n": 2378,
+        "r1": 0.0795,
+        "r2": 0.1657,
+        "r12": 0.5105,
+        "delivered": 0.5093,
+        "qps": 626.48,
+        "p50_ms": 13.63,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-locomo-w10",
+        "n": 2378,
+        "r1": 0.2675,
+        "r2": 0.3368,
+        "r12": 0.5038,
+        "delivered": 0.5021,
+        "qps": 368.729,
+        "p50_ms": 26.11,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+479/-32",
+        "r2_vs_ref": "+440/-33",
+        "r12_vs_ref": "+44/-60",
+        "delivered_vs_ref": "+46/-63"
+      },
+      "coverage_width50": {
+        "run": "cov50-locomo-w10",
+        "n": 2378,
+        "r1": 0.2889,
+        "r2": 0.3625,
+        "r12": 0.5341,
+        "delivered": 0.5336,
+        "qps": 484.999,
+        "p50_ms": 17.22,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+526/-28",
+        "r2_vs_ref": "+491/-23",
+        "r12_vs_ref": "+68/-12",
+        "delivered_vs_ref": "+70/-12"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 4.9
+    },
+    "coderag_solutions": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\coderag_solutions\\coderag_solutions.db",
+      "bed_bytes": 18366464,
+      "needles": "benchmarks/dogfood/coderag_solutions/needles_resolved_coderag_solutions_full.json",
+      "shipped": {
+        "run": "base9-coderag_solutions-w10",
+        "n": 663,
+        "r1": 0.3529,
+        "r2": 0.543,
+        "r12": 0.9849,
+        "delivered": 0.9819,
+        "qps": 703.765,
+        "p50_ms": 9.24,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-coderag_solutions-w10",
+        "n": 663,
+        "r1": 0.9382,
+        "r2": 0.9819,
+        "r12": 1.0,
+        "delivered": 0.9985,
+        "qps": 427.836,
+        "p50_ms": 20.12,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+388/-0",
+        "r2_vs_ref": "+291/-0",
+        "r12_vs_ref": "+10/-0",
+        "delivered_vs_ref": "+12/-1"
+      },
+      "coverage_width50": {
+        "run": "cov50-coderag_solutions-w10",
+        "n": 663,
+        "r1": 0.9502,
+        "r2": 0.9834,
+        "r12": 1.0,
+        "delivered": 0.9985,
+        "qps": 613.563,
+        "p50_ms": 12.29,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+396/-0",
+        "r2_vs_ref": "+292/-0",
+        "r12_vs_ref": "+10/-0",
+        "delivered_vs_ref": "+11/-0"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 1.08
+    },
+    "cosqa": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\cosqa\\cosqa.db",
+      "bed_bytes": 109699072,
+      "needles": "benchmarks/dogfood/cosqa/needles_resolved_cosqa_full.json",
+      "shipped": {
+        "run": "base9-cosqa-w10",
+        "n": 500,
+        "r1": 0.014,
+        "r2": 0.042,
+        "r12": 0.366,
+        "delivered": 0.37,
+        "qps": 575.243,
+        "p50_ms": 12.26,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-cosqa-w10",
+        "n": 500,
+        "r1": 0.092,
+        "r2": 0.148,
+        "r12": 0.338,
+        "delivered": 0.336,
+        "qps": 345.189,
+        "p50_ms": 24.57,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+39/-0",
+        "r2_vs_ref": "+55/-2",
+        "r12_vs_ref": "+14/-28",
+        "delivered_vs_ref": "+13/-30"
+      },
+      "coverage_width50": {
+        "run": "cov50-cosqa-w10",
+        "n": 500,
+        "r1": 0.1,
+        "r2": 0.16,
+        "r12": 0.4,
+        "delivered": 0.396,
+        "qps": 383.075,
+        "p50_ms": 20.6,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+44/-1",
+        "r2_vs_ref": "+62/-3",
+        "r12_vs_ref": "+26/-9",
+        "delivered_vs_ref": "+24/-11"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 1.31
+    },
+    "coderag_docs": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\coderag_docs\\coderag_docs.db",
+      "bed_bytes": 721248256,
+      "needles": "benchmarks/dogfood/coderag_docs/needles_resolved_coderag_docs_full.json",
+      "shipped": {
+        "run": "base9-coderag_docs-w10",
+        "n": 709,
+        "r1": 0.0339,
+        "r2": 0.0635,
+        "r12": 0.2609,
+        "delivered": 0.2595,
+        "qps": 101.697,
+        "p50_ms": 86.81,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-coderag_docs-w10",
+        "n": 709,
+        "r1": 0.0339,
+        "r2": 0.0606,
+        "r12": 0.2186,
+        "delivered": 0.22,
+        "qps": 76.594,
+        "p50_ms": 116.65,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+7/-7",
+        "r2_vs_ref": "+10/-12",
+        "r12_vs_ref": "+7/-37",
+        "delivered_vs_ref": "+7/-35"
+      },
+      "coverage_width50": {
+        "run": "cov50-coderag_docs-w10",
+        "n": 709,
+        "r1": 0.0381,
+        "r2": 0.0691,
+        "r12": 0.2496,
+        "delivered": 0.2496,
+        "qps": 79.232,
+        "p50_ms": 112.72,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+8/-5",
+        "r2_vs_ref": "+11/-7",
+        "r12_vs_ref": "+9/-17",
+        "delivered_vs_ref": "+9/-16"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 8.95
+    },
+    "financebench": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\financebench\\financebench.db",
+      "bed_bytes": 937627648,
+      "needles": "benchmarks/dogfood/financebench/needles_resolved_financebench_full.json",
+      "shipped": {
+        "run": "base9-financebench-w10",
+        "n": 150,
+        "r1": 0.0467,
+        "r2": 0.0733,
+        "r12": 0.14,
+        "delivered": 0.1333,
+        "qps": 101.719,
+        "p50_ms": 77.64,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-financebench-w10",
+        "n": 150,
+        "r1": 0.0533,
+        "r2": 0.06,
+        "r12": 0.14,
+        "delivered": 0.14,
+        "qps": 78.552,
+        "p50_ms": 110.74,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+2/-1",
+        "r2_vs_ref": "+1/-3",
+        "r12_vs_ref": "+0/-0",
+        "delivered_vs_ref": "+1/-0"
+      },
+      "coverage_width50": {
+        "run": "cov50-financebench-w10",
+        "n": 150,
+        "r1": 0.0533,
+        "r2": 0.0733,
+        "r12": 0.14,
+        "delivered": 0.14,
+        "qps": 88.094,
+        "p50_ms": 90.8,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+2/-1",
+        "r2_vs_ref": "+2/-2",
+        "r12_vs_ref": "+0/-0",
+        "delivered_vs_ref": "+1/-0"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 1.7
+    },
+    "enronqa_v2": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\enronqa_v2\\enronqa.db",
+      "bed_bytes": 1213882368,
+      "needles": "benchmarks/dogfood/enronqa/needles_resolved_enronqa_full.json",
+      "shipped": {
+        "run": "base9-enronqa_v2-w10",
+        "n": 500,
+        "r1": 0.284,
+        "r2": 0.456,
+        "r12": 0.89,
+        "delivered": 0.89,
+        "qps": 137.407,
+        "p50_ms": 56.21,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-enronqa_v2-w10",
+        "n": 500,
+        "r1": 0.582,
+        "r2": 0.7,
+        "r12": 0.918,
+        "delivered": 0.918,
+        "qps": 98.489,
+        "p50_ms": 85.16,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+154/-5",
+        "r2_vs_ref": "+127/-5",
+        "r12_vs_ref": "+15/-1",
+        "delivered_vs_ref": "+15/-1"
+      },
+      "coverage_width50": {
+        "run": "cov50-enronqa_v2-w10",
+        "n": 500,
+        "r1": 0.594,
+        "r2": 0.72,
+        "r12": 0.92,
+        "delivered": 0.92,
+        "qps": 97.176,
+        "p50_ms": 81.72,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+161/-6",
+        "r2_vs_ref": "+137/-5",
+        "r12_vs_ref": "+17/-2",
+        "delivered_vs_ref": "+17/-2"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 5.15
+    },
+    "swebench": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\swebench\\swebench.db",
+      "bed_bytes": 1035542528,
+      "needles": "benchmarks/dogfood/swebench/needles_resolved_swebench_full.json",
+      "shipped": {
+        "run": "base9-swebench-w10",
+        "n": 489,
+        "r1": 0.18,
+        "r2": 0.2658,
+        "r12": 0.5481,
+        "delivered": 0.546,
+        "qps": 75.589,
+        "p50_ms": 125.65,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-swebench-w10",
+        "n": 489,
+        "r1": 0.1943,
+        "r2": 0.274,
+        "r12": 0.5481,
+        "delivered": 0.5481,
+        "qps": 60.589,
+        "p50_ms": 159.13,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+16/-9",
+        "r2_vs_ref": "+15/-11",
+        "r12_vs_ref": "+22/-22",
+        "delivered_vs_ref": "+22/-21"
+      },
+      "coverage_width50": {
+        "run": "cov50-swebench-w10",
+        "n": 489,
+        "r1": 0.1881,
+        "r2": 0.2863,
+        "r12": 0.5481,
+        "delivered": 0.5481,
+        "qps": 54.28,
+        "p50_ms": 169.32,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+16/-12",
+        "r2_vs_ref": "+19/-9",
+        "r12_vs_ref": "+3/-3",
+        "delivered_vs_ref": "+4/-3"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 9.01
+    },
+    "muloc": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\muloc\\muloc.db",
+      "bed_bytes": 1772519424,
+      "needles": "benchmarks/dogfood/muloc/needles_resolved_muloc_full.json",
+      "shipped": {
+        "run": "base9-muloc-w10",
+        "n": 680,
+        "r1": 0.1118,
+        "r2": 0.175,
+        "r12": 0.3882,
+        "delivered": 0.3853,
+        "qps": 45.072,
+        "p50_ms": 181.53,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-muloc-w10",
+        "n": 680,
+        "r1": 0.1382,
+        "r2": 0.1941,
+        "r12": 0.4,
+        "delivered": 0.4029,
+        "qps": 37.494,
+        "p50_ms": 228.66,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+28/-10",
+        "r2_vs_ref": "+25/-12",
+        "r12_vs_ref": "+23/-15",
+        "delivered_vs_ref": "+25/-13"
+      },
+      "coverage_width50": {
+        "run": "cov50-muloc-w10",
+        "n": 680,
+        "r1": 0.1279,
+        "r2": 0.1897,
+        "r12": 0.3926,
+        "delivered": 0.3897,
+        "qps": 38.741,
+        "p50_ms": 215.27,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+22/-11",
+        "r2_vs_ref": "+20/-10",
+        "r12_vs_ref": "+7/-4",
+        "delivered_vs_ref": "+9/-6"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 17.55
+    },
+    "enronqa_padded": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\enronqa_padded\\enronqa_padded.db",
+      "bed_bytes": 9726668800,
+      "needles": "benchmarks/dogfood/enronqa_padded/needles_resolved_enronqa_full.json",
+      "shipped": {
+        "run": "base9-enronqa_padded-w10",
+        "n": 500,
+        "r1": 0.312,
+        "r2": 0.454,
+        "r12": 0.81,
+        "delivered": 0.812,
+        "qps": 27.873,
+        "p50_ms": 224.79,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": false,
+            "rerank_depth": 50,
+            "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "cov9-enronqa_padded-w10",
+        "n": 500,
+        "r1": 0.456,
+        "r2": 0.574,
+        "r12": 0.834,
+        "delivered": 0.832,
+        "qps": 24.253,
+        "p50_ms": 269.49,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200,
+            "rerank_enabled": true,
+            "rerank_depth": 200,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+81/-9",
+        "r2_vs_ref": "+67/-7",
+        "r12_vs_ref": "+19/-7",
+        "delivered_vs_ref": "+17/-7"
+      },
+      "coverage_width50": {
+        "run": "cov50-enronqa_padded-w10",
+        "n": 500,
+        "r1": 0.458,
+        "r2": 0.594,
+        "r12": 0.844,
+        "delivered": 0.844,
+        "qps": 26.494,
+        "p50_ms": 239.03,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+83/-10",
+        "r2_vs_ref": "+75/-5",
+        "r12_vs_ref": "+18/-1",
+        "delivered_vs_ref": "+17/-1"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 18.87
+    },
+    "erb947k": {
+      "bed_path": "F:\\tmp\\board10-v0130-2026-12-02\\erb947k\\erb_blob_v09x.db",
+      "bed_bytes": 25078734848,
+      "needles": "benchmarks/dogfood/erb/needles_resolved_v09x_full.json",
+      "shipped": {
+        "run": "cand-w8",
+        "n": 470,
+        "r1": 0.3255,
+        "r2": 0.4638,
+        "r12": 0.666,
+        "delivered": 0.666,
+        "qps": 7.606,
+        "p50_ms": 831.5,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0
+          }
+        ]
+      },
+      "coverage_width200": {
+        "run": "covflag2-erb947k-w10",
+        "n": 470,
+        "r1": 0.4702,
+        "r2": 0.5319,
+        "r12": 0.6915,
+        "delivered": 0.6894,
+        "qps": 7.215,
+        "p50_ms": 1183.9,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 200,
+            "fts5_candidate_depth": 200
+          }
+        ],
+        "r1_vs_ref": "+75/-7",
+        "r2_vs_ref": "+43/-11",
+        "r12_vs_ref": "+15/-3",
+        "delivered_vs_ref": "+15/-4"
+      },
+      "coverage_width50": {
+        "run": "cov50-erb947k-w10",
+        "n": 470,
+        "r1": 0.466,
+        "r2": 0.5383,
+        "r12": 0.6915,
+        "delivered": 0.6915,
+        "qps": 8.97,
+        "p50_ms": 919.94,
+        "knobs": [
+          {
+            "bm25_shortlist_size": 50,
+            "fts5_candidate_depth": 0,
+            "rerank_enabled": true,
+            "rerank_depth": 50,
+            "rerank_model": "coverage"
+          }
+        ],
+        "r1_vs_ref": "+76/-10",
+        "r2_vs_ref": "+43/-8",
+        "r12_vs_ref": "+12/-0",
+        "delivered_vs_ref": "+12/-0"
+      },
+      "coverage_width50_env": {
+        "CYMATIX_COMPACT_TIERS": "1",
+        "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+        "CYMATIX_DISABLE_HEADROOM": "1",
+        "CYMATIX_DISABLE_LEARN": "1",
+        "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+        "CYMATIX_SHORTLIST_SCOPE": "1",
+        "CYMATIX_TANTIVY": "1",
+        "PYTHONHASHSEED": "0"
+      },
+      "coverage_width50_query_wall_s": 52.4
+    }
+  }
+}

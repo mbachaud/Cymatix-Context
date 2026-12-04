@@ -70,6 +70,7 @@ DEFAULT_GRAFANA_URL = "http://127.0.0.1:3000/d/cymatix-overview/cymatix-overview
 DEFAULT_PROMETHEUS_URL = "http://127.0.0.1:9090/graph"
 
 if TYPE_CHECKING:
+    from ..bench.runner import BenchRunner
     from ..plugins.loader import LoadedPlugin
     from .observability_control import ObservabilityControl
     from .observability_supervisor import ObservabilitySupervisor
@@ -114,6 +115,7 @@ def create_app(
     ready_info: Optional[dict] = None,
     plugins: Optional[List["LoadedPlugin"]] = None,
     plugin_services: Optional["PluginServiceSupervisor"] = None,
+    bench_runner: Optional["BenchRunner"] = None,
 ) -> FastAPI:
     """Build the launcher FastAPI app.
 
@@ -173,6 +175,41 @@ def create_app(
         return [_lane_view(primary_lane, supervisor, True)] + [
             _lane_view(rt.config, rt.supervisor, False) for rt in lane_runtimes
         ]
+
+    from ..bench.runner import BenchConfigError, BenchRunner, LaneTarget
+    from .routes_bench import install_bench_routes
+
+    def _resolve_bench_lane(lane_name: Optional[str]) -> LaneTarget:
+        if lane_name and lane_name != primary_lane.name:
+            rt = lanes_by_name.get(lane_name)
+            if rt is None:
+                raise BenchConfigError(f"Unknown lane: {lane_name!r}")
+            lane_cfg, lane_sup = rt.config, rt.supervisor
+        elif lane_name is None and BENCH_LANE in lanes_by_name:
+            rt = lanes_by_name[BENCH_LANE]
+            try:
+                bench_up = rt.supervisor.is_running() is True
+            except Exception:
+                bench_up = False
+            if bench_up:
+                lane_cfg, lane_sup = rt.config, rt.supervisor
+            else:
+                lane_cfg, lane_sup = primary_lane, supervisor
+        else:
+            lane_cfg, lane_sup = primary_lane, supervisor
+
+        host = getattr(lane_sup, "cymatix_host", None)
+        if not isinstance(host, str) or not host or host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        admin_tok = getattr(lane_sup, "admin_token", "") or ""
+        return LaneTarget(
+            name=lane_cfg.name,
+            base_url=f"http://{host}:{lane_cfg.port}",
+            admin_token=admin_tok if isinstance(admin_tok, str) else "",
+            genome_path=lane_cfg.genome_path or "",
+        )
+
+    active_bench_runner = bench_runner or BenchRunner(lane_resolver=_resolve_bench_lane)
 
     # --grafana-url / --prometheus-url default to None outside tray mode;
     # normalize so the Monitoring links always have a destination.
@@ -240,6 +277,10 @@ def create_app(
             print(f"{READY_PREFIX} {json.dumps({**ready_info, 'pid': os.getpid()})}",
                   flush=True)
         yield
+        try:
+            await active_bench_runner.shutdown()
+        except Exception:
+            log.warning("Bench runner shutdown failed during launcher shutdown", exc_info=True)
         if plugin_services is not None:
             try:
                 plugin_services.stop_all()  # idempotent
@@ -264,8 +305,9 @@ def create_app(
 
     plugin_list = list(plugins or [])
     _install_plugin_support(app, plugin_list, plugin_services)
+    install_bench_routes(app, active_bench_runner)
 
-    if token:  # added after the plugin guard, so it is the outermost middleware
+    if token:  # added after the plugin & bench guards, so it is the outermost middleware
         expected = f"Bearer {token}"
 
         @app.middleware("http")
@@ -520,7 +562,15 @@ def create_app(
         active store restarts the server so it opens with the new settings.
         """
         from . import genome_registry
-        from ..store_settings import MIN_INTERVAL_S, load_settings, save_settings
+        from ..store_settings import (
+            MAX_MAX_FILE_BYTES,
+            MIN_INTERVAL_S,
+            MIN_MAX_FILE_BYTES,
+            load_settings,
+            normalize_excludes,
+            normalize_extensions,
+            save_settings,
+        )
 
         body = await request.json()
         if not isinstance(body, dict) or not body.get("path"):
@@ -530,7 +580,10 @@ def create_app(
         if str(target).lower() not in known:
             return JSONResponse({"ok": False, "error": "unknown knowledge store"}, status_code=404)
 
-        fields = ("frozen", "sync_enabled", "sync_roots", "sync_interval_s")
+        fields = (
+            "frozen", "sync_enabled", "sync_roots", "sync_interval_s",
+            "sync_include", "sync_exclude", "sync_max_file_bytes",
+        )
         if not any(k in body for k in fields):
             return JSONResponse({"ok": False, "error": "nothing to change"}, status_code=400)
         settings = load_settings(target)
@@ -560,6 +613,30 @@ def create_app(
             if isinstance(iv, bool) or not isinstance(iv, (int, float)):
                 return JSONResponse({"ok": False, "error": "'sync_interval_s' must be a number"}, status_code=400)
             settings.sync_interval_s = max(MIN_INTERVAL_S, float(iv))
+        if "sync_include" in body:
+            inc = body["sync_include"]
+            if inc is None:
+                settings.sync_include = None
+            elif isinstance(inc, list) and all(isinstance(x, str) for x in inc):
+                settings.sync_include = normalize_extensions(inc)
+            else:
+                return JSONResponse({"ok": False, "error": "'sync_include' must be a list of extensions"}, status_code=400)
+        if "sync_exclude" in body:
+            exc_list = body["sync_exclude"]
+            if exc_list is None:
+                settings.sync_exclude = None
+            elif isinstance(exc_list, list) and all(isinstance(x, str) for x in exc_list):
+                settings.sync_exclude = normalize_excludes(exc_list)
+            else:
+                return JSONResponse({"ok": False, "error": "'sync_exclude' must be a list of names"}, status_code=400)
+        if "sync_max_file_bytes" in body:
+            mfb = body["sync_max_file_bytes"]
+            if mfb is None:
+                settings.sync_max_file_bytes = None
+            elif isinstance(mfb, int) and not isinstance(mfb, bool):
+                settings.sync_max_file_bytes = max(MIN_MAX_FILE_BYTES, min(MAX_MAX_FILE_BYTES, mfb))
+            else:
+                return JSONResponse({"ok": False, "error": "'sync_max_file_bytes' must be an integer"}, status_code=400)
         try:
             save_settings(target, settings)
         except OSError as exc:
@@ -578,6 +655,31 @@ def create_app(
 
         threading.Thread(target=_worker, name="cymatix-store-settings", daemon=True).start()
         return JSONResponse({"ok": True, "restarting": True}, status_code=202)
+
+    @app.post("/api/sync/rescan")
+    async def api_sync_rescan():
+        """Trigger an immediate delta-sync pass on the active Cymatix server."""
+        if not supervisor.is_running():
+            return JSONResponse({"ok": False, "error": "Cymatix server is not running"}, status_code=503)
+        import httpx as _httpx
+
+        host = getattr(supervisor, "cymatix_host", None)
+        if not isinstance(host, str) or not host or host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        port = getattr(supervisor, "cymatix_port", None)
+        if not isinstance(port, int):
+            port = primary_lane.port
+        headers = {}
+        admin_tok = getattr(supervisor, "admin_token", "") or ""
+        if isinstance(admin_tok, str) and admin_tok:
+            headers["Authorization"] = f"Bearer {admin_tok}"
+        try:
+            async with _httpx.AsyncClient(follow_redirects=False, timeout=10.0) as client:
+                resp = await client.post(f"http://{host}:{port}/sync/rescan", headers=headers)
+            data = resp.json() if resp.content else {}
+            return JSONResponse(data, status_code=resp.status_code)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=502)
 
     @app.post("/api/genome/select")
     async def api_genome_select(request: Request):

@@ -1010,36 +1010,62 @@ class StateCollector:
             return {"error": str(exc), "entries": []}
 
         from dataclasses import asdict
-        from ..store_settings import load_settings
+        from ..config import SyncConfig
+        from ..store_settings import apply_to_sync_config, load_settings
+        from .genome_registry import format_bytes, volume_usage
         try:
             from ..config import load_config
             global_sync = load_config().sync
         except Exception:
-            global_sync = None
+            global_sync = SyncConfig()
 
         out_entries = []
+        active_volume = None
         for info in entries:
             row = info.as_dict()
             row["is_active"] = is_active(info)
+            vol = volume_usage(info.path)
+            if vol is not None:
+                row["volume"] = vol
+                if row["is_active"] and active_volume is None:
+                    active_volume = vol
             # Per-store sidecar, read fresh each poll (the registry cache
             # is keyed on the .db file, which the sidecar does not touch).
             settings = load_settings(info.path)
             row["settings"] = asdict(settings)
+            effective_sync = apply_to_sync_config(global_sync or SyncConfig(), settings)
             # What the store actually runs with: its own sync block wins,
             # else the global [sync] section.
             if settings.sync_enabled is not None:
-                row["sync"] = {"enabled": settings.sync_enabled and not settings.frozen,
-                               "roots": settings.sync_roots, "source": "store"}
+                row["sync"] = {
+                    "enabled": settings.sync_enabled and not settings.frozen,
+                    "roots": settings.sync_roots,
+                    "source": "store",
+                    "include": list(effective_sync.include),
+                    "exclude": list(effective_sync.exclude),
+                    "max_file_bytes": int(effective_sync.max_file_bytes),
+                    "max_file_human": format_bytes(int(effective_sync.max_file_bytes)),
+                }
             else:
-                row["sync"] = {"enabled": bool(global_sync and global_sync.enabled) and not settings.frozen,
-                               "roots": list(global_sync.roots) if global_sync else [],
-                               "source": "global"}
+                row["sync"] = {
+                    "enabled": bool(global_sync and global_sync.enabled) and not settings.frozen,
+                    "roots": list(global_sync.roots) if global_sync else [],
+                    "source": "global",
+                    "include": list(effective_sync.include),
+                    "exclude": list(effective_sync.exclude),
+                    "max_file_bytes": int(effective_sync.max_file_bytes),
+                    "max_file_human": format_bytes(int(effective_sync.max_file_bytes)),
+                }
             out_entries.append(row)
+
+        if active_volume is None and active:
+            active_volume = volume_usage(Path(active))
 
         return {
             "active_path": active,
             "entries": out_entries,
             "count": len(out_entries),
+            "volume": active_volume,
         }
 
     # ── graph summary ──────────────────────────────────────────────

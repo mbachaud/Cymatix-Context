@@ -33,7 +33,8 @@ log = logging.getLogger(__name__)
 # 6: inverted parallel valid + integer-interned tag_exact_and_lex_scan.
 # 7: tag_exact_and_lex_scan supports tag_idf_enabled and tag_df_cap.
 # 8: adds Tantivy Block-Max WAND BM25 sidecar (bm25_build_from_sqlite, bm25_search, clear_bm25_pool).
-ABI_VERSION = 8
+# 9: adds Rust-held tier handles (NativeTier, *_scan_h, tier_union_len) and NativeLazyRrf.
+ABI_VERSION = 9
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -197,17 +198,21 @@ def tag_prefix_scan(
     params: Sequence[Any],
     weight: float,
     cache_size: int,
-) -> Optional[List[Tuple[str, float]]]:
+    *,
+    handle: bool = False,
+) -> Optional[Any]:
     """Tier-2 prefix-tag SQL + scoring read in Rust with the GIL released.
 
     Returns ``None`` when native is unavailable or the scan fails, and the
-    caller takes the Python path.
+    caller takes the Python path. ``handle=True`` returns a ``NativeTier``
+    (pairs kept in Rust) instead of a list.
     """
     global _tag_prefix_warned
     if _mod is None:
         return None
     try:
-        return _mod.tag_prefix_scan(db_path, sql, params, float(weight), int(cache_size))
+        fn = _mod.tag_prefix_scan_h if handle else _mod.tag_prefix_scan
+        return fn(db_path, sql, params, float(weight), int(cache_size))
     except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
         if not _tag_prefix_warned:
             log.warning("native tag_prefix_scan failed, using Python: %s", exc)
@@ -234,27 +239,153 @@ def tag_exact_and_lex_scan(
     workers: Optional[int] = None,
     tag_idf_enabled: bool = False,
     tag_df_cap: float = 0.0,
-) -> Optional[Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]]:
+    handles: bool = False,
+    skip_validation: bool = False,
+    exclude: Sequence[str] = (),
+) -> Optional[Tuple[Any, Any]]:
     """Fused Tier-1 exact-tag (including optional IDF/df_cap) + lex_anchor scan in Rust.
 
-    Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback.
+    Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback;
+    with ``handles=True`` both are ``NativeTier`` handles instead of lists.
+    ``skip_validation=True`` treats every posting's gene as valid except the
+    ``exclude`` ids (the snapshot's cold documents); the caller must have
+    established that (``KnowledgeStore._tag_clean_snapshot``). An older build
+    without it, or without ``exclude`` when some are given, simply validates.
     """
     global _tag_exact_lex_warned
     if _mod is None:
         return None
     w = _scan_workers_from_env() if workers is None else max(0, int(workers))
+    extra: Dict[str, Any] = {}
+    if skip_validation and has("tag_scan_skip_validation"):
+        if not exclude:
+            extra = {"skip_validation": True}
+        elif has("tag_clean_exclude"):
+            extra = {"skip_validation": True, "exclude": [str(g) for g in exclude]}
     try:
-        return _mod.tag_exact_and_lex_scan(
+        fn = _mod.tag_exact_and_lex_scan_h if handles else _mod.tag_exact_and_lex_scan
+        return fn(
             db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params,
             list(query_terms), float(tag_exact_weight), float(lex_anchor_weight),
             int(total_genes_est), int(cache_size), int(batch), w,
-            bool(tag_idf_enabled), float(tag_df_cap),
+            bool(tag_idf_enabled), float(tag_df_cap), **extra,
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
         if not _tag_exact_lex_warned:
             log.warning("native tag_exact_and_lex_scan failed, using Python: %s", exc)
             _tag_exact_lex_warned = True
         return None
+
+
+_tagidx_warned = False
+
+
+def _tagidx_failed(what: str, exc: Exception) -> None:
+    global _tagidx_warned
+    if not _tagidx_warned:
+        log.warning("tag index sidecar %s failed, using SQL: %s", what, exc)
+        _tagidx_warned = True
+
+
+def tagidx_build(db_path: str, out_path: str, gen: int) -> Tuple[int, int, int, int, int]:
+    """Build the tag index sidecar (EXPERIMENTAL; guard with ``has``). Raises on failure.
+
+    Returns ``(n_docs, n_tags, n_postings, n_skipped, bytes)``. Use
+    ``storage.tagidx.build_tag_index``, which stamps ``gen`` first.
+    """
+    return tuple(_mod.tagidx_build(str(db_path), str(out_path), int(gen)))
+
+
+def tagidx_exact_and_lex(
+    idx_path: str,
+    gen: int,
+    query_terms: Sequence[str],
+    tag_exact_weight: float,
+    lex_anchor_weight: float,
+    total_genes_est: int,
+    *,
+    tag_idf_enabled: bool = False,
+    tag_df_cap: float = 0.0,
+    handles: bool = False,
+    exclude: Sequence[str] = (),
+) -> Optional[Tuple[Any, Any]]:
+    """Tier 1 + lex_anchor from the sidecar; same output as ``tag_exact_and_lex_scan``
+    with ``skip_validation`` (and ``exclude``, the snapshot's cold documents).
+    ``None`` when unavailable, the wrong generation, or broken.
+    """
+    if not has("tagidx_exact_and_lex") or (exclude and not has("tag_clean_exclude")):
+        return None
+    extra = {"exclude": [str(g) for g in exclude]} if exclude else {}
+    try:
+        return _mod.tagidx_exact_and_lex(
+            str(idx_path), int(gen), list(query_terms), float(tag_exact_weight),
+            float(lex_anchor_weight), int(total_genes_est), bool(tag_idf_enabled),
+            float(tag_df_cap), bool(handles), **extra,
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure means "use SQL"
+        _tagidx_failed("exact_and_lex", exc)
+        return None
+
+
+def tagidx_prefix(
+    idx_path: str,
+    gen: int,
+    bounds: Sequence[Tuple[str, str]],
+    weight: float,
+    *,
+    handle: bool = False,
+    exclude: Sequence[str] = (),
+) -> Optional[Any]:
+    """Tier 2 from the sidecar; same rows as the validating prefix SQL over ``bounds``
+    (its ``[lo, hi)`` pairs), without the ``exclude`` ids (the snapshot's cold
+    documents). ``None`` when unavailable, the wrong generation, or broken.
+    """
+    if not has("tagidx_prefix") or (exclude and not has("tag_clean_exclude")):
+        return None
+    extra = {"exclude": [str(g) for g in exclude]} if exclude else {}
+    try:
+        return _mod.tagidx_prefix(
+            str(idx_path), int(gen), [(str(a), str(b)) for a, b in bounds],
+            float(weight), bool(handle), **extra,
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure means "use SQL"
+        _tagidx_failed("prefix", exc)
+        return None
+
+
+def tagidx_release(path: Optional[str] = None) -> None:
+    """Drop the cached sidecar map for ``path`` (all with None) so it can be replaced."""
+    if has("tagidx_release"):
+        _mod.tagidx_release(path)
+
+
+def new_lazy_rrf(k: int, gate_top_m: int = 0, gate_min_score: float = 0.0) -> Any:
+    """Create a ``NativeLazyRrf`` (keeps tiers, scores only requested ids), else ``None``."""
+    if _mod is None:
+        return None
+    try:
+        return _mod.NativeLazyRrf(int(k), int(gate_top_m), float(gate_min_score))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def tier_union_len(tiers: Sequence[Any]) -> int:
+    """Distinct gene_ids across ``NativeTier`` handles (requires native)."""
+    return int(_mod.tier_union_len(list(tiers)))
+
+
+def has(name: str) -> bool:
+    """True when the loaded extension exports ``name``.
+
+    For additive EXPERIMENTAL kernels that every caller guards with a Python
+    fallback, so an older ABI-compatible build simply lacks them.
+    """
+    return _mod is not None and hasattr(_mod, name)
+
+
+def coverage_features(query: str, docs: List[str]) -> List[Tuple[float, float]]:
+    """``(cov, prox)`` per document (EXPERIMENTAL; guard with ``has``)."""
+    return [(float(c), float(p)) for c, p in _mod.coverage_features(query, docs)]
 
 
 def new_rrf_fuser(k: int, gate_top_m: int = 0, gate_min_score: float = 0.0) -> Any:

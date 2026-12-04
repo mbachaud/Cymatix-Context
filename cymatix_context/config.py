@@ -205,8 +205,13 @@ class BudgetConfig:
     # tier cuts, subject to available eligible candidates and token limits.
     min_delivered_docs: int = 12
     # #430: extend min_delivered_docs to TIGHT/FOCUSED tier cuts while
-    # preserving tier labels. Off until the paired delivery gates pass.
-    tier_seat_floor_enabled: bool = False
+    # preserving tier labels. DEFAULT ON since 2026-12-02 (#469 gate, commit
+    # subject-tagged [seat-floor-flip]): paired ERB 947k ladders gained
+    # delivered needles with zero losses on four beds (board .668->.681
+    # +6/-0; lean spaCy +7/-0; full/lean rules-tagger +11/-0), recall@12
+    # unchanged, ~5% more characters per packet. BASELINES row
+    # 2026-12-02-seat-floor-flip; false = legacy 6-seat FOCUSED cut.
+    tier_seat_floor_enabled: bool = True
     # Grain-size ladder: TIGHT / FOCUSED cuts in characters instead of
     # documents (keep ranked candidates while their content fits). 0 =
     # legacy 3 / 6 seats. 4500 / 9000 reproduce what the legacy cuts ship

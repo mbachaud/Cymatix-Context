@@ -190,12 +190,15 @@
   corpora with zero paired delivered losses and the ranking bases untouched.
   The receipts grade delivery, not answer quality under a widened seat count —
   that lane is still owed.
-- **The floor does not reach the TIGHT and FOCUSED budget-tier cuts** at
-  shipped defaults: about a third of ERB queries still deliver 6 seats
-  ([#430](https://github.com/mbachaud/Cymatix-Context/issues/430)). The
-  experimental `[budget] tier_seat_floor_enabled` (0.10.0, default `false`)
-  applies the floor to those cuts too, keeping tier labels and the final
-  token budget.
+- **The floor also reaches the TIGHT and FOCUSED budget-tier cuts**
+  (`[budget] tier_seat_floor_enabled`, added opt-in in 0.10.0, **default
+  `true` since 2026-12-02**, [#430](https://github.com/mbachaud/Cymatix-Context/issues/430) /
+  [#469](https://github.com/mbachaud/Cymatix-Context/issues/469)). Before the
+  flip about a third of ERB queries delivered only 6 seats. Tier labels and
+  the final token budget are kept. Paired ERB 947k receipts: delivered
+  gained on four beds with zero losses (+6/−0 to +11/−0), recall@12
+  unchanged, about 5% more characters per packet. Set `false` for the legacy
+  6-seat FOCUSED cut.
 - **Other 0.10.0 opt-ins at this stage**, all default off and all gated on
   [#469](https://github.com/mbachaud/Cymatix-Context/issues/469):
   - `[budget] full_text_delivery` delivers complete stored bodies plus up to

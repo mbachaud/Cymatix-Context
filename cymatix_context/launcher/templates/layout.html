@@ -39,6 +39,15 @@
       <label class="desktop-rail__check">
         <input type="checkbox" data-action="desktop-login-toggle"> Start at login
       </label>
+      <label class="desktop-rail__check">
+        <input type="checkbox" data-action="bench-tab-toggle" checked> Show Benchmark tab
+      </label>
+      <label class="desktop-rail__check">
+        <input type="checkbox" data-action="desktop-minimize-tray-toggle" checked> Minimize to tray
+      </label>
+      <label class="desktop-rail__check">
+        <input type="checkbox" data-action="desktop-start-minimized-toggle"> Start minimized to tray
+      </label>
       <p class="muted desktop-rail__status" data-desktop-status aria-live="polite"></p>
     </div>
   </aside>
@@ -65,7 +74,13 @@
           <h1>Cymatix Dashboard</h1>
         </div>
       </div>
-      <div class="header-meta">launcher :{{ launcher_port }}</div>
+      <div class="header-meta">
+        <button type="button" class="btn btn--mini mode-toggle" data-action="ui-mode-toggle"
+                aria-pressed="false" title="Switch between Simple (default) and Advanced operator view">
+          Advanced view
+        </button>
+        <span class="header-port">launcher :{{ launcher_port }}</span>
+      </div>
     </header>
 
     <main class="app-main">
@@ -78,5 +93,6 @@
   </div>
 
   <script src="/static/launcher.js?v=dashboard-ui-20260505" defer></script>
+  <script src="/static/bench.js?v=bench-ui-20261204" defer></script>
 </body>
 </html>

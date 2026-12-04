@@ -17,7 +17,7 @@ exclude = [
 
 [project]
 name = "cymatix-context"
-version = "0.13.0"
+version = "0.13.1"
 description = "Same query, same answer: deterministic RAG for agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -37,6 +37,11 @@ classifiers = [
 ]
 dependencies = [
     "fastapi>=0.110",
+    # FastAPI >=0.16x pulls opentelemetry-api in and its request telemetry
+    # calls opentelemetry._logs.get_logger(name, version, schema_url, ...)
+    # positionally; opentelemetry-api 1.46 made those arguments keyword-only,
+    # so every request raises TypeError. Lift the cap once FastAPI is fixed.
+    "opentelemetry-api<1.46",
     "uvicorn>=0.29",
     "httpx>=0.27",
     "pydantic>=2.6",

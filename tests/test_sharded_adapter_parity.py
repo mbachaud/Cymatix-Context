@@ -164,6 +164,15 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # #493 perf (PR #508): shared Tier-1/lex_anchor posting fetch, internal
     # to query_docs on a single .db; each shard's store runs its own.
     "_tag_postings", "_tag_postings_sql", "_tag_postings_with_df",
+    # Tag clean fast path: per-.db snapshot (connection, counter key, rebuild)
+    # used inside query_docs; each shard's store keeps its own.
+    "_tag_clean_snapshot", "_tag_clean_key", "_tag_clean_key_locked",
+    "_rebuild_tag_snapshot", "_rebuild_tag_snapshot_locked", "_close_tag_snapshot",
+    # Tag index sidecar: per-.db <db>.tagidx generation check and the Tier-2
+    # range helper it shares with the prefix SQL; each shard reads its own.
+    "_tagidx_gen", "_tag_prefix_bounds",
+    # Tag clean fast path: per-.db cold-document exclusion list for a snapshot key.
+    "_tag_clean_excluded_for",
     # #552 perf: single-.db Rust scan target and Tier-2/3 SQL overlap pool;
     # each shard's KnowledgeStore owns its own connection pool and overlap workers.
     "_native_scan_target", "_tier_overlap_pool", "_tier_submit",
@@ -179,6 +188,8 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "_open_reader", "_close_reader", "_path_to_kv",
     "_aggregate_parent_fingerprints", "_apply_authority_boosts",
     "_apply_access_rate_boosts",
+    # query_docs-internal shortlist-scope helpers (per-shard Genomes own them).
+    "_shortlist_scope_set", "_backfill_scoped_contribs", "_compact_tiers_possible",
     "_auto_link_by_entity", "_bm25_candidate_set", "_compact_row_to_gene",
     "_expand_by_entity_graph", "_expand_coactivated", "_expand_terms",
     "_get_dense_codec", "_get_effective_ann_threshold",
@@ -199,6 +210,11 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # table), so a delegating mirror would raise; the combinator degrades
     # to plain eps_band when no coverage map is supplied.
     "_coverage_for",
+    # #563: called on `self` inside KnowledgeStore.deferred_commits /
+    # _write_unit to restore the writer's busy timeout after that store's
+    # own cover-index build. Each shard is a KnowledgeStore and settles its
+    # own build; the adapter never starts one.
+    "_settle_cover_index_build",
     "_init_db", "_refresh_snapshot", "_row_to_gene",
 
     # FTS / KV / indexing helpers that operate on a single .db file's

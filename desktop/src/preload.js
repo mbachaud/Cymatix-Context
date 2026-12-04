@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('cymatix', {
   pickFolder: () => ipcRenderer.invoke('cymatix:pick-folder'),
   getLaunchAtLogin: () => ipcRenderer.invoke('cymatix:get-login'),
   setLaunchAtLogin: (enabled) => ipcRenderer.invoke('cymatix:set-login', Boolean(enabled)),
+  getTrayPrefs: () => ipcRenderer.invoke('cymatix:get-tray-prefs'),
+  setTrayPrefs: (patch) => ipcRenderer.invoke('cymatix:set-tray-prefs', patch),
 });

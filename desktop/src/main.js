@@ -17,6 +17,7 @@ const { buildDiagnostics } = require('./diagnostics');
 const { HEALTH_LABEL, laneHealth } = require('./health');
 const { buildInstallCommand, validateInstall } = require('./mcp');
 const { pluginTrayItems, pluginsKey } = require('./plugins');
+const { DEFAULT_PREFS, loadPrefs, savePrefs, shouldStartHidden } = require('./prefs');
 const { LauncherSidecar, engineCommand } = require('./sidecar');
 const { ensureUserConfig } = require('./userconfig');
 
@@ -41,6 +42,7 @@ let pluginsPayload = null;
 let pollTimer = null;
 let quitting = false;
 let shutdownDone = false;
+let prefs = { ...DEFAULT_PREFS };
 
 function log(...args) {
   console.log('[cymatix-desktop]', ...args);
@@ -99,7 +101,15 @@ function createWindow() {
   });
   // No File/Edit/View menu bar on Windows/Linux; macOS keeps its app menu.
   if (process.platform !== 'darwin') win.removeMenu();
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!shouldStartHidden(process.argv, prefs)) win.show();
+  });
+  win.on('minimize', (event) => {
+    if (prefs.minimizeToTray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   win.on('close', (event) => {
     if (!quitting) { // close to tray
       event.preventDefault();
@@ -219,6 +229,18 @@ function laneAction(name, action) {
     .finally(poll);
 }
 
+function updateTrayPrefs(patch) {
+  prefs = savePrefs(app.getPath('userData'), patch);
+  if (app.getLoginItemSettings().openAtLogin) {
+    app.setLoginItemSettings({
+      openAtLogin: true,
+      args: prefs.startMinimized ? ['--hidden'] : [],
+    });
+  }
+  buildTrayMenu();
+  return prefs;
+}
+
 function buildTrayMenu() {
   if (!tray) return;
   const laneItems = lanes.length ? lanes.map((l) => ({
@@ -231,9 +253,23 @@ function buildTrayMenu() {
   })) : [{ label: 'Launcher not reachable', enabled: false }];
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Cymatix', click: showWindow },
+    { label: 'Hide to tray', click: () => { if (win) win.hide(); } },
     { type: 'separator' },
     { label: 'Lanes', submenu: laneItems },
     ...pluginTrayItems(pluginsPayload, pluginAction),
+    {
+      label: 'Minimize to tray',
+      type: 'checkbox',
+      checked: prefs.minimizeToTray,
+      click: (item) => updateTrayPrefs({ minimizeToTray: item.checked }),
+    },
+    {
+      label: 'Start minimized to tray',
+      type: 'checkbox',
+      checked: prefs.startMinimized,
+      click: (item) => updateTrayPrefs({ startMinimized: item.checked }),
+    },
+    { type: 'separator' },
     { label: 'Copy diagnostics', click: () => copyDiagnostics().catch((e) => log(e)) },
     { label: 'Open logs folder', click: () => shell.openPath(LAUNCHER_LOGS) },
     { type: 'separator' },
@@ -320,8 +356,20 @@ function registerIpc() {
   }));
   ipcMain.handle('cymatix:get-login', guard(() => app.getLoginItemSettings().openAtLogin));
   ipcMain.handle('cymatix:set-login', guard((enabled) => {
-    app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
-    return { message: enabled ? 'Cymatix will start at login.' : 'Start at login turned off.' };
+    const on = Boolean(enabled);
+    app.setLoginItemSettings({
+      openAtLogin: on,
+      args: on && prefs.startMinimized ? ['--hidden'] : [],
+    });
+    return { message: on ? 'Cymatix will start at login.' : 'Start at login turned off.' };
+  }));
+  ipcMain.handle('cymatix:get-tray-prefs', guard(() => ({ ...prefs })));
+  ipcMain.handle('cymatix:set-tray-prefs', guard((patch) => {
+    const next = updateTrayPrefs(patch);
+    return {
+      prefs: next,
+      message: 'Tray preferences saved.',
+    };
   }));
 }
 
@@ -333,6 +381,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
 
   app.whenReady().then(() => {
+    prefs = loadPrefs(app.getPath('userData'));
     if (process.platform === 'win32') app.setAppUserModelId('com.cymatixcontext.desktop');
     // The dashboard needs no camera, mic, notifications or geolocation.
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
