@@ -241,20 +241,27 @@ def tag_exact_and_lex_scan(
     tag_df_cap: float = 0.0,
     handles: bool = False,
     skip_validation: bool = False,
+    exclude: Sequence[str] = (),
 ) -> Optional[Tuple[Any, Any]]:
     """Fused Tier-1 exact-tag (including optional IDF/df_cap) + lex_anchor scan in Rust.
 
     Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback;
     with ``handles=True`` both are ``NativeTier`` handles instead of lists.
-    ``skip_validation=True`` treats every posting's gene as valid; the caller
-    must have established that (``KnowledgeStore._tag_clean_snapshot``). An
-    older build without it simply validates.
+    ``skip_validation=True`` treats every posting's gene as valid except the
+    ``exclude`` ids (the snapshot's cold documents); the caller must have
+    established that (``KnowledgeStore._tag_clean_snapshot``). An older build
+    without it, or without ``exclude`` when some are given, simply validates.
     """
     global _tag_exact_lex_warned
     if _mod is None:
         return None
     w = _scan_workers_from_env() if workers is None else max(0, int(workers))
-    extra = {"skip_validation": True} if skip_validation and has("tag_scan_skip_validation") else {}
+    extra: Dict[str, Any] = {}
+    if skip_validation and has("tag_scan_skip_validation"):
+        if not exclude:
+            extra = {"skip_validation": True}
+        elif has("tag_clean_exclude"):
+            extra = {"skip_validation": True, "exclude": [str(g) for g in exclude]}
     try:
         fn = _mod.tag_exact_and_lex_scan_h if handles else _mod.tag_exact_and_lex_scan
         return fn(
@@ -300,17 +307,20 @@ def tagidx_exact_and_lex(
     tag_idf_enabled: bool = False,
     tag_df_cap: float = 0.0,
     handles: bool = False,
+    exclude: Sequence[str] = (),
 ) -> Optional[Tuple[Any, Any]]:
     """Tier 1 + lex_anchor from the sidecar; same output as ``tag_exact_and_lex_scan``
-    with ``skip_validation``. ``None`` when unavailable, the wrong generation, or broken.
+    with ``skip_validation`` (and ``exclude``, the snapshot's cold documents).
+    ``None`` when unavailable, the wrong generation, or broken.
     """
-    if not has("tagidx_exact_and_lex"):
+    if not has("tagidx_exact_and_lex") or (exclude and not has("tag_clean_exclude")):
         return None
+    extra = {"exclude": [str(g) for g in exclude]} if exclude else {}
     try:
         return _mod.tagidx_exact_and_lex(
             str(idx_path), int(gen), list(query_terms), float(tag_exact_weight),
             float(lex_anchor_weight), int(total_genes_est), bool(tag_idf_enabled),
-            float(tag_df_cap), bool(handles),
+            float(tag_df_cap), bool(handles), **extra,
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "use SQL"
         _tagidx_failed("exact_and_lex", exc)
@@ -324,16 +334,19 @@ def tagidx_prefix(
     weight: float,
     *,
     handle: bool = False,
+    exclude: Sequence[str] = (),
 ) -> Optional[Any]:
-    """Tier 2 from the sidecar; same rows as the prefix SQL over ``bounds``
-    (its ``[lo, hi)`` pairs). ``None`` when unavailable, the wrong generation, or broken.
+    """Tier 2 from the sidecar; same rows as the validating prefix SQL over ``bounds``
+    (its ``[lo, hi)`` pairs), without the ``exclude`` ids (the snapshot's cold
+    documents). ``None`` when unavailable, the wrong generation, or broken.
     """
-    if not has("tagidx_prefix"):
+    if not has("tagidx_prefix") or (exclude and not has("tag_clean_exclude")):
         return None
+    extra = {"exclude": [str(g) for g in exclude]} if exclude else {}
     try:
         return _mod.tagidx_prefix(
             str(idx_path), int(gen), [(str(a), str(b)) for a, b in bounds],
-            float(weight), bool(handle),
+            float(weight), bool(handle), **extra,
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "use SQL"
         _tagidx_failed("prefix", exc)

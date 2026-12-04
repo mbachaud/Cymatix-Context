@@ -175,6 +175,7 @@ pub fn tag_exact_and_lex(
     tag_idf_enabled: bool,
     tag_df_cap: f64,
     skip_validation: bool,
+    exclude: &[String],
 ) -> Result<ExactAndLexResult, String> {
     if batch == 0 {
         return Err("batch size must be positive".into());
@@ -311,9 +312,19 @@ pub fn tag_exact_and_lex(
     // return all-true; skip it. Honoured only when the validity clause binds
     // the chromatin cutoff alone: any extra parameter is a party or prefilter
     // clause, which the store snapshot does not cover, so validate anyway.
+    //
+    // `exclude`: the snapshot's cold documents (it has no orphans). They stay
+    // in `sorted_gids`, the postings and `term_df` exactly as on the validating
+    // path, and only their validity is false.
     if skip_validation && valid_prefix_params.len() == 1 {
+        let mut valid = vec![true; n_genes];
+        for g in exclude {
+            if let Ok(i) = sorted_gids.binary_search(g) {
+                valid[i] = false;
+            }
+        }
         let (tag_exact, lex_anchor) = score_exact_and_lex(
-            &vec![true; n_genes], &sorted_gids, &postings, &term_df, &query_term_indices,
+            &valid, &sorted_gids, &postings, &term_df, &query_term_indices,
             num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
             total_genes_est, tag_idf_enabled, tag_df_cap,
         );
@@ -648,7 +659,7 @@ mod tests {
 
         let serial = tag_exact_and_lex(
             &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, false,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, false, &[],
         )
         .unwrap();
         // g1 has 2 postings for 'alpha' -> 6.0; g2 has 1 'alpha' + 1 'alphabet' -> 6.0
@@ -658,7 +669,7 @@ mod tests {
         for w in [2, 4] {
             let par = tag_exact_and_lex(
                 &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-                &qterms, 3.0, 1.5, 100, -2000, 1, w, false, 0.0, false,
+                &qterms, 3.0, 1.5, 100, -2000, 1, w, false, 0.0, false, &[],
             )
             .unwrap();
             assert_eq!(par, serial, "mismatch at workers={}", w);
@@ -669,7 +680,7 @@ mod tests {
         // 'alphabet' has df=1 (1/3 = 0.333 <= 0.5 -> kept, idf = ln(3/1)/ln(3) = 1.0 -> 3.0).
         let idf_cap = tag_exact_and_lex(
             &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 2, true, 0.5, false,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 2, true, 0.5, false, &[],
         )
         .unwrap();
 
@@ -679,7 +690,7 @@ mod tests {
         // orphans. Without those two ids the output is the validated one.
         let skipped = tag_exact_and_lex(
             &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, true,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, true, &[],
         )
         .unwrap();
         assert!(skipped.tag_exact.iter().any(|(g, _)| g == "g_cold"));
@@ -689,6 +700,22 @@ mod tests {
         };
         assert_eq!(keep(&skipped.tag_exact), serial.tag_exact);
         assert_eq!(keep(&skipped.lex_anchor), keep(&serial.lex_anchor));
+        // Skipping with the invalid ids excluded is the validated output, exactly
+        // (they stay in term_df, as on the validating path).
+        let excl = vec!["g_cold".to_string(), "orphan".to_string()];
+        for idf_cap_on in [(false, 0.0), (true, 0.5)] {
+            let validated = tag_exact_and_lex(
+                &path, rows_sql, &rows_params, valid_prefix, &valid_params,
+                &qterms, 3.0, 1.5, 100, -2000, 1, 1, idf_cap_on.0, idf_cap_on.1, false, &[],
+            )
+            .unwrap();
+            let excluded = tag_exact_and_lex(
+                &path, rows_sql, &rows_params, valid_prefix, &valid_params,
+                &qterms, 3.0, 1.5, 100, -2000, 1, 1, idf_cap_on.0, idf_cap_on.1, true, &excl,
+            )
+            .unwrap();
+            assert_eq!(excluded, validated);
+        }
 
         // With a party/prefilter bind on the validity clause the snapshot does
         // not cover it: skip_validation is ignored and the scan validates.
@@ -697,7 +724,7 @@ mod tests {
         let party_params = vec![Value::Integer(2), Value::Text("p".into())];
         let with_party = tag_exact_and_lex(
             &path, rows_sql, &rows_params, party_prefix, &party_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, true,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, true, &[],
         )
         .unwrap();
         assert_eq!(with_party, serial);

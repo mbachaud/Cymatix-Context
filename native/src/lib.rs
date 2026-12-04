@@ -189,7 +189,7 @@ mod py {
     /// Run exact-tag postings fetch + inverted parallel validity check +
     /// Tier-1 scoring + lex_anchor scoring in one Rust pass with GIL released.
     #[pyfunction]
-    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false))]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false, exclude=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan(
         py: Python<'_>,
@@ -208,6 +208,7 @@ mod py {
         tag_idf_enabled: bool,
         tag_df_cap: f64,
         skip_validation: bool,
+        exclude: Vec<String>,
     ) -> PyResult<(Vec<(String, f64)>, Vec<(String, f64)>)> {
         let rp = py_to_sql_values(rows_params)?;
         let vp = py_to_sql_values(valid_prefix_params)?;
@@ -228,6 +229,7 @@ mod py {
                 tag_idf_enabled,
                 tag_df_cap,
                 skip_validation,
+                &exclude,
             )
         });
         match res {
@@ -297,7 +299,7 @@ mod py {
 
     /// `tag_exact_and_lex_scan` returning `(NativeTier, NativeTier)` handles.
     #[pyfunction]
-    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false))]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false, exclude=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan_h(
         py: Python<'_>,
@@ -316,6 +318,7 @@ mod py {
         tag_idf_enabled: bool,
         tag_df_cap: f64,
         skip_validation: bool,
+        exclude: Vec<String>,
     ) -> PyResult<(PyTier, PyTier)> {
         let rp = py_to_sql_values(rows_params)?;
         let vp = py_to_sql_values(valid_prefix_params)?;
@@ -323,7 +326,7 @@ mod py {
             crate::tags::tag_exact_and_lex(
                 &db_path, &rows_sql, &rp, &valid_prefix_sql, &vp, &query_terms,
                 tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size,
-                batch, workers, tag_idf_enabled, tag_df_cap, skip_validation,
+                batch, workers, tag_idf_enabled, tag_df_cap, skip_validation, &exclude,
             )
         });
         match res {
@@ -361,7 +364,7 @@ mod py {
 
     /// Tier 1 + lex_anchor from the sidecar (generation `gen` or an error).
     #[pyfunction]
-    #[pyo3(signature = (idx_path, gen, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, tag_idf_enabled=false, tag_df_cap=0.0, handles=false))]
+    #[pyo3(signature = (idx_path, gen, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, tag_idf_enabled=false, tag_df_cap=0.0, handles=false, exclude=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
     fn tagidx_exact_and_lex(
         py: Python<'_>,
@@ -374,6 +377,7 @@ mod py {
         tag_idf_enabled: bool,
         tag_df_cap: f64,
         handles: bool,
+        exclude: Vec<String>,
     ) -> PyResult<Py<PyAny>> {
         let ix = py
             .detach(|| crate::tagidx::get(&idx_path, gen))
@@ -383,7 +387,7 @@ mod py {
             let (te, la) = py.detach(|| {
                 ix.exact_and_lex_ord(
                     &query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est,
-                    tag_idf_enabled, tag_df_cap,
+                    tag_idf_enabled, tag_df_cap, &exclude,
                 )
             });
             Ok((ord_tier(&ix, te), ord_tier(&ix, la)).into_pyobject(py)?.into_any().unbind())
@@ -391,7 +395,7 @@ mod py {
             let r = py.detach(|| {
                 ix.exact_and_lex(
                     &query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est,
-                    tag_idf_enabled, tag_df_cap,
+                    tag_idf_enabled, tag_df_cap, &exclude,
                 )
             });
             Ok((r.tag_exact, r.lex_anchor).into_pyobject(py)?.into_any().unbind())
@@ -400,7 +404,7 @@ mod py {
 
     /// Tier 2 from the sidecar: `bounds` are the prefix SQL's `[lo, hi)` pairs.
     #[pyfunction]
-    #[pyo3(signature = (idx_path, gen, bounds, weight, handle=false))]
+    #[pyo3(signature = (idx_path, gen, bounds, weight, handle=false, exclude=Vec::new()))]
     fn tagidx_prefix(
         py: Python<'_>,
         idx_path: String,
@@ -408,17 +412,25 @@ mod py {
         bounds: Vec<(String, String)>,
         weight: f64,
         handle: bool,
+        exclude: Vec<String>,
     ) -> PyResult<Py<PyAny>> {
         let ix = py
             .detach(|| crate::tagidx::get(&idx_path, gen))
             .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
         if handle {
-            let pairs = py.detach(|| ix.prefix_ord(&bounds, weight));
+            let pairs = py.detach(|| ix.prefix_ord(&bounds, weight, &exclude));
             Ok(Py::new(py, ord_tier(&ix, pairs))?.into_any())
         } else {
-            let pairs = py.detach(|| ix.prefix(&bounds, weight));
+            let pairs = py.detach(|| ix.prefix(&bounds, weight, &exclude));
             Ok(pairs.into_pyobject(py)?.into_any().unbind())
         }
+    }
+
+    /// Feature marker: the tag scans and sidecar readers accept `exclude`
+    /// (the snapshot's cold documents). Additive; `native.has("tag_clean_exclude")`.
+    #[pyfunction]
+    fn tag_clean_exclude() -> bool {
+        true
     }
 
     /// Drop the cached sidecar map for `path` (all with None).
@@ -601,6 +613,7 @@ mod py {
         m.add_function(wrap_pyfunction!(tagidx_exact_and_lex, m)?)?;
         m.add_function(wrap_pyfunction!(tagidx_prefix, m)?)?;
         m.add_function(wrap_pyfunction!(tagidx_release, m)?)?;
+        m.add_function(wrap_pyfunction!(tag_clean_exclude, m)?)?;
         m.add_function(wrap_pyfunction!(coverage_scan, m)?)?;
         m.add_function(wrap_pyfunction!(coverage_features, m)?)?;
     m.add_function(wrap_pyfunction!(tag_scan_skip_validation, m)?)?;
