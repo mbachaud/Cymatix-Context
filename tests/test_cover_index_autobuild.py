@@ -247,11 +247,17 @@ def test_writer_busy_timeout_raised_while_building_then_restored(tmp_path):
     try:
         store = KnowledgeStore(str(db))
         base = 30000
+        builder = store._cover_index_builder
         assert started.wait(5)
         assert _busy_ms(store.conn) > base  # writers outwait the build
         release.set()
         assert _wait(lambda: _has_index(db))
-        assert _wait(lambda: _busy_ms(store.conn) == base)  # restored
+        assert _wait(lambda: builder.finished)
+        # #563: the builder thread leaves the writer's connection alone; the
+        # store restores the timeout on its own thread at its next write.
+        with store.deferred_commits():
+            pass
+        assert _busy_ms(store.conn) == base  # restored
         store.close()
     finally:
         release.set()

@@ -99,6 +99,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run the same queries against two lanes and write a diff receipt.",
     )
     sub.add_parser(
+        "bench",
+        help="Open the EnterpriseRAG-Bench harness UI in the Cymatix Launcher.",
+    )
+    sub.add_parser(
         "trace",
         help="Packet trace tools (`cymatix trace export`).",
     )
@@ -117,8 +121,8 @@ def _build_parser() -> argparse.ArgumentParser:
 # Names owned by core; plugins can never claim these.
 BUILTIN_COMMANDS = frozenset({
     "query", "packet", "refresh-targets", "document", "gene", "neighbors",
-    "ingest", "status", "diag", "config", "mcp", "compare", "trace", "serve",
-    "plugins",
+    "ingest", "status", "diag", "config", "mcp", "compare", "bench", "trace",
+    "serve", "plugins",
 })
 
 
@@ -157,6 +161,9 @@ def _resolve(name: str) -> Optional[Callable[[list[str]], int]]:
     if name == "compare":
         from . import cmd_compare
         return cmd_compare.run
+    if name == "bench":
+        from . import cmd_bench
+        return cmd_bench.run
     if name == "trace":
         from . import cmd_trace
         return cmd_trace.run

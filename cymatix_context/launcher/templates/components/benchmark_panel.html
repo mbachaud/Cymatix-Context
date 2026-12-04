@@ -1,0 +1,195 @@
+{# EnterpriseRAG-Bench Harness view (sibling of #panels so the 2s poll never clobbers form state or SSE). #}
+<section id="bench-view" class="bench-view" data-bench-view hidden>
+  <article class="panel panel--bench-harness">
+    <div class="bench-head">
+      <div>
+        <h2 class="panel-title">EnterpriseRAG Benchmark Harness</h2>
+        <p class="muted">Run a deterministic 1st-pass retrieval baseline first to unlock connector configuration and verify provider accounts or your paid mobile router.</p>
+      </div>
+      <span id="bench-badge" class="bench-badge bench-badge--locked">Baseline required</span>
+    </div>
+
+    <div class="bench-inputs">
+      <label class="bench-field bench-field--wide">
+        <span>Benchmark suite <span class="muted">(GitHub-accessible datasets)</span></span>
+        <select id="bench-suite">
+          <option value="builtin_smoke">Built-in Smoke Set (Offline — 5 queries)</option>
+        </select>
+        <span id="bench-suite-meta" class="muted bench-suite-meta"></span>
+      </label>
+      <label class="bench-field">
+        <span>Lane</span>
+        <select id="bench-lane">
+          {% for lane in (state.lanes or []) %}
+            <option value="{{ lane.name }}"{% if lane.name == "bench" %} selected{% endif %}>{{ lane.name }} (:{{ lane.port }}){% if lane.running %} — running{% else %} — stopped{% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="bench-field bench-field--wide">
+        <span>Query set path <span class="muted">(auto-filled by suite or custom override)</span></span>
+        <input id="bench-queries-path" type="text" placeholder="benchmarks/dogfood/erb/needles_resolved_erb10k.json" />
+      </label>
+      <label class="bench-field bench-field--wide">
+        <span>Gold answers path <span class="muted">(optional — enables recall measurement)</span></span>
+        <input id="bench-gold-path" type="text" placeholder="benchmarks/dogfood/erb/gold_by_needle_erb10k.json" />
+      </label>
+      <label class="bench-field">
+        <span>Max queries <span class="muted">(optional)</span></span>
+        <input id="bench-max-queries" type="number" min="1" max="50000" placeholder="All" />
+      </label>
+    </div>
+
+    <div class="bench-actions">
+      <button id="bench-btn-baseline" type="button" class="btn btn--primary">Run Baseline (1st Pass)</button>
+      <span id="bench-cfg-wrap" class="bench-tip" data-locked="true" data-tooltip="Need baseline to configure">
+        <button id="bench-btn-configure" type="button" class="btn" disabled>Configure</button>
+      </span>
+      <span id="bench-conn-wrap" class="bench-tip" data-locked="true" data-tooltip="Configure connectors after baseline to run">
+        <button id="bench-btn-connected" type="button" class="btn" disabled>Run Connected Benchmark</button>
+      </span>
+      <button id="bench-btn-cancel" type="button" class="btn btn--danger" hidden>Cancel</button>
+    </div>
+
+    <div id="bench-alert" class="bench-alert" hidden role="status" aria-live="polite"></div>
+
+    <div class="bench-progress-card">
+      <div class="bench-progress-top">
+        <span id="bench-progress-label" class="muted">Idle — ready to run 1st-pass retrieval baseline.</span>
+        <span id="bench-progress-count" class="mono">0 / 0</span>
+      </div>
+      <div class="bench-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="bench-bar-fill" class="bench-bar__fill" style="width: 0%"></div>
+      </div>
+      <div class="bench-metrics">
+        <div class="bench-metric"><span class="muted">Retrieval p50</span><strong id="m-ret-p50">—</strong></div>
+        <div class="bench-metric"><span class="muted">Retrieval p95</span><strong id="m-ret-p95">—</strong></div>
+        <div class="bench-metric"><span class="muted">Recall</span><strong id="m-recall">—</strong></div>
+        <div class="bench-metric"><span class="muted">Reducer p50</span><strong id="m-red-p50">—</strong></div>
+        <div class="bench-metric"><span class="muted">Responder p50</span><strong id="m-ans-p50">—</strong></div>
+        <div class="bench-metric"><span class="muted">Errors</span><strong id="m-errors">0</strong></div>
+      </div>
+      <pre id="bench-log" class="bench-log" aria-live="polite">Waiting for benchmark activity…</pre>
+    </div>
+  </article>
+
+  <article id="bench-cfg-panel" class="panel panel--bench-config" hidden>
+    <div class="bench-head">
+      <div>
+        <h2 class="panel-title">Connector Configuration</h2>
+        <p class="muted">Connect provider subscriptions, API keys, or your paid mobile router independently for both pipeline slots.</p>
+      </div>
+      <button id="bench-cfg-close" type="button" class="btn btn--mini">Close</button>
+    </div>
+
+    <div class="bench-slots">
+      <fieldset class="bench-slot">
+        <legend>1. Packet Filter / Final Ranker Reducer</legend>
+        <label class="bench-field">
+          <span>Auth Mode</span>
+          <select id="red-auth-mode">
+            <option value="subscription_oauth">Provider Subscription (OAuth / Session)</option>
+            <option value="provider_key" selected>Provider API Key</option>
+            <option value="mobile_router">Paid Mobile Router Endpoint</option>
+          </select>
+        </label>
+        <label class="bench-field">
+          <span>Provider</span>
+          <select id="red-provider">
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="google">Google Gemini</option>
+            <option value="cymatix_router">Cymatix Paid Mobile Router</option>
+            <option value="custom">Custom OpenAI-Compatible</option>
+          </select>
+        </label>
+        <label class="bench-field">
+          <span>Endpoint URL <span class="muted">(blank uses provider default)</span></span>
+          <input id="red-url" type="url" placeholder="https://router.example.com/v1/chat/completions" />
+        </label>
+        <label class="bench-field">
+          <span>Model ID</span>
+          <input id="red-model" type="text" placeholder="claude-sonnet-4-20250514 / gpt-4o-mini / gemini-2.5-flash" />
+        </label>
+        <label class="bench-field">
+          <span>API Key / Router Token / Session Token</span>
+          <input id="red-cred" type="password" autocomplete="off" placeholder="sk-... or bearer token" />
+        </label>
+        <label class="bench-field">
+          <span>Or Environment Variable <span class="muted">(optional)</span></span>
+          <input id="red-cred-env" type="text" placeholder="OPENAI_API_KEY" />
+        </label>
+        <label class="bench-field">
+          <span>Custom Headers JSON <span class="muted">(optional, e.g. router headers)</span></span>
+          <input id="red-headers" type="text" placeholder='{"X-Router-Tier": "pro"}' />
+        </label>
+        <div class="bench-slot__foot">
+          <button id="btn-test-red" type="button" class="btn btn--mini">Test Reducer Connector</button>
+          <span id="red-verify-status" class="muted"></span>
+        </div>
+      </fieldset>
+
+      <fieldset class="bench-slot">
+        <legend>2. Answering / Responding Agent</legend>
+        <label class="bench-field">
+          <span>Auth Mode</span>
+          <select id="ans-auth-mode">
+            <option value="subscription_oauth">Provider Subscription (OAuth / Session)</option>
+            <option value="provider_key" selected>Provider API Key</option>
+            <option value="mobile_router">Paid Mobile Router Endpoint</option>
+          </select>
+        </label>
+        <label class="bench-field">
+          <span>Provider</span>
+          <select id="ans-provider">
+            <option value="anthropic">Anthropic</option>
+            <option value="openai">OpenAI</option>
+            <option value="google">Google Gemini</option>
+            <option value="cymatix_router">Cymatix Paid Mobile Router</option>
+            <option value="custom">Custom OpenAI-Compatible</option>
+          </select>
+        </label>
+        <label class="bench-field">
+          <span>Endpoint URL <span class="muted">(blank uses provider default)</span></span>
+          <input id="ans-url" type="url" placeholder="https://router.example.com/v1/chat/completions" />
+        </label>
+        <label class="bench-field">
+          <span>Model ID</span>
+          <input id="ans-model" type="text" placeholder="claude-sonnet-4-20250514 / gpt-4o / gemini-2.5-pro" />
+        </label>
+        <label class="bench-field">
+          <span>API Key / Router Token / Session Token</span>
+          <input id="ans-cred" type="password" autocomplete="off" placeholder="sk-... or bearer token" />
+        </label>
+        <label class="bench-field">
+          <span>Or Environment Variable <span class="muted">(optional)</span></span>
+          <input id="ans-cred-env" type="text" placeholder="ANTHROPIC_API_KEY" />
+        </label>
+        <label class="bench-field">
+          <span>Custom Headers JSON <span class="muted">(optional)</span></span>
+          <input id="ans-headers" type="text" placeholder='{"X-Router-Tier": "pro"}' />
+        </label>
+        <div class="bench-slot__foot">
+          <button id="btn-test-ans" type="button" class="btn btn--mini">Test Responder Connector</button>
+          <span id="ans-verify-status" class="muted"></span>
+        </div>
+      </fieldset>
+    </div>
+
+    <div class="bench-cfg-footer">
+      <label class="bench-check">
+        <input id="bench-persist-secrets" type="checkbox" />
+        <span>Persist credentials to local 0600 file (unchecked keeps secrets in memory only)</span>
+      </label>
+      <label class="bench-check">
+        <input id="bench-verify-on-save" type="checkbox" checked />
+        <span>Live-verify both connectors before saving</span>
+      </label>
+      <button id="bench-btn-save-cfg" type="button" class="btn btn--primary">Verify &amp; Save Connectors</button>
+    </div>
+  </article>
+
+  <article id="bench-compare-card" class="panel panel--bench-compare" hidden>
+    <h2 class="panel-title">Baseline vs. Connected Comparison</h2>
+    <div id="bench-compare-body" class="bench-compare-grid"></div>
+  </article>
+</section>

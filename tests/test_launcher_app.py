@@ -610,6 +610,13 @@ APPROVED_GROUP_KEYS = {
 # routes below are unrelated to host status (plugin add-on surface).
 EXPECTED_ROUTES = {
     "/",
+    "/api/bench/cancel",
+    "/api/bench/configure",
+    "/api/bench/events",
+    "/api/bench/run-baseline",
+    "/api/bench/run-connected",
+    "/api/bench/status",
+    "/api/bench/verify-connector",
     "/api/plugins",
     "/api/plugins/{name}/actions/{action_id}",
     "/api/control/bench/start",
@@ -627,6 +634,7 @@ EXPECTED_ROUTES = {
     "/api/shutdown",
     "/api/state",
     "/api/state/panels",
+    "/api/sync/rescan",
     "/docs",
     "/docs/oauth2-redirect",
     "/openapi.json",

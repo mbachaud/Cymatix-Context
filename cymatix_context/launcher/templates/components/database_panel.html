@@ -23,6 +23,21 @@
     </div>
   {% endif %}
 
+  {% if state.database.volume %}
+    <div class="storage-card" data-storage-volume>
+      <div class="storage-card__top">
+        <span class="storage-card__label">Drive storage</span>
+        <span class="muted storage-card__summary">
+          {{ state.database.volume.used_human }} used · {{ state.database.volume.free_human }} free of {{ state.database.volume.total_human }}
+        </span>
+      </div>
+      <div class="storage-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+           aria-valuenow="{{ state.database.volume.used_pct }}">
+        <div class="storage-bar__fill" style="width: {{ state.database.volume.used_pct }}%"></div>
+      </div>
+    </div>
+  {% endif %}
+
   {% if state.database.live %}
     <dl class="panel-kv">
       <dt>Running</dt>
@@ -63,8 +78,9 @@
                     data-genome-path="{{ entry.path }}">Select</button>
           {% endif %}
           {% if frozen %}<span class="database-entry__tag database-entry__tag--frozen">frozen / read-only</span>{% endif %}
-          <span class="muted database-entry__stats">
-            {{ "{:,}".format(entry.total_genes) }} documents · {{ entry.size_mb }} MB
+          <span class="muted database-entry__stats"
+                title="Database: {{ entry.size_human or (entry.size_mb ~ ' MB') }} · Sidecars/WAL: {{ entry.sidecar_human or '0 B' }}">
+            {{ "{:,}".format(entry.total_genes) }} documents · {{ entry.total_disk_human or (entry.size_mb ~ ' MB') }}
           </span>
         </div>
         <p class="path-value database-entry__path">{{ entry.path }}</p>
@@ -119,7 +135,19 @@
               </span>
             {% endfor %}
             <button type="button" class="btn btn--mini" data-action="store-add-folder"
-                    data-store-path="{{ entry.path }}" {% if frozen %}disabled{% endif %}>Add parent folder&hellip;</button>
+                    data-store-path="{{ entry.path }}" {% if frozen %}disabled{% endif %}>Add folder&hellip;</button>
+            <button type="button" class="btn btn--mini" data-action="store-open-filters"
+                    data-store-path="{{ entry.path }}"
+                    data-sync-include="{{ (sync.get('include') or []) | tojson | forceescape }}"
+                    data-sync-exclude="{{ (sync.get('exclude') or []) | tojson | forceescape }}"
+                    data-sync-max-bytes="{{ sync.get('max_file_bytes') or 2000000 }}"
+                    {% if frozen %}disabled{% endif %}>
+              Filters ({{ (sync.get('include') or [])|length }} types · max {{ sync.get('max_file_human') or '2 MB' }})
+            </button>
+            {% if entry.is_active and sync.get('enabled') and not frozen %}
+              <button type="button" class="btn btn--mini" data-action="store-sync-now"
+                      data-store-path="{{ entry.path }}">Sync now</button>
+            {% endif %}
           </div>
         </div>
       </li>

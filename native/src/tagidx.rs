@@ -451,16 +451,19 @@ impl TagIdx {
         total_genes_est: usize,
         tag_idf_enabled: bool,
         tag_df_cap: f64,
+        exclude: &[String],
     ) -> ExactAndLexResult {
         let (te, la) = self.exact_and_lex_ord(
             query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est,
-            tag_idf_enabled, tag_df_cap,
+            tag_idf_enabled, tag_df_cap, exclude,
         );
         ExactAndLexResult { tag_exact: self.named(te), lex_anchor: self.named(la) }
     }
 
     /// `exact_and_lex` with document numbers instead of gene_id strings (same
-    /// rows, same order).
+    /// rows, same order). `exclude`: the store snapshot's cold documents; they
+    /// stay in the postings and the per-term document counts, exactly as on
+    /// the validating path, and are only kept out of the scores.
     #[allow(clippy::too_many_arguments)]
     pub fn exact_and_lex_ord(
         &self,
@@ -470,6 +473,7 @@ impl TagIdx {
         total_genes_est: usize,
         tag_idf_enabled: bool,
         tag_df_cap: f64,
+        exclude: &[String],
     ) -> (Vec<(u32, f64)>, Vec<(u32, f64)>) {
         let empty = || (Vec::new(), Vec::new());
         if query_terms.is_empty() {
@@ -522,8 +526,17 @@ impl TagIdx {
             postings[ti] = lst;
         }
         let exact_n_genes = if tag_idf_enabled || tag_df_cap > 0.0 { self.n_docs } else { 0 };
+        let mut valid = vec![true; n_genes];
+        for g in exclude {
+            if let Some(o) = self.find_doc(g) {
+                let s = slot[o as usize];
+                if s != 0 {
+                    valid[(s - 1) as usize] = false;
+                }
+            }
+        }
         score_exact_and_lex(
-            &vec![true; n_genes], &sorted_gids, &postings, &term_df, &query_term_indices,
+            &valid, &sorted_gids, &postings, &term_df, &query_term_indices,
             num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
             total_genes_est, tag_idf_enabled, tag_df_cap,
         )
@@ -532,12 +545,14 @@ impl TagIdx {
     /// Tier 2 (tag_prefix), identical to the prefix SQL's rows: per document,
     /// the number of postings whose tag lies in any `[lo, hi)` range (ranges
     /// counted separately, as UNION ALL does), gene_id ascending.
-    pub fn prefix(&self, bounds: &[(String, String)], weight: f64) -> Vec<(String, f64)> {
-        self.named(self.prefix_ord(bounds, weight))
+    pub fn prefix(&self, bounds: &[(String, String)], weight: f64, exclude: &[String]) -> Vec<(String, f64)> {
+        self.named(self.prefix_ord(bounds, weight, exclude))
     }
 
-    /// `prefix` with document numbers instead of gene_id strings.
-    pub fn prefix_ord(&self, bounds: &[(String, String)], weight: f64) -> Vec<(u32, f64)> {
+    /// `prefix` with document numbers instead of gene_id strings. `exclude`
+    /// (the snapshot's cold documents) drops those rows, as the validating
+    /// join does.
+    pub fn prefix_ord(&self, bounds: &[(String, String)], weight: f64, exclude: &[String]) -> Vec<(u32, f64)> {
         let mut counts: Vec<u32> = vec![0; self.n_docs];
         let mut any = false;
         for (lo, hi) in bounds {
@@ -548,6 +563,11 @@ impl TagIdx {
                     counts[o as usize] += 1;
                     any = true;
                 }
+            }
+        }
+        for g in exclude {
+            if let Some(o) = self.find_doc(g) {
+                counts[o as usize] = 0;
             }
         }
         if !any {
@@ -655,10 +675,10 @@ mod tests {
                 let want = tag_exact_and_lex(
                     &db, &rows_sql, &rp,
                     "SELECT g.gene_id FROM genes g WHERE g.chromatin < ? AND g.gene_id IN (",
-                    &[Value::Integer(2)], &q, 3.0, 1.5, 100, -2000, 2, 1, idf, cap, true,
+                    &[Value::Integer(2)], &q, 3.0, 1.5, 100, -2000, 2, 1, idf, cap, true, &[],
                 )
                 .unwrap();
-                assert_eq!(ix.exact_and_lex(&q, 3.0, 1.5, 100, idf, cap), want, "{terms:?} {idf} {cap}");
+                assert_eq!(ix.exact_and_lex(&q, 3.0, 1.5, 100, idf, cap, &[]), want, "{terms:?} {idf} {cap}");
             }
         }
 
@@ -673,7 +693,7 @@ mod tests {
             ];
             let want = tag_prefix(&db, prefix_sql, &p, 1.5, -2000).unwrap();
             let bounds = vec![(a.0.to_string(), a.1.to_string()), (b.0.to_string(), b.1.to_string())];
-            assert_eq!(ix.prefix(&bounds, 1.5), want, "{a:?} {b:?}");
+            assert_eq!(ix.prefix(&bounds, 1.5, &[]), want, "{a:?} {b:?}");
         }
         drop(ix);
         cleanup(&db, &idx);
@@ -687,8 +707,8 @@ mod tests {
         build(&db, &idx, 3).unwrap();
         let ix = get(&idx, 3).unwrap();
         let q: Vec<String> = ["alpha", "alphabet", "beta", "zeta", "alpha"].iter().map(|s| s.to_string()).collect();
-        let (te, la) = ix.exact_and_lex_ord(&q, 3.0, 1.5, 100, false, 0.0);
-        let pre = ix.prefix_ord(&[("a".into(), "b".into()), ("b".into(), "c".into()), ("z".into(), "{".into())], 1.5);
+        let (te, la) = ix.exact_and_lex_ord(&q, 3.0, 1.5, 100, false, 0.0, &[]);
+        let pre = ix.prefix_ord(&[("a".into(), "b".into()), ("b".into(), "c".into()), ("z".into(), "{".into())], 1.5, &[]);
         let ords: Vec<Tier> = [te, la, pre]
             .into_iter()
             .map(|p| Tier::Ord { idx: ix.clone(), pairs: Arc::new(p) })

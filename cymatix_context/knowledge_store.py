@@ -74,6 +74,19 @@ _COVERAGE_TOKEN_RE = re.compile(r"[a-z0-9_/\-]+")
 # compound SELECT. _tag_prefix_sql nests its per-term UNION ALL to stay under it.
 _COMPOUND_SELECT_LIMIT = 500
 
+# Tag clean fast path: at most this many cold documents are listed in the
+# snapshot and excluded by the tag tiers; more and the store is not clean
+# (the tiers validate every id). ``CYMATIX_TAG_CLEAN_MAX_EXCLUDED`` overrides.
+_TAG_CLEAN_MAX_EXCLUDED_DEFAULT = 10_000
+
+
+def _tag_clean_max_excluded() -> int:
+    raw = os.environ.get("CYMATIX_TAG_CLEAN_MAX_EXCLUDED", "").strip()
+    try:
+        return max(0, int(raw)) if raw else _TAG_CLEAN_MAX_EXCLUDED_DEFAULT
+    except ValueError:
+        return _TAG_CLEAN_MAX_EXCLUDED_DEFAULT
+
 # #552 tag-search: Tier-2 prefix and Tier-3 FTS MATCH fetches run on a small
 # per-store worker pool (own mode=ro reader per worker thread) while Tier 1
 # runs on the caller. Two workers = the two overlapped fetches of one query;
@@ -2412,6 +2425,7 @@ class KnowledgeStore:
             yield self  # upserts no-op in read_only; nothing to defer
             return
         with self._write_lock:
+            self._settle_cover_index_build()
             outermost = self._defer_depth == 0
             if outermost and not self.conn.in_transaction:
                 # Take SQLite's write lock up front (write_queue.GenomeWriter
@@ -2445,6 +2459,20 @@ class KnowledgeStore:
             finally:
                 self._defer_depth -= 1
 
+    def _settle_cover_index_build(self) -> None:
+        """Restore the writer's busy timeout once a background cover-index
+        build has ended (#563).
+
+        Runs on the thread doing a write, with ``_write_lock`` held, so the
+        PRAGMA never runs on this connection concurrently with one of our own
+        statements. The builder thread only marks itself finished.
+        """
+        b = getattr(self, "_cover_index_builder", None)
+        if b is None or not b.finished:
+            return
+        b.restore_writer_timeout_if_finished()
+        self._cover_index_builder = None
+
     @contextmanager
     def _write_unit(self):
         """One atomic write unit on the shared writer connection.
@@ -2458,6 +2486,7 @@ class KnowledgeStore:
         atomicity is preserved while the durable commit (and its fsync)
         waits for scope exit.
         """
+        self._settle_cover_index_build()
         if self._defer_depth > 0:
             self._savepoint_seq += 1
             name = f"cymatix_unit_{self._savepoint_seq}"
@@ -3927,23 +3956,44 @@ class KnowledgeStore:
             # No counter, or a missing trigger: writes would not bump the key,
             # so the snapshot could go stale unseen. Never clean.
             untracked = key[1] < 0 or not set(TAG_CLEAN_GEN_TRIGGERS) <= have
-            cold = untracked or conn.execute(
-                "SELECT EXISTS(SELECT 1 FROM genes "
-                "WHERE chromatin IS NULL OR chromatin >= ?)",
-                (int(ChromatinState.HETEROCHROMATIN),),
-            ).fetchone()[0]
-            orphan = 1 if cold else conn.execute(
+            # Cold documents (chromatin NULL or >= HETEROCHROMATIN) are listed
+            # and excluded by the tiers, up to a cap; gene_id order (BINARY,
+            # which is also Python's str order for these ids).
+            cap = _tag_clean_max_excluded()
+            excluded: Tuple[str, ...] = ()
+            too_many = False
+            if not untracked:
+                excluded = tuple(r[0] for r in conn.execute(
+                    "SELECT gene_id FROM genes "
+                    "WHERE chromatin IS NULL OR chromatin >= ? "
+                    "ORDER BY gene_id LIMIT ?",
+                    (int(ChromatinState.HETEROCHROMATIN), cap + 1),
+                ))
+                too_many = len(excluded) > cap
+            # Orphan postings still turn the fast path off: the tag index
+            # sidecar does not hold them, so its per-term document counts
+            # would differ from the validating path's.
+            orphan = 1 if (untracked or too_many) else conn.execute(
                 "SELECT EXISTS(SELECT 1 FROM "
                 "(SELECT DISTINCT gene_id FROM promoter_index) p "
                 "WHERE NOT EXISTS (SELECT 1 FROM genes g WHERE g.gene_id = p.gene_id))"
             ).fetchone()[0]
         finally:
             conn.execute("COMMIT")
-        clean = not cold and not orphan
+        clean = not untracked and not too_many and not orphan
         # The sidecar is trusted only while its dirty triggers exist.
         ix_tracked = set(TAGIDX_TRIGGERS) <= have
-        self._tag_snap = (key, clean, ix_tracked)
+        self._tag_snap = (key, clean, ix_tracked, excluded if clean else ())
         return key if clean else None
+
+    def _tag_clean_excluded_for(self, key: Optional[Tuple[int, ...]]) -> Optional[Tuple[str, ...]]:
+        """The cold documents the tag tiers must exclude under snapshot ``key``
+        (``()`` when none), or None when ``key`` is not the current clean
+        snapshot (the caller then validates)."""
+        snap = self.__dict__.get("_tag_snap")
+        if key is None or snap is None or snap[0] != key or not snap[1]:
+            return None
+        return snap[3] if len(snap) > 3 else ()
 
     def _close_tag_snapshot(self) -> None:
         lock = self.__dict__.get("_tag_snap_lock")
@@ -4493,6 +4543,11 @@ class KnowledgeStore:
             if not _party_filter.strip() and not _prefilter_aliased_clause.strip()
             else None
         )
+        # The snapshot's cold documents, excluded by the tag tiers; read for
+        # this exact key (a concurrent rebuild for another key -> validate).
+        _tag_excl = self._tag_clean_excluded_for(_tag_key) if _tag_key is not None else None
+        if _tag_excl is None:
+            _tag_key = None
         _tag_clean = _tag_key is not None
         _tag_fell_back = False
 
@@ -4513,7 +4568,9 @@ class KnowledgeStore:
             tuple(_party_params),
             _prefilter_aliased_clause,
             tuple(_prefilter_params),
-            join_genes=not _tag_clean,
+            # With cold documents to exclude, the SQL prefix scan keeps its
+            # validating join (the sidecar reader excludes them itself).
+            join_genes=not (_tag_clean and not _tag_excl),
         )
         _fts_terms = [t for t in query_terms if len(t) > 2]
         _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()
@@ -4571,7 +4628,7 @@ class KnowledgeStore:
             if not sql and _ix_gen:
                 ix = _native.tagidx_prefix(
                     _ix_path, _ix_gen, self._tag_prefix_bounds(query_terms), _tp_weight,
-                    handle=_compact,
+                    handle=_compact, exclude=_tag_excl or (),
                 )
                 if ix is not None:
                     _ix_hits.append(1)
@@ -4657,6 +4714,7 @@ class KnowledgeStore:
                         self._lex_anchor_weight, _native_lex_total_est,
                         tag_idf_enabled=self._tag_idf_enabled,
                         tag_df_cap=self._tag_df_cap, handles=_compact,
+                        exclude=_tag_excl or (),
                     )
                     if ix is not None:
                         _ix_hits.append(1)
@@ -4670,6 +4728,7 @@ class KnowledgeStore:
                     tag_df_cap=self._tag_df_cap,
                     handles=_compact,
                     skip_validation=skip,
+                    exclude=(_tag_excl or ()) if skip else (),
                 )
 
             _fused_tag_res = _tag_exact_scan(_tag_clean)

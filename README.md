@@ -162,7 +162,7 @@ Three ways in, same retrieval primitives, same JSON shapes. Direct MCP needs nei
 
 - **`know { found, confidence }`** — the context is grounded; the agent may answer.
 - **`miss { reason, escalate_to }`** — don't answer from the knowledge store; escalate, or refetch from `refresh_targets`. The freshness gate downgrades stale / cold / superseded results into a `miss`.
-- **The shape is stable; the confidence is provisional.** The contract shape is load-bearing, but the `confidence` scalar is under active recalibration and is not yet a reliable trust signal on current internal beds ([#287](https://github.com/mbachaud/Cymatix-Context/issues/287), [#239](https://github.com/mbachaud/Cymatix-Context/issues/239)) — rely on `found` / `reason`. Full semantics: [Agent Contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract).
+- **The shape is stable; `know` needs calibration.** At shipped settings the confidence never reaches the emit floor, so every response is a `miss` until you calibrate your store ([#535](https://github.com/mbachaud/Cymatix-Context/issues/535); how-to in [SETUP.md](docs/SETUP.md#confidence-calibration-optional-recommended-after-stage-1-bench-output-exists)). Until then, an uncalibrated `miss(reason="sparse")` does not mean nothing was found — act on the `miss` reason and the delivered context. Full semantics: [Agent Contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract).
 
 ## Gotchas
 

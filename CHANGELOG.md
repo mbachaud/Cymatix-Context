@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+## 0.13.1 (2026-12-04)
+
+- **Release gate: merged-stack witness PASS, exact on all 11 beds.** The
+  merged stack (`ba0d3819`, the same tree as this release's beta) with its
+  shipped `cymatix.toml` and a native extension built from the same tree
+  reproduces the 2026-12-02 v0.13.1 candidate witness exactly on the 10 README
+  board beds plus the lean ERB 947k bed: 0 differences on every ranking and
+  delivered field over 6,509 questions (ERB 947k delivered 0.6809). The one
+  default change in this release, the tier seat floor (below), is inside both
+  witnesses; the 12-02 witness measured it against v0.13.0 (+240/−0 delivered
+  over nine beds, ranking exact). BASELINES rows
+  `2026-12-02-v0131-merged-stack-witness` and
+  `2026-12-04-v0131-merged-stack-witness-native`.
+- **docs(know): `know` needs per-store calibration at shipped settings
+  (#535).** The shipped `[know]` betas predate RRF-scale scores and dense-off,
+  so confidence never reaches `emit_floor` and every response is a `miss`
+  (ERB 947k max 0.329; AUC 0.41 across 30 corpora). No default changes: the
+  README contract note, `cymatix.toml`, `docs/api/context-endpoint.md`,
+  `docs/SETUP.md` ("Confidence calibration") and a new TROUBLESHOOTING entry
+  now say so and give the opt-in route (`freshness_basis = "source"`,
+  `[know] model = "lanes"`, `scripts/calibrate_know_store.py`).
+- **perf(retrieval): the tag fast path excludes a store's few cold documents
+  instead of turning off.** The tag clean fast path, the tag index sidecar and
+  the integer-ID tiers needed a store with no cold documents; five of the ten
+  README beds hold 3-381 among 30k-600k, so none of it ran there. The snapshot
+  now lists the cold documents (up to `CYMATIX_TAG_CLEAN_MAX_EXCLUDED`, default
+  10,000) and the tag tiers exclude them; they stay in the per-term document
+  counts, as on the validating path, so the output is identical. Orphan
+  postings still turn the fast path off. 10 workers, shipped config, vs beta:
+  MULoc 16.1 -> 4.4 s, EnronQA padded 17.2 -> 7.5 s, SWE-bench 7.3 -> 4.3 s,
+  CodeRAG docs 8.1 -> 6.0 s, EnronQA v2 3.7 -> 2.2 s; delivered, ranked and
+  context identical on every question of all five beds
+  (`benchmarks/native/receipts/tag_clean_exclusions_2026-12-04.json`).
+- **fix(deps): cap `opentelemetry-api<1.46`.** FastAPI 0.165 depends on
+  `opentelemetry-api` and its request telemetry passes `get_logger` arguments
+  positionally, which 1.46 made keyword-only, so on a fresh install every
+  HTTP request raised `TypeError`. The cap restores it; lift it once FastAPI
+  ships a fix.
+- **perf(ingest): `cymatix ingest --workers N` tags files in parallel.** Pass 1
+  (chunk + CPU tagger, which is ~87% spaCy) runs in a spawn process pool; Pass
+  2 (the store write) stays in the main process and commits in input order, so
+  the store is identical to a serial ingest — every table, rowid order
+  included. `--workers 0` sizes the pool from the CPU count; default 1 keeps
+  the old serial path. Python API: `CymatixSession.ingest_many(items,
+  workers=N)` / `CymatixContextManager.ingest_many`, one result per item with a
+  per-item `error` (a bad file does not stop the rest). Falls back to serial
+  when the ingest needs the main process (non-CPU tagger backend, or the SEMA
+  or dense encoders on). 2,000 CodeSearchNet Go files: 38.3 s serial -> 16.3 s
+  at 8 workers (2.35x), 20/20 tables identical, on a host shared with a bench
+  build.
 - **perf(native): tag index tiers hold document numbers, not `gene_id`
   strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
   handles) now carry sidecar document numbers, whose order is `gene_id` byte
