@@ -1144,6 +1144,64 @@ PROFILES: dict[str, dict] = {
                          "physics", "programmers", "stats", "tex", "unix",
                          "webmasters", "wordpress")))
     },
+    # ── External public benches (user-approved 2026-12-04, cc-exchange
+    # v013-external-bench-suite) ──────────────────────────────────────────
+    # One file per document under F:\Projects\<bench>\<tag>\corpus, emitted by
+    # scripts/build_bright_corpus.py, build_multihoprag_corpus.py and
+    # build_musique_corpus.py; needles and gold under benchmarks/dogfood/<tag>.
+    # Same emitted-root ruling as the BEIR beds (common skip list replaced,
+    # min_file_bytes 1: BRIGHT passages are short, 15% under 50 bytes).
+    **{
+        f"bright_{domain}": {
+            "label": f"BRIGHT {domain} corpus (xlangai/BRIGHT, CC-BY-4.0; one domain per bed)",
+            "active_roots": 1,
+            "roots": [rf"F:\Projects\bright\bright_{domain}\corpus"],
+            "extra_skip_dirs": set(),
+            "skip_dirs_override": set(),
+            "extra_filename_filters": [],
+            "min_file_bytes": 1,
+        }
+        for domain in ("biology", "earth_science", "economics", "psychology", "robotics",
+                       "stackoverflow", "sustainable_living", "leetcode", "pony", "aops",
+                       "theoremqa_questions", "theoremqa_theorems")
+    },
+    "multihoprag": {
+        "label": "MultiHop-RAG news corpus (609 articles; yixuantt/MultiHopRAG, ODC-BY)",
+        "active_roots": 1,
+        "roots": [r"F:\Projects\multihoprag\corpus"],
+        "extra_skip_dirs": set(),
+        "skip_dirs_override": set(),
+        "extra_filename_filters": [],
+        "min_file_bytes": 1,
+    },
+    # CoIR (BEIR schema; scripts/build_coir_corpus.py -> build_beir_corpus.py,
+    # corpus under F:\Projects\beir\<tag>\corpus). CodeSearchNet and its
+    # code-to-code variant are one bed per language (CoIR reports the mean).
+    **{
+        tag: {
+            "label": f"CoIR {tag[5:]} corpus (CoIR-Retrieval on Hugging Face)",
+            "active_roots": 1,
+            "roots": [rf"F:\Projects\beir\{tag}\corpus"],
+            "extra_skip_dirs": set(),
+            "skip_dirs_override": set(),
+            "extra_filename_filters": [],
+            "min_file_bytes": 1,
+        }
+        for tag in ("coir_stackoverflow_qa", "coir_apps", "coir_synthetic_text2sql",
+                    "coir_codefeedback_st", "coir_codefeedback_mt", "coir_codetrans_contest",
+                    "coir_codetrans_dl",
+                    *(f"coir_csn_{lang}" for lang in ("go", "java", "javascript", "php", "python", "ruby")),
+                    *(f"coir_csnccr_{lang}" for lang in ("go", "java", "javascript", "php", "python", "ruby")))
+    },
+    "musique": {
+        "label": "MuSiQue answerable dev paragraph pool (bdsaglam/musique mirror, CC-BY-4.0)",
+        "active_roots": 1,
+        "roots": [r"F:\Projects\musique\corpus"],
+        "extra_skip_dirs": set(),
+        "skip_dirs_override": set(),
+        "extra_filename_filters": [],
+        "min_file_bytes": 1,
+    },
     "xl": {
         "label": "Projects plus external Steam/game code corpus",
         "active_roots": 13,
