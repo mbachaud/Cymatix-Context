@@ -578,17 +578,49 @@ TAG_CLEAN_GEN_TRIGGERS = {
 }
 
 
+# tagidx_state: freshness of the tag index sidecar (`<db>.tagidx`, built by
+# storage/tagidx.py). (gen, dirty): a build stamps a new gen with dirty = 0 and
+# writes that gen into the file; the first postings or genes write afterwards
+# sets dirty = 1, and queries read SQL again until the next build. The WHEN
+# check makes every later write a one-row read, not a write. Starts dirty
+# (never built).
+_TAGIDX_CLEAN = "(SELECT dirty FROM tagidx_state WHERE id = 0) = 0"
+TAGIDX_TRIGGERS = {
+    "trg_tagidx_genes_ins": f"AFTER INSERT ON genes WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_genes_del": f"AFTER DELETE ON genes WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_genes_upd": f"AFTER UPDATE OF gene_id ON genes WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_promoter_ins": f"AFTER INSERT ON promoter_index WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_promoter_del": f"AFTER DELETE ON promoter_index WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_promoter_upd": (
+        f"AFTER UPDATE OF gene_id, tag_value ON promoter_index WHEN {_TAGIDX_CLEAN}"
+    ),
+}
+
+
 def _create_tag_clean_gen(cur: sqlite3.Cursor) -> None:
     # Read first: once installed, opening a store must not take the write lock
     # (INSERT OR IGNORE does, even as a no-op; concurrent opens then failed with
     # "database is locked").
     have = {r[0] for r in cur.execute(
         "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') "
-        "AND (name = 'tag_clean_gen' OR name LIKE 'trg_tag_gen_%')"
+        "AND (name IN ('tag_clean_gen', 'tagidx_state') "
+        "OR name LIKE 'trg_tag_gen_%' OR name LIKE 'trg_tagidx_%')"
     ).fetchall()}
-    if "tag_clean_gen" in have and set(TAG_CLEAN_GEN_TRIGGERS) <= have:
-        if cur.execute("SELECT 1 FROM tag_clean_gen WHERE id = 0").fetchone():
+    if ({"tag_clean_gen", "tagidx_state"} <= have
+            and set(TAG_CLEAN_GEN_TRIGGERS) <= have and set(TAGIDX_TRIGGERS) <= have):
+        if (cur.execute("SELECT 1 FROM tag_clean_gen WHERE id = 0").fetchone()
+                and cur.execute("SELECT 1 FROM tagidx_state WHERE id = 0").fetchone()):
             return
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS tagidx_state ("
+        "id INTEGER PRIMARY KEY CHECK (id = 0), gen INTEGER NOT NULL, dirty INTEGER NOT NULL)"
+    )
+    cur.execute("INSERT OR IGNORE INTO tagidx_state(id, gen, dirty) VALUES (0, 0, 1)")
+    for name, when in TAGIDX_TRIGGERS.items():
+        cur.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {name} {when} BEGIN "
+            f"UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+        )
     cur.execute(
         "CREATE TABLE IF NOT EXISTS tag_clean_gen ("
         "id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)"

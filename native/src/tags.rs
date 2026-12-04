@@ -312,11 +312,12 @@ pub fn tag_exact_and_lex(
     // the chromatin cutoff alone: any extra parameter is a party or prefilter
     // clause, which the store snapshot does not cover, so validate anyway.
     if skip_validation && valid_prefix_params.len() == 1 {
-        return Ok(score_exact_and_lex(
+        let (tag_exact, lex_anchor) = score_exact_and_lex(
             &vec![true; n_genes], &sorted_gids, &postings, &term_df, &query_term_indices,
             num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
             total_genes_est, tag_idf_enabled, tag_df_cap,
-        ));
+        );
+        return Ok(ExactAndLexResult { tag_exact, lex_anchor });
     }
     let wanted = effective_workers(n_genes, batch, workers);
     let lease = ExtraWorkerLease::acquire(wanted.saturating_sub(1));
@@ -388,19 +389,20 @@ pub fn tag_exact_and_lex(
         merged
     };
 
-    Ok(score_exact_and_lex(
+    let (tag_exact, lex_anchor) = score_exact_and_lex(
         &valid, &sorted_gids, &postings, &term_df, &query_term_indices,
         num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
         total_genes_est, tag_idf_enabled, tag_df_cap,
-    ))
+    );
+    Ok(ExactAndLexResult { tag_exact, lex_anchor })
 }
 
 /// Step 4 of `tag_exact_and_lex`: Tier-1 and lex_anchor scoring over the
 /// validity mask (shared by the validated and `skip_validation` paths).
 #[allow(clippy::too_many_arguments)]
-fn score_exact_and_lex(
+pub(crate) fn score_exact_and_lex<T: Clone>(
     valid: &[bool],
-    sorted_gids: &[String],
+    sorted_gids: &[T],
     postings: &[Vec<u32>],
     term_df: &[usize],
     query_term_indices: &[usize],
@@ -412,7 +414,11 @@ fn score_exact_and_lex(
     total_genes_est: usize,
     tag_idf_enabled: bool,
     tag_df_cap: f64,
-) -> ExactAndLexResult {
+) -> (Vec<(T, f64)>, Vec<(T, f64)>) {
+    // Generic over the id type: `String` gene_ids (SQL scans) or `u32`
+    // document numbers (tag index sidecar, gene_id order). The order and ties
+    // of both outputs depend only on the positions in `sorted_gids`, so the
+    // two id types give the same rows.
     // Step 4: Dense Vec scoring (zero HashMaps, zero String sorts).
     // Apply optional tag_df_cap filter (tags covering > tag_df_cap * exact_n_genes
     // are dropped from Tier 1 while still contributing to lex_anchor below).
@@ -426,7 +432,7 @@ fn score_exact_and_lex(
         }
     }
 
-    let mut tag_exact: Vec<(String, f64)> = Vec::new();
+    let mut tag_exact: Vec<(T, f64)> = Vec::new();
     if tag_idf_enabled {
         // Exact match to Python's IDF loop over sorted(set(_effective_terms)):
         // accumulate in lexicographical term order, preserving first-seen
@@ -487,7 +493,7 @@ fn score_exact_and_lex(
     // lex_anchor: iterate query_terms in exact caller order (preserving duplicates
     // and exact first-seen insertion order across postings in ascending gene_id order).
     let mut lex_pos: Vec<u32> = vec![u32::MAX; n_genes];
-    let mut lex_anchor: Vec<(String, f64)> = Vec::new();
+    let mut lex_anchor: Vec<(T, f64)> = Vec::new();
     let cap = 2.0 * lex_anchor_weight;
     let denom_n = total_genes_est as f64;
     for &t_idx in query_term_indices.iter() {
@@ -514,10 +520,7 @@ fn score_exact_and_lex(
         }
     }
 
-    ExactAndLexResult {
-        tag_exact,
-        lex_anchor,
-    }
+    (tag_exact, lex_anchor)
 }
 
 /// Run the Tier-2 prefix-tag SQL in Rust and multiply `match_count * weight`,

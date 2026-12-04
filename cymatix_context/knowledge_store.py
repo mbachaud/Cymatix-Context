@@ -1582,6 +1582,7 @@ class KnowledgeStore:
         self._tag_fastpath_used = 0  # queries that took the tag clean fast path
         self._tag_fastpath_fallbacks = 0  # ... and redid a tier validated (key moved)
         self._tag_snap_rebuilds = 0  # tag clean snapshot rebuilds
+        self._tagidx_used = 0  # queries whose tag tiers read the tag index sidecar
         self._cover_index_builder = None
         if not self.read_only:
             from .storage.ddl import maybe_start_cover_index_build
@@ -3841,15 +3842,49 @@ class KnowledgeStore:
             lock.release()
 
     @staticmethod
-    def _tag_clean_key_locked(conn: sqlite3.Connection) -> Tuple[int, int]:
+    def _tag_clean_key_locked(conn: sqlite3.Connection) -> Tuple[int, int, int, int]:
+        """``(schema_version, tag_clean_gen.n, tagidx gen, tagidx dirty)``.
+
+        The last two say whether the tag index sidecar may be read (dirty 0,
+        and the file's generation equals gen); a store without the state
+        table reads as never built (0, 1).
+        """
         sv = conn.execute("PRAGMA schema_version").fetchone()[0]
         try:
             row = conn.execute("SELECT n FROM tag_clean_gen WHERE id = 0").fetchone()
         except sqlite3.OperationalError:  # store predates the counter
             row = None
-        return (int(sv), int(row[0]) if row is not None else -1)
+        try:
+            ix = conn.execute("SELECT gen, dirty FROM tagidx_state WHERE id = 0").fetchone()
+        except sqlite3.OperationalError:  # store predates the tag index
+            ix = None
+        return (
+            int(sv), int(row[0]) if row is not None else -1,
+            int(ix[0]) if ix is not None else 0, int(ix[1]) if ix is not None else 1,
+        )
 
-    def _tag_clean_key(self) -> Optional[Tuple[int, int]]:
+    def _tagidx_gen(self, key: Optional[Tuple[int, ...]]) -> int:
+        """Generation of the tag index sidecar this query may read, else 0.
+
+        Needs: a clean snapshot ``key`` whose index state is (gen > 0, not
+        dirty), its triggers present (checked at snapshot rebuild), the file on
+        disk, a native build with the readers, and ``CYMATIX_TAGIDX`` not off.
+        The reader still checks the file's own generation against it.
+        """
+        if key is None or len(key) < 4 or key[2] <= 0 or key[3] != 0:
+            return 0
+        snap = self.__dict__.get("_tag_snap")
+        if snap is None or snap[0] != key or not (len(snap) > 2 and snap[2]):
+            return 0
+        if os.environ.get("CYMATIX_TAGIDX", "1").strip().lower() in ("0", "false", "off", "no"):
+            return 0
+        if not _native.has("tagidx_exact_and_lex"):
+            return 0
+        if not os.path.isfile(f"{self.path}.tagidx"):
+            return 0
+        return key[2]
+
+    def _tag_clean_key(self) -> Optional[Tuple[int, int, int, int]]:
         """Current snapshot key, or None when it cannot be read (caller falls back)."""
         lock = self.__dict__.get("_tag_snap_lock")
         conn = self.__dict__.get("_tag_snap_conn")
@@ -3877,8 +3912,8 @@ class KnowledgeStore:
 
     def _rebuild_tag_snapshot_locked(
         self, conn: sqlite3.Connection,
-    ) -> Optional[Tuple[int, int]]:
-        from .storage.ddl import TAG_CLEAN_GEN_TRIGGERS
+    ) -> Optional[Tuple[int, int, int, int]]:
+        from .storage.ddl import TAG_CLEAN_GEN_TRIGGERS, TAGIDX_TRIGGERS
 
         self._tag_snap_rebuilds = getattr(self, "_tag_snap_rebuilds", 0) + 1
         # The key is read INSIDE the read transaction, with the data: both
@@ -3905,7 +3940,9 @@ class KnowledgeStore:
         finally:
             conn.execute("COMMIT")
         clean = not cold and not orphan
-        self._tag_snap = (key, clean)
+        # The sidecar is trusted only while its dirty triggers exist.
+        ix_tracked = set(TAGIDX_TRIGGERS) <= have
+        self._tag_snap = (key, clean, ix_tracked)
         return key if clean else None
 
     def _close_tag_snapshot(self) -> None:
@@ -3925,6 +3962,21 @@ class KnowledgeStore:
             self._tag_snap = None
             if lock is not None:
                 lock.release()
+
+    @staticmethod
+    def _tag_prefix_bounds(query_terms: List[str]) -> List[Tuple[str, str]]:
+        """The Tier-2 ``[lo, hi)`` tag range per query term (duplicates kept).
+
+        Shared by the prefix SQL and the tag index sidecar reader.
+        """
+        out: List[Tuple[str, str]] = []
+        for t in query_terms:
+            lo = t.lower()
+            # "next prefix" upper bound: increment the last char so every
+            # suffix (including astral-plane chars) stays inside the range.
+            hi = lo[:-1] + chr(ord(lo[-1]) + 1) if lo else "￿"
+            out.append((lo, hi))
+        return out
 
     def _tag_prefix_sql(
         self,
@@ -3979,13 +4031,7 @@ class KnowledgeStore:
                 for i in range(0, len(branches), _COMPOUND_SELECT_LIMIT)
             ]
         sub = " UNION ALL ".join(branches)
-        bounds: List[str] = []
-        for t in query_terms:
-            lo = t.lower()
-            # "next prefix" upper bound: increment the last char so every
-            # suffix (including astral-plane chars) stays inside the range.
-            hi = lo[:-1] + chr(ord(lo[-1]) + 1) if lo else "￿"
-            bounds.extend((lo, hi))
+        bounds: List[str] = [b for pair in self._tag_prefix_bounds(query_terms) for b in pair]
         if not join_genes:
             if party_filter.strip() or prefilter_clause.strip():
                 raise ValueError("join_genes=False needs no party filter or prefilter")
@@ -4455,6 +4501,12 @@ class KnowledgeStore:
 
         if _tag_clean:
             self._tag_fastpath_used = getattr(self, "_tag_fastpath_used", 0) + 1
+        # Tag index sidecar: on a clean store unchanged since the sidecar's
+        # build, both tag tiers read it instead of promoter_index (identical
+        # output). Covered by the same after-scan key re-check.
+        _ix_gen = self._tagidx_gen(_tag_key) if _tag_clean else 0
+        _ix_path = f"{self.path}.tagidx"
+        _ix_hits: List[int] = []
         _tp_sql, _tp_params = self._tag_prefix_sql(
             query_terms,
             _party_filter,
@@ -4516,6 +4568,14 @@ class KnowledgeStore:
             _compact = False
 
         def _fetch_tag_prefix(conn_getter, sql: str = "", params: tuple = ()) -> Any:
+            if not sql and _ix_gen:
+                ix = _native.tagidx_prefix(
+                    _ix_path, _ix_gen, self._tag_prefix_bounds(query_terms), _tp_weight,
+                    handle=_compact,
+                )
+                if ix is not None:
+                    _ix_hits.append(1)
+                    return ix
             if not sql:
                 sql, params = _tp_sql, _tp_params
             if _native_target is not None:
@@ -4591,6 +4651,16 @@ class KnowledgeStore:
             _native_lex_total_est = max(self.corpus_size(), 100)
 
             def _tag_exact_scan(skip: bool):
+                if skip and _ix_gen:
+                    ix = _native.tagidx_exact_and_lex(
+                        _ix_path, _ix_gen, query_terms, self._tag_exact_weight,
+                        self._lex_anchor_weight, _native_lex_total_est,
+                        tag_idf_enabled=self._tag_idf_enabled,
+                        tag_df_cap=self._tag_df_cap, handles=_compact,
+                    )
+                    if ix is not None:
+                        _ix_hits.append(1)
+                        return ix
                 return _native.tag_exact_and_lex_scan(
                     _native_target[0], _r_sql, _r_p, _vp_sql, _vp_params,
                     query_terms, self._tag_exact_weight, self._lex_anchor_weight,
@@ -4740,6 +4810,8 @@ class KnowledgeStore:
                 lambda: cur, _tp_v_sql, _tp_v_params)
         if _tag_fell_back:
             self._tag_fastpath_fallbacks = getattr(self, "_tag_fastpath_fallbacks", 0) + 1
+        elif _ix_hits:
+            self._tagidx_used = getattr(self, "_tagidx_used", 0) + 1
 
         def _apply_tag_prefix(pairs) -> None:
             for gid, prefix_score in pairs:
@@ -8063,6 +8135,7 @@ class KnowledgeStore:
         try:
             _native.clear_scan_pool(self.path)
             _native.clear_bm25_pool(f"{self.path}.tantivy")
+            _native.tagidx_release(f"{self.path}.tagidx")
         except Exception:
             log.debug("native scan pool release failed", exc_info=True)
         self.checkpoint("TRUNCATE")  # Flush all WAL data before closing
