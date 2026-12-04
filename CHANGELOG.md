@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **perf(retrieval): the tag fast path excludes a store's few cold documents
+  instead of turning off.** The tag clean fast path, the tag index sidecar and
+  the integer-ID tiers needed a store with no cold documents; five of the ten
+  README beds hold 3-381 among 30k-600k, so none of it ran there. The snapshot
+  now lists the cold documents (up to `CYMATIX_TAG_CLEAN_MAX_EXCLUDED`, default
+  10,000) and the tag tiers exclude them; they stay in the per-term document
+  counts, as on the validating path, so the output is identical. Orphan
+  postings still turn the fast path off. 10 workers, shipped config, vs beta:
+  MULoc 16.1 -> 4.4 s, EnronQA padded 17.2 -> 7.5 s, SWE-bench 7.3 -> 4.3 s,
+  CodeRAG docs 8.1 -> 6.0 s, EnronQA v2 3.7 -> 2.2 s; delivered, ranked and
+  context identical on every question of all five beds
+  (`benchmarks/native/receipts/tag_clean_exclusions_2026-12-04.json`).
 - **perf(native): tag index tiers hold document numbers, not `gene_id`
   strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
   handles) now carry sidecar document numbers, whose order is `gene_id` byte
