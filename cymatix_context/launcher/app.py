@@ -70,6 +70,7 @@ DEFAULT_GRAFANA_URL = "http://127.0.0.1:3000/d/cymatix-overview/cymatix-overview
 DEFAULT_PROMETHEUS_URL = "http://127.0.0.1:9090/graph"
 
 if TYPE_CHECKING:
+    from ..bench.runner import BenchRunner
     from ..plugins.loader import LoadedPlugin
     from .observability_control import ObservabilityControl
     from .observability_supervisor import ObservabilitySupervisor
@@ -114,6 +115,7 @@ def create_app(
     ready_info: Optional[dict] = None,
     plugins: Optional[List["LoadedPlugin"]] = None,
     plugin_services: Optional["PluginServiceSupervisor"] = None,
+    bench_runner: Optional["BenchRunner"] = None,
 ) -> FastAPI:
     """Build the launcher FastAPI app.
 
@@ -173,6 +175,41 @@ def create_app(
         return [_lane_view(primary_lane, supervisor, True)] + [
             _lane_view(rt.config, rt.supervisor, False) for rt in lane_runtimes
         ]
+
+    from ..bench.runner import BenchConfigError, BenchRunner, LaneTarget
+    from .routes_bench import install_bench_routes
+
+    def _resolve_bench_lane(lane_name: Optional[str]) -> LaneTarget:
+        if lane_name and lane_name != primary_lane.name:
+            rt = lanes_by_name.get(lane_name)
+            if rt is None:
+                raise BenchConfigError(f"Unknown lane: {lane_name!r}")
+            lane_cfg, lane_sup = rt.config, rt.supervisor
+        elif lane_name is None and BENCH_LANE in lanes_by_name:
+            rt = lanes_by_name[BENCH_LANE]
+            try:
+                bench_up = rt.supervisor.is_running() is True
+            except Exception:
+                bench_up = False
+            if bench_up:
+                lane_cfg, lane_sup = rt.config, rt.supervisor
+            else:
+                lane_cfg, lane_sup = primary_lane, supervisor
+        else:
+            lane_cfg, lane_sup = primary_lane, supervisor
+
+        host = getattr(lane_sup, "cymatix_host", None)
+        if not isinstance(host, str) or not host or host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        admin_tok = getattr(lane_sup, "admin_token", "") or ""
+        return LaneTarget(
+            name=lane_cfg.name,
+            base_url=f"http://{host}:{lane_cfg.port}",
+            admin_token=admin_tok if isinstance(admin_tok, str) else "",
+            genome_path=lane_cfg.genome_path or "",
+        )
+
+    active_bench_runner = bench_runner or BenchRunner(lane_resolver=_resolve_bench_lane)
 
     # --grafana-url / --prometheus-url default to None outside tray mode;
     # normalize so the Monitoring links always have a destination.
@@ -240,6 +277,10 @@ def create_app(
             print(f"{READY_PREFIX} {json.dumps({**ready_info, 'pid': os.getpid()})}",
                   flush=True)
         yield
+        try:
+            await active_bench_runner.shutdown()
+        except Exception:
+            log.warning("Bench runner shutdown failed during launcher shutdown", exc_info=True)
         if plugin_services is not None:
             try:
                 plugin_services.stop_all()  # idempotent
@@ -264,8 +305,9 @@ def create_app(
 
     plugin_list = list(plugins or [])
     _install_plugin_support(app, plugin_list, plugin_services)
+    install_bench_routes(app, active_bench_runner)
 
-    if token:  # added after the plugin guard, so it is the outermost middleware
+    if token:  # added after the plugin & bench guards, so it is the outermost middleware
         expected = f"Bearer {token}"
 
         @app.middleware("http")
