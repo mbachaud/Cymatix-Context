@@ -208,6 +208,11 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # table), so a delegating mirror would raise; the combinator degrades
     # to plain eps_band when no coverage map is supplied.
     "_coverage_for",
+    # #563: called on `self` inside KnowledgeStore.deferred_commits /
+    # _write_unit to restore the writer's busy timeout after that store's
+    # own cover-index build. Each shard is a KnowledgeStore and settles its
+    # own build; the adapter never starts one.
+    "_settle_cover_index_build",
     "_init_db", "_refresh_snapshot", "_row_to_gene",
 
     # FTS / KV / indexing helpers that operate on a single .db file's

@@ -374,6 +374,8 @@ class CoverIndexBuilder:
         self.rows = rows
         self._writer_conn = writer_conn
         self._prior_busy_ms: Optional[int] = None
+        self._finished = threading.Event()
+        self._restore_lock = threading.Lock()
         self._stop = threading.Event()
         self._conn: Optional[sqlite3.Connection] = None
         self.thread = threading.Thread(
@@ -390,14 +392,32 @@ class CoverIndexBuilder:
         except sqlite3.Error:
             self._prior_busy_ms = None
 
-    def _restore_writer_timeout(self) -> None:
-        c, prior = self._writer_conn, self._prior_busy_ms
-        if c is None or prior is None:
-            return
+    @property
+    def finished(self) -> bool:
+        return self._finished.is_set()
+
+    def restore_writer_timeout_if_finished(self) -> bool:
+        """Restore the writer's busy timeout once the build has ended.
+
+        Must be called on the thread that owns the writer connection (the
+        store calls it at its next write unit). The builder thread never
+        touches that connection (#563): the connection's trace callback runs
+        inside SQLite's connection mutex and needs the GIL, so a second thread
+        executing on it while the owner is mid-statement deadlocks both.
+        Returns True only on the call that restored it.
+        """
+        if not self._finished.is_set():
+            return False
+        with self._restore_lock:
+            c, prior = self._writer_conn, self._prior_busy_ms
+            if c is None or prior is None:
+                return False
+            self._prior_busy_ms = None
         try:
             c.execute(f"PRAGMA busy_timeout={int(prior)}")
         except sqlite3.Error:  # store closed meanwhile
-            pass
+            return False
+        return True
 
     def _main(self) -> None:
         t0 = time.monotonic()
@@ -414,7 +434,9 @@ class CoverIndexBuilder:
         except Exception:
             log.warning("cover index build crashed", exc_info=True)
         finally:
-            self._restore_writer_timeout()
+            # Never execute on the writer's connection from this thread
+            # (#563); the owner restores its busy timeout on its next write.
+            self._finished.set()
             with _cover_lock:
                 if _cover_builders.get(self.key) is self:
                     del _cover_builders[self.key]

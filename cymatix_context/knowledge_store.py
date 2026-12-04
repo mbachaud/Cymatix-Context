@@ -2412,6 +2412,7 @@ class KnowledgeStore:
             yield self  # upserts no-op in read_only; nothing to defer
             return
         with self._write_lock:
+            self._settle_cover_index_build()
             outermost = self._defer_depth == 0
             if outermost and not self.conn.in_transaction:
                 # Take SQLite's write lock up front (write_queue.GenomeWriter
@@ -2445,6 +2446,20 @@ class KnowledgeStore:
             finally:
                 self._defer_depth -= 1
 
+    def _settle_cover_index_build(self) -> None:
+        """Restore the writer's busy timeout once a background cover-index
+        build has ended (#563).
+
+        Runs on the thread doing a write, with ``_write_lock`` held, so the
+        PRAGMA never runs on this connection concurrently with one of our own
+        statements. The builder thread only marks itself finished.
+        """
+        b = getattr(self, "_cover_index_builder", None)
+        if b is None or not b.finished:
+            return
+        b.restore_writer_timeout_if_finished()
+        self._cover_index_builder = None
+
     @contextmanager
     def _write_unit(self):
         """One atomic write unit on the shared writer connection.
@@ -2458,6 +2473,7 @@ class KnowledgeStore:
         atomicity is preserved while the durable commit (and its fsync)
         waits for scope exit.
         """
+        self._settle_cover_index_build()
         if self._defer_depth > 0:
             self._savepoint_seq += 1
             name = f"cymatix_unit_{self._savepoint_seq}"
