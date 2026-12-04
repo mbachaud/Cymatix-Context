@@ -209,10 +209,8 @@ def test_new_gene_ingest_invalidates_then_rebuilds_clean(tmp_path):
 @pytest.mark.parametrize("sql", [
     "INSERT INTO promoter_index(gene_id, tag_type, tag_value) VALUES ('ghost', 'domain', 'alpha')",
     "DELETE FROM genes WHERE gene_id = 'v01'",
-    "UPDATE genes SET chromatin = 2 WHERE gene_id = 'v01'",
-    "UPDATE genes SET chromatin = NULL WHERE gene_id = 'v01'",
 ])
-def test_relevant_write_invalidates(tmp_path, sql):
+def test_orphaning_write_invalidates(tmp_path, sql):
     store = _clean(tmp_path)
     try:
         assert store._tag_clean_snapshot(block=True)
@@ -221,7 +219,28 @@ def test_relevant_write_invalidates(tmp_path, sql):
         c.commit()
         c.close()
         assert not store._tag_clean_snapshot()  # stale: validate this query
-        assert not store._tag_clean_snapshot(block=True)  # rebuilt: really unclean
+        assert not store._tag_clean_snapshot(block=True)  # rebuilt: orphans, unclean
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("sql", [
+    "UPDATE genes SET chromatin = 2 WHERE gene_id = 'v01'",
+    "UPDATE genes SET chromatin = NULL WHERE gene_id = 'v01'",
+])
+def test_cold_write_invalidates_then_excludes(tmp_path, sql):
+    store = _clean(tmp_path)
+    try:
+        key = store._tag_clean_snapshot(block=True)
+        assert store._tag_clean_excluded_for(key) == ()
+        c = _other_conn(tmp_path)
+        c.execute(sql)
+        c.commit()
+        c.close()
+        assert not store._tag_clean_snapshot()  # stale: validate this query
+        new = store._tag_clean_snapshot(block=True)  # rebuilt: v01 excluded
+        assert new and new != key
+        assert store._tag_clean_excluded_for(new) == ("v01",)
     finally:
         store.close()
 

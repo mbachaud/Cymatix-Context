@@ -171,6 +171,8 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # Tag index sidecar: per-.db <db>.tagidx generation check and the Tier-2
     # range helper it shares with the prefix SQL; each shard reads its own.
     "_tagidx_gen", "_tag_prefix_bounds",
+    # Tag clean fast path: per-.db cold-document exclusion list for a snapshot key.
+    "_tag_clean_excluded_for",
     # #552 perf: single-.db Rust scan target and Tier-2/3 SQL overlap pool;
     # each shard's KnowledgeStore owns its own connection pool and overlap workers.
     "_native_scan_target", "_tier_overlap_pool", "_tier_submit",
