@@ -87,9 +87,18 @@
   function setActiveTab(tab) {
     const nextTab = tab || "overview";
     panels.dataset.activeTab = nextTab;
+    const benchView = document.getElementById("bench-view");
+    if (benchView) {
+      const isBench = nextTab === "benchmark";
+      benchView.hidden = !isBench;
+      panels.hidden = isBench;
+    }
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.tab === nextTab);
     });
+    if (typeof CustomEvent === "function" && typeof document.dispatchEvent === "function") {
+      document.dispatchEvent(new CustomEvent("cymatix:tab-changed", { detail: { tab: nextTab } }));
+    }
     try {
       window.localStorage.setItem(tabStorageKey, nextTab);
     } catch (err) {
@@ -98,6 +107,14 @@
   }
 
   function restoreActiveTab() {
+    const rawHash = window.location && typeof window.location.hash === "string"
+      ? window.location.hash
+      : "";
+    const hashTab = rawHash.replace(/^#/, "").trim();
+    if (hashTab === "benchmark" || hashTab === "overview" || hashTab === "agents" || hashTab === "genome" || hashTab === "monitoring") {
+      setActiveTab(hashTab);
+      return;
+    }
     try {
       const saved = window.localStorage.getItem(tabStorageKey);
       if (saved) {

@@ -20,6 +20,10 @@
       <span class="tab-icon" aria-hidden="true">~</span>
       <span>Monitoring</span>
     </button>
+    <button type="button" class="tab" data-tab="benchmark">
+      <span class="tab-icon" aria-hidden="true">*</span>
+      <span>Benchmark</span>
+    </button>
   </nav>
 
   <section
@@ -31,6 +35,8 @@
   >
     {% include "components/panels.html" %}
   </section>
+
+  {% include "components/benchmark_panel.html" %}
 
   {# First-boot db-selection dialog (v0.7.0): shown when the launcher
      found no genome at the active path and skipped autostart. The list
