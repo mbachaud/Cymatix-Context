@@ -106,6 +106,40 @@ def test_compact_matches_materialized(tmp_path, monkeypatch, coact, fa):
         assert full["fa_hits"], "needs filename-anchor hits in the pool"
 
 
+@pytest.mark.skipif(not native.has("tagidx_build"), reason="native build without the tag index")
+@pytest.mark.parametrize("fa", [False, True])
+@pytest.mark.parametrize("coact", [False, True])
+def test_compact_with_tag_index_matches_materialized(tmp_path, monkeypatch, coact, fa):
+    """Sidecar handles hold document numbers, not strings; every output still matches.
+
+    The tag index readers return integer-ID tiers (``kind == "ord"``): ranks,
+    lookups, union counts and RRF sums are computed on document numbers, whose
+    order is gene_id byte order, and only the ids asked for become strings.
+    """
+    from cymatix_context.storage.tagidx import build_tag_index
+
+    store = _make_store(tmp_path, coact=coact, filename_anchor_enabled=fa)
+    try:
+        monkeypatch.setenv("CYMATIX_TAGIDX", "0")
+        full = _run(store, monkeypatch, compact=False)
+        build_tag_index(store.path)
+        monkeypatch.setenv("CYMATIX_TAGIDX", "1")
+        monkeypatch.setenv("CYMATIX_TAG_CLEAN_FASTPATH", "1")
+        assert store._tag_clean_snapshot(block=True)
+        kinds = []
+        orig = native.tier_union_len
+        monkeypatch.setattr(native, "tier_union_len",
+                            lambda tiers: kinds.extend(t.kind for t in tiers) or orig(tiers))
+        used = store._tagidx_used
+        fast = _run(store, monkeypatch, compact=True)
+    finally:
+        store.close()
+    assert store._tagidx_used > used
+    assert kinds and set(kinds) == {"ord"}
+    for key in _KEYS:
+        assert fast[key] == full[key], key
+
+
 def test_small_pool_takes_materialized_path_and_matches(tmp_path, monkeypatch):
     store = _make_store(tmp_path)
     try:
