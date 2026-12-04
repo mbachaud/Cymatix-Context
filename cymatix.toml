@@ -703,6 +703,13 @@ max_item_chars = 8000                   # Per-item text cap sent to the provider
 # point precision 0.826 @ coverage 1.4% on the union set ("know means
 # >4-in-5 right, rarely fires"). See
 # docs/benchmarks/2026-07-06-know-logistic-calibration.md.
+#
+# STATUS (#535): these betas predate RRF-scale scores and dense-off, so at
+# shipped settings confidence never reaches emit_floor and every response is
+# a miss (ERB 947k max 0.329; AUC 0.41 across 30 corpora). know fires only
+# after per-store calibration: model = "lanes" + scripts/calibrate_know_store.py
+# (and freshness_basis = "source" on static stores). See docs/SETUP.md,
+# "Confidence calibration".
 emit_floor      = 0.45
 s_ref           = 4.2503
 g_ref           = 0.4386

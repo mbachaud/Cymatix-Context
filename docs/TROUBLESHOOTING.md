@@ -834,6 +834,38 @@ reviewers can see what data the threshold was fit against.
 
 ---
 
+## Every query returns `miss`, never `know`
+
+**Symptom.** `/context` and `/context/packet` answer every query with
+`miss { reason: "sparse" }` (or `"stale"`), even when the delivered context
+plainly contains the answer.
+
+**Cause.** Expected at shipped settings (#535). The `[know]` betas in
+`cymatix.toml` were fit on 2026-07-06 for additive fusion with dense on.
+Under the current defaults (RRF, dense off) the confidence never reaches
+`emit_floor = 0.45`: on ERB 947k the highest confidence is 0.329. A
+`"stale"` reason on an unchanged store usually comes from the freshness
+clock, which marks a static store stale about 15 days after ingest.
+
+**Fix.** Treat an uncalibrated `miss(reason="sparse")` as "not calibrated",
+and use the delivered context. To get `know` on your store, follow
+[SETUP.md, "Confidence calibration"](SETUP.md#confidence-calibration-optional-recommended-after-stage-1-bench-output-exists):
+`[context] freshness_basis = "source"` for static stores, `[know] model =
+"lanes"`, then `scripts/calibrate_know_store.py` on labelled queries from
+that store. The script refuses (exit 2, `no_usable_floor`) when the store
+cannot support a confident `know` at your target precision; that is a real
+answer, not a failure.
+
+**Verify.** After pasting the written `[know]` block and restarting, replay
+some labelled queries: `know` should appear on roughly the held-out
+coverage the calibration report printed, at about its precision.
+
+**Prevention.** Recalibrate after a large ingest or a change to fusion or
+retrieval lanes; the Platt pair and floor are fit to one store's score
+distribution.
+
+---
+
 ## When to file an issue
 
 If your symptom does not match any section above and `/health`

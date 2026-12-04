@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **docs(know): `know` needs per-store calibration at shipped settings
+  (#535).** The shipped `[know]` betas predate RRF-scale scores and dense-off,
+  so confidence never reaches `emit_floor` and every response is a `miss`
+  (ERB 947k max 0.329; AUC 0.41 across 30 corpora). No default changes: the
+  README contract note, `cymatix.toml`, `docs/api/context-endpoint.md`,
+  `docs/SETUP.md` ("Confidence calibration") and a new TROUBLESHOOTING entry
+  now say so and give the opt-in route (`freshness_basis = "source"`,
+  `[know] model = "lanes"`, `scripts/calibrate_know_store.py`).
 - **perf(native): tag index tiers hold document numbers, not `gene_id`
   strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
   handles) now carry sidecar document numbers, whose order is `gene_id` byte
