@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **fix(deps): cap `opentelemetry-api<1.46`.** FastAPI 0.165 depends on
+  `opentelemetry-api` and its request telemetry passes `get_logger` arguments
+  positionally, which 1.46 made keyword-only, so on a fresh install every
+  HTTP request raised `TypeError`. The cap restores it; lift it once FastAPI
+  ships a fix.
 - **perf(ingest): `cymatix ingest --workers N` tags files in parallel.** Pass 1
   (chunk + CPU tagger, which is ~87% spaCy) runs in a spawn process pool; Pass
   2 (the store write) stays in the main process and commits in input order, so
