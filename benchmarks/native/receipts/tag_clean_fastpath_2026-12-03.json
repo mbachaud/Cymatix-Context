@@ -1,0 +1,120 @@
+{
+  "what": "tag clean fast path (trigger-counter snapshot) vs beta, 4 workers, shipped config",
+  "date": "2026-12-03",
+  "base_sha": "0b528d83 (beta)",
+  "head_branch": "claude/tag-scan-clean-fastpath",
+  "head_sha": "d7b49a10",
+  "native_build": "cymatix_native ABI 9 built from the head tree; same build in both arms",
+  "beds_run_on": "byte copies (db + -wal) so the shared beds never got the new schema",
+  "harness": "F:/tmp/speed-deep-2026-12-03/throughput.py via tp.ps1 (Scope 1, Compact 1)",
+  "beds": {
+    "erb_947k": {
+      "bed": "F:\\tmp\\board10-v0130-2026-12-02\\erb947k\\erb_blob_v09x.db",
+      "bed_bytes": 25079242752,
+      "needles": "benchmarks/dogfood/erb/needles_resolved_v09x_full.json",
+      "gold": "benchmarks/dogfood/erb/gold_by_needle_v09x.json",
+      "base": {
+        "workers": 4,
+        "n": 470,
+        "query_wall_s": 89.88,
+        "qps": 5.229,
+        "p50_ms": 607.26,
+        "p95_ms": 1637.32,
+        "mean_ms": 727.8,
+        "cpu_s_total": 549.5,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "head": {
+        "workers": 4,
+        "n": 470,
+        "query_wall_s": 64.48,
+        "qps": 7.289,
+        "p50_ms": 432.64,
+        "p95_ms": 1228.61,
+        "mean_ms": 523.2,
+        "cpu_s_total": 349.5,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "diffs": {
+        "n_common": 470,
+        "only_base": 0,
+        "only_head": 0,
+        "delivered": 0,
+        "ranked": 0,
+        "ctx_sha1": 0
+      }
+    },
+    "erb_c580": {
+      "bed": "F:\\tmp\\grain_erb_full_c580_2026-10-16\\erb_full_c580_lean.db",
+      "bed_bytes": 37135077376,
+      "needles": "benchmarks/dogfood/erb/needles_resolved_grain580_full.json",
+      "gold": "archive/benchmarks/dogfood/erb/gold_by_needle_grain580.json",
+      "base": {
+        "workers": 4,
+        "n": 470,
+        "query_wall_s": 392.42,
+        "qps": 1.198,
+        "p50_ms": 2626.1,
+        "p95_ms": 8208.63,
+        "mean_ms": 3184.1,
+        "cpu_s_total": 2441.6,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "head": {
+        "workers": 4,
+        "n": 470,
+        "query_wall_s": 277.4,
+        "qps": 1.694,
+        "p50_ms": 1779.5,
+        "p95_ms": 6634.99,
+        "mean_ms": 2248.9,
+        "cpu_s_total": 1476.4,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "diffs": {
+        "n_common": 470,
+        "only_base": 0,
+        "only_head": 0,
+        "delivered": 0,
+        "ranked": 0,
+        "ctx_sha1": 0
+      }
+    }
+  }
+}

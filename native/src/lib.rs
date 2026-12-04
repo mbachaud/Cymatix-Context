@@ -9,6 +9,7 @@ pub mod bm25;
 pub mod coverage;
 pub mod rrf;
 pub mod scan;
+pub mod tagidx;
 pub mod tags;
 pub mod tier;
 
@@ -188,7 +189,7 @@ mod py {
     /// Run exact-tag postings fetch + inverted parallel validity check +
     /// Tier-1 scoring + lex_anchor scoring in one Rust pass with GIL released.
     #[pyfunction]
-    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0))]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan(
         py: Python<'_>,
@@ -206,6 +207,7 @@ mod py {
         workers: usize,
         tag_idf_enabled: bool,
         tag_df_cap: f64,
+        skip_validation: bool,
     ) -> PyResult<(Vec<(String, f64)>, Vec<(String, f64)>)> {
         let rp = py_to_sql_values(rows_params)?;
         let vp = py_to_sql_values(valid_prefix_params)?;
@@ -225,6 +227,7 @@ mod py {
                 workers,
                 tag_idf_enabled,
                 tag_df_cap,
+                skip_validation,
             )
         });
         match res {
@@ -233,32 +236,47 @@ mod py {
         }
     }
 
-    /// A tier's `(gene_id, score)` pairs held in Rust, original order.
+    /// A tier's `(gene_id, score)` pairs held in Rust, original order. Holds
+    /// either gene_id strings (`kind == "str"`) or tag index sidecar document
+    /// numbers (`kind == "ord"`); every method gives the same answer for both.
     #[pyclass(name = "NativeTier", frozen)]
     struct PyTier {
-        pairs: crate::tier::Pairs,
+        inner: crate::tier::Tier,
     }
 
     #[pymethods]
     impl PyTier {
         fn __len__(&self) -> usize {
-            self.pairs.len()
+            self.inner.len()
+        }
+
+        /// `"str"` (gene_id strings) or `"ord"` (sidecar document numbers).
+        #[getter]
+        fn kind(&self) -> &'static str {
+            self.inner.kind()
         }
 
         /// Materialize as a Python list (the legacy return shape).
-        fn to_list(&self) -> Vec<(String, f64)> {
-            self.pairs.as_ref().clone()
+        fn to_list(&self, py: Python<'_>) -> Vec<(String, f64)> {
+            let inner = self.inner.clone();
+            py.detach(|| inner.to_pairs().as_ref().clone())
         }
 
         /// `[(index, score) | None]`: first occurrence of each id.
         fn lookup(&self, py: Python<'_>, ids: Vec<String>) -> Vec<Option<(usize, f64)>> {
-            let pairs = self.pairs.clone();
-            py.detach(|| crate::tier::lookup(&pairs, &ids))
+            let inner = self.inner.clone();
+            py.detach(|| inner.lookup(&ids))
         }
     }
 
     fn tier(pairs: Vec<(String, f64)>) -> PyTier {
-        PyTier { pairs: std::sync::Arc::new(pairs) }
+        PyTier { inner: crate::tier::Tier::Str(std::sync::Arc::new(pairs)) }
+    }
+
+    fn ord_tier(idx: &std::sync::Arc<crate::tagidx::TagIdx>, pairs: Vec<(u32, f64)>) -> PyTier {
+        PyTier {
+            inner: crate::tier::Tier::Ord { idx: idx.clone(), pairs: std::sync::Arc::new(pairs) },
+        }
     }
 
     /// `tag_prefix_scan` returning a `NativeTier` handle.
@@ -279,7 +297,7 @@ mod py {
 
     /// `tag_exact_and_lex_scan` returning `(NativeTier, NativeTier)` handles.
     #[pyfunction]
-    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0))]
+    #[pyo3(signature = (db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size, batch=500, workers=1, tag_idf_enabled=false, tag_df_cap=0.0, skip_validation=false))]
     #[allow(clippy::too_many_arguments)]
     fn tag_exact_and_lex_scan_h(
         py: Python<'_>,
@@ -297,6 +315,7 @@ mod py {
         workers: usize,
         tag_idf_enabled: bool,
         tag_df_cap: f64,
+        skip_validation: bool,
     ) -> PyResult<(PyTier, PyTier)> {
         let rp = py_to_sql_values(rows_params)?;
         let vp = py_to_sql_values(valid_prefix_params)?;
@@ -304,7 +323,7 @@ mod py {
             crate::tags::tag_exact_and_lex(
                 &db_path, &rows_sql, &rp, &valid_prefix_sql, &vp, &query_terms,
                 tag_exact_weight, lex_anchor_weight, total_genes_est, cache_size,
-                batch, workers, tag_idf_enabled, tag_df_cap,
+                batch, workers, tag_idf_enabled, tag_df_cap, skip_validation,
             )
         });
         match res {
@@ -332,11 +351,95 @@ mod py {
         py.detach(|| crate::coverage::coverage_features(&query, &docs))
     }
 
+    /// Build the tag index sidecar; `(n_docs, n_tags, n_postings, n_skipped, bytes)`.
+    #[pyfunction]
+    fn tagidx_build(py: Python<'_>, db_path: String, out_path: String, gen: i64) -> PyResult<(u64, u64, u64, u64, u64)> {
+        py.detach(|| crate::tagidx::build(&db_path, &out_path, gen))
+            .map(|s| (s.n_docs, s.n_tags, s.n_postings, s.n_skipped, s.bytes))
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
+    /// Tier 1 + lex_anchor from the sidecar (generation `gen` or an error).
+    #[pyfunction]
+    #[pyo3(signature = (idx_path, gen, query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est, tag_idf_enabled=false, tag_df_cap=0.0, handles=false))]
+    #[allow(clippy::too_many_arguments)]
+    fn tagidx_exact_and_lex(
+        py: Python<'_>,
+        idx_path: String,
+        gen: i64,
+        query_terms: Vec<String>,
+        tag_exact_weight: f64,
+        lex_anchor_weight: f64,
+        total_genes_est: usize,
+        tag_idf_enabled: bool,
+        tag_df_cap: f64,
+        handles: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let ix = py
+            .detach(|| crate::tagidx::get(&idx_path, gen))
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+        if handles {
+            // Document numbers end to end; strings only for ids asked for.
+            let (te, la) = py.detach(|| {
+                ix.exact_and_lex_ord(
+                    &query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est,
+                    tag_idf_enabled, tag_df_cap,
+                )
+            });
+            Ok((ord_tier(&ix, te), ord_tier(&ix, la)).into_pyobject(py)?.into_any().unbind())
+        } else {
+            let r = py.detach(|| {
+                ix.exact_and_lex(
+                    &query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est,
+                    tag_idf_enabled, tag_df_cap,
+                )
+            });
+            Ok((r.tag_exact, r.lex_anchor).into_pyobject(py)?.into_any().unbind())
+        }
+    }
+
+    /// Tier 2 from the sidecar: `bounds` are the prefix SQL's `[lo, hi)` pairs.
+    #[pyfunction]
+    #[pyo3(signature = (idx_path, gen, bounds, weight, handle=false))]
+    fn tagidx_prefix(
+        py: Python<'_>,
+        idx_path: String,
+        gen: i64,
+        bounds: Vec<(String, String)>,
+        weight: f64,
+        handle: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let ix = py
+            .detach(|| crate::tagidx::get(&idx_path, gen))
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
+        if handle {
+            let pairs = py.detach(|| ix.prefix_ord(&bounds, weight));
+            Ok(Py::new(py, ord_tier(&ix, pairs))?.into_any())
+        } else {
+            let pairs = py.detach(|| ix.prefix(&bounds, weight));
+            Ok(pairs.into_pyobject(py)?.into_any().unbind())
+        }
+    }
+
+    /// Drop the cached sidecar map for `path` (all with None).
+    #[pyfunction]
+    #[pyo3(signature = (path=None))]
+    fn tagidx_release(path: Option<String>) {
+        crate::tagidx::release(path.as_deref());
+    }
+
+    /// Feature marker: the tag_exact_and_lex scans accept `skip_validation`
+    /// (additive; `native.has("tag_scan_skip_validation")`, no ABI bump).
+    #[pyfunction]
+    fn tag_scan_skip_validation() -> bool {
+        true
+    }
+
     /// Distinct gene_ids across tiers.
     #[pyfunction]
     fn tier_union_len(py: Python<'_>, tiers: Vec<Py<PyTier>>) -> usize {
-        let lists: Vec<crate::tier::Pairs> = tiers.iter().map(|t| t.get().pairs.clone()).collect();
-        py.detach(|| crate::tier::union_len(&lists))
+        let lists: Vec<crate::tier::Tier> = tiers.iter().map(|t| t.get().inner.clone()).collect();
+        py.detach(|| crate::tier::union_len_tiers(&lists))
     }
 
     /// RRF that keeps tiers and scores only the ids asked for (exact vs
@@ -361,7 +464,7 @@ mod py {
 
         fn add_tier_handle(&mut self, tier: &Bound<'_, PyTier>, weight: f64) -> PyResult<()> {
             self.inner
-                .add_tier(tier.get().pairs.clone(), weight)
+                .add(tier.get().inner.clone(), weight)
                 .map_err(pyo3::exceptions::PyValueError::new_err)
         }
 
@@ -494,8 +597,13 @@ mod py {
         m.add_function(wrap_pyfunction!(tag_prefix_scan_h, m)?)?;
         m.add_function(wrap_pyfunction!(tag_exact_and_lex_scan_h, m)?)?;
         m.add_function(wrap_pyfunction!(tier_union_len, m)?)?;
+        m.add_function(wrap_pyfunction!(tagidx_build, m)?)?;
+        m.add_function(wrap_pyfunction!(tagidx_exact_and_lex, m)?)?;
+        m.add_function(wrap_pyfunction!(tagidx_prefix, m)?)?;
+        m.add_function(wrap_pyfunction!(tagidx_release, m)?)?;
         m.add_function(wrap_pyfunction!(coverage_scan, m)?)?;
         m.add_function(wrap_pyfunction!(coverage_features, m)?)?;
+    m.add_function(wrap_pyfunction!(tag_scan_skip_validation, m)?)?;
         Ok(())
     }
 }

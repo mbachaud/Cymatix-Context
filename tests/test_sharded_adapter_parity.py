@@ -164,6 +164,13 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # #493 perf (PR #508): shared Tier-1/lex_anchor posting fetch, internal
     # to query_docs on a single .db; each shard's store runs its own.
     "_tag_postings", "_tag_postings_sql", "_tag_postings_with_df",
+    # Tag clean fast path: per-.db snapshot (connection, counter key, rebuild)
+    # used inside query_docs; each shard's store keeps its own.
+    "_tag_clean_snapshot", "_tag_clean_key", "_tag_clean_key_locked",
+    "_rebuild_tag_snapshot", "_rebuild_tag_snapshot_locked", "_close_tag_snapshot",
+    # Tag index sidecar: per-.db <db>.tagidx generation check and the Tier-2
+    # range helper it shares with the prefix SQL; each shard reads its own.
+    "_tagidx_gen", "_tag_prefix_bounds",
     # #552 perf: single-.db Rust scan target and Tier-2/3 SQL overlap pool;
     # each shard's KnowledgeStore owns its own connection pool and overlap workers.
     "_native_scan_target", "_tier_overlap_pool", "_tier_submit",

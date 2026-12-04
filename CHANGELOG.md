@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- **perf(native): tag index tiers hold document numbers, not `gene_id`
+  strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
+  handles) now carry sidecar document numbers, whose order is `gene_id` byte
+  order. Scoring, RRF ranks and tie-breaks, lookups and the union count work
+  on them directly, and only documents that are asked for become strings. No
+  Python change; `NativeTier.kind` reports `"str"` or `"ord"`. 4 workers, 470
+  ERB needles: 947k 30.9 s (sidecar with string tiers) -> 12.2 s (beta
+  91.3 s); c580 (5.15M chunks) 138.2 -> 35.6 s (beta 398.7 s); delivered,
+  ranked and context identical on all 470 in every arm on both beds
+  (`benchmarks/native/receipts/tag_ordinal_tiers_2026-12-04.json`).
+- **perf(retrieval, EXPERIMENTAL, opt-in by building it): tag index sidecar
+  `<db>.tagidx`.** The tag tiers read their postings from a memory-mapped file
+  (the sorted `gene_id` table, the sorted tag dictionary, each tag's postings
+  as integer document numbers in `gene_id` order) instead of `promoter_index`,
+  with identical output. Build with `scripts/build_tag_index.py <db>` (947k:
+  31 s, 217 MB; c580: 95 s, 529 MB). It is read only on a store that passes the
+  tag clean check and is unchanged since the build: `tagidx_state(gen, dirty)`
+  plus six triggers mark it stale on the first document or postings write, and
+  queries read SQL until the next build. The reader validates the whole file
+  on open. Off with `CYMATIX_TAGIDX=0`. 4 workers, 470 ERB needles: 947k
+  92.4 s (beta) / 66.1 s (tag clean fast path) -> 30.4 s; c580 (5.15M chunks)
+  390.3 / 279.6 -> 130.3 s; delivered, ranked and context identical on all 470
+  in every arm on both beds
+  (`benchmarks/native/receipts/tag_index_sidecar_2026-12-03.json`).
+- **perf(retrieval): tag tiers skip per-document validity checks on a clean
+  store.** Tier 1 (tag_exact + lex_anchor) and Tier 2 (tag_prefix) checked every
+  matched id against `genes` (not cold, row exists): 30k-220k ids per query at
+  947k, all passing. The store now snapshots "no cold documents and no orphan
+  postings" and, while that holds and the query has no party filter or
+  prefilter, skips the check (Rust `skip_validation`, additive, no ABI bump).
+  The snapshot is keyed on a new one-row counter `tag_clean_gen`, bumped by six
+  triggers only on writes that can change the fact (document insert/delete, a
+  real chromatin or id change, postings whose document row is missing), so
+  per-query health_log and touch writes leave it valid. Each tier re-reads the
+  key after its scan and redoes it validated if it moved. Created on the first
+  writable open (a read-first check, so re-opens take no write lock); bare
+  bulk-insert cost 14.3 -> 16.8 us/row. Off with `CYMATIX_TAG_CLEAN_FASTPATH=0`.
+  4 workers, 470 ERB needles, vs beta 0b528d83: 947k 89.9 -> 64.5 s (CPU 550 ->
+  350 s), c580 (5.15M chunks) 392 -> 277 s (CPU 2442 -> 1476 s); delivered,
+  ranked and context identical on all 470 on both beds
+  (`benchmarks/native/receipts/tag_clean_fastpath_2026-12-03.json`).
 - **fix(rerank): the context manager no longer undoes a store-side rerank.**
   The #341 pre-cap rerank reordered the store's ranking, but the candidate
   refiners and tier cuts re-sort by `last_query_scores`, which still held the

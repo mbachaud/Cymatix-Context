@@ -20,6 +20,8 @@ python = ["dep:pyo3"]
 pyo3 = { version = "0.27", optional = true, features = ["abi3-py311"] }
 # Block-Max WAND BM25 sidecar index (#552 / v0.13).
 tantivy = { version = "0.22", default-features = false, features = ["mmap"] }
+# Tag index sidecar (`<db>.tagidx`); already in the tree through tantivy.
+memmap2 = "0.9"
 
 # On Windows, bundle SQLite into the extension (Windows file locks are
 # per-HANDLE so two SQLite copies in one process are safe). On POSIX (Linux /
