@@ -627,6 +627,7 @@ EXPECTED_ROUTES = {
     "/api/shutdown",
     "/api/state",
     "/api/state/panels",
+    "/api/sync/rescan",
     "/docs",
     "/docs/oauth2-redirect",
     "/openapi.json",

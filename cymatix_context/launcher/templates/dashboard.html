@@ -54,4 +54,48 @@
       </form>
     </div>
   </div>
+
+  {# File-type filter & exclusion modal (lives outside #panels so the 2s poll never clobbers edits). #}
+  <div class="modal-backdrop" data-filters-modal hidden>
+    <div class="modal modal--filters" role="dialog" aria-modal="true" aria-labelledby="filters-modal-title">
+      <button class="btn btn--mini modal-close" data-filters-modal-close
+              type="button" aria-label="Dismiss dialog">&#10005;</button>
+      <h2 id="filters-modal-title">Sync file filters</h2>
+      <p class="muted">Choose which file types and folders this knowledge store indexes.</p>
+      <div class="filter-presets">
+        <button type="button" class="btn btn--mini" data-filter-preset="docs">Docs</button>
+        <button type="button" class="btn btn--mini" data-filter-preset="code">Code</button>
+        <button type="button" class="btn btn--mini" data-filter-preset="data">Notes &amp; Data</button>
+        <button type="button" class="btn btn--mini" data-filter-preset="all">All Defaults</button>
+      </div>
+      <form class="filters-form" data-filters-form>
+        <input type="hidden" name="store_path" data-filters-store-path />
+        <label class="filters-field">
+          <span>Included file extensions <span class="muted">(comma-separated)</span></span>
+          <input type="text" name="include" data-filters-include placeholder=".md, .txt, .py, .ts, .json" />
+        </label>
+        <label class="filters-field">
+          <span>Excluded folders <span class="muted">(comma-separated)</span></span>
+          <input type="text" name="exclude" data-filters-exclude placeholder=".git, node_modules, .venv, dist, build" />
+        </label>
+        <div class="filters-size-row">
+          <label class="filters-field">
+            <span>Max file size</span>
+            <input type="number" name="max_size_val" data-filters-max-val min="1" step="any" value="2" />
+          </label>
+          <label class="filters-field">
+            <span>Unit</span>
+            <select name="max_size_unit" data-filters-max-unit>
+              <option value="KB">KB</option>
+              <option value="MB" selected>MB</option>
+            </select>
+          </label>
+        </div>
+        <div class="filters-actions">
+          <span class="muted" data-filters-status aria-live="polite"></span>
+          <button type="submit" class="btn btn--mini">Save filters</button>
+        </div>
+      </form>
+    </div>
+  </div>
 {% endblock %}

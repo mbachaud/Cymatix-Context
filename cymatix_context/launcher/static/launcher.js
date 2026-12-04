@@ -762,3 +762,166 @@
     }
   });
 })();
+
+
+/* Simple (default) vs Advanced mode + File Filters modal + Sync Now */
+(function () {
+  "use strict";
+  if (typeof document === "undefined" || !document.body) return;
+
+  const UI_MODE_KEY = "cymatix-ui-mode";
+  const FILTER_PRESETS = {
+    docs: [".md", ".txt", ".rst", ".pdf", ".docx"],
+    code: [".py", ".ts", ".js", ".rs", ".go", ".java", ".c", ".cpp", ".h"],
+    data: [".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv"],
+    all: [".txt", ".md", ".rst", ".py", ".ts", ".js", ".json", ".toml", ".yml", ".yaml"],
+  };
+
+  function applyUiMode(mode) {
+    const next = mode === "advanced" ? "advanced" : "simple";
+    document.body.dataset.uiMode = next;
+    const btn = document.querySelector("[data-action='ui-mode-toggle']");
+    if (btn) {
+      btn.setAttribute("aria-pressed", next === "advanced" ? "true" : "false");
+      btn.textContent = next === "advanced" ? "Simple view" : "Advanced view";
+    }
+    try {
+      if (window.localStorage) window.localStorage.setItem(UI_MODE_KEY, next);
+    } catch (_err) {
+      // Optional storage.
+    }
+  }
+
+  let initialMode = "simple";
+  try {
+    if (window.localStorage) {
+      const saved = window.localStorage.getItem(UI_MODE_KEY);
+      if (saved === "advanced" || saved === "simple") initialMode = saved;
+    }
+  } catch (_err) {
+    // Ignore storage failures.
+  }
+  applyUiMode(initialMode);
+
+  const modal = document.querySelector("[data-filters-modal]");
+  const form = document.querySelector("[data-filters-form]");
+  const pathInput = document.querySelector("[data-filters-store-path]");
+  const incInput = document.querySelector("[data-filters-include]");
+  const excInput = document.querySelector("[data-filters-exclude]");
+  const maxValInput = document.querySelector("[data-filters-max-val]");
+  const maxUnitSelect = document.querySelector("[data-filters-max-unit]");
+  const statusEl = document.querySelector("[data-filters-status]");
+
+  function splitCsv(raw) {
+    return String(raw || "")
+      .split(/[\s,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function openFiltersModal(btn) {
+    if (!modal || !pathInput || !incInput || !excInput) return;
+    pathInput.value = btn.getAttribute("data-store-path") || "";
+    try {
+      const inc = JSON.parse(btn.getAttribute("data-sync-include") || "[]");
+      incInput.value = Array.isArray(inc) ? inc.join(", ") : "";
+    } catch (_e) {
+      incInput.value = "";
+    }
+    try {
+      const exc = JSON.parse(btn.getAttribute("data-sync-exclude") || "[]");
+      excInput.value = Array.isArray(exc) ? exc.join(", ") : "";
+    } catch (_e) {
+      excInput.value = "";
+    }
+    const maxBytes = parseInt(btn.getAttribute("data-sync-max-bytes") || "2000000", 10);
+    if (maxValInput && maxUnitSelect && Number.isFinite(maxBytes) && maxBytes > 0) {
+      if (maxBytes >= 1024 * 1024 && maxBytes % (1024 * 1024) === 0) {
+        maxValInput.value = String(maxBytes / (1024 * 1024));
+        maxUnitSelect.value = "MB";
+      } else if (maxBytes >= 1024 * 1024) {
+        maxValInput.value = (maxBytes / (1024 * 1024)).toFixed(1);
+        maxUnitSelect.value = "MB";
+      } else {
+        maxValInput.value = String(Math.max(1, Math.round(maxBytes / 1024)));
+        maxUnitSelect.value = "KB";
+      }
+    }
+    if (statusEl) statusEl.textContent = "";
+    modal.hidden = false;
+  }
+
+  document.addEventListener("click", (ev) => {
+    const target = ev.target && ev.target.closest ? ev.target.closest("[data-action], [data-filter-preset], [data-filters-modal-close]") : null;
+    if (!target) return;
+
+    if (target.hasAttribute("data-filters-modal-close")) {
+      if (modal) modal.hidden = true;
+      return;
+    }
+
+    const preset = target.getAttribute("data-filter-preset");
+    if (preset && FILTER_PRESETS[preset] && incInput) {
+      incInput.value = FILTER_PRESETS[preset].join(", ");
+      return;
+    }
+
+    const action = target.getAttribute("data-action");
+    if (action === "ui-mode-toggle") {
+      applyUiMode(document.body.dataset.uiMode === "advanced" ? "simple" : "advanced");
+    } else if (action === "store-open-filters") {
+      openFiltersModal(target);
+    } else if (action === "store-sync-now") {
+      const prevText = target.textContent;
+      target.disabled = true;
+      target.textContent = "Syncing…";
+      fetch("/api/sync/rescan", { method: "POST" })
+        .then((r) => {
+          target.textContent = r.ok ? "Synced" : "Sync failed";
+        })
+        .catch(() => {
+          target.textContent = "Sync failed";
+        })
+        .finally(() => {
+          setTimeout(() => {
+            target.disabled = false;
+            target.textContent = prevText;
+          }, 1800);
+        });
+    }
+  });
+
+  if (form) {
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (!pathInput || !incInput || !excInput) return;
+      const mult = maxUnitSelect && maxUnitSelect.value === "KB" ? 1024 : 1024 * 1024;
+      const numVal = parseFloat((maxValInput && maxValInput.value) || "2");
+      const maxBytes = Number.isFinite(numVal) && numVal > 0 ? Math.round(numVal * mult) : 2000000;
+      if (statusEl) statusEl.textContent = "Saving…";
+      try {
+        const resp = await fetch("/api/genome/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            path: pathInput.value,
+            sync_include: splitCsv(incInput.value),
+            sync_exclude: splitCsv(excInput.value),
+            sync_max_file_bytes: maxBytes,
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          if (statusEl) statusEl.textContent = data.error || `Error (HTTP ${resp.status})`;
+          return;
+        }
+        if (statusEl) statusEl.textContent = data.restarting ? "Saved — restarting server…" : "Saved.";
+        setTimeout(() => {
+          if (modal) modal.hidden = true;
+        }, 500);
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message || "Save failed";
+      }
+    });
+  }
+})();

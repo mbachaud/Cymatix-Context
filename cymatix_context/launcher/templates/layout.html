@@ -65,7 +65,13 @@
           <h1>Cymatix Dashboard</h1>
         </div>
       </div>
-      <div class="header-meta">launcher :{{ launcher_port }}</div>
+      <div class="header-meta">
+        <button type="button" class="btn btn--mini mode-toggle" data-action="ui-mode-toggle"
+                aria-pressed="false" title="Switch between Simple (default) and Advanced operator view">
+          Advanced view
+        </button>
+        <span class="header-port">launcher :{{ launcher_port }}</span>
+      </div>
     </header>
 
     <main class="app-main">

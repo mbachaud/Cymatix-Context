@@ -520,7 +520,15 @@ def create_app(
         active store restarts the server so it opens with the new settings.
         """
         from . import genome_registry
-        from ..store_settings import MIN_INTERVAL_S, load_settings, save_settings
+        from ..store_settings import (
+            MAX_MAX_FILE_BYTES,
+            MIN_INTERVAL_S,
+            MIN_MAX_FILE_BYTES,
+            load_settings,
+            normalize_excludes,
+            normalize_extensions,
+            save_settings,
+        )
 
         body = await request.json()
         if not isinstance(body, dict) or not body.get("path"):
@@ -530,7 +538,10 @@ def create_app(
         if str(target).lower() not in known:
             return JSONResponse({"ok": False, "error": "unknown knowledge store"}, status_code=404)
 
-        fields = ("frozen", "sync_enabled", "sync_roots", "sync_interval_s")
+        fields = (
+            "frozen", "sync_enabled", "sync_roots", "sync_interval_s",
+            "sync_include", "sync_exclude", "sync_max_file_bytes",
+        )
         if not any(k in body for k in fields):
             return JSONResponse({"ok": False, "error": "nothing to change"}, status_code=400)
         settings = load_settings(target)
@@ -560,6 +571,30 @@ def create_app(
             if isinstance(iv, bool) or not isinstance(iv, (int, float)):
                 return JSONResponse({"ok": False, "error": "'sync_interval_s' must be a number"}, status_code=400)
             settings.sync_interval_s = max(MIN_INTERVAL_S, float(iv))
+        if "sync_include" in body:
+            inc = body["sync_include"]
+            if inc is None:
+                settings.sync_include = None
+            elif isinstance(inc, list) and all(isinstance(x, str) for x in inc):
+                settings.sync_include = normalize_extensions(inc)
+            else:
+                return JSONResponse({"ok": False, "error": "'sync_include' must be a list of extensions"}, status_code=400)
+        if "sync_exclude" in body:
+            exc_list = body["sync_exclude"]
+            if exc_list is None:
+                settings.sync_exclude = None
+            elif isinstance(exc_list, list) and all(isinstance(x, str) for x in exc_list):
+                settings.sync_exclude = normalize_excludes(exc_list)
+            else:
+                return JSONResponse({"ok": False, "error": "'sync_exclude' must be a list of names"}, status_code=400)
+        if "sync_max_file_bytes" in body:
+            mfb = body["sync_max_file_bytes"]
+            if mfb is None:
+                settings.sync_max_file_bytes = None
+            elif isinstance(mfb, int) and not isinstance(mfb, bool):
+                settings.sync_max_file_bytes = max(MIN_MAX_FILE_BYTES, min(MAX_MAX_FILE_BYTES, mfb))
+            else:
+                return JSONResponse({"ok": False, "error": "'sync_max_file_bytes' must be an integer"}, status_code=400)
         try:
             save_settings(target, settings)
         except OSError as exc:
@@ -578,6 +613,31 @@ def create_app(
 
         threading.Thread(target=_worker, name="cymatix-store-settings", daemon=True).start()
         return JSONResponse({"ok": True, "restarting": True}, status_code=202)
+
+    @app.post("/api/sync/rescan")
+    async def api_sync_rescan():
+        """Trigger an immediate delta-sync pass on the active Cymatix server."""
+        if not supervisor.is_running():
+            return JSONResponse({"ok": False, "error": "Cymatix server is not running"}, status_code=503)
+        import httpx as _httpx
+
+        host = getattr(supervisor, "cymatix_host", None)
+        if not isinstance(host, str) or not host or host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        port = getattr(supervisor, "cymatix_port", None)
+        if not isinstance(port, int):
+            port = primary_lane.port
+        headers = {}
+        admin_tok = getattr(supervisor, "admin_token", "") or ""
+        if isinstance(admin_tok, str) and admin_tok:
+            headers["Authorization"] = f"Bearer {admin_tok}"
+        try:
+            async with _httpx.AsyncClient(follow_redirects=False, timeout=10.0) as client:
+                resp = await client.post(f"http://{host}:{port}/sync/rescan", headers=headers)
+            data = resp.json() if resp.content else {}
+            return JSONResponse(data, status_code=resp.status_code)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=502)
 
     @app.post("/api/genome/select")
     async def api_genome_select(request: Request):
