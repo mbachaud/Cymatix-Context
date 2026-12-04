@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **perf(retrieval, EXPERIMENTAL, opt-in by building it): tag index sidecar
+  `<db>.tagidx`.** The tag tiers read their postings from a memory-mapped file
+  (the sorted `gene_id` table, the sorted tag dictionary, each tag's postings
+  as integer document numbers in `gene_id` order) instead of `promoter_index`,
+  with identical output. Build with `scripts/build_tag_index.py <db>` (947k:
+  31 s, 217 MB; c580: 95 s, 529 MB). It is read only on a store that passes the
+  tag clean check and is unchanged since the build: `tagidx_state(gen, dirty)`
+  plus six triggers mark it stale on the first document or postings write, and
+  queries read SQL until the next build. The reader validates the whole file
+  on open. Off with `CYMATIX_TAGIDX=0`. 4 workers, 470 ERB needles: 947k
+  92.4 s (beta) / 66.1 s (tag clean fast path) -> 30.4 s; c580 (5.15M chunks)
+  390.3 / 279.6 -> 130.3 s; delivered, ranked and context identical on all 470
+  in every arm on both beds
+  (`benchmarks/native/receipts/tag_index_sidecar_2026-12-03.json`).
 - **perf(retrieval): tag tiers skip per-document validity checks on a clean
   store.** Tier 1 (tag_exact + lex_anchor) and Tier 2 (tag_prefix) checked every
   matched id against `genes` (not cold, row exists): 30k-220k ids per query at
