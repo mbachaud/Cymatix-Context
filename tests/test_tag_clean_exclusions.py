@@ -117,6 +117,8 @@ TERM_SETS = [
 ]
 
 
+@pytest.mark.skipif(not native.has("tag_clean_exclude"),
+                    reason="native build without the exclude kernels")
 @pytest.mark.parametrize("terms", TERM_SETS)
 @pytest.mark.parametrize("idf,cap", [(False, 0.0), (True, 0.0), (False, 0.5), (True, 0.3)])
 def test_native_exclude_matches_validated_scan(tmp_path, terms, idf, cap):
