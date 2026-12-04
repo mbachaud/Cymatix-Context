@@ -2005,3 +2005,125 @@ body[data-bench-hidden="true"] .tab-bar [data-tab="benchmark"] {
   color: var(--color-accent-strong);
   text-decoration: underline;
 }
+
+
+/* ── Simple (Default) vs Advanced UI Mode + Storage Bar + File Filters ── */
+
+.header-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+body[data-ui-mode="simple"] .tab-bar [data-tab="agents"],
+body[data-ui-mode="simple"] .tab-bar [data-tab="genome"],
+body[data-ui-mode="simple"] .tab-bar [data-tab="monitoring"],
+body[data-bench-hidden="true"] .tab-bar [data-tab="benchmark"],
+body[data-ui-mode="simple"] .header-port,
+body[data-ui-mode="simple"] .panel--switchboard,
+body[data-ui-mode="simple"] .panel--graph-summary,
+body[data-ui-mode="simple"] .panel--parties,
+body[data-ui-mode="simple"] .panel--participants,
+body[data-ui-mode="simple"] .panel--agents,
+body[data-ui-mode="simple"] .panel--models,
+body[data-ui-mode="simple"] .panel--tools,
+body[data-ui-mode="simple"] .panel--genes,
+body[data-ui-mode="simple"] .panel--delivery,
+body[data-ui-mode="simple"] .panel--pipeline,
+body[data-ui-mode="simple"] .panel--bench,
+body[data-ui-mode="simple"] .panel--observability,
+body[data-ui-mode="simple"] .panel--diagnostics {
+  display: none !important;
+}
+
+body[data-ui-mode="simple"] .panel--database,
+body[data-ui-mode="simple"] .panel--host-status,
+body[data-ui-mode="simple"] .panel--empty,
+body[data-ui-mode="simple"] .panel--starting,
+body[data-ui-mode="simple"] .panel--health-warning {
+  display: grid;
+}
+
+.storage-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border);
+  font-size: var(--fs-sm);
+}
+
+.storage-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.storage-card__label {
+  font-weight: 600;
+}
+
+.storage-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.storage-bar__fill {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 160ms ease-out;
+}
+
+.modal--filters {
+  max-width: 520px;
+}
+
+.filter-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 12px;
+}
+
+.filters-form {
+  display: grid;
+  gap: 10px;
+}
+
+.filters-field {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+.filters-field input,
+.filters-field select {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.filters-size-row {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 10px;
+}
+
+.filters-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
