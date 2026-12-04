@@ -174,6 +174,7 @@ pub fn tag_exact_and_lex(
     workers: usize,
     tag_idf_enabled: bool,
     tag_df_cap: f64,
+    skip_validation: bool,
 ) -> Result<ExactAndLexResult, String> {
     if batch == 0 {
         return Err("batch size must be positive".into());
@@ -304,6 +305,17 @@ pub fn tag_exact_and_lex(
 
     // Step 3: Validate `sorted_gids` against `genes` in contiguous 500-id batches
     // (parallel across pooled read-only connections when `eff > 1`).
+    // `skip_validation`: the caller has established that every posting's gene
+    // exists and passes the validity clause (a store snapshot with no cold genes
+    // and no orphan postings, no party/prefilter clause), so the check would
+    // return all-true; skip it.
+    if skip_validation {
+        return Ok(score_exact_and_lex(
+            &vec![true; n_genes], &sorted_gids, &postings, &term_df, &query_term_indices,
+            num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
+            total_genes_est, tag_idf_enabled, tag_df_cap,
+        ));
+    }
     let wanted = effective_workers(n_genes, batch, workers);
     let lease = ExtraWorkerLease::acquire(wanted.saturating_sub(1));
     let eff = 1 + lease.0;
@@ -374,6 +386,31 @@ pub fn tag_exact_and_lex(
         merged
     };
 
+    Ok(score_exact_and_lex(
+        &valid, &sorted_gids, &postings, &term_df, &query_term_indices,
+        num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
+        total_genes_est, tag_idf_enabled, tag_df_cap,
+    ))
+}
+
+/// Step 4 of `tag_exact_and_lex`: Tier-1 and lex_anchor scoring over the
+/// validity mask (shared by the validated and `skip_validation` paths).
+#[allow(clippy::too_many_arguments)]
+fn score_exact_and_lex(
+    valid: &[bool],
+    sorted_gids: &[String],
+    postings: &[Vec<u32>],
+    term_df: &[usize],
+    query_term_indices: &[usize],
+    num_uniq_terms: usize,
+    n_genes: usize,
+    exact_n_genes: usize,
+    tag_exact_weight: f64,
+    lex_anchor_weight: f64,
+    total_genes_est: usize,
+    tag_idf_enabled: bool,
+    tag_df_cap: f64,
+) -> ExactAndLexResult {
     // Step 4: Dense Vec scoring (zero HashMaps, zero String sorts).
     // Apply optional tag_df_cap filter (tags covering > tag_df_cap * exact_n_genes
     // are dropped from Tier 1 while still contributing to lex_anchor below).
@@ -451,7 +488,7 @@ pub fn tag_exact_and_lex(
     let mut lex_anchor: Vec<(String, f64)> = Vec::new();
     let cap = 2.0 * lex_anchor_weight;
     let denom_n = total_genes_est as f64;
-    for &t_idx in &query_term_indices {
+    for &t_idx in query_term_indices.iter() {
         let tf = term_df[t_idx];
         if tf == 0 {
             continue;
@@ -475,10 +512,10 @@ pub fn tag_exact_and_lex(
         }
     }
 
-    Ok(ExactAndLexResult {
+    ExactAndLexResult {
         tag_exact,
         lex_anchor,
-    })
+    }
 }
 
 /// Run the Tier-2 prefix-tag SQL in Rust and multiply `match_count * weight`,
@@ -606,7 +643,7 @@ mod tests {
 
         let serial = tag_exact_and_lex(
             &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, false,
         )
         .unwrap();
         // g1 has 2 postings for 'alpha' -> 6.0; g2 has 1 'alpha' + 1 'alphabet' -> 6.0
@@ -616,7 +653,7 @@ mod tests {
         for w in [2, 4] {
             let par = tag_exact_and_lex(
                 &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-                &qterms, 3.0, 1.5, 100, -2000, 1, w, false, 0.0,
+                &qterms, 3.0, 1.5, 100, -2000, 1, w, false, 0.0, false,
             )
             .unwrap();
             assert_eq!(par, serial, "mismatch at workers={}", w);
@@ -627,9 +664,26 @@ mod tests {
         // 'alphabet' has df=1 (1/3 = 0.333 <= 0.5 -> kept, idf = ln(3/1)/ln(3) = 1.0 -> 3.0).
         let idf_cap = tag_exact_and_lex(
             &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 2, true, 0.5,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 2, true, 0.5, false,
         )
         .unwrap();
+
+        // skip_validation treats every posting's gene as valid: on this DB the
+        // cold gene and the orphan posting then appear, which is exactly why the
+        // caller only passes it for a store snapshot with no cold genes and no
+        // orphans. Without those two ids the output is the validated one.
+        let skipped = tag_exact_and_lex(
+            &path, rows_sql, &rows_params, valid_prefix, &valid_params,
+            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, true,
+        )
+        .unwrap();
+        assert!(skipped.tag_exact.iter().any(|(g, _)| g == "g_cold"));
+        assert!(skipped.tag_exact.iter().any(|(g, _)| g == "orphan"));
+        let keep = |v: &Vec<(String, f64)>| -> Vec<(String, f64)> {
+            v.iter().filter(|(g, _)| g != "g_cold" && g != "orphan").cloned().collect()
+        };
+        assert_eq!(keep(&skipped.tag_exact), serial.tag_exact);
+        assert_eq!(keep(&skipped.lex_anchor), keep(&serial.lex_anchor));
         assert_eq!(idf_cap.tag_exact.len(), 1);
         assert_eq!(idf_cap.tag_exact[0].0, "g2");
         assert!((idf_cap.tag_exact[0].1 - 3.0).abs() < 1e-12);

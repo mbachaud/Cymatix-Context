@@ -1578,6 +1578,7 @@ class KnowledgeStore:
     def _init_db(self) -> None:
         from .storage.ddl import fts5_is_external_content, init_db
         self._fts_available = init_db(self.conn)
+        self._tag_fastpath_used = 0  # queries that took the tag clean fast path
         self._cover_index_builder = None
         if not self.read_only:
             from .storage.ddl import maybe_start_cover_index_build
@@ -3779,6 +3780,110 @@ class KnowledgeStore:
         except RuntimeError:  # pool shut down by a concurrent close()
             return None
 
+    # ── Tag clean fast path: skip per-id validity checks on a clean store ──
+
+    def _tag_clean_snapshot(self, block: bool = False) -> bool:
+        """True when the tag tiers may skip their per-gene validity check.
+
+        The check (``chromatin < HETEROCHROMATIN`` and the gene row existing)
+        passes for every id when the store has no cold genes and no orphan
+        ``promoter_index`` postings. That fact is snapshotted on a dedicated
+        read-only connection together with its ``PRAGMA data_version``, which
+        changes on any other connection's commit. A query trusts the snapshot
+        only while ``data_version`` is unchanged; otherwise it returns False
+        (the caller takes the validating path) and a rebuild is started in
+        the background (``block=True`` rebuilds now; for tests). Off with
+        ``CYMATIX_TAG_CLEAN_FASTPATH=0``.
+        """
+        if os.environ.get("CYMATIX_TAG_CLEAN_FASTPATH", "1").strip().lower() in (
+                "0", "false", "off", "no"):
+            return False
+        path = getattr(self, "path", "") or ""
+        if path in ("", ":memory:") or path.startswith("file:"):
+            return False
+        if getattr(self, "_replication_mgr", None) is not None:
+            return False
+        lock = self.__dict__.setdefault("_tag_snap_lock", threading.Lock())
+        if not lock.acquire(blocking=block):
+            return False  # a rebuild is running: validate this query
+        try:
+            conn = self.__dict__.get("_tag_snap_conn")
+            if conn is None:
+                conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                       check_same_thread=False, timeout=10)
+                self._tag_snap_conn = conn
+            dv = conn.execute("PRAGMA data_version").fetchone()[0]
+            snap = self.__dict__.get("_tag_snap")
+            if snap is not None and snap[0] == dv:
+                return snap[1]
+            if not block:
+                t = self.__dict__.get("_tag_snap_thread")
+                if t is None or not t.is_alive():
+                    t = threading.Thread(target=self._rebuild_tag_snapshot,
+                                         name="tag-clean-snapshot", daemon=True)
+                    self._tag_snap_thread = t
+                    t.start()
+                return False
+            return self._rebuild_tag_snapshot_locked(conn)
+        except sqlite3.Error:
+            log.warning("tag clean snapshot check failed; validating", exc_info=True)
+            return False
+        finally:
+            lock.release()
+
+    def _rebuild_tag_snapshot(self) -> None:
+        lock = self.__dict__.setdefault("_tag_snap_lock", threading.Lock())
+        with lock:
+            conn = self.__dict__.get("_tag_snap_conn")
+            if conn is None:
+                return
+            try:
+                self._rebuild_tag_snapshot_locked(conn)
+            except sqlite3.Error:
+                log.warning("tag clean snapshot rebuild failed", exc_info=True)
+
+    def _rebuild_tag_snapshot_locked(self, conn: sqlite3.Connection) -> bool:
+        # data_version is read BEFORE the read transaction: a commit landing
+        # in between makes the stored version older than the data read, so
+        # the next check sees a change and rebuilds (stale, never wrongly
+        # fresh).
+        dv = conn.execute("PRAGMA data_version").fetchone()[0]
+        conn.execute("BEGIN")
+        try:
+            cold = conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM genes "
+                "WHERE chromatin IS NULL OR chromatin >= ?)",
+                (int(ChromatinState.HETEROCHROMATIN),),
+            ).fetchone()[0]
+            orphan = 1 if cold else conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM "
+                "(SELECT DISTINCT gene_id FROM promoter_index) p "
+                "WHERE NOT EXISTS (SELECT 1 FROM genes g WHERE g.gene_id = p.gene_id))"
+            ).fetchone()[0]
+        finally:
+            conn.execute("COMMIT")
+        clean = not cold and not orphan
+        self._tag_snap = (dv, clean)
+        return clean
+
+    def _close_tag_snapshot(self) -> None:
+        lock = self.__dict__.get("_tag_snap_lock")
+        conn = self.__dict__.get("_tag_snap_conn")
+        if conn is None:
+            return
+        if lock is not None:
+            conn.interrupt()  # abort a running rebuild; it holds the lock
+            lock.acquire()
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+        finally:
+            self._tag_snap_conn = None
+            self._tag_snap = None
+            if lock is not None:
+                lock.release()
+
     def _tag_prefix_sql(
         self,
         query_terms: List[str],
@@ -3786,8 +3891,15 @@ class KnowledgeStore:
         party_params: tuple = (),
         prefilter_clause: str = "",
         prefilter_params: tuple = (),
+        *,
+        join_genes: bool = True,
     ) -> Tuple[str, tuple]:
         """Build the Tier-2 prefix-tag query (SQL, params).
+
+        ``join_genes=False`` (tag clean fast path): drop the ``genes`` join and
+        its validity clause. Only legal when the store snapshot has no cold
+        genes and no orphan postings and there is no party filter or
+        prefilter; the rows (and their gene_id order) are then identical.
 
         2026-08-03 ERB fix: the legacy form (genes JOIN promoter_index
         WHERE OR-of-LIKEs) planned as SCAN genes + one idx_promoter_gene
@@ -3825,6 +3937,21 @@ class KnowledgeStore:
                 for i in range(0, len(branches), _COMPOUND_SELECT_LIMIT)
             ]
         sub = " UNION ALL ".join(branches)
+        bounds: List[str] = []
+        for t in query_terms:
+            lo = t.lower()
+            # "next prefix" upper bound: increment the last char so every
+            # suffix (including astral-plane chars) stays inside the range.
+            hi = lo[:-1] + chr(ord(lo[-1]) + 1) if lo else "￿"
+            bounds.extend((lo, hi))
+        if not join_genes:
+            if party_filter.strip() or prefilter_clause.strip():
+                raise ValueError("join_genes=False needs no party filter or prefilter")
+            return (
+                f"SELECT gene_id, COUNT(tag_value) AS match_count "
+                f"FROM ({sub}) GROUP BY gene_id",
+                tuple(bounds),
+            )
         # CROSS JOIN is SQLite's documented ordering hint: it pins the
         # aggregated tag matches as the outer loop so genes is one PK
         # lookup per MATCHED id. A plain JOIN let the planner flatten and
@@ -3837,13 +3964,6 @@ class KnowledgeStore:
             f"CROSS JOIN genes g ON g.gene_id = p.gene_id "
             f"WHERE g.chromatin < ? {party_filter} {prefilter_clause}"
         )
-        bounds: List[str] = []
-        for t in query_terms:
-            lo = t.lower()
-            # "next prefix" upper bound: increment the last char so every
-            # suffix (including astral-plane chars) stays inside the range.
-            hi = lo[:-1] + chr(ord(lo[-1]) + 1) if lo else "￿"
-            bounds.extend((lo, hi))
         params = (
             *bounds,
             int(ChromatinState.HETEROCHROMATIN),
@@ -4274,12 +4394,24 @@ class KnowledgeStore:
         # #552 tag-search: start the Tier-2 prefix and Tier-3 FTS MATCH
         # fetches on worker readers now; Tier 1 runs below on ``cur`` and the
         # merges stay at their original positions (see _resolve_overlap).
+        # Tag clean fast path: on a store with no cold genes and no orphan
+        # postings (snapshot tied to data_version), the tag tiers' per-gene
+        # validity check passes for every id; skip it. Never with a party
+        # filter or prefilter (they are part of the check).
+        _tag_clean = (
+            not _party_filter.strip()
+            and not _prefilter_aliased_clause.strip()
+            and self._tag_clean_snapshot()
+        )
+        if _tag_clean:
+            self._tag_fastpath_used = getattr(self, "_tag_fastpath_used", 0) + 1
         _tp_sql, _tp_params = self._tag_prefix_sql(
             query_terms,
             _party_filter,
             tuple(_party_params),
             _prefilter_aliased_clause,
             tuple(_prefilter_params),
+            join_genes=not _tag_clean,
         )
         _fts_terms = [t for t in query_terms if len(t) > 2]
         _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()
@@ -4413,6 +4545,7 @@ class KnowledgeStore:
                 tag_idf_enabled=self._tag_idf_enabled,
                 tag_df_cap=self._tag_df_cap,
                 handles=_compact,
+                skip_validation=_tag_clean,
             )
 
         # Compact mode: the tag tiers' pairs stay in Rust as NativeTier
@@ -7852,6 +7985,7 @@ class KnowledgeStore:
         _b = getattr(self, "_cover_index_builder", None)
         if _b is not None:
             _b.stop()
+        self._close_tag_snapshot()
         # #552: stop the Tier-2/3 overlap workers BEFORE clearing the native
         # scan pool, so no worker can open a fresh pooled handle after clear.
         _pool = getattr(self, "_tier_pool", None)

@@ -240,23 +240,28 @@ def tag_exact_and_lex_scan(
     tag_idf_enabled: bool = False,
     tag_df_cap: float = 0.0,
     handles: bool = False,
+    skip_validation: bool = False,
 ) -> Optional[Tuple[Any, Any]]:
     """Fused Tier-1 exact-tag (including optional IDF/df_cap) + lex_anchor scan in Rust.
 
     Returns ``(tag_exact_ranked, lex_anchor_ranked)`` or ``None`` on fallback;
     with ``handles=True`` both are ``NativeTier`` handles instead of lists.
+    ``skip_validation=True`` treats every posting's gene as valid; the caller
+    must have established that (``KnowledgeStore._tag_clean_snapshot``). An
+    older build without it simply validates.
     """
     global _tag_exact_lex_warned
     if _mod is None:
         return None
     w = _scan_workers_from_env() if workers is None else max(0, int(workers))
+    extra = {"skip_validation": True} if skip_validation and has("tag_scan_skip_validation") else {}
     try:
         fn = _mod.tag_exact_and_lex_scan_h if handles else _mod.tag_exact_and_lex_scan
         return fn(
             db_path, rows_sql, rows_params, valid_prefix_sql, valid_prefix_params,
             list(query_terms), float(tag_exact_weight), float(lex_anchor_weight),
             int(total_genes_est), int(cache_size), int(batch), w,
-            bool(tag_idf_enabled), float(tag_df_cap),
+            bool(tag_idf_enabled), float(tag_df_cap), **extra,
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "use Python"
         if not _tag_exact_lex_warned:
