@@ -579,6 +579,16 @@ TAG_CLEAN_GEN_TRIGGERS = {
 
 
 def _create_tag_clean_gen(cur: sqlite3.Cursor) -> None:
+    # Read first: once installed, opening a store must not take the write lock
+    # (INSERT OR IGNORE does, even as a no-op; concurrent opens then failed with
+    # "database is locked").
+    have = {r[0] for r in cur.execute(
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') "
+        "AND (name = 'tag_clean_gen' OR name LIKE 'trg_tag_gen_%')"
+    ).fetchall()}
+    if "tag_clean_gen" in have and set(TAG_CLEAN_GEN_TRIGGERS) <= have:
+        if cur.execute("SELECT 1 FROM tag_clean_gen WHERE id = 0").fetchone():
+            return
     cur.execute(
         "CREATE TABLE IF NOT EXISTS tag_clean_gen ("
         "id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)"

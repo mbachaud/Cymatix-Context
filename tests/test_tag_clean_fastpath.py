@@ -264,6 +264,31 @@ def test_write_between_snapshot_and_scan_falls_back(tmp_path, monkeypatch):
         store.close()
 
 
+def test_counter_setup_is_read_only_once_installed(tmp_path):
+    """Re-opening a store must not need the write lock for the counter.
+
+    The first version ran INSERT OR IGNORE on every open; with four bench
+    workers opening the c580 bed at once one of them died with "database is
+    locked" during load.
+    """
+    from cymatix_context.storage.ddl import _create_tag_clean_gen
+
+    store = _clean(tmp_path)
+    store.close()
+    holder = _other_conn(tmp_path)
+    holder.execute("BEGIN IMMEDIATE")  # another writer holds the write lock
+    try:
+        c = sqlite3.connect(str(tmp_path / "g.db"), timeout=0)
+        try:
+            _create_tag_clean_gen(c.cursor())  # must not raise "database is locked"
+            assert not c.in_transaction
+        finally:
+            c.close()
+    finally:
+        holder.rollback()
+        holder.close()
+
+
 def test_snapshot_path_with_uri_chars(tmp_path):
     d = tmp_path / "a#b%41c"  # '#' ends a URI path; '%41' would decode to 'A'
     d.mkdir()
