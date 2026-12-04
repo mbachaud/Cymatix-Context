@@ -785,6 +785,14 @@
       btn.setAttribute("aria-pressed", next === "advanced" ? "true" : "false");
       btn.textContent = next === "advanced" ? "Simple view" : "Advanced view";
     }
+    if (next === "simple") {
+      const panelsEl = document.getElementById("panels");
+      const curTab = panelsEl && panelsEl.dataset ? panelsEl.dataset.activeTab : "overview";
+      if (curTab !== "overview" && curTab !== "benchmark") {
+        const overviewBtn = document.querySelector("[data-tab='overview']");
+        if (overviewBtn && typeof overviewBtn.click === "function") overviewBtn.click();
+      }
+    }
     try {
       if (window.localStorage) window.localStorage.setItem(UI_MODE_KEY, next);
     } catch (_err) {

@@ -1715,7 +1715,10 @@ body.rail-collapsed .desktop-rail__body {
   gap: 10px;
 }
 
-body[data-ui-mode="simple"] .tab-bar,
+body[data-ui-mode="simple"] .tab-bar [data-tab="agents"],
+body[data-ui-mode="simple"] .tab-bar [data-tab="genome"],
+body[data-ui-mode="simple"] .tab-bar [data-tab="monitoring"],
+body[data-bench-hidden="true"] .tab-bar [data-tab="benchmark"],
 body[data-ui-mode="simple"] .header-port,
 body[data-ui-mode="simple"] .panel--switchboard,
 body[data-ui-mode="simple"] .panel--graph-summary,
