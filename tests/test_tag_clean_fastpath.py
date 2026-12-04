@@ -4,10 +4,11 @@ Tier 1 (tag_exact + lex_anchor) and Tier 2 (tag_prefix) check every matched
 gene_id against ``genes`` (``chromatin < HETEROCHROMATIN``, plus party/prefilter
 clauses). On ERB 947k every id passes (0 cold genes, 0 orphan postings), so that
 work (~1 us per id, 30k-220k ids per query) changes nothing. The store keeps a
-snapshot -- "no cold genes and no orphan postings" -- tied to ``PRAGMA
-data_version``; while it holds and the query has no party filter or prefilter,
-the tiers skip the check. Any commit since the snapshot, or an unclean store,
-takes the original path.
+snapshot -- "no cold genes and no orphan postings" -- keyed on a trigger-bumped
+counter (``tag_clean_gen``) plus ``PRAGMA schema_version``; while it holds and the
+query has no party filter or prefilter, the tiers skip the check. A relevant write
+since the snapshot, or an unclean store, takes the original path. The snapshot
+returns its key (truthy) when clean and None otherwise.
 """
 from __future__ import annotations
 
@@ -51,7 +52,7 @@ def _run(store, q):
 def test_snapshot_clean_on_clean_store(tmp_path):
     store = _clean(tmp_path)
     try:
-        assert store._tag_clean_snapshot(block=True) is True
+        assert store._tag_clean_snapshot(block=True)
     finally:
         store.close()
 
@@ -59,7 +60,7 @@ def test_snapshot_clean_on_clean_store(tmp_path):
 def test_snapshot_not_clean_with_cold_gene_or_orphans(tmp_path):
     store = _make(tmp_path)  # has a HETEROCHROMATIN gene and orphan postings
     try:
-        assert store._tag_clean_snapshot(block=True) is False
+        assert store._tag_clean_snapshot(block=True) is None
     finally:
         store.close()
 
@@ -70,7 +71,7 @@ def test_snapshot_not_clean_with_only_orphans(tmp_path):
                        "VALUES ('ghost', 'domain', 'alpha')")
     store.conn.commit()
     try:
-        assert store._tag_clean_snapshot(block=True) is False
+        assert store._tag_clean_snapshot(block=True) is None
     finally:
         store.close()
 
@@ -86,7 +87,7 @@ def test_fastpath_output_identical(tmp_path_factory, monkeypatch, cfg, q):
 
     monkeypatch.setenv("CYMATIX_TAG_CLEAN_FASTPATH", "1")
     s1 = _clean(tmp_path_factory.mktemp("on"), **CONFIGS[cfg])
-    assert s1._tag_clean_snapshot(block=True) is True
+    assert s1._tag_clean_snapshot(block=True)
     on = _run(s1, q)
     assert s1._tag_fastpath_used > 0
     s1.close()
@@ -98,7 +99,7 @@ def test_write_after_snapshot_falls_back(tmp_path, monkeypatch):
     monkeypatch.setenv("CYMATIX_TAG_CLEAN_FASTPATH", "1")
     store = _clean(tmp_path)
     try:
-        assert store._tag_clean_snapshot(block=True) is True
+        assert store._tag_clean_snapshot(block=True)
         c = sqlite3.connect(str(tmp_path / "g.db"))
         c.execute("UPDATE genes SET chromatin = ? WHERE gene_id = 'v01'",
                   (int(ChromatinState.HETEROCHROMATIN),))
@@ -109,6 +110,166 @@ def test_write_after_snapshot_falls_back(tmp_path, monkeypatch):
         assert "v01" not in ids
         assert "v01" not in {gid for gid, _ in contrib}
         assert store._tag_fastpath_used == used_before  # stale snapshot -> no fast path
+    finally:
+        store.close()
+
+
+# ── Generation counter: only writes that can change the answer invalidate ──
+#
+# The first version keyed the snapshot on PRAGMA data_version, which changes on
+# EVERY commit. Each query commits a health_log row, so the snapshot was stale on
+# nearly every query and the background rebuild ran nonstop (ERB 947k w4: 96.7 ->
+# 113.8 s, CPU 568 -> 905 s). The key is now a counter that triggers on genes and
+# promoter_index bump, plus PRAGMA schema_version (a dropped trigger changes it).
+
+
+def _other_conn(tmp_path):
+    return sqlite3.connect(str(tmp_path / "g.db"))
+
+
+def test_unrelated_commit_keeps_snapshot(tmp_path):
+    store = _clean(tmp_path)
+    try:
+        assert store._tag_clean_snapshot(block=True)
+        rebuilds = store._tag_snap_rebuilds
+        c = _other_conn(tmp_path)
+        c.execute("INSERT INTO health_log(timestamp, query, status) VALUES (1.0, 'q', 'ok')")
+        c.commit()
+        c.close()
+        assert store._tag_clean_snapshot()  # non-blocking: trusted at once
+        assert store._tag_snap_rebuilds == rebuilds
+    finally:
+        store.close()
+
+
+def test_consecutive_queries_all_take_fastpath(tmp_path, monkeypatch):
+    """A query's own health_log / touch writes must not stale the next query."""
+    monkeypatch.setenv("CYMATIX_TAG_CLEAN_FASTPATH", "1")
+    store = _clean(tmp_path)
+    try:
+        assert store._tag_clean_snapshot(block=True)
+        for _ in range(4):
+            # what build_context does per query
+            store.log_health("q", 0.5, 0.5, 0.5, 1.0, 3, 20, "ok")
+            store.touch_genes(["t00", "u01"])  # same chromatin (OPEN): no change
+            _run(store, "rare")
+        assert store._tag_fastpath_used == 4
+    finally:
+        store.close()
+
+
+def test_epigenetics_only_update_keeps_snapshot(tmp_path):
+    store = _clean(tmp_path)
+    try:
+        assert store._tag_clean_snapshot(block=True)
+        c = _other_conn(tmp_path)
+        c.execute("UPDATE genes SET epigenetics = epigenetics, chromatin = chromatin")
+        c.commit()
+        c.close()
+        assert store._tag_clean_snapshot()
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("sql", [
+    "INSERT INTO promoter_index(gene_id, tag_type, tag_value) VALUES ('v01', 'domain', 'new')",
+    "DELETE FROM promoter_index WHERE gene_id = 'v01' AND tag_value = 'zeta'",
+])
+def test_posting_write_for_existing_gene_keeps_snapshot(tmp_path, sql):
+    """Ingest writes the gene row first, so its postings never bump the counter."""
+    store = _clean(tmp_path)
+    try:
+        key = store._tag_clean_snapshot(block=True)
+        assert key
+        c = _other_conn(tmp_path)
+        c.execute(sql)
+        c.commit()
+        c.close()
+        assert store._tag_clean_snapshot() == key
+    finally:
+        store.close()
+
+
+def test_new_gene_ingest_invalidates_then_rebuilds_clean(tmp_path):
+    from tests.conftest import make_gene
+
+    store = _clean(tmp_path)
+    try:
+        key = store._tag_clean_snapshot(block=True)
+        store.upsert_doc(make_gene(content="doc x00 body", domains=["alpha"],
+                                   entities=[], gene_id="x00"))
+        store.conn.commit()
+        assert not store._tag_clean_snapshot()
+        new = store._tag_clean_snapshot(block=True)
+        assert new and new != key
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("sql", [
+    "INSERT INTO promoter_index(gene_id, tag_type, tag_value) VALUES ('ghost', 'domain', 'alpha')",
+    "DELETE FROM genes WHERE gene_id = 'v01'",
+    "UPDATE genes SET chromatin = 2 WHERE gene_id = 'v01'",
+    "UPDATE genes SET chromatin = NULL WHERE gene_id = 'v01'",
+])
+def test_relevant_write_invalidates(tmp_path, sql):
+    store = _clean(tmp_path)
+    try:
+        assert store._tag_clean_snapshot(block=True)
+        c = _other_conn(tmp_path)
+        c.execute(sql)
+        c.commit()
+        c.close()
+        assert not store._tag_clean_snapshot()  # stale: validate this query
+        assert not store._tag_clean_snapshot(block=True)  # rebuilt: really unclean
+    finally:
+        store.close()
+
+
+def test_dropped_trigger_disables_fastpath(tmp_path):
+    store = _clean(tmp_path)
+    try:
+        assert store._tag_clean_snapshot(block=True)
+        c = _other_conn(tmp_path)
+        trig = c.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' "
+                         "AND tbl_name = 'promoter_index' LIMIT 1").fetchone()
+        assert trig is not None
+        c.execute(f"DROP TRIGGER {trig[0]}")
+        c.commit()
+        c.close()
+        assert not store._tag_clean_snapshot(block=True)
+    finally:
+        store.close()
+
+
+def test_write_between_snapshot_and_scan_falls_back(tmp_path, monkeypatch):
+    """A commit after the key was read but before the scans finish is caught after them."""
+    monkeypatch.setenv("CYMATIX_TAG_CLEAN_FASTPATH", "1")
+    store = _clean(tmp_path)
+    try:
+        key = store._tag_clean_snapshot(block=True)
+        assert key
+        c = _other_conn(tmp_path)
+        c.execute("UPDATE genes SET chromatin = ? WHERE gene_id = 'v01'",
+                  (int(ChromatinState.HETEROCHROMATIN),))
+        c.commit()
+        c.close()
+        # Simulate the race: the query read the key just before that commit.
+        monkeypatch.setattr(store, "_tag_clean_snapshot", lambda block=False: key)
+        ids, contrib = _run(store, "rare")
+        assert "v01" not in ids
+        assert "v01" not in {gid for gid, _ in contrib}
+        assert store._tag_fastpath_fallbacks == 1
+    finally:
+        store.close()
+
+
+def test_snapshot_path_with_uri_chars(tmp_path):
+    d = tmp_path / "a#b%41c"  # '#' ends a URI path; '%41' would decode to 'A'
+    d.mkdir()
+    store = _clean(d)
+    try:
+        assert store._tag_clean_snapshot(block=True)
     finally:
         store.close()
 
