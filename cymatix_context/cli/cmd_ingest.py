@@ -95,6 +95,14 @@ def _build_parser() -> argparse.ArgumentParser:
              "third-party library source.",
     )
     parser.add_argument(
+        "--workers", type=int, default=1, metavar="N",
+        help="Tag N files at once in worker processes (0 = size to this "
+             "machine). The store is identical to the default one-file-at-a-"
+             "time ingest; each worker loads its own spaCy pipeline "
+             "(~400 MB). Falls back to one at a time when an ingest-time "
+             "encoder (SEMA/dense) is on.",
+    )
+    parser.add_argument(
         "--okf", action="store_true",
         help="Treat path as an OKF v0.1 knowledge bundle directory "
              "(markdown + YAML frontmatter). Walks every non-reserved "
@@ -295,6 +303,33 @@ def run(argv: list[str]) -> int:
     total_bytes = 0
     errors: list[dict] = []
     files_processed = 0
+    workers = args.workers
+    if workers == 0:
+        from cymatix_context.parallel import auto_workers
+        workers = auto_workers()
+    if workers > 1:
+        # Read lazily, tag in a process pool, write in file order (same store).
+        fed: list[tuple[Path, int]] = []
+
+        def _items():
+            for f in files:
+                try:
+                    content = f.read_text(encoding="utf-8", errors="replace")
+                except Exception as exc:  # noqa: BLE001 - recorded, the rest go on
+                    errors.append({"file": str(f), "error": f"{type(exc).__name__}: {exc}"})
+                    continue
+                fed.append((f, len(content.encode("utf-8"))))
+                yield content, _content_type_for(f), {"path": str(f), "source_id": str(f)}
+
+        results = sess.ingest_many(_items(), workers=workers)  # consumes _items(): fed is complete
+        for (f, nbytes), res in zip(fed, results):
+            if res.error:
+                errors.append({"file": str(f), "error": res.error})
+                continue
+            all_gene_ids.extend(res.gene_ids)
+            total_bytes += nbytes
+            files_processed += 1
+        files = []  # done; skip the one-at-a-time loop below
     for f in files:
         # Per-file try/except so one bad file (locked, permission denied,
         # pipeline error mid-batch) doesn't nuke the progress from the

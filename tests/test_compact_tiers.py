@@ -107,20 +107,31 @@ def test_compact_matches_materialized(tmp_path, monkeypatch, coact, fa):
 
 
 @pytest.mark.skipif(not native.has("tagidx_build"), reason="native build without the tag index")
+@pytest.mark.parametrize("cold", [False, True])
 @pytest.mark.parametrize("fa", [False, True])
 @pytest.mark.parametrize("coact", [False, True])
-def test_compact_with_tag_index_matches_materialized(tmp_path, monkeypatch, coact, fa):
+def test_compact_with_tag_index_matches_materialized(tmp_path, monkeypatch, coact, fa, cold):
     """Sidecar handles hold document numbers, not strings; every output still matches.
 
     The tag index readers return integer-ID tiers (``kind == "ord"``): ranks,
     lookups, union counts and RRF sums are computed on document numbers, whose
     order is gene_id byte order, and only the ids asked for become strings.
+    ``cold``: a few strongly matching documents are cold; the fast path excludes
+    them, and the reference run validates every id (fast path off).
     """
+    from cymatix_context.schemas import ChromatinState
     from cymatix_context.storage.tagidx import build_tag_index
 
     store = _make_store(tmp_path, coact=coact, filename_anchor_enabled=fa)
     try:
+        if cold:
+            store.conn.executemany(
+                "UPDATE genes SET chromatin = ? WHERE gene_id = ?",
+                [(int(ChromatinState.HETEROCHROMATIN), g) for g in ("g00", "g04", "g12", "g33")],
+            )
+            store.conn.commit()
         monkeypatch.setenv("CYMATIX_TAGIDX", "0")
+        monkeypatch.setenv("CYMATIX_TAG_CLEAN_FASTPATH", "0")
         full = _run(store, monkeypatch, compact=False)
         build_tag_index(store.path)
         monkeypatch.setenv("CYMATIX_TAGIDX", "1")

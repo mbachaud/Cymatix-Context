@@ -26,7 +26,8 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .request_scoped import own_last
 from .accel import extract_query_signals, estimate_tokens
@@ -938,6 +939,128 @@ def _merge_caller_tags(gene: Gene, metadata: Optional[Dict]) -> None:
         )
 
 
+def _tag_pass(
+    strands: list,
+    *,
+    content_type: str,
+    metadata: Optional[Dict],
+    source_path: Optional[str],
+    tagger: Any,
+    ribosome: Any,
+    sema_vectors: Optional[list] = None,
+    dense_vectors: Optional[list] = None,
+) -> List[tuple]:
+    """Pass 1 of ingest: tag every strand of one document into a Gene, no writes.
+
+    ``tagger`` is the ``CpuTagger`` (``None`` = use ``ribosome.encode``).
+    Returns ``[(strand, gene, dense_vec)]``. Shared by ``ingest`` and the
+    ``ingest_many`` workers so both produce the same documents.
+    """
+    total_strands = len(strands)
+    prepared: List[tuple] = []  # (strand, gene, dense_vec)
+    for i, strand in enumerate(strands):
+        if tagger is not None:
+            gene = tagger.pack(
+                strand.content,
+                content_type=content_type,
+                source_id=source_path,
+                sequence_index=strand.sequence_index,
+            )
+        else:
+            gene = ribosome.encode(strand.content, content_type=content_type)
+        # Preserve sequence index from chunking
+        gene.promoter.sequence_index = strand.sequence_index
+        if metadata:
+            gene.promoter.metadata.update(dict(metadata))
+        gene.is_fragment = strand.is_fragment
+        apply_metadata_hints(
+            gene,
+            metadata,
+            content_type=content_type,
+            total_strands=total_strands,
+        )
+        # Structured-source seam: caller-supplied domains/entities/
+        # key_values merge additively with tagger output before the
+        # document reaches upsert_doc and its index builders.
+        _merge_caller_tags(gene, metadata)
+        # Store source file path for change-based decay
+        if source_path:
+            gene.source_id = source_path
+            # Phase 1 of agent-context-index spec: populate provenance
+            # (source_kind, volatility_class, observed_at,
+            # last_verified_at) at ingest so the packet builder has
+            # real freshness data without needing a backfill sweep.
+            apply_provenance(
+                gene,
+                source_path,
+                observed_at=gene.observed_at,
+                content_type=content_type,
+            )
+        else:
+            apply_provenance(
+                gene,
+                observed_at=gene.observed_at,
+                content_type=content_type,
+            )
+        # Attach ΣĒMA vector
+        if sema_vectors is not None and i < len(sema_vectors):
+            gene.embedding = sema_vectors[i]
+
+        # Tier-0 PR-1 (2026-05-16): hand the precomputed BGE-M3 dense
+        # vector to upsert_doc so it persists embedding_dense_v2 without
+        # re-encoding per strand. None when dense-on-ingest is disabled
+        # or the batch encode failed — upsert_doc then stores NULL.
+        dense_vec = (
+            dense_vectors[i]
+            if dense_vectors is not None and i < len(dense_vectors)
+            else None
+        )
+        prepared.append((strand, gene, dense_vec))
+    return prepared
+
+
+@dataclass
+class IngestManyResult:
+    """One ``ingest_many`` item: its gene ids, or the error that stopped it."""
+
+    gene_ids: List[str]
+    error: Optional[str] = None
+
+
+# ``ingest_many`` worker state: built once per worker process.
+_ingest_worker_chunker = None
+_ingest_worker_tagger = None
+
+
+def _ingest_worker_init(symbol_graph: bool, synonym_map: Optional[Dict]) -> None:
+    """Build the same chunker and CPU tagger the manager uses (``__init__``)."""
+    global _ingest_worker_chunker, _ingest_worker_tagger
+    from .tagger import CpuTagger
+    _ingest_worker_chunker = CodonChunker(max_chars_per_strand=4000, symbol_graph=symbol_graph)
+    _ingest_worker_tagger = CpuTagger(synonym_map=synonym_map)
+
+
+def _ingest_worker_prepare(item: tuple) -> tuple:
+    """Chunk + pass 1 for one ``(content, content_type, metadata)`` item, in a worker.
+
+    Returns ``("ok", prepared, chunk_s, tag_s)`` or ``("err", message)``.
+    """
+    content, content_type, metadata = item
+    try:
+        t0 = _time.monotonic()
+        strands = _ingest_worker_chunker.chunk(content, content_type=content_type, metadata=metadata)
+        chunk_s = _time.monotonic() - t0
+        source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
+        t0 = _time.monotonic()
+        prepared = _tag_pass(
+            strands, content_type=content_type, metadata=metadata, source_path=source_path,
+            tagger=_ingest_worker_tagger, ribosome=None,
+        )
+        return ("ok", prepared, chunk_s, _time.monotonic() - t0)
+    except Exception as exc:  # noqa: BLE001 - reported per item, the rest go on
+        return ("err", f"{type(exc).__name__}: {exc}")
+
+
 class CymatixContextManager:
     """
     Main orchestrator. Sits between the client and the upstream LLM.
@@ -1363,8 +1486,6 @@ class CymatixContextManager:
         _t0 = _time.monotonic()
         strands = self.chunker.chunk(content, content_type=content_type, metadata=metadata)
         _chunk_s = _time.monotonic() - _t0
-        gene_ids = []
-        total_strands = len(strands)
 
         # Accept either metadata["path"] or metadata["source_id"] — the HTTP
         # /ingest contract historically documented both, but only "path" was
@@ -1423,75 +1544,50 @@ class CymatixContextManager:
             and self.config.ingestion.backend in ("cpu", "hybrid")
         )
 
-        # WS2: (gene_id, defs, refs) per code chunk, for symbol-graph emission.
-        chunk_syms: List[tuple] = []
-
         # ── Pass 1 (tag): pack every strand into a Gene BEFORE any write.
         # Issue #372 restructure — tagging (a CPU-model call per strand) must
         # not run inside the document write transaction below, where it would
         # hold the store's write lock; same never-encode-under-the-lock rule
-        # as upsert_doc's dense encode.
+        # as upsert_doc's dense encode. ``ingest_many`` runs this same pass in
+        # worker processes.
         _t0 = _time.monotonic()
-        prepared: List[tuple] = []  # (strand, gene, dense_vec)
-        for i, strand in enumerate(strands):
-            if use_cpu:
-                gene = self._cpu_tagger.pack(
-                    strand.content,
-                    content_type=content_type,
-                    source_id=source_path,
-                    sequence_index=strand.sequence_index,
-                )
-            else:
-                gene = self.ribosome.encode(strand.content, content_type=content_type)
-            # Preserve sequence index from chunking
-            gene.promoter.sequence_index = strand.sequence_index
-            if metadata:
-                gene.promoter.metadata.update(dict(metadata))
-            gene.is_fragment = strand.is_fragment
-            apply_metadata_hints(
-                gene,
-                metadata,
-                content_type=content_type,
-                total_strands=total_strands,
-            )
-            # Structured-source seam: caller-supplied domains/entities/
-            # key_values merge additively with tagger output before the
-            # document reaches upsert_doc and its index builders.
-            _merge_caller_tags(gene, metadata)
-            # Store source file path for change-based decay
-            if source_path:
-                gene.source_id = source_path
-                # Phase 1 of agent-context-index spec: populate provenance
-                # (source_kind, volatility_class, observed_at,
-                # last_verified_at) at ingest so the packet builder has
-                # real freshness data without needing a backfill sweep.
-                apply_provenance(
-                    gene,
-                    source_path,
-                    observed_at=gene.observed_at,
-                    content_type=content_type,
-                )
-            else:
-                apply_provenance(
-                    gene,
-                    observed_at=gene.observed_at,
-                    content_type=content_type,
-                )
-            # Attach ΣĒMA vector
-            if sema_vectors is not None and i < len(sema_vectors):
-                gene.embedding = sema_vectors[i]
-
-            # Tier-0 PR-1 (2026-05-16): hand the precomputed BGE-M3 dense
-            # vector to upsert_doc so it persists embedding_dense_v2 without
-            # re-encoding per strand. None when dense-on-ingest is disabled
-            # or the batch encode failed — upsert_doc then stores NULL.
-            dense_vec = (
-                dense_vectors[i]
-                if dense_vectors is not None and i < len(dense_vectors)
-                else None
-            )
-            prepared.append((strand, gene, dense_vec))
+        prepared = _tag_pass(
+            strands,
+            content_type=content_type,
+            metadata=metadata,
+            source_path=source_path,
+            tagger=self._cpu_tagger if use_cpu else None,
+            ribosome=self.ribosome,
+            sema_vectors=sema_vectors,
+            dense_vectors=dense_vectors,
+        )
         _tag_s = _time.monotonic() - _t0
+        return self._commit_prepared(
+            content, content_type, source_path, prepared,
+            chunk_s=_chunk_s, encode_s=_encode_s, tag_s=_tag_s, commit_c0=_commit_c0,
+        )
+
+    def _commit_prepared(
+        self,
+        content: str,
+        content_type: str,
+        source_path: Optional[str],
+        prepared: List[tuple],
+        *,
+        chunk_s: float,
+        encode_s: float,
+        tag_s: float,
+        commit_c0: int,
+    ) -> List[str]:
+        """Pass 2 of ``ingest``: write one document's tagged strands in one transaction.
+
+        ``prepared`` is pass 1's ``[(strand, gene, dense_vec)]`` (``_tag_pass``),
+        from this process or from an ``ingest_many`` worker.
+        """
+        _chunk_s, _encode_s, _tag_s, _commit_c0 = chunk_s, encode_s, tag_s, commit_c0
+        gene_ids: List[str] = []
+        # WS2: (gene_id, defs, refs) per code chunk, for symbol-graph emission.
+        chunk_syms: List[tuple] = []
 
         # ── Pass 2 (upsert): ONE transaction per document (issue #372).
         # deferred_commits() folds the per-strand upserts, tier demotions,
@@ -1691,6 +1787,104 @@ class CymatixContextManager:
                     edges.append((gid, dgid, int(StructuralRelation.SYMBOL_REF), 1.0))
         if edges:
             store_edges(edges)
+
+    last_ingest_many_parallel: bool = False
+
+    def _parallel_ingest_possible(self) -> bool:
+        """Whether ``ingest_many`` may tag in worker processes.
+
+        Needs the CPU tagger backend (deterministic, so workers produce the
+        same documents) and no ingest-time encoder: the ΣĒMA and dense codecs
+        are per-process models, and loading one per worker is not the trade
+        this path makes. Otherwise ``ingest_many`` stays serial.
+        """
+        return (
+            self._cpu_tagger is not None
+            and self.config.ingestion.backend in ("cpu", "hybrid")
+            and self._sema_codec is None
+            and self._get_dense_codec() is None
+        )
+
+    def ingest_many(
+        self,
+        items: Iterable[Tuple[str, str, Optional[Dict]]],
+        workers: int = 1,
+    ) -> List[IngestManyResult]:
+        """Ingest many ``(content, content_type, metadata)`` items, tagging in parallel.
+
+        Pass 1 (chunk + tag, ~87% of ingest time, all spaCy) runs for up to
+        ``workers`` documents at once in a process pool; pass 2 (the one
+        write transaction per document) stays in this process, in input
+        order. The CPU tagger is deterministic, so the store is identical to
+        calling ``ingest`` on each item in order (tested: every table, every
+        row, the same row order). ``workers <= 1``, or a setup where
+        ``_parallel_ingest_possible`` is False, is exactly that loop. Each
+        worker loads its own spaCy pipeline (~400 MB).
+
+        A failing item is reported in its result and does not stop the rest.
+        ``items`` may be a lazy iterator (a directory walk): at most
+        ``4 * workers`` documents are held at once.
+        """
+        results: List[IngestManyResult] = []
+        if workers <= 1 or not self._parallel_ingest_possible():
+            self.last_ingest_many_parallel = False
+            for content, content_type, metadata in items:
+                try:
+                    results.append(IngestManyResult(
+                        list(self.ingest(content, content_type=content_type, metadata=metadata))))
+                except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+            return results
+
+        import collections
+        import concurrent.futures
+        import multiprocessing
+
+        self.last_ingest_many_parallel = True
+        window = 4 * workers  # documents in flight: bounds memory on big directories
+        ctx = multiprocessing.get_context("spawn")
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=workers, mp_context=ctx, initializer=_ingest_worker_init,
+            initargs=(bool(getattr(self.config.ingestion, "symbol_graph", False)),
+                      self.config.synonym_map),
+        ) as pool:
+            pending: collections.deque = collections.deque()
+            it = iter(items)
+
+            def _fill() -> None:
+                while len(pending) < window:
+                    try:
+                        item = next(it)
+                    except StopIteration:
+                        return
+                    pending.append((item, pool.submit(_ingest_worker_prepare, item)))
+
+            _fill()
+            while pending:
+                (content, content_type, metadata), fut = pending.popleft()
+                _fill()
+                try:
+                    out = fut.result()
+                except Exception as exc:  # noqa: BLE001 - a dead worker fails its item
+                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                    continue
+                if out[0] == "err":
+                    results.append(IngestManyResult([], out[1]))
+                    continue
+                _, prepared, chunk_s, tag_s = out
+                source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
+                try:
+                    if _pipeline_ring_enabled():
+                        _pipeline_request_id.set("ing" + _uuid.uuid4().hex[:9])
+                    gids = self._commit_prepared(
+                        content, content_type, source_path, prepared,
+                        chunk_s=chunk_s, encode_s=0.0, tag_s=tag_s,
+                        commit_c0=getattr(self.genome, "commit_count", 0),
+                    )
+                    results.append(IngestManyResult(list(gids)))
+                except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+        return results
 
     async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
         """Async wrapper for ingest -- runs compressor calls in thread pool."""
