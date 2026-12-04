@@ -736,6 +736,15 @@
       const box = rail.querySelector("[data-action='desktop-login-toggle']");
       if (box) box.checked = Boolean(on);
     }).catch(() => {});
+    if (typeof bridge.getTrayPrefs === "function") {
+      bridge.getTrayPrefs().then((p) => {
+        if (!p || typeof p !== "object") return;
+        const minBox = rail.querySelector("[data-action='desktop-minimize-tray-toggle']");
+        if (minBox && typeof p.minimizeToTray === "boolean") minBox.checked = p.minimizeToTray;
+        const startBox = rail.querySelector("[data-action='desktop-start-minimized-toggle']");
+        if (startBox && typeof p.startMinimized === "boolean") startBox.checked = p.startMinimized;
+      }).catch(() => {});
+    }
   }
 
   async function run(label, fn) {
@@ -776,6 +785,14 @@
     if (box.getAttribute("data-action") === "desktop-login-toggle") {
       run(box.checked ? "Enabling start at login" : "Disabling start at login",
         () => bridge.setLaunchAtLogin(box.checked));
+    } else if (box.getAttribute("data-action") === "desktop-minimize-tray-toggle"
+      && typeof bridge.setTrayPrefs === "function") {
+      run(box.checked ? "Enabling minimize to tray" : "Disabling minimize to tray",
+        () => bridge.setTrayPrefs({ minimizeToTray: box.checked }));
+    } else if (box.getAttribute("data-action") === "desktop-start-minimized-toggle"
+      && typeof bridge.setTrayPrefs === "function") {
+      run(box.checked ? "Enabling start minimized" : "Disabling start minimized",
+        () => bridge.setTrayPrefs({ startMinimized: box.checked }));
     }
   });
 })();
