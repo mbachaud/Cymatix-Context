@@ -116,6 +116,22 @@
   characters). Zero delivered losses on all eight paired beds, including
   LoCoMo +121/−0, CosQA +38/−0 and EnronQA v2 +13/−0. Set the knob to
   `false` to restore the legacy cut.
+- **feat(query): FY-prefixed years become bare years in query extraction**
+  (`accel.extract_query_signals`). `FY2018`, `FY 2018`, `FY'18` and `FY22`
+  now become `2018` / `2022` before tokenizing. Filings write "fiscal 2018"
+  or a bare `2018` column header, so `fy2018` matched nothing, and `FY'18`
+  was dropped by the length filter. Only uppercase `FY` is rewritten. On
+  FinanceBench (bed `F:/tmp/financebench_bed/financebench.db`, k=12,
+  `PYTHONHASHSEED=0`) delivered rose from 23/150 to 28/150 (+6/−1). This
+  matches the A/B arm that rewrote the question text, question by question,
+  including gold rank. The rule is general rather than tuned to these
+  questions, but there is no held-out set. Receipts: `lexical_ab_2026-10-26/`
+  (runner `benchmarks/dogfood/sweeps/run_financebench_lexical_ab.py`).
+  Re-measured 2026-12-03 against beta `f94c957b`, 10 workers: the v0.13.0
+  FinanceBench bed went from 20/150 to 29/150 delivered (+10/−1), median
+  latency 143 → 271 ms (one run; a bare year matches more documents), and
+  ERB 947k gave identical packets on all 470 questions (no ERB question
+  contains an uppercase FY; neither does any other board needle set).
 
 ## 0.13.0 (2026-12-02)
 
