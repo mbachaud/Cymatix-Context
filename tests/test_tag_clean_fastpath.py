@@ -232,7 +232,8 @@ def test_dropped_trigger_disables_fastpath(tmp_path):
         assert store._tag_clean_snapshot(block=True)
         c = _other_conn(tmp_path)
         trig = c.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' "
-                         "AND tbl_name = 'promoter_index' LIMIT 1").fetchone()
+                         "AND tbl_name = 'promoter_index' AND name LIKE 'trg_tag_gen_%' "
+                         "LIMIT 1").fetchone()
         assert trig is not None
         c.execute(f"DROP TRIGGER {trig[0]}")
         c.commit()

@@ -270,6 +270,82 @@ def tag_exact_and_lex_scan(
         return None
 
 
+_tagidx_warned = False
+
+
+def _tagidx_failed(what: str, exc: Exception) -> None:
+    global _tagidx_warned
+    if not _tagidx_warned:
+        log.warning("tag index sidecar %s failed, using SQL: %s", what, exc)
+        _tagidx_warned = True
+
+
+def tagidx_build(db_path: str, out_path: str, gen: int) -> Tuple[int, int, int, int, int]:
+    """Build the tag index sidecar (EXPERIMENTAL; guard with ``has``). Raises on failure.
+
+    Returns ``(n_docs, n_tags, n_postings, n_skipped, bytes)``. Use
+    ``storage.tagidx.build_tag_index``, which stamps ``gen`` first.
+    """
+    return tuple(_mod.tagidx_build(str(db_path), str(out_path), int(gen)))
+
+
+def tagidx_exact_and_lex(
+    idx_path: str,
+    gen: int,
+    query_terms: Sequence[str],
+    tag_exact_weight: float,
+    lex_anchor_weight: float,
+    total_genes_est: int,
+    *,
+    tag_idf_enabled: bool = False,
+    tag_df_cap: float = 0.0,
+    handles: bool = False,
+) -> Optional[Tuple[Any, Any]]:
+    """Tier 1 + lex_anchor from the sidecar; same output as ``tag_exact_and_lex_scan``
+    with ``skip_validation``. ``None`` when unavailable, the wrong generation, or broken.
+    """
+    if not has("tagidx_exact_and_lex"):
+        return None
+    try:
+        return _mod.tagidx_exact_and_lex(
+            str(idx_path), int(gen), list(query_terms), float(tag_exact_weight),
+            float(lex_anchor_weight), int(total_genes_est), bool(tag_idf_enabled),
+            float(tag_df_cap), bool(handles),
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure means "use SQL"
+        _tagidx_failed("exact_and_lex", exc)
+        return None
+
+
+def tagidx_prefix(
+    idx_path: str,
+    gen: int,
+    bounds: Sequence[Tuple[str, str]],
+    weight: float,
+    *,
+    handle: bool = False,
+) -> Optional[Any]:
+    """Tier 2 from the sidecar; same rows as the prefix SQL over ``bounds``
+    (its ``[lo, hi)`` pairs). ``None`` when unavailable, the wrong generation, or broken.
+    """
+    if not has("tagidx_prefix"):
+        return None
+    try:
+        return _mod.tagidx_prefix(
+            str(idx_path), int(gen), [(str(a), str(b)) for a, b in bounds],
+            float(weight), bool(handle),
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure means "use SQL"
+        _tagidx_failed("prefix", exc)
+        return None
+
+
+def tagidx_release(path: Optional[str] = None) -> None:
+    """Drop the cached sidecar map for ``path`` (all with None) so it can be replaced."""
+    if has("tagidx_release"):
+        _mod.tagidx_release(path)
+
+
 def new_lazy_rrf(k: int, gate_top_m: int = 0, gate_min_score: float = 0.0) -> Any:
     """Create a ``NativeLazyRrf`` (keeps tiers, scores only requested ids), else ``None``."""
     if _mod is None:
