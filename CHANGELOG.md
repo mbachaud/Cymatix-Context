@@ -22,6 +22,23 @@
   CodeRAG docs 8.1 -> 6.0 s, EnronQA v2 3.7 -> 2.2 s; delivered, ranked and
   context identical on every question of all five beds
   (`benchmarks/native/receipts/tag_clean_exclusions_2026-12-04.json`).
+- **fix(deps): cap `opentelemetry-api<1.46`.** FastAPI 0.165 depends on
+  `opentelemetry-api` and its request telemetry passes `get_logger` arguments
+  positionally, which 1.46 made keyword-only, so on a fresh install every
+  HTTP request raised `TypeError`. The cap restores it; lift it once FastAPI
+  ships a fix.
+- **perf(ingest): `cymatix ingest --workers N` tags files in parallel.** Pass 1
+  (chunk + CPU tagger, which is ~87% spaCy) runs in a spawn process pool; Pass
+  2 (the store write) stays in the main process and commits in input order, so
+  the store is identical to a serial ingest — every table, rowid order
+  included. `--workers 0` sizes the pool from the CPU count; default 1 keeps
+  the old serial path. Python API: `CymatixSession.ingest_many(items,
+  workers=N)` / `CymatixContextManager.ingest_many`, one result per item with a
+  per-item `error` (a bad file does not stop the rest). Falls back to serial
+  when the ingest needs the main process (non-CPU tagger backend, or the SEMA
+  or dense encoders on). 2,000 CodeSearchNet Go files: 38.3 s serial -> 16.3 s
+  at 8 workers (2.35x), 20/20 tables identical, on a host shared with a bench
+  build.
 - **perf(native): tag index tiers hold document numbers, not `gene_id`
   strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
   handles) now carry sidecar document numbers, whose order is `gene_id` byte

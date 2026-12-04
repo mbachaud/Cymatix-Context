@@ -168,13 +168,19 @@ Exit codes: `0` success, `1` codec / read error.
 
 ## Operational subcommands
 
-### `cymatix ingest <path> [--recursive] [--ext .EXT] [--json]`
+### `cymatix ingest <path> [--recursive] [--ext .EXT] [--workers N] [--json]`
 
 Add a file or directory to the knowledge store. Top-level only by default; pass
 `--recursive` to walk subdirectories. The default extension filter is:
 `.txt .md .rst .py .ts .js .json .toml .yml .yaml`. Repeat `--ext`
 to add more. Single-file inputs are also filtered by extension —
 `cymatix ingest binary.exe` errors instead of silently ingesting garbage.
+
+`--workers N` tags N files at once in worker processes (`0` sizes it to the
+machine). Tagging (the spaCy pipeline) is most of ingest time; the writes stay
+in one process, in file order, so the store is identical to the default
+one-file-at-a-time ingest. Each worker loads its own spaCy pipeline (~400 MB).
+With an ingest-time encoder on (SEMA or dense), it ingests one file at a time.
 
 Exit codes: `0` success, `1` file error or write failure.
 
