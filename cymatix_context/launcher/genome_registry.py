@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -54,6 +55,93 @@ class FolderEntry:
     document_count: int
 
 
+_SIZE_UNITS = ("B", "KB", "MB", "GB", "TB")
+
+
+def format_bytes(num_bytes: int) -> str:
+    """Format a byte count into a human-readable B / KB / MB / GB / TB string."""
+    val = float(max(0, int(num_bytes)))
+    for idx, unit in enumerate(_SIZE_UNITS):
+        if val < 1024.0 or idx == len(_SIZE_UNITS) - 1:
+            if unit == "B":
+                return f"{int(val)} B"
+            if val >= 100:
+                return f"{val:.1f} {unit}"
+            return f"{val:.2f} {unit}"
+        val /= 1024.0
+    return f"{int(num_bytes)} B"
+
+
+def _dir_size_bytes(root: Path) -> int:
+    total = 0
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for fname in filenames:
+                try:
+                    total += os.path.getsize(os.path.join(dirpath, fname))
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
+def measure_sidecar_bytes(db_path: Path) -> int:
+    """Sum disk bytes used by WAL/SHM files and sibling sidecars for *db_path*."""
+    total = 0
+    parent = db_path.parent
+    name = db_path.name
+    stem = db_path.stem
+    # Direct SQLite / settings sidecar files.
+    for suffix in ("-wal", "-shm", ".cymatix.json", ".tag_index", ".tag_index.bin"):
+        cand = parent / f"{name}{suffix}"
+        try:
+            if cand.is_file():
+                total += cand.stat().st_size
+            elif cand.is_dir():
+                total += _dir_size_bytes(cand)
+        except OSError:
+            pass
+    # Sibling sidecar directories (e.g. Tantivy BM25 index).
+    for cand in (
+        parent / f"{name}.tantivy",
+        parent / f"{stem}.tantivy",
+        parent / f"{stem}_tantivy",
+    ):
+        try:
+            if cand.is_dir():
+                total += _dir_size_bytes(cand)
+            elif cand.is_file():
+                total += cand.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def volume_usage(path: Path) -> Optional[Dict]:
+    """Return total/used/free disk space for the volume holding *path*."""
+    probe = path if path.exists() else path.parent
+    while probe and not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        du = shutil.disk_usage(probe)
+    except OSError:
+        return None
+    total = int(du.total)
+    used = int(du.used)
+    free = int(du.free)
+    used_pct = round((used / total) * 100.0, 1) if total > 0 else 0.0
+    return {
+        "total_bytes": total,
+        "used_bytes": used,
+        "free_bytes": free,
+        "total_human": format_bytes(total),
+        "used_human": format_bytes(used),
+        "free_human": format_bytes(free),
+        "used_pct": used_pct,
+    }
+
+
 @dataclass
 class GenomeInfo:
     """Descriptor for one discoverable genome file."""
@@ -64,17 +152,24 @@ class GenomeInfo:
     total_genes: int
     folders: List[FolderEntry] = field(default_factory=list)
     error: Optional[str] = None
+    sidecar_bytes: int = 0
 
     @property
     def is_readable(self) -> bool:
         return self.error is None and self.total_genes > 0
 
     def as_dict(self) -> Dict:
+        total_disk = self.size_bytes + self.sidecar_bytes
         return {
             "name": self.name,
             "path": str(self.path),
             "size_bytes": self.size_bytes,
             "size_mb": round(self.size_bytes / (1024 * 1024), 1),
+            "size_human": format_bytes(self.size_bytes),
+            "sidecar_bytes": self.sidecar_bytes,
+            "sidecar_human": format_bytes(self.sidecar_bytes),
+            "total_disk_bytes": total_disk,
+            "total_disk_human": format_bytes(total_disk),
             "mtime": self.mtime,
             "total_genes": self.total_genes,
             "folders": [
@@ -225,6 +320,7 @@ def _read_genome_info(path: Path) -> GenomeInfo:
         size_bytes=stat.st_size,
         mtime=stat.st_mtime,
         total_genes=0,
+        sidecar_bytes=measure_sidecar_bytes(path),
     )
 
     try:
