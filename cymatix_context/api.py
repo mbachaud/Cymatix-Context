@@ -58,7 +58,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
+
+if TYPE_CHECKING:  # the manager module stays a late import (see open_session)
+    from .context_manager import IngestManyResult
 
 from .config import CymatixConfig
 from .backends.sema_codec import decode_embedding
@@ -334,6 +337,20 @@ class CymatixSession:
             chunks=len(gene_ids),
             bytes_written=len(content.encode("utf-8")),
         )
+
+    def ingest_many(
+        self,
+        items: Iterable[Tuple[str, str, Optional[Dict[str, Any]]]],
+        *,
+        workers: int = 1,
+    ) -> List["IngestManyResult"]:
+        """Add many ``(content, content_type, metadata)`` items, tagging in parallel.
+
+        Same store as calling ``ingest`` on each item in order; ``workers`` > 1
+        tags several documents at once in worker processes (each loads its own
+        spaCy pipeline, ~400 MB). See ``CymatixContextManager.ingest_many``.
+        """
+        return self._manager.ingest_many(items, workers=workers)
 
     @property
     def wire_format(self) -> str:
