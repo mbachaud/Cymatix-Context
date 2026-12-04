@@ -2749,10 +2749,41 @@ def update_manifest(out_dir: str, profile_stats: dict, mode: str) -> None:
 # ── CLI ───────────────────────────────────────────────────────────────────
 
 
+# LongMemEval-S (xiaowu0162/longmemeval-cleaned, MIT; user-approved 2026-12-04,
+# standard protocol): every question has its own haystack, so each question
+# is its own bed. scripts/build_longmemeval_corpus.py emits question <qid>'s
+# sessions under <LONGMEMEVAL_S_BASE>/<qid>/corpus; the profile
+# ``longmemeval_s_<qid>`` is registered on demand for an emitted question.
+LONGMEMEVAL_S_BASE = Path(r"F:\Projects\longmemeval\s")
+_LONGMEMEVAL_S_RE = re.compile(r"^longmemeval_s_([A-Za-z0-9_]+)$")
+
+
+def _register_longmemeval_profile(name: str) -> bool:
+    m = _LONGMEMEVAL_S_RE.match(name)
+    if not m:
+        return False
+    root = LONGMEMEVAL_S_BASE / m.group(1) / "corpus"
+    if not root.is_dir():
+        return False
+    PROFILES[name] = {
+        "label": f"LongMemEval-S haystack for question {m.group(1)}",
+        "active_roots": 1,
+        "roots": [str(root)],
+        "extra_skip_dirs": set(),
+        "skip_dirs_override": set(),
+        "extra_filename_filters": [],
+        "min_file_bytes": 1,
+    }
+    return True
+
+
 def parse_profile_arg(value: str) -> list[str]:
     if value == "all":
         return ["small", "medium", "large", "xl"]
     parts = [p.strip() for p in value.split(",") if p.strip()]
+    for p in parts:
+        if p not in PROFILES:
+            _register_longmemeval_profile(p)
     unknown = [p for p in parts if p not in PROFILES]
     if unknown:
         raise SystemExit(f"unknown profile(s): {unknown}; choose from {list(PROFILES)} or 'all'")

@@ -2050,3 +2050,35 @@ class TestChunkChars:
         strands = bfm._make_chunker().chunk(text, content_type="text")
         assert len(strands) > 1
         assert all(len(s.content) <= 580 for s in strands)
+
+
+class TestLongMemEvalProfiles:
+    """``longmemeval_s_<question id>`` profiles register on demand.
+
+    LongMemEval's standard protocol gives every question its own haystack, so
+    each of the 500 questions is its own bed under
+    ``<LONGMEMEVAL_S_BASE>/<question id>/corpus`` (scripts/build_longmemeval_corpus.py).
+    """
+
+    def test_registers_profile_for_an_emitted_question(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(bfm, "PROFILES", dict(bfm.PROFILES))
+        monkeypatch.setattr(bfm, "LONGMEMEVAL_S_BASE", tmp_path)
+        (tmp_path / "gpt4_2655b836" / "corpus").mkdir(parents=True)
+        assert bfm.parse_profile_arg("longmemeval_s_gpt4_2655b836") == ["longmemeval_s_gpt4_2655b836"]
+        prof = bfm.PROFILES["longmemeval_s_gpt4_2655b836"]
+        assert prof["roots"] == [str(tmp_path / "gpt4_2655b836" / "corpus")]
+        assert prof["min_file_bytes"] == 1
+        assert prof["skip_dirs_override"] == set()
+
+    def test_unknown_question_is_still_an_unknown_profile(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(bfm, "PROFILES", dict(bfm.PROFILES))
+        monkeypatch.setattr(bfm, "LONGMEMEVAL_S_BASE", tmp_path)
+        with pytest.raises(SystemExit):
+            bfm.parse_profile_arg("longmemeval_s_not_emitted")
+
+    def test_rejects_path_tricks(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(bfm, "PROFILES", dict(bfm.PROFILES))
+        monkeypatch.setattr(bfm, "LONGMEMEVAL_S_BASE", tmp_path / "base")
+        (tmp_path / "x" / "corpus").mkdir(parents=True)
+        with pytest.raises(SystemExit):
+            bfm.parse_profile_arg("longmemeval_s_../x")
