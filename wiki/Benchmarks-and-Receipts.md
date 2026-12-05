@@ -279,7 +279,7 @@ the witness it is paired against.
 
 ### Packet trace overhead ([#493](https://github.com/mbachaud/Cymatix-Context/issues/493), 0.11.3)
 
-`[trace]` ships off. The question is what it costs per `/context` request when
+`[trace]` shipped off in 0.11.3 (it is on by default after 0.13.1). The question is what it costs per `/context` request when
 it is on. Trace work was timed directly on the request thread (a timer around
 the trace sample-and-emit path), through a FastAPI TestClient on a copy of the
 947k store: 150 measured ERB queries after 10 warm-up, off and on arms

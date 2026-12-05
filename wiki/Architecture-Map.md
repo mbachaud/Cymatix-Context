@@ -28,7 +28,7 @@
 | `server/` | FastAPI app factory plus route modules (context, ingest, registry, admin, sync, trace) |
 | `storage/` | DDL, indexes, co-activation graph |
 | `sync/` | In-process delta sync of tracked folders (`[sync]`, off by default): tracker and worker |
-| `telemetry/` | OpenTelemetry metrics and histogram instrumentation, plus the opt-in packet trace (writer, eval checks, label taxonomy, export) |
+| `telemetry/` | OpenTelemetry metrics and histogram instrumentation, plus the packet trace (writer, eval checks, label taxonomy, export) |
 | `vault/` | Obsidian vault export — read-only diagnostic traces |
 | `launcher/` | System-tray supervisor for the backend, extra lanes, and the telemetry stack |
 | `mcp/` | The MCP tool surface for Claude Code, Codex, Gemini CLI, and Antigravity |

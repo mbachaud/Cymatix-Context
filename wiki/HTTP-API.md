@@ -121,7 +121,7 @@ in the **`X-Cymatix-Packet-Id`** header, whether or not tracing is on.
 `traceparent` header is validated and recorded, and the OTel span gets
 `cymatix.packet_id`.
 
-With `[trace] enabled = true` (off by default; see
+With `[trace] enabled = true` (the default; see
 [Configuration](Configuration)) the server records one event per packet and
 serves it back:
 

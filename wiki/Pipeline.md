@@ -222,12 +222,12 @@
   Freeze (0.11.2) opens read-only: its knowledge content is not written,
   including by queries. See [Architecture Map](Architecture-Map).
 
-## After the pipeline: the packet trace (opt-in)
+## After the pipeline: the packet trace
 
 - Every `/context` and `/context/packet` response carries a ULID `packet_id`
   (body field and `X-Cymatix-Packet-Id` header) since 0.11.2, whether tracing
   is on or not.
-- With `[trace] enabled = true` (default **false**,
+- With `[trace] enabled = true` (default **true** after 0.13.1, opt-in before;
   [#493](https://github.com/mbachaud/Cymatix-Context/issues/493)), the HTTP
   route writes one record per request **after** assembly and the know/miss
   decision: delivered chunk ids, keyed hashes, ranks, scores, the verdict,
