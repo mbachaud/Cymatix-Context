@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import warnings
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -1799,6 +1800,67 @@ def _parse_lanes(entries: List[Any]) -> List[LaneConfig]:
     return lanes
 
 
+# ── Retired knobs (issue #593) ──
+# Each knob turns on a path that is off by default, was switched off by a
+# receipt, and is scheduled for removal. The last tree that still has them is
+# the tombstone tag. Setting one still works in this release; it warns once per
+# key per process and is listed by /admin/config-dump.
+RETIRED_KNOBS_TAG = "tombstone/encoders-v0.13.1"
+RETIRED_KNOBS_ISSUE = "#593"
+
+# (dotted key, predicate on the loaded config that says "this knob is in use")
+_RETIRED_KNOBS = (
+    ("retrieval.dense_embedding_enabled", lambda c: bool(c.retrieval.dense_embedding_enabled)),
+    ("ingestion.dense_embed_on_ingest", lambda c: bool(c.ingestion.dense_embed_on_ingest)),
+    ("ingestion.splade_enabled", lambda c: bool(c.ingestion.splade_enabled)),
+    ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
+    ("encoder_daemon.url", lambda c: bool((c.encoder_daemon.url or "").strip())),
+    ("retrieval.cover_walk_enabled", lambda c: bool(c.retrieval.cover_walk_enabled)),
+    ("retrieval.pki_enabled", lambda c: bool(c.retrieval.pki_enabled)),
+    ("retrieval.fusion_mode", lambda c: c.retrieval.fusion_mode == "additive"),
+    ("retrieval.blend_mode", lambda c: c.retrieval.blend_mode == "legacy"),
+)
+
+_RETIRED_WARNED: set = set()
+
+
+def deprecated_knobs_set(cfg: CymatixConfig) -> List[str]:
+    """Dotted names of retired knobs (issue #593) that *cfg* turns on.
+
+    Empty at defaults. Never raises: a config shape this cannot read is
+    reported as nothing set rather than breaking startup or config-dump.
+    """
+    out: List[str] = []
+    for key, in_use in _RETIRED_KNOBS:
+        try:
+            if in_use(cfg):
+                out.append(key)
+        except AttributeError:
+            log.debug("retired-knob check skipped for %s", key, exc_info=True)
+    return out
+
+
+def _warn_retired_knobs(cfg: CymatixConfig) -> CymatixConfig:
+    """Warn once per process for each retired knob *cfg* turns on; return *cfg*."""
+    for key in deprecated_knobs_set(cfg):
+        if key in _RETIRED_WARNED:
+            continue
+        _RETIRED_WARNED.add(key)
+        msg = (
+            f"{key} is deprecated and will be removed in the next release "
+            f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
+            f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+        )
+        log.warning(msg)
+        warnings.warn(msg, DeprecationWarning, stacklevel=3)
+    return cfg
+
+
+def _reset_retired_warnings() -> None:
+    """Test hook: forget which retired knobs already warned in this process."""
+    _RETIRED_WARNED.clear()
+
+
 def _apply_ingestion_env_overrides(ing: IngestionConfig) -> None:
     """Apply CYMATIX_* fast-path ingestion env overrides (env > toml > default)."""
     if os.environ.get("CYMATIX_TAGGER_IMPL"):
@@ -1898,14 +1960,14 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
     config_path = Path(path)
     if not config_path.exists():
         log.info("No config file at %s, using defaults", path)
-        return _apply_env_overrides(CymatixConfig())
+        return _warn_retired_knobs(_apply_env_overrides(CymatixConfig()))
 
     with open(config_path, "rb") as f:
         try:
             raw = tomllib.load(f)
         except tomllib.TOMLDecodeError as exc:
             log.error("cymatix.toml is malformed (%s) — using defaults", exc)
-            return _apply_env_overrides(CymatixConfig())
+            return _warn_retired_knobs(_apply_env_overrides(CymatixConfig()))
 
     # Known sections must be tables (#418). Discard malformed shapes before
     # alias resolution so a scalar legacy section cannot hide a valid alias.
@@ -2662,4 +2724,4 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
         cfg.ingestion.backend = "cpu"
 
     log.info("Config loaded from %s", config_path)
-    return cfg
+    return _warn_retired_knobs(cfg)

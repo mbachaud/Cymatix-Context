@@ -730,6 +730,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         import dataclasses
         from .. import __version__
         from .. import native
+        from ..config import deprecated_knobs_set
         from ..lanes import current_lane
 
         dumped = dataclasses.asdict(config)
@@ -747,6 +748,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             "genome": {"path": str(cymatix.genome.path), "total_genes": total_genes,
                        "reader_cache": _reader_cache_status(cymatix.genome)},
             "config": dumped,
+            # Issue #593: retired knobs this process has turned on.
+            "deprecated_knobs_set": deprecated_knobs_set(config),
         }
 
     @app.post("/admin/vacuum", dependencies=_admin_auth)
