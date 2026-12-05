@@ -74,10 +74,18 @@ def test_sharded_mode_refuses_a_profile_with_an_override(monkeypatch, tmp_path):
         bfm.build_profile_sharded("tiny_override", str(tmp_path / "out"))
 
 
-def test_beir_profiles_set_a_one_byte_floor_and_others_do_not():
-    beir = {k: v for k, v in bfm.PROFILES.items() if k.startswith("beir_")}
-    assert beir and all(v.get("min_file_bytes") == 1 for v in beir.values())
-    others = [k for k, v in bfm.PROFILES.items() if not k.startswith("beir_") and "min_file_bytes" in v]
+# Public benchmark profiles whose documents are short passages (BEIR, and the 2026-12-04
+# external board: BRIGHT, CoIR, MultiHop-RAG, MuSiQue, LongMemEval-S) take the 1-byte
+# floor; every other profile must keep the 50-byte default.
+SHORT_PASSAGE_PREFIXES = ("beir_", "bright_", "coir_", "multihoprag", "musique", "longmemeval_s")
+
+
+def test_short_passage_profiles_set_a_one_byte_floor_and_others_do_not():
+    short = {k: v for k, v in bfm.PROFILES.items() if k.startswith(SHORT_PASSAGE_PREFIXES)}
+    assert any(k.startswith("beir_") for k in short)
+    assert all(v.get("min_file_bytes") == 1 for v in short.values())
+    others = [k for k, v in bfm.PROFILES.items()
+              if not k.startswith(SHORT_PASSAGE_PREFIXES) and "min_file_bytes" in v]
     assert others == []
 
 

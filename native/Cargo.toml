@@ -1,0 +1,39 @@
+[package]
+name = "cymatix-native"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Optional Rust kernels for cymatix-context (EXPERIMENTAL, issue #552)"
+publish = false
+
+[lib]
+name = "cymatix_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# The Python binding. maturin turns it on (see pyproject.toml); plain
+# `cargo test` leaves it off so the kernels test without libpython.
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.27", optional = true, features = ["abi3-py311"] }
+# Block-Max WAND BM25 sidecar index (#552 / v0.13).
+tantivy = { version = "0.22", default-features = false, features = ["mmap"] }
+# Tag index sidecar (`<db>.tagidx`); already in the tree through tantivy.
+memmap2 = "0.9"
+
+# On Windows, bundle SQLite into the extension (Windows file locks are
+# per-HANDLE so two SQLite copies in one process are safe). On POSIX (Linux /
+# macOS), link the shared system libsqlite3 so cymatix_native and Python's
+# _sqlite3 share a single unixInodeInfo / WAL -shm table and never collide on
+# POSIX fcntl() locks during concurrent queries (#552).
+[target.'cfg(windows)'.dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[target.'cfg(not(windows))'.dependencies]
+rusqlite = { version = "0.37" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

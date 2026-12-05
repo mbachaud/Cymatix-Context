@@ -205,8 +205,13 @@ class BudgetConfig:
     # tier cuts, subject to available eligible candidates and token limits.
     min_delivered_docs: int = 12
     # #430: extend min_delivered_docs to TIGHT/FOCUSED tier cuts while
-    # preserving tier labels. Off until the paired delivery gates pass.
-    tier_seat_floor_enabled: bool = False
+    # preserving tier labels. DEFAULT ON since 2026-12-02 (#469 gate, commit
+    # subject-tagged [seat-floor-flip]): paired ERB 947k ladders gained
+    # delivered needles with zero losses on four beds (board .668->.681
+    # +6/-0; lean spaCy +7/-0; full/lean rules-tagger +11/-0), recall@12
+    # unchanged, ~5% more characters per packet. BASELINES row
+    # 2026-12-02-seat-floor-flip; false = legacy 6-seat FOCUSED cut.
+    tier_seat_floor_enabled: bool = True
     # Grain-size ladder: TIGHT / FOCUSED cuts in characters instead of
     # documents (keep ranked candidates while their content fits). 0 =
     # legacy 3 / 6 seats. 4500 / 9000 reproduce what the legacy cuts ship
@@ -286,7 +291,7 @@ class GenomeConfig:
     replicas: List[str] = field(default_factory=list)  # Read-only clone paths
     replica_sync_interval: int = 100    # Sync replicas every N inserts
     synchronous: str = "NORMAL"         # Writer PRAGMA synchronous (OFF|NORMAL|FULL|EXTRA). WAL-safe NORMAL skips the per-commit fsync SQLite's FULL default pays — #372
-    cover_index_autobuild: bool = True  # Build idx_genes_id_chromatin in a background thread after a writable open of a 50k+ row store (own connection; ~38 s at 947k, holds the write lock). false = never auto-build (operators can run scripts/migrate_genes_cover_index.py). Env CYMATIX_COVER_INDEX_AUTOBUILD=0 also disables.
+    cover_index_autobuild: bool = True  # Build the genes covering indexes (idx_genes_id_chromatin, idx_genes_authority) in a background thread after a writable open of a 50k+ row store that lacks either (own connection; ~38 s + ~106 s at 947k, holds the write lock). false = never auto-build (operators can run scripts/migrate_genes_cover_index.py). Env CYMATIX_COVER_INDEX_AUTOBUILD=0 also disables.
 
 
 @dataclass
@@ -325,6 +330,19 @@ class SyncConfig:
     max_delete_fraction: float = 0.2    # Mass-delete guard: if more than this fraction of tracked files vanish in one pass, the pass tombstones nothing and records a guard trip (unmounted drive, typo'd root).
     max_files_per_pass: int = 200       # Ingest budget per pass (new + changed files); the rest wait for the next pass. Throttles cold starts.
     max_file_bytes: int = 2_000_000     # Files larger than this are skipped (counted in `skipped`).
+
+
+@dataclass
+class PluginsConfig:
+    """[plugins] — optional add-ons discovered at startup.
+
+    Add-ons come from installed packages (entry-point group
+    ``cymatix.plugins``) and from a per-user plugin directory. Core is fully
+    functional with none installed.
+    """
+    enabled: bool = True                # False = no discovery at all; nothing is imported.
+    disabled: List[str] = field(default_factory=list)  # Plugin names to skip (reported as skipped, never imported past discovery).
+    dir: str = ""                       # Plugin directory override. "" = <user data dir>/cymatix/plugins.
 
 
 @dataclass
@@ -377,14 +395,17 @@ class TelemetryConfig:
 
 @dataclass
 class TraceConfig:
-    """[trace] — opt-in packet trace (issue #493, schema v0).
+    """[trace] — packet trace (issue #493, schema v0).
 
     Like [telemetry], env > toml > default is resolved at use time in
     ``telemetry/trace.py`` (``resolve_trace_settings``), so ``load_config``
-    stays env-free. Off by default: with ``enabled = false`` no file or
-    thread is created (``packet_id`` is still minted and returned).
+    stays env-free. ON by default since 2026-10-18 at the "metadata" level
+    (keyed HMAC hashes and ids only, no raw query or chunk text; measured
+    ~0.3 ms/request p50 in docs/specs/packet-trace-v0.md). Set
+    ``enabled = false`` or CYMATIX_TRACE_ENABLED=0 to write nothing
+    (``packet_id`` is still minted and returned).
     """
-    enabled: bool = False               # Master switch (CYMATIX_TRACE_ENABLED)
+    enabled: bool = True                # Master switch (CYMATIX_TRACE_ENABLED)
     level: str = "metadata"             # "off" | "metadata" | "full" (CYMATIX_TRACE_LEVEL)
     path: str = ""                      # Trace dir (CYMATIX_TRACE_PATH). "" = <genome dir>/traces
     hash_chain: bool = False            # Each record carries sha256 of the previous line
@@ -404,10 +425,29 @@ DEFAULT_RERANK_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 class IngestionConfig:
     """Controls which backend encodes raw content into documents."""
     # default aligned with shipped cymatix.toml (2026-06-12 default-honesty
-    # pass): "cpu" (spaCy/heuristic CpuTagger). The load_config coherence
-    # guard already auto-flipped "ollama" to "cpu" whenever the ribosome was
-    # disabled (the default), so "cpu" is what installs actually ran.
+    # pass): "cpu" (CpuTagger). The load_config coherence guard already
+    # auto-flipped "ollama" to "cpu" whenever the ribosome was disabled (the
+    # default), so "cpu" is what installs actually ran.
     backend: str = "cpu"            # "ollama" | "cpu" | "hybrid"
+    # Fast-path CPU tagger implementation: "rules" (default, regex/word-list
+    # stand-in in tagger_rules.py — ~32x faster than spaCy, no spaCy model
+    # required) or "spacy" (legacy statistical NER/noun-chunk pipeline,
+    # requires cymatix-context[cpu] + en_core_web_sm). CYMATIX_TAGGER_IMPL
+    # env var overrides this value.
+    tagger_impl: str = "rules"      # "rules" | "spacy"
+    # Defer non-essential secondary SQLite indexes (storage/bulk.py) during
+    # bulk multi-file ingests and rebuild once at the end (~2.75x faster
+    # writer at depth). CYMATIX_DEFER_INDEXES=0 disables.
+    defer_indexes: bool = True
+    # Auto-build native Rust sidecars (<db>.tagidx + <db>.tantivy) after
+    # CLI/bulk ingest when cymatix_native is available. Gracefully no-ops
+    # without the native extension or on :memory: stores.
+    # CYMATIX_BUILD_SIDECARS=0 disables.
+    build_sidecars_on_ingest: bool = True
+    # Default worker count for multi-file `cymatix ingest`: 0 = auto-size
+    # from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers.
+    # Single-file ingests always stay in-process.
+    ingest_workers: int = 0
     # default aligned with shipped cymatix.toml (2026-06-12 default-honesty
     # pass). NOTE #164 measured SPLADE at 0 pp recall@10 / 21.1% of disk on
     # the 850K fixture, but the curve below ~50K genes is unresolved and the
@@ -1561,6 +1601,8 @@ class CymatixConfig:
     sync: SyncConfig = field(default_factory=SyncConfig)
     # Multi-lane serving: extra launcher-supervised instances ([[lanes]]).
     lanes: List[LaneConfig] = field(default_factory=list)
+    # Optional add-ons ([plugins]).
+    plugins: PluginsConfig = field(default_factory=PluginsConfig)
 
 
 def _warn_unknown(section: str, raw_section: Dict[str, Any], dataclass_type: type) -> None:
@@ -1617,6 +1659,7 @@ _KNOWN_TOP_LEVEL_SECTIONS = {
     # spurious unknown-section warning on every load.
     "mem_sync",
     "sync",
+    "plugins",
     *_ARRAY_SECTIONS,
     *_SECTION_ALIASES.keys(),
 }
@@ -1756,6 +1799,29 @@ def _parse_lanes(entries: List[Any]) -> List[LaneConfig]:
     return lanes
 
 
+def _apply_ingestion_env_overrides(ing: IngestionConfig) -> None:
+    """Apply CYMATIX_* fast-path ingestion env overrides (env > toml > default)."""
+    if os.environ.get("CYMATIX_TAGGER_IMPL"):
+        _env_impl = os.environ["CYMATIX_TAGGER_IMPL"].strip().lower()
+        if _env_impl in ("rules", "spacy"):
+            ing.tagger_impl = _env_impl
+        else:
+            log.warning(
+                "CYMATIX_TAGGER_IMPL=%r must be 'rules' or 'spacy' — ignoring override",
+                os.environ["CYMATIX_TAGGER_IMPL"],
+            )
+    if os.environ.get("CYMATIX_DEFER_INDEXES"):
+        ing.defer_indexes = (
+            os.environ["CYMATIX_DEFER_INDEXES"].strip().lower()
+            not in ("0", "false", "off", "no")
+        )
+    if os.environ.get("CYMATIX_BUILD_SIDECARS"):
+        ing.build_sidecars_on_ingest = (
+            os.environ["CYMATIX_BUILD_SIDECARS"].strip().lower()
+            not in ("0", "false", "off", "no")
+        )
+
+
 def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
     """Apply CYMATIX_* env overrides to *cfg* in place and return it.
 
@@ -1815,6 +1881,7 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
     # non-empty value overrides.
     if os.environ.get("CYMATIX_ENCODER_URL"):
         cfg.encoder_daemon.url = os.environ["CYMATIX_ENCODER_URL"]
+    _apply_ingestion_env_overrides(cfg.ingestion)
     return cfg
 
 
@@ -1988,6 +2055,16 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             max_file_bytes=int(sy.get("max_file_bytes", d.max_file_bytes)),
         )
 
+    if "plugins" in raw:
+        pl = raw["plugins"]
+        _warn_unknown("plugins", pl, PluginsConfig)
+        d = PluginsConfig()
+        cfg.plugins = PluginsConfig(
+            enabled=bool(pl.get("enabled", d.enabled)),
+            disabled=[str(n) for n in pl.get("disabled", d.disabled)],
+            dir=str(pl.get("dir", d.dir)),
+        )
+
     if "lanes" in raw:
         cfg.lanes = _parse_lanes(raw["lanes"])
 
@@ -2028,8 +2105,19 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
     if "ingestion" in raw:
         i = raw["ingestion"]
         _warn_unknown("ingestion", i, IngestionConfig)
+        _tagger_impl = str(i.get("tagger_impl", cfg.ingestion.tagger_impl)).strip().lower() or "rules"
+        if _tagger_impl not in ("rules", "spacy"):
+            raise ValueError(
+                f"[ingestion] tagger_impl must be 'rules' or 'spacy', got {i.get('tagger_impl')!r}"
+            )
         cfg.ingestion = IngestionConfig(
             backend=i.get("backend", cfg.ingestion.backend),
+            tagger_impl=_tagger_impl,
+            defer_indexes=bool(i.get("defer_indexes", cfg.ingestion.defer_indexes)),
+            build_sidecars_on_ingest=bool(
+                i.get("build_sidecars_on_ingest", cfg.ingestion.build_sidecars_on_ingest)
+            ),
+            ingest_workers=int(i.get("ingest_workers", cfg.ingestion.ingest_workers)),
             splade_enabled=i.get("splade_enabled", cfg.ingestion.splade_enabled),
             rerank_model=i.get("rerank_model", cfg.ingestion.rerank_model),
             entity_graph=i.get("entity_graph", cfg.ingestion.entity_graph),
@@ -2072,6 +2160,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             locale_demotion_enabled=bool(i.get(
                 "locale_demotion_enabled", cfg.ingestion.locale_demotion_enabled)),
         )
+        _apply_ingestion_env_overrides(cfg.ingestion)
 
     # Context (cold-tier retrieval knobs — C.2 of B->C, 2026-04-10)
     if "context" in raw:

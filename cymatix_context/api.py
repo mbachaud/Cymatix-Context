@@ -58,7 +58,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
+
+if TYPE_CHECKING:  # the manager module stays a late import (see open_session)
+    from .context_manager import IngestManyResult
 
 from .config import CymatixConfig
 from .backends.sema_codec import decode_embedding
@@ -208,6 +211,11 @@ class CymatixSession:
         self._call_history: List[Dict[str, Any]] = []
         self._closed = False
 
+    @property
+    def config(self):
+        """Return the underlying ``CymatixConfig`` when available."""
+        return getattr(self._manager, "config", None)
+
     # ── Core agent surface (v1) ──────────────────────────────────────
 
     def query(
@@ -333,6 +341,33 @@ class CymatixSession:
             gene_ids=list(gene_ids),
             chunks=len(gene_ids),
             bytes_written=len(content.encode("utf-8")),
+        )
+
+    def ingest_many(
+        self,
+        items: Iterable[Tuple[str, str, Optional[Dict[str, Any]]]],
+        *,
+        workers: int = 1,
+        defer_indexes: bool = False,
+    ) -> List["IngestManyResult"]:
+        """Add many ``(content, content_type, metadata)`` items, tagging in parallel.
+
+        Same store as calling ``ingest`` on each item in order; ``workers`` > 1
+        tags several documents at once in worker processes. See
+        ``CymatixContextManager.ingest_many``.
+        """
+        return self._manager.ingest_many(items, workers=workers, defer_indexes=defer_indexes)
+
+    def rebuild_sidecars(
+        self,
+        *,
+        build_tagidx: bool = True,
+        build_tantivy: bool = True,
+    ) -> Dict[str, Any]:
+        """Build or refresh native Rust sidecars (``.tagidx`` + ``.tantivy``)."""
+        return self._manager.rebuild_sidecars(
+            build_tagidx=build_tagidx,
+            build_tantivy=build_tantivy,
         )
 
     @property

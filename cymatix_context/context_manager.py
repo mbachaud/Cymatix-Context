@@ -26,7 +26,8 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .request_scoped import own_last
 from .accel import extract_query_signals, estimate_tokens
@@ -107,6 +108,10 @@ _PIPELINE_RING_MAX = 128
 _pipeline_events: "_collections.deque[dict]" = _collections.deque(
     maxlen=_PIPELINE_RING_MAX
 )
+
+# TCM drift is kept per session_id (see CymatixContextManager._tcm_for).
+# The oldest session's context is dropped past this many live sessions.
+TCM_SESSION_CAP = 256
 
 
 def _capture_request_signals(signals, pool_total) -> None:
@@ -938,6 +943,132 @@ def _merge_caller_tags(gene: Gene, metadata: Optional[Dict]) -> None:
         )
 
 
+def _tag_pass(
+    strands: list,
+    *,
+    content_type: str,
+    metadata: Optional[Dict],
+    source_path: Optional[str],
+    tagger: Any,
+    ribosome: Any,
+    sema_vectors: Optional[list] = None,
+    dense_vectors: Optional[list] = None,
+) -> List[tuple]:
+    """Pass 1 of ingest: tag every strand of one document into a Gene, no writes.
+
+    ``tagger`` is the ``CpuTagger`` (``None`` = use ``ribosome.encode``).
+    Returns ``[(strand, gene, dense_vec)]``. Shared by ``ingest`` and the
+    ``ingest_many`` workers so both produce the same documents.
+    """
+    total_strands = len(strands)
+    prepared: List[tuple] = []  # (strand, gene, dense_vec)
+    for i, strand in enumerate(strands):
+        if tagger is not None:
+            gene = tagger.pack(
+                strand.content,
+                content_type=content_type,
+                source_id=source_path,
+                sequence_index=strand.sequence_index,
+            )
+        else:
+            gene = ribosome.encode(strand.content, content_type=content_type)
+        # Preserve sequence index from chunking
+        gene.promoter.sequence_index = strand.sequence_index
+        if metadata:
+            gene.promoter.metadata.update(dict(metadata))
+        gene.is_fragment = strand.is_fragment
+        apply_metadata_hints(
+            gene,
+            metadata,
+            content_type=content_type,
+            total_strands=total_strands,
+        )
+        # Structured-source seam: caller-supplied domains/entities/
+        # key_values merge additively with tagger output before the
+        # document reaches upsert_doc and its index builders.
+        _merge_caller_tags(gene, metadata)
+        # Store source file path for change-based decay
+        if source_path:
+            gene.source_id = source_path
+            # Phase 1 of agent-context-index spec: populate provenance
+            # (source_kind, volatility_class, observed_at,
+            # last_verified_at) at ingest so the packet builder has
+            # real freshness data without needing a backfill sweep.
+            apply_provenance(
+                gene,
+                source_path,
+                observed_at=gene.observed_at,
+                content_type=content_type,
+            )
+        else:
+            apply_provenance(
+                gene,
+                observed_at=gene.observed_at,
+                content_type=content_type,
+            )
+        # Attach ΣĒMA vector
+        if sema_vectors is not None and i < len(sema_vectors):
+            gene.embedding = sema_vectors[i]
+
+        # Tier-0 PR-1 (2026-05-16): hand the precomputed BGE-M3 dense
+        # vector to upsert_doc so it persists embedding_dense_v2 without
+        # re-encoding per strand. None when dense-on-ingest is disabled
+        # or the batch encode failed — upsert_doc then stores NULL.
+        dense_vec = (
+            dense_vectors[i]
+            if dense_vectors is not None and i < len(dense_vectors)
+            else None
+        )
+        prepared.append((strand, gene, dense_vec))
+    return prepared
+
+
+@dataclass
+class IngestManyResult:
+    """One ``ingest_many`` item: its gene ids, or the error that stopped it."""
+
+    gene_ids: List[str]
+    error: Optional[str] = None
+
+
+# ``ingest_many`` worker state: built once per worker process.
+_ingest_worker_chunker = None
+_ingest_worker_tagger = None
+
+
+def _ingest_worker_init(
+    symbol_graph: bool,
+    synonym_map: Optional[Dict],
+    tagger_impl: Optional[str] = None,
+) -> None:
+    """Build the same chunker and CPU tagger the manager uses (``__init__``)."""
+    global _ingest_worker_chunker, _ingest_worker_tagger
+    from .tagger import CpuTagger
+    _ingest_worker_chunker = CodonChunker(max_chars_per_strand=4000, symbol_graph=symbol_graph)
+    _ingest_worker_tagger = CpuTagger(synonym_map=synonym_map, tagger_impl=tagger_impl)
+
+
+def _ingest_worker_prepare(item: tuple) -> tuple:
+    """Chunk + pass 1 for one ``(content, content_type, metadata)`` item, in a worker.
+
+    Returns ``("ok", prepared, chunk_s, tag_s)`` or ``("err", message)``.
+    """
+    content, content_type, metadata = item
+    try:
+        t0 = _time.monotonic()
+        strands = _ingest_worker_chunker.chunk(content, content_type=content_type, metadata=metadata)
+        chunk_s = _time.monotonic() - t0
+        source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
+        t0 = _time.monotonic()
+        prepared = _tag_pass(
+            strands, content_type=content_type, metadata=metadata, source_path=source_path,
+            tagger=_ingest_worker_tagger, ribosome=None,
+        )
+        return ("ok", prepared, chunk_s, _time.monotonic() - t0)
+    except Exception as exc:  # noqa: BLE001 - reported per item, the rest go on
+        return ("err", f"{type(exc).__name__}: {exc}")
+
+
 class CymatixContextManager:
     """
     Main orchestrator. Sits between the client and the upstream LLM.
@@ -1190,14 +1321,17 @@ class CymatixContextManager:
                 config.ribosome.backend,
             )
 
-        # CPU tagger (Phase 1: spaCy + regex, no LLM calls)
+        # CPU tagger (Phase 1: fast rules or spaCy + regex, no LLM calls)
         self._cpu_tagger = None
         if config.ingestion.backend in ("cpu", "hybrid"):
             try:
                 from .tagger import CpuTagger
-                self._cpu_tagger = CpuTagger(synonym_map=config.synonym_map)
-                log.info("CpuTagger loaded — CPU-native ingestion enabled (backend=%s)",
-                         config.ingestion.backend)
+                self._cpu_tagger = CpuTagger(
+                    synonym_map=config.synonym_map,
+                    tagger_impl=getattr(config.ingestion, "tagger_impl", "rules"),
+                )
+                log.info("CpuTagger loaded — CPU-native ingestion enabled (backend=%s, impl=%s)",
+                         config.ingestion.backend, getattr(config.ingestion, "tagger_impl", "rules"))
             except ImportError:
                 log.warning("spaCy not installed — CpuTagger disabled, falling back to Ollama")
             except Exception:
@@ -1256,14 +1390,17 @@ class CymatixContextManager:
         else:
             self._cymatics_peak_width = 3.0
 
-        # TCM session context (Howard & Kahana 2002 temporal drift)
-        self._tcm_session = None
-        try:
-            from .scoring.tcm import SessionContext
-            self._tcm_session = SessionContext(n_dims=20, beta=0.5)
-            log.info("TCM session context initialized (20D, beta=0.5)")
-        except Exception:
-            log.debug("TCM not available", exc_info=True)
+        # TCM temporal drift (Howard & Kahana 2002), one context per
+        # session_id. A call without a session_id gets no TCM bonus and
+        # drifts nothing, so its packet order is a function of (query,
+        # store) alone. Until 2026-12-04 one manager-wide context drifted
+        # on every call from every caller, so a packet's order depended
+        # on whatever the process had run before (79/400 coir_csn_ruby
+        # needles reordered when the same queries ran reversed).
+        self._tcm_sessions: "_collections.OrderedDict[str, Any]" = (
+            _collections.OrderedDict()
+        )
+        self._tcm_lock = threading.Lock()
 
         # Shadow pool (soft elimination — documents cut from top-k keep
         # residual weight, eligible for Lagrange pull-back if the
@@ -1363,8 +1500,6 @@ class CymatixContextManager:
         _t0 = _time.monotonic()
         strands = self.chunker.chunk(content, content_type=content_type, metadata=metadata)
         _chunk_s = _time.monotonic() - _t0
-        gene_ids = []
-        total_strands = len(strands)
 
         # Accept either metadata["path"] or metadata["source_id"] — the HTTP
         # /ingest contract historically documented both, but only "path" was
@@ -1423,75 +1558,50 @@ class CymatixContextManager:
             and self.config.ingestion.backend in ("cpu", "hybrid")
         )
 
-        # WS2: (gene_id, defs, refs) per code chunk, for symbol-graph emission.
-        chunk_syms: List[tuple] = []
-
         # ── Pass 1 (tag): pack every strand into a Gene BEFORE any write.
         # Issue #372 restructure — tagging (a CPU-model call per strand) must
         # not run inside the document write transaction below, where it would
         # hold the store's write lock; same never-encode-under-the-lock rule
-        # as upsert_doc's dense encode.
+        # as upsert_doc's dense encode. ``ingest_many`` runs this same pass in
+        # worker processes.
         _t0 = _time.monotonic()
-        prepared: List[tuple] = []  # (strand, gene, dense_vec)
-        for i, strand in enumerate(strands):
-            if use_cpu:
-                gene = self._cpu_tagger.pack(
-                    strand.content,
-                    content_type=content_type,
-                    source_id=source_path,
-                    sequence_index=strand.sequence_index,
-                )
-            else:
-                gene = self.ribosome.encode(strand.content, content_type=content_type)
-            # Preserve sequence index from chunking
-            gene.promoter.sequence_index = strand.sequence_index
-            if metadata:
-                gene.promoter.metadata.update(dict(metadata))
-            gene.is_fragment = strand.is_fragment
-            apply_metadata_hints(
-                gene,
-                metadata,
-                content_type=content_type,
-                total_strands=total_strands,
-            )
-            # Structured-source seam: caller-supplied domains/entities/
-            # key_values merge additively with tagger output before the
-            # document reaches upsert_doc and its index builders.
-            _merge_caller_tags(gene, metadata)
-            # Store source file path for change-based decay
-            if source_path:
-                gene.source_id = source_path
-                # Phase 1 of agent-context-index spec: populate provenance
-                # (source_kind, volatility_class, observed_at,
-                # last_verified_at) at ingest so the packet builder has
-                # real freshness data without needing a backfill sweep.
-                apply_provenance(
-                    gene,
-                    source_path,
-                    observed_at=gene.observed_at,
-                    content_type=content_type,
-                )
-            else:
-                apply_provenance(
-                    gene,
-                    observed_at=gene.observed_at,
-                    content_type=content_type,
-                )
-            # Attach ΣĒMA vector
-            if sema_vectors is not None and i < len(sema_vectors):
-                gene.embedding = sema_vectors[i]
-
-            # Tier-0 PR-1 (2026-05-16): hand the precomputed BGE-M3 dense
-            # vector to upsert_doc so it persists embedding_dense_v2 without
-            # re-encoding per strand. None when dense-on-ingest is disabled
-            # or the batch encode failed — upsert_doc then stores NULL.
-            dense_vec = (
-                dense_vectors[i]
-                if dense_vectors is not None and i < len(dense_vectors)
-                else None
-            )
-            prepared.append((strand, gene, dense_vec))
+        prepared = _tag_pass(
+            strands,
+            content_type=content_type,
+            metadata=metadata,
+            source_path=source_path,
+            tagger=self._cpu_tagger if use_cpu else None,
+            ribosome=self.ribosome,
+            sema_vectors=sema_vectors,
+            dense_vectors=dense_vectors,
+        )
         _tag_s = _time.monotonic() - _t0
+        return self._commit_prepared(
+            content, content_type, source_path, prepared,
+            chunk_s=_chunk_s, encode_s=_encode_s, tag_s=_tag_s, commit_c0=_commit_c0,
+        )
+
+    def _commit_prepared(
+        self,
+        content: str,
+        content_type: str,
+        source_path: Optional[str],
+        prepared: List[tuple],
+        *,
+        chunk_s: float,
+        encode_s: float,
+        tag_s: float,
+        commit_c0: int,
+    ) -> List[str]:
+        """Pass 2 of ``ingest``: write one document's tagged strands in one transaction.
+
+        ``prepared`` is pass 1's ``[(strand, gene, dense_vec)]`` (``_tag_pass``),
+        from this process or from an ``ingest_many`` worker.
+        """
+        _chunk_s, _encode_s, _tag_s, _commit_c0 = chunk_s, encode_s, tag_s, commit_c0
+        gene_ids: List[str] = []
+        # WS2: (gene_id, defs, refs) per code chunk, for symbol-graph emission.
+        chunk_syms: List[tuple] = []
 
         # ── Pass 2 (upsert): ONE transaction per document (issue #372).
         # deferred_commits() folds the per-strand upserts, tier demotions,
@@ -1691,6 +1801,129 @@ class CymatixContextManager:
                     edges.append((gid, dgid, int(StructuralRelation.SYMBOL_REF), 1.0))
         if edges:
             store_edges(edges)
+
+    last_ingest_many_parallel: bool = False
+
+    def _parallel_ingest_possible(self) -> bool:
+        """Whether ``ingest_many`` may tag in worker processes.
+
+        Needs the CPU tagger backend (deterministic, so workers produce the
+        same documents) and no ingest-time encoder: the ΣĒMA and dense codecs
+        are per-process models, and loading one per worker is not the trade
+        this path makes. Otherwise ``ingest_many`` stays serial.
+        """
+        return (
+            self._cpu_tagger is not None
+            and self.config.ingestion.backend in ("cpu", "hybrid")
+            and self._sema_codec is None
+            and self._get_dense_codec() is None
+        )
+
+    def ingest_many(
+        self,
+        items: Iterable[Tuple[str, str, Optional[Dict]]],
+        workers: int = 1,
+        *,
+        defer_indexes: bool = False,
+    ) -> List[IngestManyResult]:
+        """Ingest many ``(content, content_type, metadata)`` items, tagging in parallel.
+
+        Pass 1 (chunk + tag) runs for up to ``workers`` documents at once in a
+        process pool; pass 2 (the one write transaction per document) stays in
+        this process, in input order. The CPU tagger is deterministic, so the
+        store is identical to calling ``ingest`` on each item in order (tested:
+        every table, every row, the same row order). ``workers <= 1``, or a
+        setup where ``_parallel_ingest_possible`` is False, is exactly that
+        loop. When ``defer_indexes=True``, non-essential secondary SQLite
+        indexes are dropped for the bulk write and rebuilt once at the end.
+
+        A failing item is reported in its result and does not stop the rest.
+        ``items`` may be a lazy iterator (a directory walk): at most
+        ``4 * workers`` documents are held at once.
+        """
+        from contextlib import nullcontext
+        from .storage.bulk import deferred_secondary_indexes
+
+        bulk_ctx = deferred_secondary_indexes(self.genome) if defer_indexes else nullcontext()
+        results: List[IngestManyResult] = []
+        with bulk_ctx:
+            if workers <= 1 or not self._parallel_ingest_possible():
+                self.last_ingest_many_parallel = False
+                for content, content_type, metadata in items:
+                    try:
+                        results.append(IngestManyResult(
+                            list(self.ingest(content, content_type=content_type, metadata=metadata))))
+                    except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                return results
+
+            import collections
+            import concurrent.futures
+            import multiprocessing
+
+            self.last_ingest_many_parallel = True
+            window = 4 * workers  # documents in flight: bounds memory on big directories
+            ctx = multiprocessing.get_context("spawn")
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, mp_context=ctx, initializer=_ingest_worker_init,
+                initargs=(
+                    bool(getattr(self.config.ingestion, "symbol_graph", False)),
+                    self.config.synonym_map,
+                    getattr(self.config.ingestion, "tagger_impl", "rules"),
+                ),
+            ) as pool:
+                pending: collections.deque = collections.deque()
+                it = iter(items)
+
+                def _fill() -> None:
+                    while len(pending) < window:
+                        try:
+                            item = next(it)
+                        except StopIteration:
+                            return
+                        pending.append((item, pool.submit(_ingest_worker_prepare, item)))
+
+                _fill()
+                while pending:
+                    (content, content_type, metadata), fut = pending.popleft()
+                    _fill()
+                    try:
+                        out = fut.result()
+                    except Exception as exc:  # noqa: BLE001 - a dead worker fails its item
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                        continue
+                    if out[0] == "err":
+                        results.append(IngestManyResult([], out[1]))
+                        continue
+                    _, prepared, chunk_s, tag_s = out
+                    source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
+                    try:
+                        if _pipeline_ring_enabled():
+                            _pipeline_request_id.set("ing" + _uuid.uuid4().hex[:9])
+                        gids = self._commit_prepared(
+                            content, content_type, source_path, prepared,
+                            chunk_s=chunk_s, encode_s=0.0, tag_s=tag_s,
+                            commit_c0=getattr(self.genome, "commit_count", 0),
+                        )
+                        results.append(IngestManyResult(list(gids)))
+                    except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+        return results
+
+    def rebuild_sidecars(
+        self,
+        *,
+        build_tagidx: bool = True,
+        build_tantivy: bool = True,
+    ) -> Dict[str, Any]:
+        """Build or refresh native Rust sidecars (``.tagidx`` + ``.tantivy``)."""
+        from .storage.sidecars import build_all_sidecars
+        db_path = getattr(self.genome, "path", "") or ""
+        return build_all_sidecars(
+            db_path,
+            build_tagidx=build_tagidx,
+            build_tantivy=build_tantivy,
+        )
 
     async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
         """Async wrapper for ingest -- runs compressor calls in thread pool."""
@@ -2199,6 +2432,7 @@ class CymatixContextManager:
                 use_harmonic_bin=True,
                 use_tcm=True,
                 query_scores=query_scores,
+                session_id=session_id,
             )
 
         if _measurement is not None:
@@ -2618,12 +2852,14 @@ class CymatixContextManager:
                     if batch:
                         self.genome.store_relations_batch(batch)
 
-            # Update TCM session context with retrieved documents (in-memory only,
-            # not gated — TCM session is per-process state, not knowledge store state).
-            if self._tcm_session is not None:
+            # Drift this session's TCM context with the retrieved documents
+            # (in-memory only, not gated by read_only — TCM is session
+            # state, not knowledge store state). No session_id, no drift.
+            _tcm = self._tcm_for(session_id, create=True)
+            if _tcm is not None:
                 try:
                     for doc in candidates:
-                        self._tcm_session.update_from_gene(doc)
+                        _tcm.update_from_gene(doc)
                 except Exception:
                     pass  # TCM is diagnostic, not critical
 
@@ -2696,40 +2932,29 @@ class CymatixContextManager:
             max_genes,
         )
 
-    def reset_session_state(self) -> None:
+    def reset_session_state(self, session_id: Optional[str] = None) -> None:
         """Clear per-session caches and TCM drift between unrelated queries.
 
-        Intended for synthetic benches (N=1000+) where every needle is
-        independent of the previous one — letting TCM drift accumulate
-        across unrelated queries pollutes the temporal context signal,
-        and lets the intent-expansion LRU grow without bound.
-
-        Resets:
+        When ``session_id`` is provided, only that session's TCM state is
+        dropped so concurrent agents/subagents sharing this server are never
+        disturbed. When ``session_id`` is ``None``, clears all ephemeral
+        process-wide session state (benchmark / full-reset mode):
           - _intent_cache (LRU of LLM-expanded queries)
-          - _tcm_session (re-initializes the temporal context to zero)
+          - _tcm_sessions (drops every session's temporal context)
           - genome.last_query_scores (per-call but better cleared)
           - _last_shadow_pool / _last_shadow_scores (Lagrange leftovers)
-
-        Does NOT touch:
-          - knowledge store content (documents, embeddings, attribution)
-          - LRU-cached parse results (those are content-keyed)
-          - lifecycle tier tier state (per-document)
-
-        Safe to call between every /context request when running
-        in synthetic-bench mode. Typical real-user sessions should NOT
-        call this — the TCM drift IS the value-add for related queries.
         """
+        if session_id is not None:
+            with self._tcm_lock:
+                self._tcm_sessions.pop(session_id, None)
+            return
         try:
             if hasattr(self, "_intent_cache"):
                 self._intent_cache.clear()
         except Exception:
             pass
-        try:
-            if self._tcm_session is not None:
-                from .scoring.tcm import SessionContext
-                self._tcm_session = SessionContext(n_dims=20, beta=0.5)
-        except Exception:
-            pass
+        with self._tcm_lock:
+            self._tcm_sessions.clear()
         try:
             self.genome.last_query_scores = {}
         except Exception:
@@ -3369,6 +3594,7 @@ class CymatixContextManager:
         use_harmonic_bin: bool = True,
         use_tcm: bool = True,
         query_scores: Optional[Dict[str, float]] = None,
+        session_id: Optional[str] = None,
     ) -> Tuple[List[Gene], Dict[str, Dict[str, float]]]:
         """Apply post-retrieve candidate refiners before assembly or fingerprinting.
 
@@ -3378,6 +3604,9 @@ class CymatixContextManager:
         bugbash, score/result atomicity): when provided, the blend layer
         reads/mutates it instead of the shared ``genome.last_query_scores``
         so a concurrent request cannot cross-wire scores mid-turn.
+
+        ``session_id`` selects the TCM context; ``None`` (or a session
+        with no history yet) applies no TCM bonus.
         """
         from .scoring.blend import apply_candidate_refiners as _blend
         return _blend(
@@ -3392,12 +3621,40 @@ class CymatixContextManager:
             use_cymatics=use_cymatics,
             use_harmonic_bin=use_harmonic_bin,
             use_tcm=use_tcm,
-            tcm_session=self._tcm_session,
+            tcm_session=self._tcm_for(session_id),
             ray_trace_theta=getattr(self.config.retrieval, "ray_trace_theta", False),
             theta_weight=self.config.retrieval.theta_weight,
             blend_mode=self._blend_mode,
             query_scores=query_scores,
         )
+
+    def _tcm_for(self, session_id: Optional[str], create: bool = False):
+        """Return *session_id*'s TCM ``SessionContext``, or ``None``.
+
+        ``None`` session -> ``None`` always, so sessionless calls neither
+        read nor drift temporal context. ``create=True`` makes a context
+        for a new session, dropping the least recently used one past
+        ``TCM_SESSION_CAP``.
+        """
+        if session_id is None:
+            return None
+        with self._tcm_lock:
+            ctx = self._tcm_sessions.get(session_id)
+            if ctx is not None:
+                self._tcm_sessions.move_to_end(session_id)
+                return ctx
+            if not create:
+                return None
+            try:
+                from .scoring.tcm import SessionContext
+                ctx = SessionContext(n_dims=20, beta=0.5)
+            except Exception:
+                log.debug("TCM not available", exc_info=True)
+                return None
+            self._tcm_sessions[session_id] = ctx
+            while len(self._tcm_sessions) > TCM_SESSION_CAP:
+                self._tcm_sessions.popitem(last=False)
+            return ctx
 
     # -- Internal: Step 5 (assemble) -----------------------------------
 

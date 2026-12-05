@@ -222,7 +222,7 @@ the dataclass.
 | `session_delivery_enabled` | `bool` | `true` | Sprint 2 session working-set register: track delivered documents per session, elide repeats with a pointer stub so the consumer doesn't pay full token cost for content it already holds. Enabled 2026-04-19 (saves ~40% tokens on multi-turn conversations); only fires when the caller supplies a session_id. See session_delivery.py. default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
 | `neutralize_control_tags` | `bool` | `true` | Control-tag neutralization (2026-08-08 audit). When on, the assembly loop escapes content-sourced "<cymatix:" to "&lt;cymatix:" so a document cannot forge the genuine control tags (<cymatix:no_match/>, <cymatix:slate>) that downstream agents adopting CYMATIX_NO_MATCH_FRAGMENT trust. The genuine no-match tag is emitted on a separate parts-empty branch and is never escaped. Closes tag-forgery only — general indirect prompt injection via document text remains (inherent to context injection). 2026-08-19: default flipped to true (#351 decision 2). The escape runs at ASSEMBLY time (after retrieval/fusion/rank publication), so retrieval metrics are unchangeable by construction; the 141-needle 100k-carve A/B receipt measured the delivered basis AND assembled window bytes identical across arms (141/141 windows byte-identical, genuine abstain tags untouched) — receipt: benchmarks/dogfood/erb/receipts/neutralize_ab_100k.json. Set false to opt out (documents legitimately containing literal "<cymatix:" then ship verbatim). |
 | `min_delivered_docs` | `int` | `12` | W2.4 (2026-08-28): delivered-seat floor, guarding BOTH seat-losing mechanisms. (1) The classifier's per-rule assembly cap (2/5/6/8, retrieval/query_classifier.py) cuts the candidate list BEFORE splice — the measured crater cat-(b) mechanism (w1c receipts: splice_n_candidates == delivered_count on every such needle; gold at map rank 9-12 above the cap never gets a seat); the floor lifts that cap to at least N (model-class caps like small_moe=4 are a model- capability concern and stay untouched). (2) The Stage-5 budget trimmer's whole-document eviction; at the floor the trimmer switches to shrinking the LARGEST parts (tail-truncation, header-preserving, marked " ...[budget-trimmed]") until the prompt fits — and if every part is at the truncation char floor and the prompt still overflows, eviction resumes below the floor: the token budget always wins last. 0 = both mechanisms byte-identical legacy. Wave-1's 235/235 coupling attribution unlocked cap raises (phase-plan L1.2); this is the knob-gated form. GRADUATED 12 (2026-08-30, [w24-floor-flip]): receipt-gated on three corpora with zero paired delivered losses — ERB 829k .630→.668 (+18/−0, w24 arm receipt), EnronQA v2 .820→.856 (+18/−0), EnronQA padded 597k .776→.792 (+8/−0); ranking bases (r@12/fr@12) untouched in every cell. Rows: BASELINES 2026-08-30-v091-gate-sweep + 2026-08-27-ranking-under-width-wave1; revert = git revert of the [w24-floor-flip] commit. When tier_seat_floor_enabled is true, this also floors TIGHT/FOCUSED tier cuts, subject to available eligible candidates and token limits. |
-| `tier_seat_floor_enabled` | `bool` | `false` | #430: extend min_delivered_docs to TIGHT/FOCUSED tier cuts while preserving tier labels. Off until the paired delivery gates pass. |
+| `tier_seat_floor_enabled` | `bool` | `true` | #430: extend min_delivered_docs to TIGHT/FOCUSED tier cuts while preserving tier labels. DEFAULT ON since 2026-12-02 (#469 gate, commit subject-tagged [seat-floor-flip]): paired ERB 947k ladders gained delivered needles with zero losses on four beds (board .668->.681 +6/-0; lean spaCy +7/-0; full/lean rules-tagger +11/-0), recall@12 unchanged, ~5% more characters per packet. BASELINES row 2026-12-02-seat-floor-flip; false = legacy 6-seat FOCUSED cut. |
 | `tier_tight_chars` | `int` | `0` | Grain-size ladder: TIGHT / FOCUSED cuts in characters instead of documents (keep ranked candidates while their content fits). 0 = legacy 3 / 6 seats. 4500 / 9000 reproduce what the legacy cuts ship on 4000-char beds (2026-10-15 BEIR grain ladder); opt-in, unreceipted. |
 | `tier_focused_chars` | `int` | `0` |  |
 | `classifier_cap_ref_chars` | `int` | `0` | Grain-size ladder: the classifier's per-class assembly cap (2/5/6/8 seats) becomes seats x classifier_cap_ref_chars content chars, never fewer than the legacy seats. 0 = legacy seat cap. Opt-in, unreceipted (ERB c580 no-floor arms delivered exactly 8 chunks on 268/470 needles). |
@@ -360,7 +360,7 @@ shard router.
 | `replicas` | `List[str]` | `[]` | Read-only clone paths |
 | `replica_sync_interval` | `int` | `100` | Sync replicas every N inserts |
 | `synchronous` | `str` | `"NORMAL"` | Writer PRAGMA synchronous (OFF\|NORMAL\|FULL\|EXTRA). WAL-safe NORMAL skips the per-commit fsync SQLite's FULL default pays — #372 |
-| `cover_index_autobuild` | `bool` | `true` | Build idx_genes_id_chromatin in a background thread after a writable open of a 50k+ row store (own connection; ~38 s at 947k, holds the write lock). false = never auto-build (operators can run scripts/migrate_genes_cover_index.py). Env CYMATIX_COVER_INDEX_AUTOBUILD=0 also disables. |
+| `cover_index_autobuild` | `bool` | `true` | Build the genes covering indexes (idx_genes_id_chromatin, idx_genes_authority) in a background thread after a writable open of a 50k+ row store that lacks either (own connection; ~38 s + ~106 s at 947k, holds the write lock). false = never auto-build (operators can run scripts/migrate_genes_cover_index.py). Env CYMATIX_COVER_INDEX_AUTOBUILD=0 also disables. |
 <!-- END GENERATED -->
 
 `path`'s generated default (`genome.db`, the bare code-default) differs
@@ -532,7 +532,7 @@ levels: `docs/specs/packet-trace-v0.md`.
 <!-- BEGIN GENERATED: config-tables:trace -->
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | `bool` | `false` | Master switch (CYMATIX_TRACE_ENABLED) |
+| `enabled` | `bool` | `true` | Master switch (CYMATIX_TRACE_ENABLED) |
 | `level` | `str` | `"metadata"` | "off" \| "metadata" \| "full" (CYMATIX_TRACE_LEVEL) |
 | `path` | `str` | `""` | Trace dir (CYMATIX_TRACE_PATH). "" = <genome dir>/traces |
 | `hash_chain` | `bool` | `false` | Each record carries sha256 of the previous line |
@@ -624,6 +624,10 @@ is governed by per-feature flags in this section.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `backend` | `str` | `"cpu"` | "ollama" \| "cpu" \| "hybrid" |
+| `tagger_impl` | `str` | `"rules"` | "rules" \| "spacy" |
+| `defer_indexes` | `bool` | `true` | Defer non-essential secondary SQLite indexes (storage/bulk.py) during bulk multi-file ingests and rebuild once at the end (~2.75x faster writer at depth). CYMATIX_DEFER_INDEXES=0 disables. |
+| `build_sidecars_on_ingest` | `bool` | `true` | Auto-build native Rust sidecars (<db>.tagidx + <db>.tantivy) after CLI/bulk ingest when cymatix_native is available. Gracefully no-ops without the native extension or on :memory: stores. CYMATIX_BUILD_SIDECARS=0 disables. |
+| `ingest_workers` | `int` | `0` | Default worker count for multi-file `cymatix ingest`: 0 = auto-size from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers. Single-file ingests always stay in-process. |
 | `splade_enabled` | `bool` | `false` | Phase 2: SPLADE sparse expansion at index time |
 | `rerank_model` | `str` | `"cross-encoder/ms-marco-MiniLM-L-6-v2"` | legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model. Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
 | `entity_graph` | `bool` | `true` | Phase 5: entity-based co-activation links (ingest-time edges). Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
@@ -1590,6 +1594,38 @@ interval_s = 30
 **Cross-refs.** `cymatix_context/sync/worker.py` (`SyncWorker`),
 `cymatix_context/sync/tracker.py`, `cymatix_context/server/routes_sync.py`,
 `KnowledgeStore.tombstone_genes`.
+
+---
+
+## `[plugins]`
+
+**Purpose.** Optional add-ons. Installed packages advertise a plugin through
+the `cymatix.plugins` entry-point group (the value is a zero-argument factory
+returning the plugin object). A plugin can contribute CLI commands, services,
+routes, panels and menu items. Core is fully functional with none installed;
+`cymatix plugins list` shows what was discovered and each plugin's status
+(`loaded`, `skipped` or `disabled`, with the reason).
+
+A plugin whose `requires_core` specifier does not match the running version is
+skipped. An exception in a plugin hook is logged and disables that plugin for
+the process; it never affects core.
+
+**Keys.**
+
+<!-- BEGIN GENERATED: config-tables:plugins -->
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | `bool` | `true` | False = no discovery at all; nothing is imported. |
+| `disabled` | `List[str]` | `[]` | Plugin names to skip (reported as skipped, never imported past discovery). |
+| `dir` | `str` | `""` | Plugin directory override. "" = <user data dir>/cymatix/plugins. |
+<!-- END GENERATED -->
+
+**Example.**
+
+```toml
+[plugins]
+disabled = ["some-addon"]
+```
 
 ---
 

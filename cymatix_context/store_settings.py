@@ -40,6 +40,42 @@ log = logging.getLogger("cymatix.store_settings")
 SIDECAR_SUFFIX = ".cymatix.json"
 SCHEMA_VERSION = 1
 MIN_INTERVAL_S = 5.0
+MIN_MAX_FILE_BYTES = 1024
+MAX_MAX_FILE_BYTES = 500 * 1024 * 1024  # 500 MiB safety ceiling
+
+
+def normalize_extensions(raw: List[str]) -> List[str]:
+    """Normalize file extensions to lowercase with a leading dot, deduplicated."""
+    out: List[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        ext = item.strip().lower()
+        if not ext:
+            continue
+        if not ext.startswith("."):
+            ext = f".{ext}"
+        if ext == "." or ext in seen:
+            continue
+        seen.add(ext)
+        out.append(ext)
+    return out
+
+
+def normalize_excludes(raw: List[str]) -> List[str]:
+    """Normalize excluded directory/pattern names, deduplicated."""
+    out: List[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        name = item.strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        out.append(name)
+    return out
 
 
 @dataclass
@@ -49,6 +85,9 @@ class StoreSettings:
     sync_enabled: Optional[bool] = None
     sync_roots: List[str] = field(default_factory=list)
     sync_interval_s: Optional[float] = None
+    sync_include: Optional[List[str]] = None
+    sync_exclude: Optional[List[str]] = None
+    sync_max_file_bytes: Optional[int] = None
 
 
 def sidecar_path(db_path: Union[str, Path]) -> Optional[Path]:
@@ -89,6 +128,15 @@ def load_settings(db_path: Union[str, Path]) -> StoreSettings:
         interval = sync.get("interval_s")
         if isinstance(interval, (int, float)) and not isinstance(interval, bool):
             settings.sync_interval_s = max(MIN_INTERVAL_S, float(interval))
+        include = sync.get("include")
+        if isinstance(include, list):
+            settings.sync_include = normalize_extensions(include)
+        exclude = sync.get("exclude")
+        if isinstance(exclude, list):
+            settings.sync_exclude = normalize_excludes(exclude)
+        max_bytes = sync.get("max_file_bytes")
+        if isinstance(max_bytes, int) and not isinstance(max_bytes, bool):
+            settings.sync_max_file_bytes = max(MIN_MAX_FILE_BYTES, min(MAX_MAX_FILE_BYTES, max_bytes))
     return settings
 
 
@@ -98,14 +146,23 @@ def save_settings(db_path: Union[str, Path], settings: StoreSettings) -> Path:
     if path is None:
         raise ValueError("an in-memory store has no settings file")
     interval = settings.sync_interval_s
+    sync_block: dict = {
+        "enabled": settings.sync_enabled,
+        "roots": list(settings.sync_roots),
+        "interval_s": None if interval is None else max(MIN_INTERVAL_S, float(interval)),
+    }
+    if settings.sync_include is not None:
+        sync_block["include"] = normalize_extensions(settings.sync_include)
+    if settings.sync_exclude is not None:
+        sync_block["exclude"] = normalize_excludes(settings.sync_exclude)
+    if settings.sync_max_file_bytes is not None:
+        sync_block["max_file_bytes"] = max(
+            MIN_MAX_FILE_BYTES, min(MAX_MAX_FILE_BYTES, int(settings.sync_max_file_bytes))
+        )
     payload = {
         "v": SCHEMA_VERSION,
         "frozen": bool(settings.frozen),
-        "sync": {
-            "enabled": settings.sync_enabled,
-            "roots": list(settings.sync_roots),
-            "interval_s": None if interval is None else max(MIN_INTERVAL_S, float(interval)),
-        },
+        "sync": sync_block,
     }
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -137,4 +194,12 @@ def apply_to_sync_config(base: SyncConfig, settings: StoreSettings) -> SyncConfi
         changes["roots"] = list(settings.sync_roots)
     if settings.sync_interval_s is not None:
         changes["interval_s"] = settings.sync_interval_s
+    if settings.sync_include is not None:
+        changes["include"] = normalize_extensions(settings.sync_include)
+    if settings.sync_exclude is not None:
+        changes["exclude"] = normalize_excludes(settings.sync_exclude)
+    if settings.sync_max_file_bytes is not None:
+        changes["max_file_bytes"] = max(
+            MIN_MAX_FILE_BYTES, min(MAX_MAX_FILE_BYTES, int(settings.sync_max_file_bytes))
+        )
     return dataclasses.replace(base, **changes) if changes else base

@@ -2,6 +2,365 @@
 
 ## Unreleased
 
+- **fix(retrieval): packet order no longer depends on earlier queries.** Each
+  manager held one Temporal Context Model (TCM) context, drifted by every
+  `build_context` call from every caller (read-only included), and its bonus
+  re-sorts the top-k after the `max_genes` cut. So the ORDER of
+  `expressed_gene_ids` depended on whatever the process had run before: on
+  coir_csn_ruby, 79/400 needles reordered when the same needles ran in reverse
+  (adjacent swaps; set and every rank metric unchanged). TCM drift is now kept
+  per `session_id` (least recently used dropped past 256 sessions); a call
+  without a `session_id` gets no TCM bonus and drifts nothing, and one
+  session's history no longer reorders another session's packet.
+  `reset_session_state()` drops every session's context; `/fingerprint` and
+  the admin refiner calls are sessionless and so TCM-free. Ladder repro after
+  the fix: serial vs reversed 0/400 differ. Bench callers (ladder, witness)
+  pass no session, so their delivered order changes vs earlier receipts. The
+  v0.13.1 11-bed board re-run on the fix (`b2eb3e91`, same config, env and
+  native extension) against the v0.13.1 witness receipts (`ba0d3819`): delivered
+  SET identical on all 6,509 questions; delivered rate, r@12 and every rank
+  field identical on every bed (ERB 947k delivered 0.6809); only order moved —
+  722/6,509 questions (`delivered_gene_ids`), 60 of them with a different
+  `delivered_gold_rank` (LoCoMo 179/2378, CodeRAG solutions 92/663, CoSQA
+  90/500, CodeRAG docs 83/709, FinanceBench 15/150, EnronQA v2 84/500,
+  SWE-bench 10/489, MULoc 38/680, EnronQA padded 47/500, ERB 947k 38/470,
+  ERB 947k lean 46/470).
+
+## 0.13.1 (2026-12-04)
+
+- **Release gate: merged-stack witness PASS, exact on all 11 beds.** The
+  merged stack (`ba0d3819`, the same tree as this release's beta) with its
+  shipped `cymatix.toml` and a native extension built from the same tree
+  reproduces the 2026-12-02 v0.13.1 candidate witness exactly on the 10 README
+  board beds plus the lean ERB 947k bed: 0 differences on every ranking and
+  delivered field over 6,509 questions (ERB 947k delivered 0.6809). The one
+  default change in this release, the tier seat floor (below), is inside both
+  witnesses; the 12-02 witness measured it against v0.13.0 (+240/−0 delivered
+  over nine beds, ranking exact). BASELINES rows
+  `2026-12-02-v0131-merged-stack-witness` and
+  `2026-12-04-v0131-merged-stack-witness-native`.
+- **docs(know): `know` needs per-store calibration at shipped settings
+  (#535).** The shipped `[know]` betas predate RRF-scale scores and dense-off,
+  so confidence never reaches `emit_floor` and every response is a `miss`
+  (ERB 947k max 0.329; AUC 0.41 across 30 corpora). No default changes: the
+  README contract note, `cymatix.toml`, `docs/api/context-endpoint.md`,
+  `docs/SETUP.md` ("Confidence calibration") and a new TROUBLESHOOTING entry
+  now say so and give the opt-in route (`freshness_basis = "source"`,
+  `[know] model = "lanes"`, `scripts/calibrate_know_store.py`).
+- **perf(retrieval): the tag fast path excludes a store's few cold documents
+  instead of turning off.** The tag clean fast path, the tag index sidecar and
+  the integer-ID tiers needed a store with no cold documents; five of the ten
+  README beds hold 3-381 among 30k-600k, so none of it ran there. The snapshot
+  now lists the cold documents (up to `CYMATIX_TAG_CLEAN_MAX_EXCLUDED`, default
+  10,000) and the tag tiers exclude them; they stay in the per-term document
+  counts, as on the validating path, so the output is identical. Orphan
+  postings still turn the fast path off. 10 workers, shipped config, vs beta:
+  MULoc 16.1 -> 4.4 s, EnronQA padded 17.2 -> 7.5 s, SWE-bench 7.3 -> 4.3 s,
+  CodeRAG docs 8.1 -> 6.0 s, EnronQA v2 3.7 -> 2.2 s; delivered, ranked and
+  context identical on every question of all five beds
+  (`benchmarks/native/receipts/tag_clean_exclusions_2026-12-04.json`).
+- **fix(deps): cap `opentelemetry-api<1.46`.** FastAPI 0.165 depends on
+  `opentelemetry-api` and its request telemetry passes `get_logger` arguments
+  positionally, which 1.46 made keyword-only, so on a fresh install every
+  HTTP request raised `TypeError`. The cap restores it; lift it once FastAPI
+  ships a fix.
+- **perf(ingest): `cymatix ingest --workers N` tags files in parallel.** Pass 1
+  (chunk + CPU tagger, which is ~87% spaCy) runs in a spawn process pool; Pass
+  2 (the store write) stays in the main process and commits in input order, so
+  the store is identical to a serial ingest — every table, rowid order
+  included. `--workers 0` sizes the pool from the CPU count; default 1 keeps
+  the old serial path. Python API: `CymatixSession.ingest_many(items,
+  workers=N)` / `CymatixContextManager.ingest_many`, one result per item with a
+  per-item `error` (a bad file does not stop the rest). Falls back to serial
+  when the ingest needs the main process (non-CPU tagger backend, or the SEMA
+  or dense encoders on). 2,000 CodeSearchNet Go files: 38.3 s serial -> 16.3 s
+  at 8 workers (2.35x), 20/20 tables identical, on a host shared with a bench
+  build.
+- **perf(native): tag index tiers hold document numbers, not `gene_id`
+  strings.** With the tag index sidecar, the Rust tag tiers (`NativeTier`
+  handles) now carry sidecar document numbers, whose order is `gene_id` byte
+  order. Scoring, RRF ranks and tie-breaks, lookups and the union count work
+  on them directly, and only documents that are asked for become strings. No
+  Python change; `NativeTier.kind` reports `"str"` or `"ord"`. 4 workers, 470
+  ERB needles: 947k 30.9 s (sidecar with string tiers) -> 12.2 s (beta
+  91.3 s); c580 (5.15M chunks) 138.2 -> 35.6 s (beta 398.7 s); delivered,
+  ranked and context identical on all 470 in every arm on both beds
+  (`benchmarks/native/receipts/tag_ordinal_tiers_2026-12-04.json`).
+- **perf(retrieval, EXPERIMENTAL, opt-in by building it): tag index sidecar
+  `<db>.tagidx`.** The tag tiers read their postings from a memory-mapped file
+  (the sorted `gene_id` table, the sorted tag dictionary, each tag's postings
+  as integer document numbers in `gene_id` order) instead of `promoter_index`,
+  with identical output. Build with `scripts/build_tag_index.py <db>` (947k:
+  31 s, 217 MB; c580: 95 s, 529 MB). It is read only on a store that passes the
+  tag clean check and is unchanged since the build: `tagidx_state(gen, dirty)`
+  plus six triggers mark it stale on the first document or postings write, and
+  queries read SQL until the next build. The reader validates the whole file
+  on open. Off with `CYMATIX_TAGIDX=0`. 4 workers, 470 ERB needles: 947k
+  92.4 s (beta) / 66.1 s (tag clean fast path) -> 30.4 s; c580 (5.15M chunks)
+  390.3 / 279.6 -> 130.3 s; delivered, ranked and context identical on all 470
+  in every arm on both beds
+  (`benchmarks/native/receipts/tag_index_sidecar_2026-12-03.json`).
+- **perf(retrieval): tag tiers skip per-document validity checks on a clean
+  store.** Tier 1 (tag_exact + lex_anchor) and Tier 2 (tag_prefix) checked every
+  matched id against `genes` (not cold, row exists): 30k-220k ids per query at
+  947k, all passing. The store now snapshots "no cold documents and no orphan
+  postings" and, while that holds and the query has no party filter or
+  prefilter, skips the check (Rust `skip_validation`, additive, no ABI bump).
+  The snapshot is keyed on a new one-row counter `tag_clean_gen`, bumped by six
+  triggers only on writes that can change the fact (document insert/delete, a
+  real chromatin or id change, postings whose document row is missing), so
+  per-query health_log and touch writes leave it valid. Each tier re-reads the
+  key after its scan and redoes it validated if it moved. Created on the first
+  writable open (a read-first check, so re-opens take no write lock); bare
+  bulk-insert cost 14.3 -> 16.8 us/row. Off with `CYMATIX_TAG_CLEAN_FASTPATH=0`.
+  4 workers, 470 ERB needles, vs beta 0b528d83: 947k 89.9 -> 64.5 s (CPU 550 ->
+  350 s), c580 (5.15M chunks) 392 -> 277 s (CPU 2442 -> 1476 s); delivered,
+  ranked and context identical on all 470 on both beds
+  (`benchmarks/native/receipts/tag_clean_fastpath_2026-12-03.json`).
+- **fix(rerank): the context manager no longer undoes a store-side rerank.**
+  The #341 pre-cap rerank reordered the store's ranking, but the candidate
+  refiners and tier cuts re-sort by `last_query_scores`, which still held the
+  pre-rerank order, so the delivered documents were the fused choice
+  (measured: 447/470 ERB 947k packets identical with the rerank on). The seam
+  now moves the head's own score values onto the reranked order: same values,
+  so ratio and abstain gates are unchanged, and the order agrees. Affects only
+  stores with `[retrieval] rerank_enabled = true` (default off).
+- **feat(retrieval, EXPERIMENTAL, opt-in): model-free coverage rerank,
+  `[retrieval] rerank_model = "coverage"`.** The #341 seam scores its head by
+  IDF-weighted query-term coverage over each candidate's full content plus a
+  rank prior on the fused position (`cov + 20/(20 + pos + 1)`); no model is
+  loaded. Rust kernel `coverage_features` when the native extension has it
+  (`native.has()`, no ABI bump), else a bit-identical Python reference
+  (`retrieval/coverage_rerank.py`). Use it at the shipped width
+  (`rerank_depth = 50`, shipped `bm25_shortlist_size`). Ten-bed board,
+  10 workers, gold delivered vs the shipped profile: ERB 947k .666 → .692
+  (+12/−0; r@1 .326 → .466; 470 queries in 52.4 s vs 52.9 s), LoCoMo
+  .509 → .534 (+70/−12), CosQA .370 → .396 (+24/−11), EnronQA v2
+  .890 → .920 (+17/−2), EnronQA padded .812 → .844 (+17/−1), CodeRAG
+  solutions .982 → .999 (+11/−0; not evidence: every query appears verbatim
+  in its gold document, 663/663), MULoc .385 → .390 (+9/−6), SWE-bench
+  .546 → .548 (+4/−3), FinanceBench .133 → .140 (+1/−0); CodeRAG docs loses,
+  .260 → .250 (+9/−16). A width-200 pool lost delivered gold on LoCoMo,
+  CosQA and CodeRAG docs. Receipt:
+  `benchmarks/native/receipts/coverage_rerank_width50_board10_2026-12-03.json`.
+  Answer A/B (gemma4:e2b reader, local judge over ERB answer facts, all 470,
+  width-200 pools): 4-document packets 447 vs 281 facts supported of 2,377
+  (+111/−32 needles), 3-document 408 vs 289. Default off.
+- **perf(retrieval): score only what the BM25 shortlist can rank; tag tiers
+  stay in Rust (native ABI 9).** Under RRF with `bm25_shortlist_enabled`
+  (shipped), the final ranking is limited to the BM25 top 50, yet authority,
+  access-rate and the tag tiers did their work on the whole candidate pool
+  (~116k documents per ERB 947k query). Now:
+  - authority and access-rate run only for pool members inside the
+    shortlist; co-activation pull-ins still get their contributions, so
+    `last_tier_contributions` and the legibility headers are unchanged
+    (`CYMATIX_SHORTLIST_SCOPE=0` restores the whole-pool pass);
+  - when nothing else reads the full pool (no party filter, PKI, SPLADE,
+    ΣĒMA, dense, SR, entity-graph retrieval, harmonic batching, stage
+    capture or live tier telemetry, and a pool above the SQLite bind
+    limit), `tag_exact`, `tag_prefix` and `lex_anchor` stay in Rust as
+    `NativeTier` handles and a new `NativeLazyRrf` computes ranks only for
+    the requested ids (`CYMATIX_COMPACT_TIERS=0` turns it off).
+  Outputs are identical: 0/470 differences in delivered ids, final ranking
+  and delivered-context hash against beta at 1, 2, 4, 8 and 10 workers.
+  ERB 947k, Kompress off, Tantivy on: 470 questions 837 → 243 s on one
+  worker and 177 → 53 s on ten (51 s on twelve); CPU per run 1,532 → 420 s.
+  Receipt `benchmarks/native/receipts/shortlist_scope_compact_tiers_erb947k_2026-12-03.json`.
+  The extension ABI moves 8 → 9, so an ABI-8 wheel is ignored (pure Python)
+  until a rebuilt wheel is installed. Widening the shortlist was re-measured
+  at the same time and still dilutes the head (100: r@2 −3.6 pts; 200:
+  −6.2 pts; delivered within ±3 needles), so 50 stays.
+
+- **Default change: the tier seat floor is on (`[budget]
+  tier_seat_floor_enabled = true`, #430, gate #469).** TIGHT and FOCUSED
+  budget-tier cuts now honor `min_delivered_docs` (12), so a query no longer
+  drops to 3 or 6 delivered documents when the score profile looks peaked.
+  Ranking is untouched. Paired receipts (BASELINES row
+  `2026-12-02-seat-floor-flip`): ERB 947k delivered 0.668 → 0.681 (+6/−0),
+  recall@12 unchanged, no first-gold rank changes; clean-host p50 3,219 →
+  3,205 ms (no measurable cost); packets about 5% larger (27.4k → 28.8k
+  characters). Zero delivered losses on all eight paired beds, including
+  LoCoMo +121/−0, CosQA +38/−0 and EnronQA v2 +13/−0. Set the knob to
+  `false` to restore the legacy cut.
+
+## 0.13.0 (2026-12-02)
+
+- **feat(native): ABI v7 `tag_idf_enabled` / `tag_df_cap` in fused Rust
+  `tag_exact_and_lex_scan` + ABI v8 opt-in Tantivy Block-Max WAND BM25 sidecar
+  (#552, PR #560).**
+  - Extended `tag_exact_and_lex_scan` to support `tag_idf_enabled`,
+    `tag_df_cap`, and `corpus_size` natively in Rust with 4-way bit-for-bit
+    parity against Python (`40/40` bit-identical on 947k ERB `qw2b`, `1.92×`
+    replay p50, `2.53×` `tag_exact`).
+  - Added an **opt-in** Tantivy 0.22 Block-Max WAND BM25 sidecar
+    (`bm25_build_from_sqlite`, `bm25_search`, `clear_bm25_pool`) activated only
+    when `<db_path>.tantivy` exists and `CYMATIX_TANTIVY != 0`. Uses a custom
+    `Unicode61Tokenizer` + `LowerCaser`, indexes `(content, complement)` with
+    positions for phrase queries, and caches mmap `IndexReader`s (released on
+    `close()` and `vacuum()`).
+  - Added `PRAGMA temp_store=MEMORY` on SQLite reader connections and opt-in
+    `CYMATIX_FTS_DF_CAP` (default off) for dropping ultra-high-DF boilerplate
+    terms from FTS5 `OR` queries.
+  - **10-corpus + lean 947k ERB Tantivy board (Ryzen 7 5800X, 48 GB DDR4,
+    Samsung 980 Pro 1 TB NVMe, CPU-only, shipped `cymatix.toml`, Kompress OFF,
+    `w=4`):** BM25 drops to `0.2–0.8 ms` across all 10 beds (**2,353×** faster
+    on 947k ERB: `1,882.5 ms → 0.8 ms`); end-to-end p50 improves `1.15×–3.88×`
+    (`947k ERB`: `3.56 s → 1.56 s` / `1.47 s` on lean 11.75 GiB bed;
+    `EnronQA padded 596k`: `716.8 ms → 184.5 ms`); 6/10 corpora improve in
+    delivered recall while long code-issue queries (`SWE-bench -7.4 pp`,
+    `MULoc -7.8 pp`) trail SQLite FTS5 due to Tantivy's `ln(1+...)` IDF and
+    quantized `fieldnorm` (tracked for follow-up; shipped defaults remain
+    SQLite FTS5).
+
+## 0.12.2 (2026-12-01)
+
+- **perf(native): Rust ABI v3–v6 parallel scans, fused tag_exact/RRF, FTS5
+  shortlist dedup, and warm cache-lane pooling (#552, PR #558).**
+  - Fused `access_rate` prefilter into `authority_scan` and added opt-in
+    parallel batch scanning (`CYMATIX_NATIVE_SCAN_WORKERS=1..8|auto`, default
+    `1`) with warm `cache_size` lane preservation and shared system
+    `libsqlite3` linkage on POSIX.
+  - Added Rust `tag_postings_scan`, `tag_prefix_scan`, fused inverted-parallel
+    `tag_exact_and_lex_scan`, and `NativeRrfFuser` (exact output + dict key
+    order identity).
+  - Eliminated duplicate full-corpus `genes_fts MATCH` query in
+    `bm25_shortlist` and skipped no-op OTel loops in `tier_telemetry`.
+  - **947k ERB 470-question witness (Kompress OFF, `w=4`, `cover-index`):**
+    exact 0/470 diffs vs Witness 557 (`r@12=0.681`, `fr@12=0.683`, delivered
+    `314/470 = 0.668`), p50 **3.55 s** (4.86× vs 17.30 s), p95 **6.15 s**,
+    total **29.0 min** (4.62× vs 134 min). Updated the 10-corpus README
+    retrieval board with p50/p95 wall-time receipts (`benchmarks/native/receipts/`).
+
+- **perf(retrieval): Tier-2 prefix and Tier-3 FTS fetches overlap Tier 1
+  (#552).** `query_docs` starts the prefix-tag fetch and the FTS `MATCH`
+  fetch on a two-worker pool, each worker with its own read-only connection,
+  while Tier 1 runs on the caller's connection. Results merge in the
+  original order, so ranking, ties and contributions are unchanged. A queued
+  task that has not started runs inline, so a busy pool is never slower than
+  before. In-memory and replica-backed stores stay serial.
+  `CYMATIX_TIER_SQL_OVERLAP=0` turns it off. At 947k (40 ERB needles,
+  identical outputs) `query_docs` took 17% less time single-threaded: 364 to
+  303 s summed, median 8.7 to 7.4 s, 39 of 40 needles faster. Four
+  concurrent threads showed no clear change. Receipt:
+  `benchmarks/native/receipts/tier_sql_overlap_ab_erb947k_2026-11-30.json`.
+
+- **feat(native): `authority_scan`, the authority read done in Rust
+  (EXPERIMENTAL prototype, #552).** With the optional extension installed
+  and `idx_genes_authority` present, the authority step no longer builds a
+  Python row per candidate. Rust opens its own read-only SQLite connection
+  (rusqlite, bundled SQLite, pooled and warm) and runs the same index-only
+  query in the same batches, with the GIL released. It scores rows with the
+  existing exact kernel and returns only rows with a positive boost or that
+  Python must decide, tagged with their row position so the original order
+  is kept. Every other case takes the unchanged Python path: no index,
+  selectivity on, `:memory:`/URI/replica stores, or any scan error. Native
+  ABI is now 2. Receipt:
+  `benchmarks/native/receipts/authority_scan_ab_erb947k_2026-11-30.json`.
+
+- **perf(retrieval): access-rate tiebreaker answered from the authority index
+  (#552 follow-up).** The tiebreaker skips candidates whose epigenetics
+  contains `"recent_accesses":[]`, and that filter read each candidate's full
+  JSON. Once the authority step stopped loading those rows (the 947k witness
+  measured `access_rate` going from 0.62 s to 1.45 s per query),
+  `access_rate` was reading them cold. `idx_genes_authority` now also stores
+  where that text occurs. Rows with an exact occurrence are dropped from the
+  index alone, and only the rest are read in full and filtered exactly as
+  before, in the same order. Results are unchanged. The index definition
+  changed, so an index built from the earlier #554 definition must be
+  dropped and rebuilt to get the saving. Receipt:
+  `benchmarks/native/receipts/access_rate_index_ab_erb947k_2026-11-30.json`.
+
+- **perf(sqlite): reader page cache sized to hold `idx_genes_authority`
+  (#552 follow-up).** SQLite caps the mmap window at 2 GiB and the index sits
+  past it, so with the default 64 MiB reader cache every query re-read ~800 MB
+  of index pages through the OS, and concurrent workers contended on those
+  reads. When the index exists, each reader connection now gets a cache that
+  holds it (≈ 550 MiB at 947k, at most 2 GiB). It is bounded by a RAM guard
+  across a process's readers. `CYMATIX_SQLITE_READER_CACHE_FIT=0`, the
+  `conservative` memory profile or an explicit `CYMATIX_SQLITE_CACHE_SIZE`
+  turn it off. `/admin/config-dump` reports it as `genome.reader_cache`.
+  Results are unchanged. Receipt:
+  `benchmarks/native/receipts/reader_cache_fit_ab_erb947k_2026-11-30.json`.
+
+- **perf(authority): read the authority inputs from a narrow index (#552
+  follow-up).** The authority signal now fetches each candidate's full
+  `source_id` plus short heads of `promoter` (up to the end of the domains
+  list) and `epigenetics` (first 48 characters) instead of the whole JSON
+  columns. A new opt-in covering index, `idx_genes_authority`, holds exactly
+  those heads, and the fetch names it with `INDEXED BY` when present. Rows
+  whose heads cannot settle the answer (non-compact JSON, a cut-short
+  `created_at`, non-text values) are re-read in full and decided by the
+  unchanged reference, so results are identical with or without the index.
+  The existing `cover_index_autobuild` background build and
+  `scripts/migrate_genes_cover_index.py` now build it after
+  `idx_genes_id_chromatin`; at 947k it takes ~106 s (write lock held) and
+  adds ~336 MB. Receipt:
+  `benchmarks/native/receipts/authority_head_index_ab_erb947k_2026-11-29.json`.
+
+- **feat(native): optional Rust kernels, first kernel = authority scoring
+  (EXPERIMENTAL, #552 P1).** A separate maturin/PyO3 package in `native/`
+  (import name `cymatix_native`, abi3 wheel for CPython 3.11+). It is not a
+  dependency: `pip install cymatix-context` stays pure Python, and nothing
+  changes without the extension. When it is installed, the authority boost
+  loop in `_apply_authority_boosts` runs in Rust. The kernel decides only
+  rows whose result it reproduces exactly and hands the rest back to the
+  Python reference (`_authority_row_boost`), so scores are identical either
+  way (parity tests in `tests/test_native_authority.py`; new CI job
+  `test-native` on Linux and Windows). `CYMATIX_NATIVE=0` disables it; an
+  ABI mismatch disables it with a warning. `/admin/config-dump` now reports
+  `engine.native`. Retrieval is unchanged. The A/B receipt is in
+  `benchmarks/native/receipts/`.
+
+## 0.12.1 (2026-11-24)
+
+- **Hotfix: project links point at cymatix.tech.** Docs and package
+  metadata only; no code or default changes, so no witness run. The README
+  Website badge and the PyPI `Homepage` URL now point at
+  <https://cymatix.tech>; a new PyPI `Documentation` URL points at the
+  open-core docs, <https://cymatixcontext.com/wiki/>. The wiki home page and
+  footer list cymatix.tech first and cymatixcontext.com as the open-core docs.
+
+## 0.12.0 (2026-11-21)
+
+- **Release gate: no 947k witness (owner waiver).** This release was not
+  witnessed against v0.11.4 on the 947k ERB bed. Three changes in it touch
+  the retrieval path: per-thread score read-back (#537), the serialized
+  `:memory:` connection (#536) and `corpus_size()` memo invalidation
+  (#533). Each was merged on its own test-first receipt: #537 and #536
+  state single-threaded and file-backed results are unchanged, and #533
+  changes only queries that run within 60 s of an in-process write. CI
+  (full non-live suite on Linux, Windows and macOS) passed on the release
+  head. Treat v0.12.0 retrieval numbers as unwitnessed until a witness row
+  lands in `docs/benchmarks/BASELINES.md`.
+
+- **feat(plugins): a connector for optional add-ons.** Installed packages
+  (entry-point group `cymatix.plugins`) and signed directory plugins can add
+  CLI commands, supervised services, launcher routes and panels, and tray
+  menu items. New `[plugins]` config section (`enabled`, `disabled`, `dir`),
+  `cymatix plugins list`, and launcher endpoints `GET /api/plugins` and
+  `POST /api/plugins/{name}/actions/{id}` (requires header
+  `X-Cymatix-Action: 1` and a loopback Host). Directory plugins load only
+  when signed, unless `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`. An exception in a
+  plugin hook disables that plugin for the process and never affects core.
+  The Python tray and the Electron tray both show plugin menu items, and a
+  loaded plugin reporting a warn or error status turns a green tray icon
+  amber (never red). Core behaves the same with no plugins installed;
+  retrieval is unchanged.
+- **feat(mcp): loopback streamable-HTTP transport.** `cymatix mcp serve
+  --http [--port 11441] [--lane NAME] [--profile lean|full|remote-read]`
+  serves the MCP tools over HTTP for remote clients. Loopback bind only
+  (`--host` other than `127.0.0.1` exits 2). The new `remote-read` profile
+  exposes only the eight retrieval and document-read tools. The
+  `X-Cymatix-Agent`, `X-Cymatix-User` and `X-Cymatix-Party` headers set the
+  request identity on this transport only; stdio is unchanged and remains
+  the default. Hardening: an optional bearer token
+  (`CYMATIX_MCP_HTTP_TOKEN`; when set, a request without
+  `Authorization: Bearer <token>` gets 401); DNS-rebinding refusal, so a
+  request whose `Host` or `Origin` is not loopback is rejected; over HTTP a
+  caller's `session_id` is ignored and session delivery elision is off
+  (`ignore_delivered`), so remote clients never share or touch a working
+  set; and `remote-read` fails closed, refusing to start if its tools
+  cannot be pruned to exactly the read set. Retrieval-inert.
 - **fix(retrieval): concurrent requests no longer tier on another request's
   scores.** `query_docs` publishes its score maps on the store and
   `build_context` read them back after retrieval returned; a second thread's
@@ -28,6 +387,25 @@
   pypi.org unless you opt in with `CYMATIX_LAUNCHER_UPDATE_CHECK=1`
   (`true` / `yes` / `on` also work). Before, it was on unless set to `0`.
   If you relied on the tray's update notice, set the variable to `1`.
+
+- **fix(store): `corpus_size()` no longer goes stale during in-process
+  ingest** (PR #533). The document count was memoized for 60 s and no write
+  cleared it, so the IDF lexical-anchor tier could use an old N in an
+  ingest, query, ingest, query chain (one replay used N = 698 against a true
+  N of up to 2,604), and fresh-ingest rebuilds did not reproduce.
+  `upsert_doc`, `delete_gene` and the outermost `deferred_commits` commit now
+  drop the memo; the 60 s TTL only bounds other processes' writes. Also adds
+  the compaction-recall stage-1 bench (`benchmarks/compaction_recall/`).
+
+- **fix(tray): auto-restart finds `start-cymatix-tray.bat`** (PR #540). It
+  looked for `Start-cymatix-tray.bat`, which fails on case-sensitive
+  filesystems. The same PR repoints stale imports in `scripts/` and
+  `benchmarks/`, removes byte-identical duplicate files, and moves retired
+  scripts, uncited bench data and finished design docs to `archive/` and
+  `docs/archive/` (excluded from the sdist).
+
+- **fix(bench): `resolve_bench_needles` uses native path separators** (PR
+  #534), so needle resolution works on Linux. Bench-only.
 
 ## 0.11.4 (2026-10-26)
 

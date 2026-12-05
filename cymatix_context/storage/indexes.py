@@ -32,20 +32,32 @@ def rebuild_promoter_index(
     cur: sqlite3.Cursor,
     gene_id: str,
     gene: Gene,
+    delete_first: bool = True,
+    seen: Optional[set] = None,
 ) -> None:
-    """Delete + re-insert promoter_index rows for *gene_id*."""
-    cur.execute("DELETE FROM promoter_index WHERE gene_id = ?", (gene_id,))
+    """Delete + re-insert promoter_index rows for *gene_id*.
 
-    for d in gene.promoter.domains:
-        cur.execute(
-            "INSERT INTO promoter_index VALUES (?, 'domain', ?)",
-            (gene_id, d.lower()),
-        )
-    for e in gene.promoter.entities:
-        cur.execute(
-            "INSERT INTO promoter_index VALUES (?, 'entity', ?)",
-            (gene_id, e.lower()),
-        )
+    ``delete_first=False`` skips the delete for a gene the caller knows is new
+    (bulk mode, storage.bulk): it has no rows to remove.
+    ``seen`` (file-tag dedup, opt-in): the (kind, tag) pairs already indexed
+    for earlier chunks of this gene's source file. Pairs in it are skipped;
+    new pairs are added to it. None = legacy (write everything).
+    """
+    if delete_first:
+        cur.execute("DELETE FROM promoter_index WHERE gene_id = ?", (gene_id,))
+
+    for kind, tags in (("domain", gene.promoter.domains),
+                       ("entity", gene.promoter.entities)):
+        for t in tags:
+            v = t.lower()
+            if seen is not None:
+                if (kind, v) in seen:
+                    continue
+                seen.add((kind, v))
+            cur.execute(
+                "INSERT INTO promoter_index VALUES (?, ?, ?)",
+                (gene_id, kind, v),
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -207,8 +219,16 @@ def sync_entity_graph(
     entity_graph_enabled: bool,
     autolink_enabled: bool = True,
     hub_cutoff: int = 0,
+    bulk: bool = False,
+    bulk_prior_entities: Optional[List[str]] = None,
 ) -> None:
     """Index entities and auto-link by shared entities.
+
+    ``bulk=True`` (storage.bulk: ``idx_entity_graph_gene`` is dropped) replaces
+    the ``WHERE gene_id = ?`` delete, which would scan the table, with
+    primary-key deletes over ``bulk_prior_entities`` (the prior row's entity
+    tags, a superset of its entity_graph rows); ``None`` means a new gene with
+    nothing to delete.
 
     ``autolink_enabled=False`` (2026-08-30 ingest-decay receipt) writes the
     entity rows but skips COVER-edge formation — the per-insert
@@ -228,7 +248,13 @@ def sync_entity_graph(
 
     from .co_activation import auto_link_by_entity
 
-    cur.execute("DELETE FROM entity_graph WHERE gene_id = ?", (gene_id,))
+    if not bulk:
+        cur.execute("DELETE FROM entity_graph WHERE gene_id = ?", (gene_id,))
+    elif bulk_prior_entities:
+        cur.executemany(
+            "DELETE FROM entity_graph WHERE entity = ? AND gene_id = ?",
+            [(e, gene_id) for e in bulk_prior_entities],
+        )
     for ent in gene.promoter.entities[:15]:
         cur.execute(
             "INSERT OR IGNORE INTO entity_graph (entity, gene_id) VALUES (?, ?)",
@@ -504,11 +530,27 @@ def sync_filename_index(
     cur: sqlite3.Cursor,
     gene_id: str,
     source_id: Optional[str],
+    bulk: bool = False,
+    bulk_prior_source: Optional[str] = None,
+    bulk_is_new: bool = False,
 ) -> None:
-    """Populate the filename-anchor reverse index."""
-    cur.execute("DELETE FROM filename_index WHERE gene_id = ?", (gene_id,))
+    """Populate the filename-anchor reverse index.
+
+    ``bulk=True`` (storage.bulk: ``idx_filename_gene`` is dropped) skips the
+    delete for a new gene and otherwise deletes by primary key: a gene holds at
+    most one row, keyed by the stem of the source it was last indexed from.
+    """
+    from .. import filename_anchor as _fa
+    if not bulk:
+        cur.execute("DELETE FROM filename_index WHERE gene_id = ?", (gene_id,))
+    elif not bulk_is_new:
+        prior_stem = _fa.filename_stem(bulk_prior_source)
+        if prior_stem is not None:
+            cur.execute(
+                "DELETE FROM filename_index WHERE filename_stem = ? AND gene_id = ?",
+                (prior_stem, gene_id),
+            )
     try:
-        from .. import filename_anchor as _fa
         _fa.index_gene(cur.connection, gene_id, source_id)
     except Exception:
         log.debug("filename_index upsert skipped for gene=%s", gene_id, exc_info=True)

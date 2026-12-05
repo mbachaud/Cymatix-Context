@@ -1,0 +1,247 @@
+{
+  "what": "tag fast path with cold-document exclusion vs beta, five README beds that hold cold documents",
+  "date": "2026-12-04",
+  "base": "beta 0b528d83 + native built from 4f52c4c6 (no fast path on these beds)",
+  "head_branch": "claude/tag-clean-exclusions",
+  "head_sha": "cdd39fa3",
+  "workers": 10,
+  "beds_run_on": "byte copies (db + -wal + Tantivy sidecar); tag index built on the copy; 60-query untimed warm-up",
+  "harness": "F:/tmp/speed-deep-2026-12-03/throughput.py via tp.ps1 (Scope 1, Compact 1), shipped config",
+  "beds": {
+    "coderag_docs": {
+      "bed": "F:/tmp/board10-v0130-2026-12-02/coderag_docs/coderag_docs.db",
+      "needles": "benchmarks/dogfood/coderag_docs/needles_resolved_coderag_docs_full.json",
+      "cold_documents": 29,
+      "orphan_postings": 0,
+      "base": {
+        "n": 709,
+        "query_wall_s": 8.12,
+        "p50_ms": 103.7,
+        "p95_ms": 202.35,
+        "cpu_s_total": 80.7,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "head": {
+        "n": 709,
+        "query_wall_s": 5.98,
+        "p50_ms": 72.13,
+        "p95_ms": 146.72,
+        "cpu_s_total": 52.6,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "diffs": {
+        "delivered": 0,
+        "ranked": 0,
+        "ctx_sha1": 0
+      },
+      "only_base": 0,
+      "only_head": 0
+    },
+    "enronqa_v2": {
+      "bed": "F:/tmp/board10-v0130-2026-12-02/enronqa_v2/enronqa.db",
+      "needles": "benchmarks/dogfood/enronqa/needles_resolved_enronqa_full.json",
+      "cold_documents": 3,
+      "orphan_postings": 0,
+      "base": {
+        "n": 500,
+        "query_wall_s": 3.68,
+        "p50_ms": 53.43,
+        "p95_ms": 130.98,
+        "cpu_s_total": 36.2,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "head": {
+        "n": 500,
+        "query_wall_s": 2.23,
+        "p50_ms": 28.39,
+        "p95_ms": 82.1,
+        "cpu_s_total": 17.8,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "diffs": {
+        "delivered": 0,
+        "ranked": 0,
+        "ctx_sha1": 0
+      },
+      "only_base": 0,
+      "only_head": 0
+    },
+    "swebench": {
+      "bed": "F:/tmp/board10-v0130-2026-12-02/swebench/swebench.db",
+      "needles": "benchmarks/dogfood/swebench/needles_resolved_swebench_full.json",
+      "cold_documents": 381,
+      "orphan_postings": 0,
+      "base": {
+        "n": 489,
+        "query_wall_s": 7.27,
+        "p50_ms": 140.78,
+        "p95_ms": 200.67,
+        "cpu_s_total": 73.8,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "head": {
+        "n": 489,
+        "query_wall_s": 4.26,
+        "p50_ms": 69.52,
+        "p95_ms": 142.93,
+        "cpu_s_total": 35.1,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "diffs": {
+        "delivered": 0,
+        "ranked": 0,
+        "ctx_sha1": 0
+      },
+      "only_base": 0,
+      "only_head": 0
+    },
+    "muloc": {
+      "bed": "F:/tmp/board10-v0130-2026-12-02/muloc/muloc.db",
+      "needles": "benchmarks/dogfood/muloc/needles_resolved_muloc_full.json",
+      "cold_documents": 343,
+      "orphan_postings": 0,
+      "base": {
+        "n": 680,
+        "query_wall_s": 16.1,
+        "p50_ms": 192.44,
+        "p95_ms": 413.04,
+        "cpu_s_total": 178.4,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "head": {
+        "n": 680,
+        "query_wall_s": 4.37,
+        "p50_ms": 48.58,
+        "p95_ms": 93.58,
+        "cpu_s_total": 34.5,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "diffs": {
+        "delivered": 0,
+        "ranked": 0,
+        "ctx_sha1": 0
+      },
+      "only_base": 0,
+      "only_head": 0
+    },
+    "enronqa_padded": {
+      "bed": "F:/tmp/board10-v0130-2026-12-02/enronqa_padded/enronqa_padded.db",
+      "needles": "benchmarks/dogfood/enronqa_padded/needles_resolved_enronqa_full.json",
+      "cold_documents": 261,
+      "orphan_postings": 0,
+      "base": {
+        "n": 500,
+        "query_wall_s": 17.24,
+        "p50_ms": 190.56,
+        "p95_ms": 990.84,
+        "cpu_s_total": 176.7,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "head": {
+        "n": 500,
+        "query_wall_s": 7.49,
+        "p50_ms": 57.07,
+        "p95_ms": 450.74,
+        "cpu_s_total": 78.5,
+        "env": {
+          "CYMATIX_COMPACT_TIERS": "1",
+          "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+          "CYMATIX_DISABLE_HEADROOM": "1",
+          "CYMATIX_DISABLE_LEARN": "1",
+          "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+          "CYMATIX_SHORTLIST_SCOPE": "1",
+          "CYMATIX_TANTIVY": "1",
+          "PYTHONHASHSEED": "0"
+        }
+      },
+      "diffs": {
+        "delivered": 0,
+        "ranked": 0,
+        "ctx_sha1": 0
+      },
+      "only_base": 0,
+      "only_head": 0
+    }
+  }
+}

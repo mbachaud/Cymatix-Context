@@ -1,0 +1,133 @@
+{
+ "what": "authority head index A/B (#552 follow-up)",
+ "commit": "db9b0b6041007c8191fc42ea98ec76903007365a",
+ "dirty": false,
+ "behind_origin_beta": 0,
+ "bed": {
+  "path": "F:\\tmp\\authority-index-probe\\erb_blob_v09x.db",
+  "total_genes": 947531,
+  "gene_id_set_sha256": "6b530beb833237de6d72faeb43be43d8b03992398d834332049ec768997beba9"
+ },
+ "pool": 172000,
+ "seed": 0,
+ "reps": 3,
+ "runtime": {
+  "native_status": {
+   "available": false,
+   "reason": "cymatix_native not installed",
+   "abi_version": 1,
+   "extension_version": null
+  },
+  "sqlite_version": "3.50.4",
+  "read_conn_cache_size": -65536,
+  "read_conn_mmap_size": 2147418112,
+  "index_sql_on_bed": "CREATE INDEX idx_genes_authority ON genes(gene_id, CASE WHEN typeof(source_id) IN ('text','null') THEN source_id ELSE x'00' END, CASE WHEN typeof(promoter)='text' AND substr(promoter,1,12)='{\"domains\":[' AND instr(promoter,']')>0 THEN substr(promoter,1,instr(promoter,']')) ELSE substr(promoter,1,12) END, substr(epigenetics,1,48))",
+  "head_plan": [
+   "SEARCH genes USING COVERING INDEX idx_genes_authority (gene_id=?)"
+  ]
+ },
+ "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "cells": [
+  {
+   "terms": [
+    "energy"
+   ],
+   "boosted": 82,
+   "call_s_legacy": [
+    3.4219,
+    3.361,
+    3.318
+   ],
+   "call_s_head_no_index": [
+    3.447,
+    3.5633,
+    3.4397
+   ],
+   "call_s_head_index": [
+    2.1749,
+    2.1641,
+    2.0553
+   ],
+   "median_delta_s_index_vs_legacy": 1.1969,
+   "median_delta_s_no_index_vs_legacy": -0.086,
+   "outputs_identical_incl_order": true
+  },
+  {
+   "terms": [
+    "pipeline",
+    "contract"
+   ],
+   "boosted": 2647,
+   "call_s_legacy": [
+    3.5018,
+    3.5027,
+    3.423
+   ],
+   "call_s_head_no_index": [
+    3.411,
+    3.4615,
+    3.4822
+   ],
+   "call_s_head_index": [
+    2.1161,
+    2.0835,
+    2.2218
+   ],
+   "median_delta_s_index_vs_legacy": 1.3857,
+   "median_delta_s_no_index_vs_legacy": 0.0403,
+   "outputs_identical_incl_order": true
+  },
+  {
+   "terms": [
+    "enron",
+    "meeting",
+    "gas",
+    "price"
+   ],
+   "boosted": 590,
+   "call_s_legacy": [
+    3.512,
+    3.4626,
+    3.357
+   ],
+   "call_s_head_no_index": [
+    3.5919,
+    3.6731,
+    3.5346
+   ],
+   "call_s_head_index": [
+    2.3417,
+    2.2717,
+    2.1516
+   ],
+   "median_delta_s_index_vs_legacy": 1.1909,
+   "median_delta_s_no_index_vs_legacy": -0.1293,
+   "outputs_identical_incl_order": true
+  },
+  {
+   "terms": [
+    "zzqx"
+   ],
+   "boosted": 0,
+   "call_s_legacy": [
+    3.4088,
+    3.3466,
+    3.3738
+   ],
+   "call_s_head_no_index": [
+    3.4498,
+    3.4041,
+    3.5324
+   ],
+   "call_s_head_index": [
+    2.1609,
+    2.0406,
+    2.1552
+   ],
+   "median_delta_s_index_vs_legacy": 1.2186,
+   "median_delta_s_no_index_vs_legacy": -0.076,
+   "outputs_identical_incl_order": true
+  }
+ ]
+}

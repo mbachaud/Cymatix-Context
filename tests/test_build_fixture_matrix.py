@@ -51,6 +51,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 # cached in ``sys.modules`` by the time any test runs.
 import build_fixture_matrix as bfm
 
+from tests.conftest import requires_spacy_model
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Module-level helpers (divergent shapes across groups -- see docstring)
@@ -1911,6 +1913,122 @@ class TestCoverIndex:
         assert self._has_index(str(db))
 
 
+class TestDeferIndexes:
+    """``CYMATIX_BFM_DEFER_INDEXES=1``: bulk mode drops the deferrable
+    secondary indexes for the ingest and rebuilds them at the end. The bed must
+    be row-identical to a normal build and end with the same index set."""
+
+    @staticmethod
+    def _rows(db):
+        con = sqlite3.connect(db)
+        try:
+            q = {
+                "genes": "SELECT gene_id, content_hash, source_id FROM genes ORDER BY 1",
+                "promoter": "SELECT gene_id, tag_type, tag_value FROM promoter_index ORDER BY 1, 2, 3",
+                "entities": "SELECT entity, gene_id FROM entity_graph ORDER BY 1, 2",
+                "filenames": "SELECT filename_stem, gene_id FROM filename_index ORDER BY 1, 2",
+                "indexes": "SELECT name, sql FROM sqlite_master WHERE type='index' ORDER BY 1",
+            }
+            return {k: con.execute(s).fetchall() for k, s in q.items()}
+        finally:
+            con.close()
+
+    def test_deferred_build_matches_normal_build(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CYMATIX_BFM_SPLADE", "0")
+        monkeypatch.setenv("CYMATIX_BFM_DENSE_BACKFILL", "0")
+        corpus = tmp_path / "corpus"
+        corpus.mkdir()
+        for i in range(6):
+            (corpus / f"plan_{i}.md").write_text(
+                f"Acme rollout plan {i} for the Payments team in Berlin. " * 30, encoding="utf-8")
+        # Same bytes under a second name: content-addressed dedup re-upserts.
+        (corpus / "copy_of_plan_2.md").write_text(
+            (corpus / "plan_2.md").read_text(encoding="utf-8"), encoding="utf-8")
+        monkeypatch.setattr(bfm, "PROFILES", {"tinydefer": {
+            "label": "defer indexes test", "active_roots": 1, "roots": [str(corpus)],
+            "extra_skip_dirs": set(), "extra_filename_filters": [],
+        }})
+        monkeypatch.delenv("CYMATIX_BFM_DEFER_INDEXES", raising=False)
+        normal = tmp_path / "normal.db"
+        bfm.build_profile("tinydefer", str(normal), parallel=False)
+        monkeypatch.setenv("CYMATIX_BFM_DEFER_INDEXES", "1")
+        deferred = tmp_path / "deferred.db"
+        stats = bfm.build_profile("tinydefer", str(deferred), parallel=False)
+        assert stats["deferred_indexes"]["dropped"], "bulk mode should drop indexes"
+        assert set(stats["deferred_indexes"]["rebuild_s"]) == set(stats["deferred_indexes"]["dropped"])
+        assert self._rows(str(deferred)) == self._rows(str(normal))
+
+    def test_off_by_default(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CYMATIX_BFM_SPLADE", "0")
+        monkeypatch.setenv("CYMATIX_BFM_DENSE_BACKFILL", "0")
+        monkeypatch.delenv("CYMATIX_BFM_DEFER_INDEXES", raising=False)
+        corpus = tmp_path / "corpus"
+        corpus.mkdir()
+        (corpus / "a.txt").write_text("default path document " * 40, encoding="utf-8")
+        monkeypatch.setattr(bfm, "PROFILES", {"tinydefault": {
+            "label": "default", "active_roots": 1, "roots": [str(corpus)],
+            "extra_skip_dirs": set(), "extra_filename_filters": [],
+        }})
+        stats = bfm.build_profile("tinydefault", str(tmp_path / "d.db"), parallel=False)
+        assert "deferred_indexes" not in stats
+
+
+class TestSpladeDefaultOff:
+    """Bench builds are SPLADE-dark unless ``CYMATIX_BFM_SPLADE=1``.
+
+    Shipped ``[ingestion] splade_enabled`` has been false since 2026-08-16
+    and every board bed is SPLADE-dark, but the builder used to default the
+    sparse encode ON. A build that forgot the pin loaded the SPLADE model,
+    ran ingest at ~10 genes/s instead of ~74 (LoCoMo, 2026-12-02) and wrote
+    a splade_terms table its reference bed does not have.
+    """
+
+    def test_unset_means_off(self, monkeypatch):
+        monkeypatch.delenv("CYMATIX_BFM_SPLADE", raising=False)
+        assert bfm._splade_build_enabled() is False
+
+    @pytest.mark.parametrize("value,expected", [("1", True), ("true", True), ("0", False), ("off", False)])
+    def test_env_opts_in(self, monkeypatch, value, expected):
+        monkeypatch.setenv("CYMATIX_BFM_SPLADE", value)
+        assert bfm._splade_build_enabled() is expected
+
+    # Needs the tagger to ingest anything; the no-spaCy CI step skips it and
+    # the step after `spacy download` runs it.
+    @requires_spacy_model
+    def test_build_without_env_never_loads_splade(self, tmp_path, monkeypatch):
+        from cymatix_context.backends import splade_backend
+
+        calls = []
+
+        def _record(*a, **_k):
+            # Ingest swallows encoder errors, so record the load instead of raising.
+            calls.append(a)
+            raise RuntimeError("SPLADE model load blocked in test")
+
+        monkeypatch.delenv("CYMATIX_BFM_SPLADE", raising=False)
+        monkeypatch.setenv("CYMATIX_BFM_DENSE_BACKFILL", "0")
+        monkeypatch.setattr(splade_backend, "_ensure_loaded", _record)
+        corpus = tmp_path / "corpus"
+        _populate_tree(corpus, n_files=4)
+        monkeypatch.setattr(bfm, "PROFILES", {"tinysplade": {
+            "label": "splade default test", "active_roots": 1, "roots": [str(corpus)],
+            "extra_skip_dirs": set(), "extra_filename_filters": [],
+        }})
+        db = tmp_path / "s.db"
+        bfm.build_profile("tinysplade", str(db), parallel=False)
+        con = sqlite3.connect(str(db))
+        try:
+            has_table = con.execute(
+                "select 1 from sqlite_master where name='splade_terms'").fetchone() is not None
+            rows = con.execute("select count(*) from splade_terms").fetchone()[0] if has_table else 0
+            genes = con.execute("select count(*) from genes").fetchone()[0]
+        finally:
+            con.close()
+        assert genes > 0
+        assert rows == 0
+        assert calls == [], f"default bench build tried to load SPLADE {len(calls)} times"
+
+
 class TestChunkChars:
     """``CYMATIX_BFM_CHUNK_CHARS`` sets the bench builder's chunk size.
 
@@ -1932,3 +2050,35 @@ class TestChunkChars:
         strands = bfm._make_chunker().chunk(text, content_type="text")
         assert len(strands) > 1
         assert all(len(s.content) <= 580 for s in strands)
+
+
+class TestLongMemEvalProfiles:
+    """``longmemeval_s_<question id>`` profiles register on demand.
+
+    LongMemEval's standard protocol gives every question its own haystack, so
+    each of the 500 questions is its own bed under
+    ``<LONGMEMEVAL_S_BASE>/<question id>/corpus`` (scripts/build_longmemeval_corpus.py).
+    """
+
+    def test_registers_profile_for_an_emitted_question(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(bfm, "PROFILES", dict(bfm.PROFILES))
+        monkeypatch.setattr(bfm, "LONGMEMEVAL_S_BASE", tmp_path)
+        (tmp_path / "gpt4_2655b836" / "corpus").mkdir(parents=True)
+        assert bfm.parse_profile_arg("longmemeval_s_gpt4_2655b836") == ["longmemeval_s_gpt4_2655b836"]
+        prof = bfm.PROFILES["longmemeval_s_gpt4_2655b836"]
+        assert prof["roots"] == [str(tmp_path / "gpt4_2655b836" / "corpus")]
+        assert prof["min_file_bytes"] == 1
+        assert prof["skip_dirs_override"] == set()
+
+    def test_unknown_question_is_still_an_unknown_profile(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(bfm, "PROFILES", dict(bfm.PROFILES))
+        monkeypatch.setattr(bfm, "LONGMEMEVAL_S_BASE", tmp_path)
+        with pytest.raises(SystemExit):
+            bfm.parse_profile_arg("longmemeval_s_not_emitted")
+
+    def test_rejects_path_tricks(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(bfm, "PROFILES", dict(bfm.PROFILES))
+        monkeypatch.setattr(bfm, "LONGMEMEVAL_S_BASE", tmp_path / "base")
+        (tmp_path / "x" / "corpus").mkdir(parents=True)
+        with pytest.raises(SystemExit):
+            bfm.parse_profile_arg("longmemeval_s_../x")

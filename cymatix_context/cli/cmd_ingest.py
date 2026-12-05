@@ -95,6 +95,23 @@ def _build_parser() -> argparse.ArgumentParser:
              "third-party library source.",
     )
     parser.add_argument(
+        "--workers", type=int, default=None, metavar="N",
+        help="Tag N files at once in worker processes (default: config "
+             "[ingestion] ingest_workers, 0 = auto-size to this machine; "
+             "1 = serial). Single-file ingests stay in-process. Falls back "
+             "to serial when an ingest-time encoder (SEMA/dense) is on.",
+    )
+    parser.add_argument(
+        "--no-sidecars", action="store_true",
+        help="Skip building native Rust retrieval sidecars (<db>.tagidx + "
+             "<db>.tantivy) after ingest.",
+    )
+    parser.add_argument(
+        "--no-defer-indexes", action="store_true",
+        help="Keep secondary SQLite indexes live during bulk multi-file "
+             "ingests instead of deferring and rebuilding them at the end.",
+    )
+    parser.add_argument(
         "--okf", action="store_true",
         help="Treat path as an OKF v0.1 knowledge bundle directory "
              "(markdown + YAML frontmatter). Walks every non-reserved "
@@ -295,6 +312,42 @@ def run(argv: list[str]) -> int:
     total_bytes = 0
     errors: list[dict] = []
     files_processed = 0
+    ingest_cfg = getattr(getattr(sess, "config", None), "ingestion", None)
+    workers = args.workers if args.workers is not None else int(getattr(ingest_cfg, "ingest_workers", 0))
+    if workers == 0:
+        from cymatix_context.parallel import auto_workers
+        workers = auto_workers()
+    use_defer = (
+        not args.no_defer_indexes
+        and bool(getattr(ingest_cfg, "defer_indexes", True))
+        and len(files) >= 50
+    )
+    if workers > 1 and len(files) > 1:
+        # Read lazily, tag in a process pool, write in file order (same store).
+        fed: list[tuple[Path, int]] = []
+
+        def _items():
+            for f in files:
+                try:
+                    content = f.read_text(encoding="utf-8", errors="replace")
+                except Exception as exc:  # noqa: BLE001 - recorded, the rest go on
+                    errors.append({"file": str(f), "error": f"{type(exc).__name__}: {exc}"})
+                    continue
+                fed.append((f, len(content.encode("utf-8"))))
+                yield content, _content_type_for(f), {"path": str(f), "source_id": str(f)}
+
+        if use_defer:
+            results = sess.ingest_many(_items(), workers=workers, defer_indexes=True)
+        else:
+            results = sess.ingest_many(_items(), workers=workers)  # consumes _items(): fed is complete
+        for (f, nbytes), res in zip(fed, results):
+            if res.error:
+                errors.append({"file": str(f), "error": res.error})
+                continue
+            all_gene_ids.extend(res.gene_ids)
+            total_bytes += nbytes
+            files_processed += 1
+        files = []  # done; skip the one-at-a-time loop below
     for f in files:
         # Per-file try/except so one bad file (locked, permission denied,
         # pipeline error mid-batch) doesn't nuke the progress from the
@@ -320,6 +373,16 @@ def run(argv: list[str]) -> int:
                 "error": f"{type(exc).__name__}: {exc}",
             })
 
+    sidecars_report = None
+    want_sidecars = (
+        not args.no_sidecars
+        and bool(getattr(ingest_cfg, "build_sidecars_on_ingest", True))
+        and files_processed > 0
+        and callable(getattr(sess, "rebuild_sidecars", None))
+    )
+    if want_sidecars:
+        sidecars_report = sess.rebuild_sidecars()
+
     payload = {
         "ok": not errors,
         "files_processed": files_processed,
@@ -327,6 +390,8 @@ def run(argv: list[str]) -> int:
         "bytes_written": total_bytes,
         "errors": errors,
     }
+    if sidecars_report is not None:
+        payload["sidecars"] = sidecars_report
     if args.json:
         output.print_json(payload, wire_format=getattr(sess, "wire_format", "legacy"))
     else:
@@ -335,6 +400,9 @@ def run(argv: list[str]) -> int:
             f"  gene_ids: {len(all_gene_ids)}",
             f"  bytes:    {total_bytes}",
         ]
+        if sidecars_report and (sidecars_report.get("tagidx") or sidecars_report.get("tantivy")):
+            built = [k for k in ("tagidx", "tantivy") if sidecars_report.get(k)]
+            lines.append(f"  sidecars: {', '.join(built)}")
         if errors:
             lines.append(f"  failed:   {len(errors)} file(s)")
             for e in errors:

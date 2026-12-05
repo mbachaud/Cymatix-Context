@@ -17,7 +17,7 @@ exclude = [
 
 [project]
 name = "cymatix-context"
-version = "0.11.4"
+version = "0.13.1"
 description = "Same query, same answer: deterministic RAG for agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -37,6 +37,11 @@ classifiers = [
 ]
 dependencies = [
     "fastapi>=0.110",
+    # FastAPI >=0.16x pulls opentelemetry-api in and its request telemetry
+    # calls opentelemetry._logs.get_logger(name, version, schema_url, ...)
+    # positionally; opentelemetry-api 1.46 made those arguments keyword-only,
+    # so every request raises TypeError. Lift the cap once FastAPI is fixed.
+    "opentelemetry-api<1.46",
     "uvicorn>=0.29",
     "httpx>=0.27",
     "pydantic>=2.6",
@@ -46,10 +51,13 @@ dependencies = [
     # have imported yaml unconditionally since the vault shipped, but no
     # dependency list declared it.
     "pyyaml>=6.0",
+    # Plugin API: requires_core version-specifier matching (cymatix_context/plugins/).
+    "packaging>=23",
 ]
 
 [project.urls]
-Homepage = "https://github.com/mbachaud/Cymatix-Context"
+Homepage = "https://cymatix.tech"
+Documentation = "https://cymatixcontext.com/wiki/"
 Repository = "https://github.com/mbachaud/Cymatix-Context"
 Issues = "https://github.com/mbachaud/Cymatix-Context/issues"
 
@@ -87,9 +95,11 @@ otel = [
     "opentelemetry-exporter-otlp-proto-grpc>=1.27",
     "opentelemetry-instrumentation-fastapi>=0.48b0",
 ]
-launcher = ["jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0"]
+# Signature verification for plugins loaded from the plugin directory.
+plugins = ["cryptography>=42", "platformdirs>=4.0"]
+launcher = ["jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0", "cryptography>=42"]
 launcher-native = [
-    "jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0",
+    "jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0", "cryptography>=42",
     "pywebview>=5.0",
 ]
 # pystray is LGPL-3. It is a runtime-only optional dep that the user
@@ -97,7 +107,7 @@ launcher-native = [
 # pystray, so the core package stays Apache-2.0-clean.
 launcher-tray = [
     "jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0",
-    "pystray>=0.19", "Pillow>=10",
+    "pystray>=0.19", "Pillow>=10", "cryptography>=42",
     "pywin32>=306; sys_platform == 'win32'",
 ]
 ast = [

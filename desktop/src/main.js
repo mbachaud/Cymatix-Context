@@ -16,6 +16,8 @@ const { pathToFileURL } = require('node:url');
 const { buildDiagnostics } = require('./diagnostics');
 const { HEALTH_LABEL, laneHealth } = require('./health');
 const { buildInstallCommand, validateInstall } = require('./mcp');
+const { pluginTrayItems, pluginsKey } = require('./plugins');
+const { DEFAULT_PREFS, loadPrefs, savePrefs, shouldStartHidden } = require('./prefs');
 const { LauncherSidecar, engineCommand } = require('./sidecar');
 const { ensureUserConfig } = require('./userconfig');
 
@@ -36,9 +38,11 @@ let sidecar = null;
 let health = null;
 let lanes = [];
 let lanesKey = '';
+let pluginsPayload = null;
 let pollTimer = null;
 let quitting = false;
 let shutdownDone = false;
+let prefs = { ...DEFAULT_PREFS };
 
 function log(...args) {
   console.log('[cymatix-desktop]', ...args);
@@ -97,7 +101,15 @@ function createWindow() {
   });
   // No File/Edit/View menu bar on Windows/Linux; macOS keeps its app menu.
   if (process.platform !== 'darwin') win.removeMenu();
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (!shouldStartHidden(process.argv, prefs)) win.show();
+  });
+  win.on('minimize', (event) => {
+    if (prefs.minimizeToTray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
   win.on('close', (event) => {
     if (!quitting) { // close to tray
       event.preventDefault();
@@ -186,22 +198,47 @@ async function poll() {
   try {
     const body = await sidecar.request('GET', '/api/lanes');
     lanes = Array.isArray(body.lanes) ? body.lanes : [];
-    setHealth(laneHealth(lanes));
   } catch {
     lanes = [];
-    setHealth('error');
   }
-  const key = JSON.stringify(lanes.map((l) => [l.name, l.port, l.running]));
+  // Plugins are optional: a failed fetch means no plugin items and no amber.
+  try {
+    pluginsPayload = await sidecar.request('GET', '/api/plugins');
+  } catch {
+    pluginsPayload = null;
+  }
+  const plugins = pluginsPayload && Array.isArray(pluginsPayload.plugins) ? pluginsPayload.plugins : [];
+  setHealth(laneHealth(lanes, plugins));
+  const key = JSON.stringify([lanes.map((l) => [l.name, l.port, l.running]), pluginsKey(pluginsPayload)]);
   if (key !== lanesKey) {
     lanesKey = key;
     buildTrayMenu();
   }
 }
 
+function pluginAction(name, id) {
+  sidecar.request('POST', `/api/plugins/${encodeURIComponent(name)}/actions/${encodeURIComponent(id)}`,
+    undefined, { 'X-Cymatix-Action': '1' })
+    .catch((err) => log(`plugin ${name} action ${id} failed`, err.message))
+    .finally(poll);
+}
+
 function laneAction(name, action) {
   sidecar.request('POST', `/api/control/lanes/${encodeURIComponent(name)}/${action}`)
     .catch((err) => log(`lane ${name} ${action} failed`, err.message))
     .finally(poll);
+}
+
+function updateTrayPrefs(patch) {
+  prefs = savePrefs(app.getPath('userData'), patch);
+  if (app.getLoginItemSettings().openAtLogin) {
+    app.setLoginItemSettings({
+      openAtLogin: true,
+      args: prefs.startMinimized ? ['--hidden'] : [],
+    });
+  }
+  buildTrayMenu();
+  return prefs;
 }
 
 function buildTrayMenu() {
@@ -216,8 +253,23 @@ function buildTrayMenu() {
   })) : [{ label: 'Launcher not reachable', enabled: false }];
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Cymatix', click: showWindow },
+    { label: 'Hide to tray', click: () => { if (win) win.hide(); } },
     { type: 'separator' },
     { label: 'Lanes', submenu: laneItems },
+    ...pluginTrayItems(pluginsPayload, pluginAction),
+    {
+      label: 'Minimize to tray',
+      type: 'checkbox',
+      checked: prefs.minimizeToTray,
+      click: (item) => updateTrayPrefs({ minimizeToTray: item.checked }),
+    },
+    {
+      label: 'Start minimized to tray',
+      type: 'checkbox',
+      checked: prefs.startMinimized,
+      click: (item) => updateTrayPrefs({ startMinimized: item.checked }),
+    },
+    { type: 'separator' },
     { label: 'Copy diagnostics', click: () => copyDiagnostics().catch((e) => log(e)) },
     { label: 'Open logs folder', click: () => shell.openPath(LAUNCHER_LOGS) },
     { type: 'separator' },
@@ -304,8 +356,20 @@ function registerIpc() {
   }));
   ipcMain.handle('cymatix:get-login', guard(() => app.getLoginItemSettings().openAtLogin));
   ipcMain.handle('cymatix:set-login', guard((enabled) => {
-    app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
-    return { message: enabled ? 'Cymatix will start at login.' : 'Start at login turned off.' };
+    const on = Boolean(enabled);
+    app.setLoginItemSettings({
+      openAtLogin: on,
+      args: on && prefs.startMinimized ? ['--hidden'] : [],
+    });
+    return { message: on ? 'Cymatix will start at login.' : 'Start at login turned off.' };
+  }));
+  ipcMain.handle('cymatix:get-tray-prefs', guard(() => ({ ...prefs })));
+  ipcMain.handle('cymatix:set-tray-prefs', guard((patch) => {
+    const next = updateTrayPrefs(patch);
+    return {
+      prefs: next,
+      message: 'Tray preferences saved.',
+    };
   }));
 }
 
@@ -317,6 +381,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showWindow);
 
   app.whenReady().then(() => {
+    prefs = loadPrefs(app.getPath('userData'));
     if (process.platform === 'win32') app.setAppUserModelId('com.cymatixcontext.desktop');
     // The dashboard needs no camera, mic, notifications or geolocation.
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));

@@ -1,14 +1,24 @@
-"""The three measurement arms must be explicit and default-inert."""
+"""The migration arms must be explicit; only receipted flips change defaults."""
+from pathlib import Path
+
 import pytest
 
 from cymatix_context.config import BudgetConfig, CymatixConfig, load_config
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def test_migration_defaults_preserve_released_behavior():
     cfg = CymatixConfig()
     assert cfg.budget.wire_format == "legacy"
-    assert cfg.budget.tier_seat_floor_enabled is False
     assert cfg.retrieval.harmonic_batching_enabled is False
+
+
+def test_tier_seat_floor_default_on():
+    # #469 gate: paired ERB 947k receipts, 2026-12-02 (+6/-0 to +11/-0 delivered,
+    # recall@12 unchanged). Code default and shipped cymatix.toml must agree.
+    assert CymatixConfig().budget.tier_seat_floor_enabled is True
+    assert load_config(REPO / "cymatix.toml").budget.tier_seat_floor_enabled is True
 
 
 def test_migration_arms_load_from_toml(tmp_path):

@@ -31,6 +31,11 @@ with native guides for [Claude Code](docs/clients/claude-code.md),
 [Codex](docs/clients/codex.md), [Gemini CLI](docs/clients/gemini-cli.md),
 and [Antigravity](docs/clients/antigravity.md). Direct MCP needs neither the
 model proxy nor the tray; a healthy headless server is sufficient.
+`cymatix mcp serve --http` serves the same tools over loopback-only
+streamable HTTP (port 11441, `--profile lean|full|remote-read`; identity via
+`X-Cymatix-Agent/User/Party` headers; optional bearer token
+`CYMATIX_MCP_HTTP_TOKEN`; a caller's `session_id` is ignored and delivery
+elision is off over HTTP); stdio stays the default.
 
 ## How It Works
 
@@ -94,17 +99,17 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 |---------|-------------|
 | `[ribosome]` | model, backend (`"none"` default / `"litellm"` / `"deberta"` — only litellm and deberta are honored when enabled; any other value, including legacy `"ollama"` and `"claude"`, dispatches the no-op DisabledBackend), timeout, query_expansion_enabled |
 | `[hardware]` | device auto-detection (CUDA, MPS, ROCm, CPU) |
-| `[budget]` | expression_tokens (7000), max_genes_per_turn, splice_aggressiveness, decoder_mode, legibility_enabled, session_delivery_enabled, min_delivered_docs (**12** since 2026-08-30; 0 = legacy eviction-only trim) |
+| `[budget]` | expression_tokens (7000), max_genes_per_turn, splice_aggressiveness, decoder_mode, legibility_enabled, session_delivery_enabled, min_delivered_docs (**12** since 2026-08-30; 0 = legacy eviction-only trim), tier_seat_floor_enabled (**true** since 2026-12-02: the floor also lifts the TIGHT/FOCUSED tier cuts; false = legacy cut) |
 | `[session]` | synthetic_session_enabled, synthetic_session_window_s, default_party_id |
-| `[genome]` | path (`genomes/main/genome.db`), compact_interval, cold_start_threshold, replicas, cover_index_autobuild (**true**: background-builds the cover index on a 50k+ row store, holds the write lock ~38 s at 947k; env `CYMATIX_COVER_INDEX_AUTOBUILD=0` disables) |
+| `[genome]` | path (`genomes/main/genome.db`), compact_interval, cold_start_threshold, replicas, cover_index_autobuild (**true**: background-builds the two genes cover indexes, id/chromatin and authority, on a 50k+ row store missing either, holds the write lock ~38 s + ~106 s at 947k; env `CYMATIX_COVER_INDEX_AUTOBUILD=0` disables; `scripts/migrate_genes_cover_index.py` builds them explicitly) |
 | `[server]` | host, port, upstream |
 | `[lanes]` | `[[lanes]]` array: name, port, genome_path, role, python_executable, engine_path, config_path, autostart, genome_source (`"snapshot:<lane>"`). Each entry is one extra launcher-supervised server; diff lanes with `cymatix compare`; a chat selects a lane via `cymatix mcp install --lane NAME` |
 | `[telemetry]` | enabled (false), endpoint (`"localhost:4317"`), insecure, sampler_ratio, redact_query, logs_enabled, logs_level. `CYMATIX_OTEL_*` env wins over toml |
-| `[trace]` | Opt-in packet trace (#493, `docs/specs/packet-trace-v0.md`): enabled (**false**), level (`"metadata"` / `"full"` / `"off"`), path, hash_chain, sampler_ratio, rotate_bytes. A packet id is returned on every `/context` response even when off; read with `GET /trace/{id}` |
+| `[trace]` | Packet trace (experimental, #493, `docs/specs/packet-trace-v0.md`): enabled (**true** since 2026-10-18, metadata level; `enabled = false` or `CYMATIX_TRACE_ENABLED=0` writes nothing), level (`"metadata"` / `"full"` / `"off"`; metadata holds HMAC hashes and ids only), path, hash_chain, sampler_ratio, rotate_bytes. A packet id is returned on every `/context` response even when off; read with `GET /trace/{id}` |
 | `[headroom]` | route_upstream toggle for Headroom proxy integration |
 | `[encoder_daemon]` | url (`""` = off, encode in-process; `CYMATIX_ENCODER_URL` env wins; daemon: `python -m cymatix_context.encoder_daemon`, port 11440) |
 | `[ingestion]` | backend (`"cpu"` / `"ollama"` / `"hybrid"`), splade_enabled (**false**), rerank_model, entity_graph, sema_embed_on_ingest (**false**; backfill with `scripts/backfill_sema.py`), dense_embed_on_ingest (**false**; backfill with `scripts/backfill_bgem3_v2.py`), entity_autolink_hub_cutoff (**200**; 0 = legacy linking; bench builder reads `CYMATIX_BFM_HUB_CUTOFF`) |
-| `[context]` | cold_tier_enabled, cold_tier_k, cold_tier_min_cosine, freshness_basis (`"clock"` default = legacy age-since-verification decay, which turns a static store all-stale ~15 days after ingest / `"source"` = verify on the source: unchanged on disk = verified, changed = needs refresh, not on this disk = unknown rather than stale; opt-in, #482) |
+| `[context]` | cold_tier_enabled, cold_tier_k, cold_tier_min_cosine, freshness_basis (`"clock"` default, age-based decay that turns a static store all-stale ~15 days after ingest / `"source"` opt-in, verify against the file on disk, #482) |
 | `[cymatics]` | enabled, distance_metric (`"cosine"` / `"w1"`), harmonic_links |
 | `[classifier]` | Rule-based query classifier: `enabled` toggle only; per-class caps/decoder hints are code constants pending #205 |
 | `[retrieval]` | fusion_mode (`"rrf"` / `"additive"` legacy), rrf_k (**20**), rerank_combinator_by_class (all five classes → eps_band), dense_embedding_enabled (**false**), pki_enabled (**false**), sr_enabled, sr_gamma, ray_trace_theta, seeded_edges_enabled, cover_walk_enabled (**false**), fts5_candidate_depth (0 = auto), blend_mode (`"scale_relative"`; `"legacy"` deprecated) |
@@ -112,6 +117,7 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 | `[system_one]` | EXPERIMENTAL external packet judge, **off**: enabled, url, model, api_key_env (`TYPESAFE_API_KEY`), timeout_s, min_interval_s, know_threshold, rerank_items, max_item_chars. On sends query and item text to the provider (`docs/benchmarks/2026-10-23-jev-system-one-packet-judge.md`) |
 | `[know]` | KnowBlock confidence logistic: emit_floor, betas, s_ref, g_ref, stale_after_days (+ calibrated_at / calibrated_on_n written by scripts/calibrate_know_confidence.py) |
 | `[sync]` | enabled (default false), roots, include, exclude, interval_s, max_delete_fraction, max_files_per_pass, max_file_bytes. In-process delta sync of tracked folders: changed files are re-ingested and their stale chunks tombstoned (soft) and so are the chunks of deleted files; a missing root or a mass delete touches nothing. Supersedes `[mem_sync]` for repo folders |
+| `[plugins]` | enabled (**true**; false = no discovery, nothing imported), disabled (`[]`), dir (`""` = `<user data dir>/cymatix/plugins`). Optional add-ons; core works with none. Directory plugins must be signed unless `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`; `cymatix plugins list` shows status |
 | `[mem_sync]` | Auto-memory-to-cymatix sync: watch_dirs, sync_interval_s |
 | `[synonyms]` | Lightweight query expansion (e.g., "cache" -> ["redis", "ttl", "invalidation"]) |
 | `[abstain]` | Abstention thresholds for low-confidence responses |

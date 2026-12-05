@@ -29,13 +29,81 @@ log = logging.getLogger(__name__)
 # Public entry point
 # ---------------------------------------------------------------------------
 
+#: How long a writable open keeps retrying the bootstrap while another
+#: connection holds the write lock (#573). Rebuilding a missing secondary index
+#: on a multi-million-row store takes minutes; the writer busy timeout (30 s)
+#: is far shorter, so concurrent openers used to crash with "database is
+#: locked" instead of waiting for the first opener's build.
+#: Override with env ``CYMATIX_INIT_DB_LOCK_WAIT_S`` (seconds; ``0`` = do not
+#: retry, the pre-#573 fail-fast behaviour). Read-only opens are unaffected:
+#: their bootstrap writes fail with "readonly database", which is not retried.
+INIT_DB_LOCK_WAIT_S = 3600.0
+INIT_DB_LOCK_WAIT_ENV = "CYMATIX_INIT_DB_LOCK_WAIT_S"
+_INIT_DB_RETRY_FIRST_S = 0.5
+_INIT_DB_RETRY_MAX_S = 5.0
+
+
+def _init_db_lock_wait_s() -> float:
+    raw = os.environ.get(INIT_DB_LOCK_WAIT_ENV, "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            log.warning("%s=%r is not a number; using %.0fs",
+                        INIT_DB_LOCK_WAIT_ENV, raw, INIT_DB_LOCK_WAIT_S)
+    return INIT_DB_LOCK_WAIT_S
+
+
+def _is_lock_error(exc: sqlite3.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg
+
+
 def init_db(conn: sqlite3.Connection) -> bool:
-    """Create / migrate all schema objects.  Returns ``fts_available``."""
+    """Create / migrate all schema objects.  Returns ``fts_available``.
+
+    Every step is idempotent (``IF NOT EXISTS`` / guarded migrations), so on a
+    lock error the whole bootstrap is rolled back and retried with backoff
+    until ``INIT_DB_LOCK_WAIT_S`` passes (#573). The rollback also ends this
+    connection's stale read snapshot, which in WAL mode makes a later write
+    fail with SQLITE_BUSY at once, without the busy handler ever waiting.
+    Other errors propagate unchanged.
+    """
+    wait_s = _init_db_lock_wait_s()
+    deadline = time.monotonic() + wait_s
+    delay = _INIT_DB_RETRY_FIRST_S
+    warned = False
+    while True:
+        try:
+            return _init_db_once(conn)
+        except sqlite3.OperationalError as exc:
+            if not _is_lock_error(exc):
+                raise
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            if not warned:
+                log.warning(
+                    "store open is waiting: another connection holds the write "
+                    "lock (likely building a missing index on this store); "
+                    "retrying for up to %.0fs (#573; %s overrides): %s",
+                    wait_s, INIT_DB_LOCK_WAIT_ENV, exc)
+                warned = True
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, _INIT_DB_RETRY_MAX_S)
+
+
+def _init_db_once(conn: sqlite3.Connection) -> bool:
     cur = conn.cursor()
     _create_genes_table(cur)
     _migrate_genes_columns(cur, conn)
     _create_genes_indexes(cur)
     _create_promoter_index(cur)
+    _create_tag_clean_gen(cur)
     _create_health_log(cur)
     _create_gene_relations(cur)
     _create_entity_graph(cur)
@@ -152,6 +220,61 @@ GENES_COVER_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS idx_genes_id_chromatin "
     "ON genes(gene_id, chromatin)"
 )
+
+#: #552 follow-up: the authority signal reads ``source_id``, the top-3 tag
+#: domains and ``created_at`` for every candidate (172k rows at the 947k p50
+#: pool). Reading them from ``genes`` pulls ~183 MB of promoter/epigenetics
+#: JSON per query, almost all of it unused. This expression index holds only
+#: the short heads the fast paths read; the fetch names it with INDEXED BY
+#: (the planner otherwise prefers the primary key) and SQLite 3.50 answers it
+#: from the index alone. An older SQLite that cannot use indexed expressions
+#: as covering still returns the same rows, just without the saving.
+#:
+#: The heads are exact by construction (see ``_authority_head_boost``):
+#: * promoter: the text up to and including the first ``]`` when it starts
+#:   with the compact ``{"domains":[`` prefix, else its first 12 characters,
+#:   which the fast path can never settle, so that row is re-read in full;
+#: * epigenetics: the first 48 characters; a ``created_at`` token that does
+#:   not end inside them is likewise re-read in full;
+#: * source_id: the full value, wrapped so that a query naming the plain
+#:   ``source_id`` column is never covered by this index (which would change
+#:   the row order of unordered scans elsewhere); a non-text value becomes a
+#:   placeholder blob, which also forces the full re-read.
+#:
+#: The SELECT in ``_apply_authority_boosts`` must use these exact expressions
+#: or SQLite will not match them to the index. Results are identical with or
+#: without the index; only the time changes.
+AUTHORITY_SOURCE_SQL = (
+    "CASE WHEN typeof(source_id) IN ('text','null') THEN source_id "
+    "ELSE x'00' END"
+)
+AUTHORITY_PROMOTER_HEAD_SQL = (
+    "CASE WHEN typeof(promoter)='text' "
+    "AND substr(promoter,1,12)='{\"domains\":[' AND instr(promoter,']')>0 "
+    "THEN substr(promoter,1,instr(promoter,']')) "
+    "ELSE substr(promoter,1,12) END"
+)
+AUTHORITY_EPI_HEAD_SQL = "substr(epigenetics,1,48)"
+#: The access-rate tiebreaker skips every candidate whose epigenetics
+#: contains ``"recent_accesses":[]`` (its filter is ``NOT LIKE`` that text).
+#: An exact occurrence (this instr > 0) implies the LIKE matches, so such a
+#: row is dropped from the index alone; any other row is read in full and
+#: filtered exactly as before. Position, not a boolean, so the value stays
+#: an ordinary integer for NULL / blob / number epigenetics alike.
+AUTHORITY_EMPTY_ACCESSES_SQL = "instr(epigenetics,'\"recent_accesses\":[]')"
+GENES_AUTHORITY_INDEX = "idx_genes_authority"
+GENES_AUTHORITY_INDEX_SQL = (
+    f"CREATE INDEX IF NOT EXISTS {GENES_AUTHORITY_INDEX} ON genes("
+    f"gene_id, {AUTHORITY_SOURCE_SQL}, {AUTHORITY_PROMOTER_HEAD_SQL}, "
+    f"{AUTHORITY_EPI_HEAD_SQL}, {AUTHORITY_EMPTY_ACCESSES_SQL})"
+)
+
+#: Every opt-in covering index on ``genes``, built in this order by the
+#: background autobuild and by ``scripts/migrate_genes_cover_index.py``.
+GENES_COVER_INDEXES = (
+    (GENES_COVER_INDEX, GENES_COVER_INDEX_SQL),
+    (GENES_AUTHORITY_INDEX, GENES_AUTHORITY_INDEX_SQL),
+)
 #: Stores at least this large (by MAX(rowid)) get the background build. Smaller
 #: stores skip it: the index only pays off once ``genes`` outgrows the page
 #: cache, and skipping keeps small/test stores byte-identical on disk.
@@ -172,15 +295,23 @@ _cover_lock = threading.Lock()
 _cover_builders: "dict[str, CoverIndexBuilder]" = {}
 
 
-def _cover_index_exists(conn: sqlite3.Connection) -> bool:
+def _index_exists(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
-        (GENES_COVER_INDEX,),
+        (name,),
     ).fetchone() is not None
 
 
+def _cover_index_exists(conn: sqlite3.Connection) -> bool:
+    """True iff every index in ``GENES_COVER_INDEXES`` exists."""
+    return all(_index_exists(conn, name) for name, _ in GENES_COVER_INDEXES)
+
+
 def _execute_cover_index_sql(conn: sqlite3.Connection) -> None:
-    conn.execute(GENES_COVER_INDEX_SQL)
+    """Create the missing cover indexes, one statement (transaction) each."""
+    for name, sql in GENES_COVER_INDEXES:
+        if not _index_exists(conn, name):
+            conn.execute(sql)
 
 
 def _run_cover_index_build(
@@ -243,6 +374,8 @@ class CoverIndexBuilder:
         self.rows = rows
         self._writer_conn = writer_conn
         self._prior_busy_ms: Optional[int] = None
+        self._finished = threading.Event()
+        self._restore_lock = threading.Lock()
         self._stop = threading.Event()
         self._conn: Optional[sqlite3.Connection] = None
         self.thread = threading.Thread(
@@ -259,22 +392,40 @@ class CoverIndexBuilder:
         except sqlite3.Error:
             self._prior_busy_ms = None
 
-    def _restore_writer_timeout(self) -> None:
-        c, prior = self._writer_conn, self._prior_busy_ms
-        if c is None or prior is None:
-            return
+    @property
+    def finished(self) -> bool:
+        return self._finished.is_set()
+
+    def restore_writer_timeout_if_finished(self) -> bool:
+        """Restore the writer's busy timeout once the build has ended.
+
+        Must be called on the thread that owns the writer connection (the
+        store calls it at its next write unit). The builder thread never
+        touches that connection (#563): the connection's trace callback runs
+        inside SQLite's connection mutex and needs the GIL, so a second thread
+        executing on it while the owner is mid-statement deadlocks both.
+        Returns True only on the call that restored it.
+        """
+        if not self._finished.is_set():
+            return False
+        with self._restore_lock:
+            c, prior = self._writer_conn, self._prior_busy_ms
+            if c is None or prior is None:
+                return False
+            self._prior_busy_ms = None
         try:
             c.execute(f"PRAGMA busy_timeout={int(prior)}")
         except sqlite3.Error:  # store closed meanwhile
-            pass
+            return False
+        return True
 
     def _main(self) -> None:
         t0 = time.monotonic()
         log.info(
             "cover index build started (background): ~%d genes rows, %s on %s; "
-            "writers wait on the lock while it runs (~40 s at 947k); "
+            "writers wait on the lock while it runs (minutes at 947k); "
             "disable with [genome] cover_index_autobuild = false",
-            self.rows, GENES_COVER_INDEX, self.path,
+            self.rows, ", ".join(n for n, _ in GENES_COVER_INDEXES), self.path,
         )
         ok = False
         try:
@@ -283,13 +434,16 @@ class CoverIndexBuilder:
         except Exception:
             log.warning("cover index build crashed", exc_info=True)
         finally:
-            self._restore_writer_timeout()
+            # Never execute on the writer's connection from this thread
+            # (#563); the owner restores its busy timeout on its next write.
+            self._finished.set()
             with _cover_lock:
                 if _cover_builders.get(self.key) is self:
                     del _cover_builders[self.key]
         if ok:
             log.info("cover index build finished in %.1fs (%s)",
-                     time.monotonic() - t0, GENES_COVER_INDEX)
+                     time.monotonic() - t0,
+                     ", ".join(n for n, _ in GENES_COVER_INDEXES))
         else:
             log.info("cover index build did not complete (%.1fs); "
                      "will retry on next open", time.monotonic() - t0)
@@ -409,6 +563,96 @@ def _create_promoter_index(cur: sqlite3.Cursor) -> None:
         "CREATE INDEX IF NOT EXISTS idx_promoter_cover "
         "ON promoter_index(tag_value, gene_id)"
     )
+
+
+# ---------------------------------------------------------------------------
+# tag_clean_gen: generation counter for the tag clean fast path
+# ---------------------------------------------------------------------------
+
+# The tag tiers may skip their per-gene validity check while the store has no
+# cold genes and no orphan promoter_index postings. That fact is snapshotted
+# and keyed on this counter, which the triggers below bump on every write that
+# could change it (and on nothing else: health_log, epigenetics-only and
+# same-chromatin updates leave it alone). The schema_version is part of the key
+# too, so a dropped trigger invalidates the snapshot; the snapshot rebuild then
+# finds the trigger missing and reports not-clean.
+#
+# A posting changes the fact only if its gene row is missing (an orphan), so
+# the promoter_index triggers fire only then: a PK probe per posting instead
+# of a counter write. Ingest writes the gene row before its postings, so they
+# never fire there (bare bulk inserts: 12.8 us/row without triggers, 22.1
+# unguarded). Gene inserts and deletes always bump (a delete can orphan
+# postings; an insert can adopt them).
+_ORPHAN_NEW = "NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = NEW.gene_id)"
+_ORPHAN_OLD = "NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = OLD.gene_id)"
+TAG_CLEAN_GEN_TRIGGERS = {
+    "trg_tag_gen_genes_ins": "AFTER INSERT ON genes",
+    "trg_tag_gen_genes_del": "AFTER DELETE ON genes",
+    "trg_tag_gen_genes_upd": (
+        "AFTER UPDATE OF chromatin, gene_id ON genes "
+        "WHEN OLD.chromatin IS NOT NEW.chromatin OR OLD.gene_id IS NOT NEW.gene_id"
+    ),
+    "trg_tag_gen_promoter_ins": f"AFTER INSERT ON promoter_index WHEN {_ORPHAN_NEW}",
+    "trg_tag_gen_promoter_del": f"AFTER DELETE ON promoter_index WHEN {_ORPHAN_OLD}",
+    "trg_tag_gen_promoter_upd": (
+        f"AFTER UPDATE OF gene_id ON promoter_index WHEN {_ORPHAN_NEW} OR {_ORPHAN_OLD}"
+    ),
+}
+
+
+# tagidx_state: freshness of the tag index sidecar (`<db>.tagidx`, built by
+# storage/tagidx.py). (gen, dirty): a build stamps a new gen with dirty = 0 and
+# writes that gen into the file; the first postings or genes write afterwards
+# sets dirty = 1, and queries read SQL again until the next build. The WHEN
+# check makes every later write a one-row read, not a write. Starts dirty
+# (never built).
+_TAGIDX_CLEAN = "(SELECT dirty FROM tagidx_state WHERE id = 0) = 0"
+TAGIDX_TRIGGERS = {
+    "trg_tagidx_genes_ins": f"AFTER INSERT ON genes WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_genes_del": f"AFTER DELETE ON genes WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_genes_upd": f"AFTER UPDATE OF gene_id ON genes WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_promoter_ins": f"AFTER INSERT ON promoter_index WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_promoter_del": f"AFTER DELETE ON promoter_index WHEN {_TAGIDX_CLEAN}",
+    "trg_tagidx_promoter_upd": (
+        f"AFTER UPDATE OF gene_id, tag_value ON promoter_index WHEN {_TAGIDX_CLEAN}"
+    ),
+}
+
+
+def _create_tag_clean_gen(cur: sqlite3.Cursor) -> None:
+    # Read first: once installed, opening a store must not take the write lock
+    # (INSERT OR IGNORE does, even as a no-op; concurrent opens then failed with
+    # "database is locked").
+    have = {r[0] for r in cur.execute(
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') "
+        "AND (name IN ('tag_clean_gen', 'tagidx_state') "
+        "OR name LIKE 'trg_tag_gen_%' OR name LIKE 'trg_tagidx_%')"
+    ).fetchall()}
+    if ({"tag_clean_gen", "tagidx_state"} <= have
+            and set(TAG_CLEAN_GEN_TRIGGERS) <= have and set(TAGIDX_TRIGGERS) <= have):
+        if (cur.execute("SELECT 1 FROM tag_clean_gen WHERE id = 0").fetchone()
+                and cur.execute("SELECT 1 FROM tagidx_state WHERE id = 0").fetchone()):
+            return
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS tagidx_state ("
+        "id INTEGER PRIMARY KEY CHECK (id = 0), gen INTEGER NOT NULL, dirty INTEGER NOT NULL)"
+    )
+    cur.execute("INSERT OR IGNORE INTO tagidx_state(id, gen, dirty) VALUES (0, 0, 1)")
+    for name, when in TAGIDX_TRIGGERS.items():
+        cur.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {name} {when} BEGIN "
+            f"UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+        )
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS tag_clean_gen ("
+        "id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)"
+    )
+    cur.execute("INSERT OR IGNORE INTO tag_clean_gen(id, n) VALUES (0, 0)")
+    for name, when in TAG_CLEAN_GEN_TRIGGERS.items():
+        cur.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {name} {when} BEGIN "
+            f"UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+        )
 
 
 # ---------------------------------------------------------------------------
