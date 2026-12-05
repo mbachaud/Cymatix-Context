@@ -211,6 +211,11 @@ class CymatixSession:
         self._call_history: List[Dict[str, Any]] = []
         self._closed = False
 
+    @property
+    def config(self):
+        """Return the underlying ``CymatixConfig`` when available."""
+        return getattr(self._manager, "config", None)
+
     # ── Core agent surface (v1) ──────────────────────────────────────
 
     def query(
@@ -343,14 +348,27 @@ class CymatixSession:
         items: Iterable[Tuple[str, str, Optional[Dict[str, Any]]]],
         *,
         workers: int = 1,
+        defer_indexes: bool = False,
     ) -> List["IngestManyResult"]:
         """Add many ``(content, content_type, metadata)`` items, tagging in parallel.
 
         Same store as calling ``ingest`` on each item in order; ``workers`` > 1
-        tags several documents at once in worker processes (each loads its own
-        spaCy pipeline, ~400 MB). See ``CymatixContextManager.ingest_many``.
+        tags several documents at once in worker processes. See
+        ``CymatixContextManager.ingest_many``.
         """
-        return self._manager.ingest_many(items, workers=workers)
+        return self._manager.ingest_many(items, workers=workers, defer_indexes=defer_indexes)
+
+    def rebuild_sidecars(
+        self,
+        *,
+        build_tagidx: bool = True,
+        build_tantivy: bool = True,
+    ) -> Dict[str, Any]:
+        """Build or refresh native Rust sidecars (``.tagidx`` + ``.tantivy``)."""
+        return self._manager.rebuild_sidecars(
+            build_tagidx=build_tagidx,
+            build_tantivy=build_tantivy,
+        )
 
     @property
     def wire_format(self) -> str:

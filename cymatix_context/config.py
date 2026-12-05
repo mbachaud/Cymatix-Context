@@ -422,10 +422,29 @@ DEFAULT_RERANK_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 class IngestionConfig:
     """Controls which backend encodes raw content into documents."""
     # default aligned with shipped cymatix.toml (2026-06-12 default-honesty
-    # pass): "cpu" (spaCy/heuristic CpuTagger). The load_config coherence
-    # guard already auto-flipped "ollama" to "cpu" whenever the ribosome was
-    # disabled (the default), so "cpu" is what installs actually ran.
+    # pass): "cpu" (CpuTagger). The load_config coherence guard already
+    # auto-flipped "ollama" to "cpu" whenever the ribosome was disabled (the
+    # default), so "cpu" is what installs actually ran.
     backend: str = "cpu"            # "ollama" | "cpu" | "hybrid"
+    # Fast-path CPU tagger implementation: "rules" (default, regex/word-list
+    # stand-in in tagger_rules.py — ~32x faster than spaCy, no spaCy model
+    # required) or "spacy" (legacy statistical NER/noun-chunk pipeline,
+    # requires cymatix-context[cpu] + en_core_web_sm). CYMATIX_TAGGER_IMPL
+    # env var overrides this value.
+    tagger_impl: str = "rules"      # "rules" | "spacy"
+    # Defer non-essential secondary SQLite indexes (storage/bulk.py) during
+    # bulk multi-file ingests and rebuild once at the end (~2.75x faster
+    # writer at depth). CYMATIX_DEFER_INDEXES=0 disables.
+    defer_indexes: bool = True
+    # Auto-build native Rust sidecars (<db>.tagidx + <db>.tantivy) after
+    # CLI/bulk ingest when cymatix_native is available. Gracefully no-ops
+    # without the native extension or on :memory: stores.
+    # CYMATIX_BUILD_SIDECARS=0 disables.
+    build_sidecars_on_ingest: bool = True
+    # Default worker count for multi-file `cymatix ingest`: 0 = auto-size
+    # from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers.
+    # Single-file ingests always stay in-process.
+    ingest_workers: int = 0
     # default aligned with shipped cymatix.toml (2026-06-12 default-honesty
     # pass). NOTE #164 measured SPLADE at 0 pp recall@10 / 21.1% of disk on
     # the 850K fixture, but the curve below ~50K genes is unresolved and the
@@ -1777,6 +1796,29 @@ def _parse_lanes(entries: List[Any]) -> List[LaneConfig]:
     return lanes
 
 
+def _apply_ingestion_env_overrides(ing: IngestionConfig) -> None:
+    """Apply CYMATIX_* fast-path ingestion env overrides (env > toml > default)."""
+    if os.environ.get("CYMATIX_TAGGER_IMPL"):
+        _env_impl = os.environ["CYMATIX_TAGGER_IMPL"].strip().lower()
+        if _env_impl in ("rules", "spacy"):
+            ing.tagger_impl = _env_impl
+        else:
+            log.warning(
+                "CYMATIX_TAGGER_IMPL=%r must be 'rules' or 'spacy' — ignoring override",
+                os.environ["CYMATIX_TAGGER_IMPL"],
+            )
+    if os.environ.get("CYMATIX_DEFER_INDEXES"):
+        ing.defer_indexes = (
+            os.environ["CYMATIX_DEFER_INDEXES"].strip().lower()
+            not in ("0", "false", "off", "no")
+        )
+    if os.environ.get("CYMATIX_BUILD_SIDECARS"):
+        ing.build_sidecars_on_ingest = (
+            os.environ["CYMATIX_BUILD_SIDECARS"].strip().lower()
+            not in ("0", "false", "off", "no")
+        )
+
+
 def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
     """Apply CYMATIX_* env overrides to *cfg* in place and return it.
 
@@ -1836,6 +1878,7 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
     # non-empty value overrides.
     if os.environ.get("CYMATIX_ENCODER_URL"):
         cfg.encoder_daemon.url = os.environ["CYMATIX_ENCODER_URL"]
+    _apply_ingestion_env_overrides(cfg.ingestion)
     return cfg
 
 
@@ -2059,8 +2102,19 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
     if "ingestion" in raw:
         i = raw["ingestion"]
         _warn_unknown("ingestion", i, IngestionConfig)
+        _tagger_impl = str(i.get("tagger_impl", cfg.ingestion.tagger_impl)).strip().lower() or "rules"
+        if _tagger_impl not in ("rules", "spacy"):
+            raise ValueError(
+                f"[ingestion] tagger_impl must be 'rules' or 'spacy', got {i.get('tagger_impl')!r}"
+            )
         cfg.ingestion = IngestionConfig(
             backend=i.get("backend", cfg.ingestion.backend),
+            tagger_impl=_tagger_impl,
+            defer_indexes=bool(i.get("defer_indexes", cfg.ingestion.defer_indexes)),
+            build_sidecars_on_ingest=bool(
+                i.get("build_sidecars_on_ingest", cfg.ingestion.build_sidecars_on_ingest)
+            ),
+            ingest_workers=int(i.get("ingest_workers", cfg.ingestion.ingest_workers)),
             splade_enabled=i.get("splade_enabled", cfg.ingestion.splade_enabled),
             rerank_model=i.get("rerank_model", cfg.ingestion.rerank_model),
             entity_graph=i.get("entity_graph", cfg.ingestion.entity_graph),
@@ -2103,6 +2157,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             locale_demotion_enabled=bool(i.get(
                 "locale_demotion_enabled", cfg.ingestion.locale_demotion_enabled)),
         )
+        _apply_ingestion_env_overrides(cfg.ingestion)
 
     # Context (cold-tier retrieval knobs — C.2 of B->C, 2026-04-10)
     if "context" in raw:

@@ -101,20 +101,17 @@ _MAX_SCAN_WORKERS = 8
 def _scan_workers_from_env() -> int:
     """Resolve worker count for ``authority_scan`` from ``CYMATIX_NATIVE_SCAN_WORKERS``.
 
-    Defaults to ``1`` (serial) so parallel workers remain opt-in until
-    measured with equal-RAM and concurrent-load receipts. ``"auto"`` or ``"0"``
-    lets Rust pick up to 4 workers for pools >= 4,000 candidates; positive
-    integers are clamped to ``1.._MAX_SCAN_WORKERS``.
+    Defaults to ``0`` (``"auto"``), letting Rust pick up to 4 workers for pools
+    >= 4,000 candidates. Set ``1`` for serial; positive integers are clamped to
+    ``1.._MAX_SCAN_WORKERS``.
     """
     raw = os.environ.get("CYMATIX_NATIVE_SCAN_WORKERS", "").strip().lower()
-    if not raw:
-        return 1
-    if raw == "auto":
+    if not raw or raw == "auto":
         return 0
     try:
         val = int(raw)
     except ValueError:
-        return 1
+        return 0
     if val <= 0:
         return 0
     return min(val, _MAX_SCAN_WORKERS)

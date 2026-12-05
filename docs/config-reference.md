@@ -624,6 +624,10 @@ is governed by per-feature flags in this section.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `backend` | `str` | `"cpu"` | "ollama" \| "cpu" \| "hybrid" |
+| `tagger_impl` | `str` | `"rules"` | "rules" \| "spacy" |
+| `defer_indexes` | `bool` | `true` | Defer non-essential secondary SQLite indexes (storage/bulk.py) during bulk multi-file ingests and rebuild once at the end (~2.75x faster writer at depth). CYMATIX_DEFER_INDEXES=0 disables. |
+| `build_sidecars_on_ingest` | `bool` | `true` | Auto-build native Rust sidecars (<db>.tagidx + <db>.tantivy) after CLI/bulk ingest when cymatix_native is available. Gracefully no-ops without the native extension or on :memory: stores. CYMATIX_BUILD_SIDECARS=0 disables. |
+| `ingest_workers` | `int` | `0` | Default worker count for multi-file `cymatix ingest`: 0 = auto-size from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers. Single-file ingests always stay in-process. |
 | `splade_enabled` | `bool` | `false` | Phase 2: SPLADE sparse expansion at index time |
 | `rerank_model` | `str` | `"cross-encoder/ms-marco-MiniLM-L-6-v2"` | legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model. Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
 | `entity_graph` | `bool` | `true` | Phase 5: entity-based co-activation links (ingest-time edges). Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |

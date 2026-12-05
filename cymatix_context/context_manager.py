@@ -1032,12 +1032,16 @@ _ingest_worker_chunker = None
 _ingest_worker_tagger = None
 
 
-def _ingest_worker_init(symbol_graph: bool, synonym_map: Optional[Dict]) -> None:
+def _ingest_worker_init(
+    symbol_graph: bool,
+    synonym_map: Optional[Dict],
+    tagger_impl: Optional[str] = None,
+) -> None:
     """Build the same chunker and CPU tagger the manager uses (``__init__``)."""
     global _ingest_worker_chunker, _ingest_worker_tagger
     from .tagger import CpuTagger
     _ingest_worker_chunker = CodonChunker(max_chars_per_strand=4000, symbol_graph=symbol_graph)
-    _ingest_worker_tagger = CpuTagger(synonym_map=synonym_map)
+    _ingest_worker_tagger = CpuTagger(synonym_map=synonym_map, tagger_impl=tagger_impl)
 
 
 def _ingest_worker_prepare(item: tuple) -> tuple:
@@ -1313,14 +1317,17 @@ class CymatixContextManager:
                 config.ribosome.backend,
             )
 
-        # CPU tagger (Phase 1: spaCy + regex, no LLM calls)
+        # CPU tagger (Phase 1: fast rules or spaCy + regex, no LLM calls)
         self._cpu_tagger = None
         if config.ingestion.backend in ("cpu", "hybrid"):
             try:
                 from .tagger import CpuTagger
-                self._cpu_tagger = CpuTagger(synonym_map=config.synonym_map)
-                log.info("CpuTagger loaded — CPU-native ingestion enabled (backend=%s)",
-                         config.ingestion.backend)
+                self._cpu_tagger = CpuTagger(
+                    synonym_map=config.synonym_map,
+                    tagger_impl=getattr(config.ingestion, "tagger_impl", "rules"),
+                )
+                log.info("CpuTagger loaded — CPU-native ingestion enabled (backend=%s, impl=%s)",
+                         config.ingestion.backend, getattr(config.ingestion, "tagger_impl", "rules"))
             except ImportError:
                 log.warning("spaCy not installed — CpuTagger disabled, falling back to Ollama")
             except Exception:
@@ -1809,82 +1816,107 @@ class CymatixContextManager:
         self,
         items: Iterable[Tuple[str, str, Optional[Dict]]],
         workers: int = 1,
+        *,
+        defer_indexes: bool = False,
     ) -> List[IngestManyResult]:
         """Ingest many ``(content, content_type, metadata)`` items, tagging in parallel.
 
-        Pass 1 (chunk + tag, ~87% of ingest time, all spaCy) runs for up to
-        ``workers`` documents at once in a process pool; pass 2 (the one
-        write transaction per document) stays in this process, in input
-        order. The CPU tagger is deterministic, so the store is identical to
-        calling ``ingest`` on each item in order (tested: every table, every
-        row, the same row order). ``workers <= 1``, or a setup where
-        ``_parallel_ingest_possible`` is False, is exactly that loop. Each
-        worker loads its own spaCy pipeline (~400 MB).
+        Pass 1 (chunk + tag) runs for up to ``workers`` documents at once in a
+        process pool; pass 2 (the one write transaction per document) stays in
+        this process, in input order. The CPU tagger is deterministic, so the
+        store is identical to calling ``ingest`` on each item in order (tested:
+        every table, every row, the same row order). ``workers <= 1``, or a
+        setup where ``_parallel_ingest_possible`` is False, is exactly that
+        loop. When ``defer_indexes=True``, non-essential secondary SQLite
+        indexes are dropped for the bulk write and rebuilt once at the end.
 
         A failing item is reported in its result and does not stop the rest.
         ``items`` may be a lazy iterator (a directory walk): at most
         ``4 * workers`` documents are held at once.
         """
+        from contextlib import nullcontext
+        from .storage.bulk import deferred_secondary_indexes
+
+        bulk_ctx = deferred_secondary_indexes(self.genome) if defer_indexes else nullcontext()
         results: List[IngestManyResult] = []
-        if workers <= 1 or not self._parallel_ingest_possible():
-            self.last_ingest_many_parallel = False
-            for content, content_type, metadata in items:
-                try:
-                    results.append(IngestManyResult(
-                        list(self.ingest(content, content_type=content_type, metadata=metadata))))
-                except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
-                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
-            return results
-
-        import collections
-        import concurrent.futures
-        import multiprocessing
-
-        self.last_ingest_many_parallel = True
-        window = 4 * workers  # documents in flight: bounds memory on big directories
-        ctx = multiprocessing.get_context("spawn")
-        with concurrent.futures.ProcessPoolExecutor(
-            max_workers=workers, mp_context=ctx, initializer=_ingest_worker_init,
-            initargs=(bool(getattr(self.config.ingestion, "symbol_graph", False)),
-                      self.config.synonym_map),
-        ) as pool:
-            pending: collections.deque = collections.deque()
-            it = iter(items)
-
-            def _fill() -> None:
-                while len(pending) < window:
+        with bulk_ctx:
+            if workers <= 1 or not self._parallel_ingest_possible():
+                self.last_ingest_many_parallel = False
+                for content, content_type, metadata in items:
                     try:
-                        item = next(it)
-                    except StopIteration:
-                        return
-                    pending.append((item, pool.submit(_ingest_worker_prepare, item)))
+                        results.append(IngestManyResult(
+                            list(self.ingest(content, content_type=content_type, metadata=metadata))))
+                    except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                return results
 
-            _fill()
-            while pending:
-                (content, content_type, metadata), fut = pending.popleft()
+            import collections
+            import concurrent.futures
+            import multiprocessing
+
+            self.last_ingest_many_parallel = True
+            window = 4 * workers  # documents in flight: bounds memory on big directories
+            ctx = multiprocessing.get_context("spawn")
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, mp_context=ctx, initializer=_ingest_worker_init,
+                initargs=(
+                    bool(getattr(self.config.ingestion, "symbol_graph", False)),
+                    self.config.synonym_map,
+                    getattr(self.config.ingestion, "tagger_impl", "rules"),
+                ),
+            ) as pool:
+                pending: collections.deque = collections.deque()
+                it = iter(items)
+
+                def _fill() -> None:
+                    while len(pending) < window:
+                        try:
+                            item = next(it)
+                        except StopIteration:
+                            return
+                        pending.append((item, pool.submit(_ingest_worker_prepare, item)))
+
                 _fill()
-                try:
-                    out = fut.result()
-                except Exception as exc:  # noqa: BLE001 - a dead worker fails its item
-                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
-                    continue
-                if out[0] == "err":
-                    results.append(IngestManyResult([], out[1]))
-                    continue
-                _, prepared, chunk_s, tag_s = out
-                source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
-                try:
-                    if _pipeline_ring_enabled():
-                        _pipeline_request_id.set("ing" + _uuid.uuid4().hex[:9])
-                    gids = self._commit_prepared(
-                        content, content_type, source_path, prepared,
-                        chunk_s=chunk_s, encode_s=0.0, tag_s=tag_s,
-                        commit_c0=getattr(self.genome, "commit_count", 0),
-                    )
-                    results.append(IngestManyResult(list(gids)))
-                except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
-                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                while pending:
+                    (content, content_type, metadata), fut = pending.popleft()
+                    _fill()
+                    try:
+                        out = fut.result()
+                    except Exception as exc:  # noqa: BLE001 - a dead worker fails its item
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                        continue
+                    if out[0] == "err":
+                        results.append(IngestManyResult([], out[1]))
+                        continue
+                    _, prepared, chunk_s, tag_s = out
+                    source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
+                    try:
+                        if _pipeline_ring_enabled():
+                            _pipeline_request_id.set("ing" + _uuid.uuid4().hex[:9])
+                        gids = self._commit_prepared(
+                            content, content_type, source_path, prepared,
+                            chunk_s=chunk_s, encode_s=0.0, tag_s=tag_s,
+                            commit_c0=getattr(self.genome, "commit_count", 0),
+                        )
+                        results.append(IngestManyResult(list(gids)))
+                    except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
         return results
+
+    def rebuild_sidecars(
+        self,
+        *,
+        build_tagidx: bool = True,
+        build_tantivy: bool = True,
+    ) -> Dict[str, Any]:
+        """Build or refresh native Rust sidecars (``.tagidx`` + ``.tantivy``)."""
+        from .storage.sidecars import build_all_sidecars
+        db_path = getattr(self.genome, "path", "") or ""
+        return build_all_sidecars(
+            db_path,
+            build_tagidx=build_tagidx,
+            build_tantivy=build_tantivy,
+        )
 
     async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
         """Async wrapper for ingest -- runs compressor calls in thread pool."""

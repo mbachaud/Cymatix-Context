@@ -54,7 +54,9 @@ def missing_pipeline(monkeypatch):
     assertions gates both CI legs instead of quietly passing on one.
     ``monkeypatch`` restores the cache and the loader afterwards.
     """
+    monkeypatch.setenv("CYMATIX_TAGGER_IMPL", "spacy")
     monkeypatch.setattr(tagger_mod, "_nlp", None)
+    monkeypatch.setattr(tagger_mod, "_nlp_impl", None)
     if HAS_SPACY_MODEL:
         import spacy
 
