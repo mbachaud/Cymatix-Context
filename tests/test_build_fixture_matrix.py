@@ -1101,11 +1101,6 @@ class TestResume:
                 self.conn.close()
 
         monkeypatch.setattr(bfm, "Genome", _StubGenome)
-        # Skip the dense backfill which would try to load the BGE model.
-        monkeypatch.setattr(
-            bfm, "_backfill_dense",
-            lambda _p: {"dense_coverage": 0.0, "populated_after": 0},
-        )
         # Stub the file walk to return nothing -- we just want to confirm
         # the unlink path ran.
         monkeypatch.setattr(
@@ -1559,11 +1554,6 @@ class TestBlobResume:
 
         monkeypatch.setattr(bfm, "Genome", FakeGenome)
         monkeypatch.setattr(bfm, "_parallel_ingest_to_genome", fake_parallel)
-        monkeypatch.setattr(
-            bfm, "_backfill_dense",
-            lambda p: {"skipped": True, "dense_coverage": 0.0,
-                       "rows_processed": 0},
-        )
 
         bfm.build_profile("tinyresume", str(db), parallel=True, n_workers=2,
                           rebuild=False)
@@ -2082,3 +2072,40 @@ class TestLongMemEvalProfiles:
         (tmp_path / "x" / "corpus").mkdir(parents=True)
         with pytest.raises(SystemExit):
             bfm.parse_profile_arg("longmemeval_s_../x")
+
+
+class TestShardSalvageCompletionMarker:
+    """#593 PR B: salvage used "100% embedding_dense_v2" as its proof that a
+    shard build finished. With BGE-M3 gone that column is never written, so
+    completion is an explicit ``<shard>.db.complete`` marker instead."""
+
+    def _make_shard(self, path: Path) -> None:
+        from cymatix_context.knowledge_store import KnowledgeStore
+        from tests.conftest import make_gene
+
+        store = KnowledgeStore(str(path))
+        try:
+            store.upsert_doc(make_gene("alpha beta gamma", domains=["alpha"]))
+        finally:
+            store.close()
+        for s in (str(path) + "-wal", str(path) + "-shm"):
+            if os.path.exists(s):
+                os.remove(s)
+
+    def test_no_marker_means_not_complete(self, tmp_path):
+        p = tmp_path / "shard_a.db"
+        self._make_shard(p)
+        assert not bfm._shard_complete_marker(p).exists()
+        assert bfm._try_salvage_complete_shard(p, "a", str(tmp_path)) is None
+
+    def test_marker_means_complete_without_dense_vectors(self, tmp_path):
+        p = tmp_path / "shard_a.db"
+        self._make_shard(p)
+        bfm._write_shard_complete_marker(p, gene_count=1)
+        res = bfm._try_salvage_complete_shard(p, "a", str(tmp_path))
+        assert res is not None and res["salvaged"] is True
+        assert res["gene_count"] == 1
+        assert "dense_coverage" not in res
+
+    def test_backfill_hook_is_gone(self):
+        assert not hasattr(bfm, "_backfill_dense")

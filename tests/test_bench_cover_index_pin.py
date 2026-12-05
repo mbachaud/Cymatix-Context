@@ -20,7 +20,6 @@ EXCLUDED = {"benchmarks/dogfood/erb/ablation_ladder.py"}
 
 PINNED = [
     "benchmarks/ab_rerank_combinator.py",
-    "benchmarks/ab_semantic_probe.py",
     "benchmarks/bench_oauth_scope.py",
     "benchmarks/cb_cymatix_pred.py",
     "benchmarks/cb_dpacket_clamp_rescore.py",
@@ -57,7 +56,6 @@ PINNED = [
     "benchmarks/native/parallel_fused_scan_ab.py",
     "benchmarks/native/reader_cache_fit_ab.py",
     "benchmarks/native/tier_sql_overlap_ab.py",
-    "benchmarks/onyx_recall.py",
     "benchmarks/precision_probe.py",
     "benchmarks/precision_tie_break_ab.py",
     "benchmarks/repobench_r_cymatix.py",

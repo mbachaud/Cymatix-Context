@@ -63,7 +63,6 @@ def _make_app(db_a: str, **section_overrides):
 # dropped kwarg reverts to that default, which is what the test catches.
 KNOBS = [
     # ── ingestion-side write knobs (matter for read_only=False swaps) ──
-    ("ingestion", "dense_embed_on_ingest", True, "_dense_embed_on_ingest"),
     ("ingestion", "entity_autolink_hub_cutoff", 200, "_entity_autolink_hub_cutoff"),
     # ── Tier 0.5 filename anchor + BM25 (the 2026-08-09 receipt class) ──
     ("retrieval", "filename_anchor_enabled", True, "_filename_anchor_enabled"),
@@ -103,14 +102,6 @@ KNOBS = [
     ("retrieval", "tag_idf_enabled", True, "_tag_idf_enabled"),
     ("retrieval", "tag_df_cap", 0.33, "_tag_df_cap"),
     ("retrieval", "splade_df_cap_fraction", 0.25, "_splade_df_cap_fraction"),
-    # ── semantic-wiring arm (2026-06-02) ──
-    (
-        "retrieval",
-        "semantic_dense_additive_weight",
-        32.0,
-        "_semantic_dense_additive_weight",
-    ),
-    ("retrieval", "semantic_broaden_routing", False, "_semantic_broaden_routing"),
     # ── source-authority selectivity scaling (#327) ──
     (
         "retrieval",

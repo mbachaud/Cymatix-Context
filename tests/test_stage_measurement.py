@@ -14,7 +14,6 @@ def lexical_store(genome):
     genome._bm25_prefilter_enabled = False
     genome._bm25_shortlist_enabled = True
     genome._bm25_shortlist_size = 1
-    genome._dense_embedding_enabled = False
     genome._splade_enabled = False
     for gid, content in (
         ("winner", "quartz " * 20),
@@ -171,15 +170,6 @@ def test_return_expansion_and_real_blend_reintroduce_shortlist_loss(lexical_stor
     finally:
         manager.genome = original_store
         manager.close()
-
-
-def test_ann_cannot_claim_complete_lexical_admission_measurement(lexical_store):
-    from cymatix_context.retrieval.measurement import capture_stages
-
-    with capture_stages({"gold"}) as capture:
-        lexical_store.query_docs_ann("quartz", domains=["quartz"], entities=[], max_genes=2)
-    assert capture.report()["status"] == "not_captured"
-    assert capture.report()["unsupported"]
 
 
 def test_additive_capture_uses_eligible_scoring_map_not_legacy_publication(lexical_store):

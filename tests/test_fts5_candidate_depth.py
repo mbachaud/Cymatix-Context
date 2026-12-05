@@ -51,7 +51,6 @@ def _fts_limit_for(depth: int, *, max_genes: int = 12) -> int:
     LIMIT the Tier-3 FTS5 content query actually used."""
     g = Genome(
         path=":memory:",
-        dense_embedding_enabled=False,
         bm25_shortlist_enabled=False,
         fts5_candidate_depth=depth,
     )

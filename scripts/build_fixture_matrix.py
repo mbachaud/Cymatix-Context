@@ -83,8 +83,8 @@ from typing import Iterable, Optional
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 # Also put this ``scripts/`` dir on the path so the sibling-module import of
-# ``backfill_bgem3_v2`` resolves whether this file is run directly or
-# imported as a module (e.g. by the test suite). See Tier-0 PR-2.
+# ``crawl_watchdog`` resolves whether this file is run directly or imported
+# as a module (e.g. by the test suite).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from cymatix_context.tagger import CpuTagger
@@ -101,13 +101,8 @@ from cymatix_context.retrieval.seeded_edges import (
     seed_cross_shard_edges,
 )
 
-# Tier-0 PR-2 (2026-05-16): reuse the operator backfill script's shared
-# encode-and-pack loop so the fixture builder's post-build dense pass and
-# ``scripts/backfill_bgem3_v2.py`` share one implementation and cannot drift.
-from backfill_bgem3_v2 import backfill_dense_db
-
 # Issue #212: crawl watchdog -- throughput-triggered escalation ladder for
-# the dense ingest/backfill paths. The detector is pure (tests drive it
+# the ingest path. The detector is pure (tests drive it
 # with a fake feed); the CUDA helpers are guarded no-ops on CPU-only boxes.
 from crawl_watchdog import (
     ACTION_DEMOTE,
@@ -1346,7 +1341,7 @@ def _make_chunker():
 def _env_flag(name: str, default: str = "1") -> bool:
     """Read a boolean env toggle. Truthy unless set to 0/false/no/off.
 
-    Used for builder toggles such as ``CYMATIX_BFM_DENSE_BACKFILL`` and,
+    Used for builder toggles such as ``CYMATIX_BFM_COVER_INDEX`` and,
     with ``default="0"``, ``CYMATIX_BFM_SPLADE``. Read at call time (not import time) and
     inherited by spawn workers via the process environment, so a test can
     ``monkeypatch.setenv`` in the parent and have the ProcessPoolExecutor
@@ -1400,68 +1395,6 @@ def _build_cover_index(db_path: str) -> dict:
     secs = round(time.perf_counter() - t0, 1)
     log.info("cover index built in %.1fs: %s", secs, db_path)
     return {"cover_index": True, "cover_index_s": secs}
-
-
-def _backfill_dense(db_path: str) -> dict:
-    """Post-build pass: populate ``genes.embedding_dense_v2`` on ``db_path``.
-
-    Tier-0 PR-2 (2026-05-16). The fixture builder's per-gene write path
-    (``Genome.upsert_doc`` via the batched-SPLADE writer) is deliberately
-    kept lean — it does not encode dense vectors inline. Instead, once a
-    profile or shard ``.db`` is fully built and closed, this runs an
-    explicit BGE-M3 dense backfill over it so the bench fixtures exercise
-    the real (dense-populated) retrieval pipeline rather than a
-    dense-dark one.
-
-    Delegates to :func:`backfill_bgem3_v2.backfill_dense_db` — the shared
-    encode-and-pack loop also used by the standalone operator backfill
-    script — so the two paths cannot drift. ``dim`` defaults to
-    ``retrieval.dense_embedding_dim`` from ``cymatix.toml``.
-
-    Call sites:
-      * blob mode — at the end of :func:`build_profile`, after
-        ``genome.close()``, on ``<profile>.db``.
-      * sharded mode — in :func:`_build_one_shard`, after the shard's
-        ``Genome`` is closed, on each per-shard ``.db``. The cross-shard
-        ``main.genome.db`` routing DB holds no ``genes`` rows and is not
-        backfilled.
-
-    Returns the coverage report dict from :func:`backfill_dense_db`
-    (includes ``dense_coverage`` in ``[0.0, 1.0]``). On any failure the
-    error is logged and a degraded report with ``dense_coverage = 0.0``
-    and an ``error`` key is returned, so a dense-encode failure surfaces
-    in the manifest rather than silently producing a dense-dark fixture.
-    """
-    if not _env_flag("CYMATIX_BFM_DENSE_BACKFILL"):
-        log.info(
-            "dense backfill skipped (CYMATIX_BFM_DENSE_BACKFILL=0): %s", db_path,
-        )
-        return {
-            "db_path": db_path,
-            "dense_coverage": 0.0,
-            "rows_processed": 0,
-            "skipped": True,
-        }
-    log.info("dense backfill: %s", db_path)
-    try:
-        report = backfill_dense_db(db_path, log_fn=lambda msg: log.info("%s", msg))
-    except Exception as exc:  # noqa: BLE001 — model load / encode failure
-        log.error("dense backfill FAILED for %s: %s", db_path, exc)
-        return {
-            "db_path": db_path,
-            "dense_coverage": 0.0,
-            "rows_processed": 0,
-            "error": f"{type(exc).__name__}: {exc}",
-        }
-    log.info(
-        "dense backfill done: %s coverage=%.1f%% (%d/%d genes, %d processed)",
-        db_path,
-        100.0 * report["dense_coverage"],
-        report["populated_after"],
-        report["total"],
-        report["rows_processed"],
-    )
-    return report
 
 
 def build_profile(
@@ -1671,15 +1604,6 @@ def build_profile(
     except OSError:
         pass
 
-    # Tier-0 PR-2: post-build dense pass. The builder's per-gene write path
-    # is lean (no inline BGE-M3 encode); populate ``embedding_dense_v2`` here
-    # now that the ``.db`` is fully written and closed.
-    dense_report = _backfill_dense(db_path)
-    stats["dense_coverage"] = dense_report["dense_coverage"]
-    stats["dense_genes_populated"] = dense_report.get("populated_after", 0)
-    if dense_report.get("error"):
-        stats["dense_error"] = dense_report["error"]
-
     # Drop perf_counter t0 before serializing
     stats.pop("t0", None)
     return stats
@@ -1698,17 +1622,36 @@ def _slug_for_root(root: str) -> str:
     return slug or "root"
 
 
+def _shard_complete_marker(p: Path) -> Path:
+    """Path of the completion marker for shard ``p`` (``<shard>.db.complete``)."""
+    return Path(str(p) + ".complete")
+
+
+def _write_shard_complete_marker(p: Path, gene_count: int) -> None:
+    """Record that shard ``p`` finished building (not paused, all files done).
+
+    #593 PR B: salvage used to infer completion from "every gene has an
+    embedding_dense_v2 vector" (the dense backfill ran last). BGE-M3 is gone,
+    so completion is recorded explicitly instead.
+    """
+    _shard_complete_marker(p).write_text(
+        json.dumps({"gene_count": int(gene_count),
+                    "completed_at": datetime.now(timezone.utc).isoformat()}),
+        encoding="utf-8",
+    )
+
+
 def _try_salvage_complete_shard(
     p: Path, label: str, root: str,
 ) -> Optional[dict]:
     """Return a result dict for an already-complete shard on disk, or None.
 
     Used by ``_build_one_shard`` to skip a rebuild when a prior run already
-    produced a fully-ingested + fully-dense-backfilled shard ``.db``. A shard
-    is considered complete iff (a) the file exists with no live WAL sidecar,
-    (b) the ``genes`` table has rows, AND (c) every row has a populated
-    ``embedding_dense_v2`` column (dense_coverage == 100%). Anything else
-    falls back to a full rebuild.
+    produced a fully-built shard ``.db``. A shard is considered complete iff
+    (a) its completion marker (``_shard_complete_marker``) exists, (b) the
+    file exists with no live WAL sidecar, AND (c) the ``genes`` table has
+    rows. Anything else falls back to a rebuild/resume. Shards built before
+    the marker existed have none, so they are rebuilt rather than trusted.
 
     Returns the same result-dict shape that the build path constructs, so
     the parent's ``_commit_shard_result`` can register the shard idempotently
@@ -1716,6 +1659,8 @@ def _try_salvage_complete_shard(
     source_index — duplicate registrations are safe).
     """
     import sqlite3 as _sqlite3
+    if not _shard_complete_marker(p).exists():
+        return None
     # WAL sidecar with non-zero size means an uncommitted transaction; treat
     # as incomplete and rebuild to avoid resurrecting partial state.
     wal_path = Path(str(p) + "-wal")
@@ -1735,19 +1680,6 @@ def _try_salvage_complete_shard(
             cur = conn.execute("SELECT COUNT(*) FROM genes")
             gene_count = cur.fetchone()[0]
             if gene_count == 0:
-                return None
-            cols = {
-                r[1] for r in conn.execute(
-                    "PRAGMA table_info(genes)"
-                ).fetchall()
-            }
-            if "embedding_dense_v2" not in cols:
-                return None
-            populated = conn.execute(
-                "SELECT COUNT(*) FROM genes "
-                "WHERE embedding_dense_v2 IS NOT NULL"
-            ).fetchone()[0]
-            if populated != gene_count:
                 return None
             fp_rows = conn.execute(
                 "SELECT gene_id, source_id, repo_root, source_kind, "
@@ -1810,8 +1742,6 @@ def _try_salvage_complete_shard(
         "missing_roots": [],
         "fingerprint_payload": fp_payload,
         "source_index_payload": si_payload,
-        "dense_coverage": 100.0,
-        "dense_genes_populated": gene_count,
         "salvaged": True,
     }
 
@@ -2039,7 +1969,7 @@ def _build_one_shard(
                     os.remove(s)
     elif p.exists():
         # Resume support: if a prior run left a complete shard on disk
-        # (genes ingested + 100% dense coverage), skip rebuild. Returning
+        # (completion marker present, genes ingested), skip rebuild. Returning
         # early lets ``_commit_shard_result`` re-register via INSERT OR
         # REPLACE. Incomplete shards are kept on disk so file-level
         # resume can skip the files they already ingested.
@@ -2055,6 +1985,8 @@ def _build_one_shard(
             if os.path.exists(s):
                 os.remove(s)
     p.parent.mkdir(parents=True, exist_ok=True)
+    # About to (re)write this shard: any earlier completion marker is stale.
+    _shard_complete_marker(p).unlink(missing_ok=True)
 
     shard = Genome(
         path=str(p), synonym_map={},
@@ -2220,25 +2152,14 @@ def _build_one_shard(
     finally:
         shard.close()
 
-    # Skip the expensive dense backfill if the shard was paused mid-ingest
-    # -- a partial shard will be rebuilt-and-resumed on the next run, and
-    # the next run's ``_backfill_dense`` covers the final set in one pass.
+    # A paused shard is partial: it gets no cover index and no completion
+    # marker, so the next run resumes it instead of salvaging it.
     if paused:
-        result["dense_coverage"] = 0.0
-        result["dense_genes_populated"] = 0
         return result
 
-    # Tier-0 PR-2: post-build dense pass on this per-shard ``.db`` — run
-    # only after the shard's ``Genome`` has been closed above. The
-    # cross-shard ``main.genome.db`` routing DB is NOT backfilled here: it
-    # carries no ``genes`` rows (only fingerprint_index / source_index), so
-    # per-shard dense recall reads each shard's own ``embedding_dense_v2``.
+    # Post-build on this per-shard ``.db``, after its ``Genome`` was closed.
     result.update(_build_cover_index(str(p)))
-    dense_report = _backfill_dense(str(p))
-    result["dense_coverage"] = dense_report["dense_coverage"]
-    result["dense_genes_populated"] = dense_report.get("populated_after", 0)
-    if dense_report.get("error"):
-        result["dense_error"] = dense_report["error"]
+    _write_shard_complete_marker(p, result.get("gene_count", 0))
     return result
 
 
@@ -2592,13 +2513,7 @@ def build_profile_sharded(
             "source_index_rows": len(si_payload),
             "bytes": res["byte_size"],
             "elapsed_s": res["elapsed_s"],
-            # Tier-0 PR-2: per-shard dense coverage from the post-build
-            # backfill that ran inside ``_build_one_shard``.
-            "dense_coverage": res.get("dense_coverage", 0.0),
-            "dense_genes_populated": res.get("dense_genes_populated", 0),
         }
-        if res.get("dense_error"):
-            shard_entry["dense_error"] = res["dense_error"]
         shard_entry["harmonic_links_seeded"] = res.get("harmonic_links_seeded", 0)
         totals["shards"].append(shard_entry)
         for k in ("files", "genes", "skipped", "errors"):
@@ -2688,26 +2603,12 @@ def build_profile_sharded(
     totals["total_genes"] = sum(s["genes"] for s in totals["shards"])
     totals["shard_count"] = len(totals["shards"])
 
-    # Tier-0 PR-2: profile-level dense coverage = populated genes across all
-    # per-shard ``.db`` files / total genes across all shards. The cross-shard
-    # ``main.genome.db`` carries no ``genes`` rows and is excluded by
-    # construction (it is never passed to ``_backfill_dense``).
-    dense_populated = sum(
-        s.get("dense_genes_populated", 0) for s in totals["shards"]
-    )
-    totals["dense_genes_populated"] = dense_populated
-    totals["dense_coverage"] = (
-        dense_populated / totals["total_genes"]
-        if totals["total_genes"] else 0.0
-    )
-
     log.info("=" * 60)
     log.info("DONE %s-sharded in %.1fs", name, elapsed)
     log.info(
-        "  shards=%d genes=%d bytes=%d (main_db=%d) dense_coverage=%.1f%%",
+        "  shards=%d genes=%d bytes=%d (main_db=%d)",
         totals["shard_count"], totals["total_genes"],
         totals["total_bytes"], totals["main_db_bytes"],
-        100.0 * totals["dense_coverage"],
     )
     if totals["missing_roots"]:
         log.warning("  missing roots: %s", totals["missing_roots"])

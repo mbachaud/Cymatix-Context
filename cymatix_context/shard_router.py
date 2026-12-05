@@ -727,13 +727,6 @@ class ShardRouter:
             _n = 1
         self._mem_plan = sqlite_memory_budget(max(1, int(_n or 1)))
 
-        # Semantic-wiring arm (PRD 2026-06-02): broaden routing to all healthy
-        # shards for query_type=="semantic" when CYMATIX_SEMANTIC_ARM=1. Pulled
-        # from the fanned genome_kwargs (config.retrieval.semantic_broaden_routing).
-        self._semantic_broaden_routing: bool = bool(
-            genome_kwargs.get("semantic_broaden_routing", True)
-        )
-
         # Retrieval introspection — mirrors KnowledgeStore's interface so
         # callers can use either interchangeably.
         self.last_query_scores: Dict[str, float] = {}
@@ -850,19 +843,9 @@ class ShardRouter:
         Empty query → return every healthy shard (preserves the
         fallback path callers rely on for "return something").
 
-        Semantic-wiring arm (PRD 2026-06-02): when ``query_type=="semantic"``
-        AND env ``CYMATIX_SEMANTIC_ARM=1`` AND ``semantic_broaden_routing``,
-        bypass the LIKE gate and fan out to every healthy shard so dense-top
-        golds whose shard the literal gate would drop still enter the pool.
-        Any other query_type (or arm off) keeps the byte-identical LIKE scan.
+        ``query_type`` is accepted and ignored: the semantic-arm routing
+        broaden it drove was removed with BGE-M3 dense retrieval (#593).
         """
-        if (
-            query_type == "semantic"
-            and self._semantic_broaden_routing
-            and os.environ.get("CYMATIX_SEMANTIC_ARM") == "1"
-        ):
-            return self.known_shards()
-
         terms = [t.lower() for t in (domains + entities) if t]
         if not terms:
             return self.known_shards()
@@ -930,12 +913,10 @@ class ShardRouter:
         if _measurement is not None:
             _measurement.unsupported.append("shard_router: fanout and merge are not captured")
 
-        # Semantic-wiring arm (PRD 2026-06-02): pop query_type OUT of the
-        # generic kwargs BEFORE fan-out. It must NOT ride in **kwargs — the
-        # per-shard KnowledgeStore.query_docs would TypeError on an unexpected
-        # kwarg and the except-fallback below silently drops ALL kwargs
-        # (use_harmonic, etc.). Pass it explicitly into route() and each
-        # shard.query_docs() instead. None (default / arm off) is inert.
+        # Pop query_type OUT of the generic kwargs BEFORE fan-out and pass it
+        # explicitly (it is inert since #593; kept so the call shape is
+        # unchanged). Riding in **kwargs would risk the except-fallback below
+        # dropping ALL kwargs (use_harmonic, etc.).
         query_type = kwargs.pop("query_type", None)
         shard_names = self.route(domains, entities, query_type)
         # #209 phase 1: shard-router fan-out + discrimination telemetry.

@@ -209,21 +209,22 @@ def test_signal_arm_invalid_when_layer_never_fired_at_baseline():
     assert "unfalsifiable" in detail
 
 
-def test_dense_arm_requires_only_one_of_its_signals_at_baseline():
-    # 'dense' and 'ann_dense_leg' come from different code paths; either one
-    # firing at baseline makes the arm falsifiable.
-    baseline = {"signal_keys": ["dense"]}
+def test_two_signal_arm_requires_only_one_of_its_signals_at_baseline():
+    # 'splade' and 'pki' come from different code paths; either one firing at
+    # baseline makes the combined arm falsifiable. (Was the no_dense arm until
+    # BGE-M3 was removed, #593.)
+    baseline = {"signal_keys": ["splade"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, _ = ladder.validate_arm(_arm("no_dense"), observed, baseline)
+    valid, _ = ladder.validate_arm(_arm("no_splade_no_pki"), observed, baseline)
     assert valid is True
 
 
-def test_dense_arm_invalid_if_either_dense_signal_survives():
-    baseline = {"signal_keys": ["dense", "ann_dense_leg"]}
-    observed = {"signal_keys": ["ann_dense_leg"]}
-    valid, detail = ladder.validate_arm(_arm("no_dense"), observed, baseline)
+def test_two_signal_arm_invalid_if_either_signal_survives():
+    baseline = {"signal_keys": ["splade", "pki"]}
+    observed = {"signal_keys": ["pki"]}
+    valid, detail = ladder.validate_arm(_arm("no_splade_no_pki"), observed, baseline)
     assert valid is False
-    assert "ann_dense_leg" in detail
+    assert "pki" in detail
 
 
 def test_tier_contrib_arm_reads_tier_keys_not_signal_keys():

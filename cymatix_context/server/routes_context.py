@@ -552,8 +552,10 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 # C.2 of B->C: cold-tier retrieval markers
                 "cold_tier_used": getattr(cymatix, "_last_cold_tier_used", False),
                 "cold_tier_count": getattr(cymatix, "_last_cold_tier_count", 0),
-                # Stage 4 (2026-05-08): calibration provenance
-                "ann_threshold_mode": config.retrieval.ann_threshold_mode,
+                # Stage 4 (2026-05-08): calibration provenance. Deprecated
+                # field, frozen at its last default — the ANN threshold was
+                # removed with BGE-M3 dense retrieval (#593).
+                "ann_threshold_mode": "absolute",
                 "abstain_mode": config.abstain.mode,
                 # Stage 4 section 9 (issue #63) -- calibration staleness fields.
                 "calibration_age_days": _cal_age,

@@ -906,17 +906,15 @@ def genome_checkpoint_blocked_counter():
 def dense_cosine_histogram():
     """Histogram of raw dense-tier cosines at their computation sites.
 
-    Attributes: {arm: str} — "hot" for the BGE-M3 dense-recall merge in
-    query_genes (both rrf and additive fusion observe the same raw
-    cosine, pre-weight), "cold" for the heterochromatin ΣĒMA scan in
-    query_cold_tier (above-floor hits only). Calibration data for
-    dense_additive_weight / dense_additive_min_cosine (#209 / #203).
+    Attributes: {arm: str} — "cold" for the heterochromatin ΣĒMA scan in
+    query_cold_tier (above-floor hits only). The "hot" arm (BGE-M3 dense
+    recall) was removed in #593; the metric name is kept for dashboards.
     """
     if "dense_cosine" not in _instruments:
         _instruments["dense_cosine"] = meter.create_histogram(
             "cymatix_dense_cosine",
             description="Raw cosine of each dense-tier hit, labelled by arm "
-                        "(hot = BGE-M3 dense recall, cold = cold-tier ΣĒMA).",
+                        "(cold = cold-tier ΣĒMA).",
         )
     return _instruments["dense_cosine"]
 
@@ -1132,21 +1130,6 @@ def fingerprint_filtered_counter():
                         "(floor | cap).",
         )
     return _instruments["fingerprint_filtered"]
-
-
-def ingest_vram_gauge():
-    """Gauge of CUDA memory sampled once per dense ingest batch.
-
-    #209 phase 2 / roadmap §3b-9: tracks the #176/#177 OOM class live
-    instead of post-mortem. No-op without torch/CUDA.
-    """
-    if "ingest_vram" not in _instruments:
-        _instruments["ingest_vram"] = meter.create_gauge(
-            "cymatix_ingest_vram_bytes",
-            unit="By",
-            description="torch.cuda.memory_allocated per dense ingest batch.",
-        )
-    return _instruments["ingest_vram"]
 
 
 def _emit_snapshot_values(

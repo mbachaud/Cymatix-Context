@@ -485,20 +485,10 @@ class IngestionConfig:
     # hold 30.1% of postings at 200; link call 4.15 -> 0.42 ms at 85k).
     # 0 = disabled = legacy unbounded probe set.
     entity_autolink_hub_cutoff: int = 200
-    # Tier-0 PR-1 (2026-05-16): compute BGE-M3 dense vectors
-    # (genes.embedding_dense_v2) inline at ingest. This is purely the WRITE
-    # path — retrieval gates on [retrieval] dense_embedding_enabled
-    # (default false since 2026-08-15).
-    # 2026-08-19 default flip -> False (#371): at shipped retrieval defaults
-    # nothing reads embedding_dense_v2 (the sharded read path hard-wires
-    # dense off, sharding.py), so the inline ~2 GB BGE-M3 load was a dead
-    # write — structurally retrieval-neutral to drop. PR #379's harness
-    # smoke (run_ingest_throughput.py, 12 files, CPU encode): defaults
-    # 126.8 s wall / 4084 ms steady per-file / 3.47 GB peak RSS vs
-    # no_dense_ingest 20.9 s / 494 ms / 0.82 GB. Opt back in with
-    # [ingestion] dense_embed_on_ingest = true; re-enabling dense RETRIEVAL
-    # on a bed ingested while this was off additionally needs
-    # scripts/backfill_bgem3_v2.py to fill the missing vectors.
+    # REMOVED (#593): the inline BGE-M3 dense write at ingest is gone
+    # (default off since 2026-08-19, #371). Still parsed so old configs load;
+    # true warns once that it is ignored. Last tree with it: tag
+    # tombstone/encoders-v0.13.1.
     dense_embed_on_ingest: bool = False
     # Issue #227 knob: compute the 20D ΣĒMA embedding at ingest (writes
     # gene.embedding; False = the MiniLM model is never materialized and the
@@ -563,19 +553,11 @@ class IngestionConfig:
     # Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior
     # hardwired literals byte-for-byte; air-gap / mirror deployments repoint the
     # model IDs at a local mirror, and recall-ceiling tuning raises the caps.
-    #   item 1 — model IDs (were hardwired in splade_backend/sema). Dense
-    #   (BAAI/bge-m3) is deferred to a fast-follow: its codec is a process-wide
-    #   shared singleton (get_shared_codec) + the passage cap must stay
-    #   byte-identical between inline ingest and scripts/backfill_bgem3_v2.py.
+    #   item 1 — model IDs (were hardwired in splade_backend/sema).
     splade_model: str = "naver/splade-cocondenser-ensembledistil"
     sema_model: str = "all-MiniLM-L6-v2"
     #   item 3 — silent recall ceiling (SPLADE was hardwired content[:1000]):
     splade_content_cap: int = 1000   # chars SPLADE-encoded at ingest (storage/indexes.sync_splade_index)
-    # #207 dense fast-follow: the passage cap deferred above. Was hardwired
-    # PASSAGE_CHAR_CAP=2000 in backends/bgem3_codec.py; must stay byte-identical
-    # across all three encode paths (inline ingest, query-side store encode,
-    # scripts/backfill_bgem3_v2.py) — see BGEM3Codec module docstring.
-    dense_passage_char_cap: int = 2000   # chars BGE-M3-encoded per passage
     #   item 2 — citation shortener anchors (were literal 'sources'/'Projects' in
     #   context_manager): last occurrence of each, in list order, is the strip
     #   point. Add your ingest roots here for correct <GENE src=...> shortening.
@@ -724,70 +706,14 @@ class RetrievalConfig:
     # Documents sharing entity nodes with query terms get a score boost proportional
     # to entity overlap. Dark ship — flip to true for A/B.
     entity_graph_retrieval_enabled: bool = False
-    # Step 4 — BGE-M3 dense vectors + ANN threshold-based dynamic document counts
-    # (2026-05-08). Tier-0 PR-3 (2026-05-16) flipped this default to true:
-    # PR-1 computes embedding_dense_v2 at ingest and PR-3 decoupled dense
-    # recall from fusion_mode, so dense recall is now a shipped retrieval
-    # signal in both additive and RRF mode.
-    # 2026-08-15 default flip -> False: four-scale isolation receipts (100k/
-    # 250k/500k carves + 829k blob, n=469 confirm, every pair replicated)
-    # measured dense DISPLACING gold from the delivered top-k at every scale
-    # (final recall -0.20..-0.33 vs the lexical floor) while adding at most
-    # +0.02 pool recall. Opt back in per-store with
-    # [retrieval] dense_embedding_enabled = true. Receipts:
-    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
+    # REMOVED (#593): BGE-M3 dense retrieval and the ANN gate are gone
+    # (default off since 2026-08-15; four-scale isolation receipts measured
+    # dense displacing gold at every scale,
+    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still
+    # parsed so old configs load; true warns once that it is ignored. The
+    # dense/ANN tuning knobs were deleted outright. Last tree with them: tag
+    # tombstone/encoders-v0.13.1.
     dense_embedding_enabled: bool = False
-    # Stage 2 (2026-05-08): default dim raised from 256 -> 1024. Full BGE-M3
-    # Matryoshka. dim=256 collapsed random-pair cosine to ~0.6, sabotaging
-    # threshold semantics.
-    dense_embedding_dim: int = 1024
-    # #207 dense fast-follow (item 1, deferred from wave 2): the BGE-M3 model
-    # ID was hardwired across three encode paths — inline ingest
-    # (context_manager._get_dense_codec), query-side store encode
-    # (KnowledgeStore._encode_dense_v2_blob via get_shared_codec), and offline
-    # backfill (scripts/backfill_bgem3_v2.py). Default reproduces the prior
-    # literal byte-for-byte; air-gap / mirror deployments repoint at a local
-    # mirror. get_shared_codec's cache key is (model_name, dim, device), so a
-    # repointed model_name still gets its own cached singleton.
-    dense_model: str = "BAAI/bge-m3"
-    # Stage 4 / Issue #139 (2026-05-18): recalibrated 0.35 -> 0.58 for dim=1024.
-    # 0.35 was a dim-256 value. Measured over the dim-1024 BGE-M3 v2 vectors in
-    # the bench fixtures (17.5k docs, 200k random unrelated doc pairs):
-    # unrelated-pair cosine mean ~0.50, std ~0.066, p90 ~0.58. So 0.35 sat
-    # below the p1 noise floor (~0.36) and never cut; 0.58 sits just above the
-    # p90 of unrelated pairs.
-    ann_similarity_threshold: float = 0.58
-    ann_threshold_min_genes: int = 1
-    ann_threshold_max_genes: int = 12
-    # Stage 4 (2026-05-08): margin-over-random ANN calibration. Spec
-    # docs/specs/2026-05-08-stage-4-threshold-calibration.md §3-§6.
-    # ``"absolute"`` (default) keeps Stage-3 behavior byte-for-byte;
-    # ``"margin_over_random"`` reads the persisted threshold from the
-    # ``genome_calibration`` table (populated by
-    # ``scripts/calibrate_thresholds.py``).
-    ann_threshold_mode: str = "absolute"
-    ann_threshold_sigma_multiplier: float = 3.0
-    # Issue #214 (2026-06-12): dense pool floor. The margin-over-random
-    # calibration measures mu + sigma_mult*sigma over RANDOM gene pairs;
-    # embedding anisotropy can push that bound ABOVE every real query-doc
-    # cosine. Measured twice, independently: (a) cc-exchange
-    # embedding-upgrade L1b — calibrated threshold 0.779 vs corpus max
-    # query-doc cosine ~0.713 (golds 0.46-0.68), so 0/5000 pool docs cleared
-    # the gate by dense; (b) a 480-question ERB run with 70.0% never-surfaced
-    # golds (gold absent from top-10), matching an independent 67.2%
-    # measurement. A threshold that admits ZERO dense candidates is
-    # mis-calibration by definition, and pool membership is strictly upstream
-    # of fusion ranking — no re-weighting can recover a candidate the gate
-    # already dropped. When fewer than this many dense-scored candidates
-    # survive the ANN threshold cut (but the dense leg HAD scored
-    # candidates), the top-N dense hits by cosine are admitted into the pool
-    # anyway; they then compete normally in fusion scoring. 0 disables
-    # (legacy gate-only). See knowledge_store.apply_ann_gate.
-    dense_pool_floor_genes: int = 8
-    # Stage 2 (2026-05-08): dense recall pool size. Decoupled from
-    # ann_threshold_max_genes (the final cut). 500 hits ~3% of an 18.9k
-    # corpus per spec §4.
-    dense_pool_size: int = 500
     # Stage 3 (2026-05-08): Reciprocal Rank Fusion accumulator.
     # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md.
     # v(N+1) flip (2026-07-06, J-space roadmap council): default is now
@@ -1004,38 +930,6 @@ class RetrievalConfig:
     # storage. Off until paired measurements on a populated link bed pass.
     harmonic_batching_enabled: bool = False
     entity_graph_weight: float = 0.5        # per-row bonus; cap = 4.0 × this (2.0)
-    dense_weight: float = 1.0               # Stage 2 dense recall, RRF participant
-    # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight. Under
-    # fusion_mode == "additive" a dense hit's cosine is scaled by this
-    # before entering the gene_scores accumulator. BM25-comparable
-    # (tag_exact_weight is 3.0). Unused under RRF.
-    #
-    # Issue #203 (closed 2026-07-03): the real-query sweep
-    # (``benchmarks/sweep_dense_additive_weight.py``, n=100 ERB queries
-    # per bed) found recall@10 monotone INCREASING in this weight —
-    # erb10k 0.58 (w=0) → 0.64 (w=6), erb50k 0.47 → 0.56, medium 0.23 →
-    # 0.40 — with zero gold evictions at any weight. The #138 H10q
-    # gold-eviction fear did not reproduce on enterprise-class queries.
-    # 4.0 stands; the raise-to-6.0 decision is deferred to the #205
-    # per-class retrieval profiles (w=6 may become the semantic-class
-    # value rather than a global default). ``0.0`` flips dense
-    # additively-off without disabling the dense write path or RRF
-    # participation.
-    dense_additive_weight: float = 4.0
-    # Tier-0 review fix (2026-05-16): noise floor for the additive-mode
-    # dense merge. A dense hit whose cosine is below this does not
-    # contribute to gene_scores (it is still kept as a candidate with
-    # negligible weight). Consistent with the cold tier's 0.15 min_cosine;
-    # deliberately gentle so it removes only noise-grade hits. Unused under RRF.
-    dense_additive_min_cosine: float = 0.15
-    # Semantic-wiring arm (2026-06-02; PRD docs/archive/prds/2026-06-02-semantic-wiring-arm.md).
-    # When query_type=="semantic" AND env CYMATIX_SEMANTIC_ARM=1, the per-shard
-    # dense term is scaled by semantic_dense_additive_weight (instead of
-    # dense_additive_weight) AND routing broadens to all healthy shards. The two
-    # fire together or not at all. Default-off (env unset) => byte-identical
-    # baseline; lexical/tag/SPLADE tiers are never touched (additive KEEP-BOTH).
-    semantic_dense_additive_weight: float = 16.0
-    semantic_broaden_routing: bool = True
     pki_weight: float = 1.0                 # PKI tier, RRF participant
     # 2026-08-17 default flip -> False (#370): the 829k exact-shipped-default
     # confirm at full statistical power (n=469, delivered basis,
@@ -1052,8 +946,8 @@ class RetrievalConfig:
     # ── Sharded-retrieval fetch depth + co-activation budget (#222/#223) ──
     # These bind ONLY on the sharded read path (ShardRouter); blob mode never
     # constructs a router, so they are inert there. Threaded to the router via
-    # open_read_source -> ShardedGenomeAdapter -> ShardRouter (mirrors
-    # semantic_broaden_routing). Defaults reproduce the dark-shipped env-knob
+    # open_read_source -> ShardedGenomeAdapter -> ShardRouter. Defaults
+    # reproduce the dark-shipped env-knob
     # behaviour byte-for-byte and keep the sharded merge identical to today.
     #
     # #222 per-shard fetch depth: the router fetches max_genes * multiplier
@@ -1101,8 +995,8 @@ class RetrievalConfig:
     # ── Issue #341 — query-time cross-encoder rerank wiring ────────────
     # Stage 3 of the 7-stage pipeline (CLAUDE.md): an optional CPU/GPU
     # cross-encoder re-scores the retrieved candidate pool before splice.
-    # LIVE, not a seam stub: KnowledgeStore.query_docs_ann (pre-gate) and
-    # query_docs (post-fusion, dense-off profile) call it pre-cap and
+    # LIVE, not a seam stub: KnowledgeStore.query_docs (post-fusion) calls it
+    # pre-cap and
     # count-preserving — the store hands back the same number of documents
     # on both arms, only the membership/order changes. Ships DEFAULT-OFF
     # (rerank_enabled False reproduces the pre-#341 pipeline byte-for-byte);
@@ -1524,7 +1418,6 @@ class Hardware:
     # the cheaper-to-operate profile. "auto" inherits the global `device`
     # resolution. rerank_device is consumed when the pre-cap cross-encoder
     # rerank lands.
-    dense_device: str = "auto"
     splade_device: str = "auto"
     sema_device: str = "auto"
     rerank_device: str = "auto"
@@ -1819,7 +1712,11 @@ _RETIRED_KNOBS = (
 
 # Retired knobs whose code path is already gone: the key still parses (so old
 # configs load) but nothing reads it, and the warning says so.
-_REMOVED_KNOBS = frozenset({"encoder_daemon.url"})
+_REMOVED_KNOBS = frozenset({
+    "encoder_daemon.url",                   # PR A
+    "retrieval.dense_embedding_enabled",    # PR B
+    "ingestion.dense_embed_on_ingest",      # PR B
+})
 
 _RETIRED_WARNED: set = set()
 
@@ -2218,10 +2115,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
                 "splade_content_cap", cfg.ingestion.splade_content_cap)),
             citation_path_anchors=list(i.get(
                 "citation_path_anchors", cfg.ingestion.citation_path_anchors)),
-            # #207 dense fast-follow: passage cap shared across all three
-            # BGE-M3 encode paths.
-            dense_passage_char_cap=int(i.get(
-                "dense_passage_char_cap", cfg.ingestion.dense_passage_char_cap)),
             # Issue #207 item 5: deny-list extensibility.
             deny_list_extra=list(i.get(
                 "deny_list_extra", cfg.ingestion.deny_list_extra)),
@@ -2284,27 +2177,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             fts5_candidate_depth=int(r.get("fts5_candidate_depth", cfg.retrieval.fts5_candidate_depth)),
             entity_graph_retrieval_enabled=bool(r.get("entity_graph_retrieval_enabled", cfg.retrieval.entity_graph_retrieval_enabled)),
             symbol_expansion_cap=int(r.get("symbol_expansion_cap", cfg.retrieval.symbol_expansion_cap)),
+            # Removed knob (#593): parsed so old configs load; warns, ignored.
             dense_embedding_enabled=bool(r.get("dense_embedding_enabled", cfg.retrieval.dense_embedding_enabled)),
-            dense_embedding_dim=int(r.get("dense_embedding_dim", cfg.retrieval.dense_embedding_dim)),
-            # #207 dense fast-follow: BGE-M3 model ID.
-            dense_model=str(r.get("dense_model", cfg.retrieval.dense_model)),
-            ann_similarity_threshold=float(r.get("ann_similarity_threshold", cfg.retrieval.ann_similarity_threshold)),
-            ann_threshold_min_genes=int(r.get("ann_threshold_min_genes", cfg.retrieval.ann_threshold_min_genes)),
-            ann_threshold_max_genes=int(r.get("ann_threshold_max_genes", cfg.retrieval.ann_threshold_max_genes)),
-            # Stage 4 (2026-05-08) margin-over-random calibration mode.
-            ann_threshold_mode=str(r.get("ann_threshold_mode", cfg.retrieval.ann_threshold_mode)),
-            ann_threshold_sigma_multiplier=float(r.get(
-                "ann_threshold_sigma_multiplier",
-                cfg.retrieval.ann_threshold_sigma_multiplier,
-            )),
-            # Issue #214: dense pool floor — graceful degradation when a
-            # mis-calibrated ANN threshold gates the dense leg to zero.
-            dense_pool_floor_genes=int(r.get(
-                "dense_pool_floor_genes",
-                cfg.retrieval.dense_pool_floor_genes,
-            )),
-            # Stage 2 (2026-05-08): dense recall pool size, decoupled from final cut.
-            dense_pool_size=int(r.get("dense_pool_size", cfg.retrieval.dense_pool_size)),
             # Stage 3 (2026-05-08): RRF fusion. Default "additive" preserves
             # pre-Stage-3 behavior byte-for-byte. Flip to "rrf" for the new
             # rank-fusion path. Spec §7 deprecation timeline keeps both
@@ -2366,14 +2240,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             harmonic_weight=float(r.get("harmonic_weight", cfg.retrieval.harmonic_weight)),
             harmonic_batching_enabled=bool(r.get("harmonic_batching_enabled", cfg.retrieval.harmonic_batching_enabled)),
             entity_graph_weight=float(r.get("entity_graph_weight", cfg.retrieval.entity_graph_weight)),
-            dense_weight=float(r.get("dense_weight", cfg.retrieval.dense_weight)),
-            # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight.
-            dense_additive_weight=float(r.get("dense_additive_weight", cfg.retrieval.dense_additive_weight)),
-            # Tier-0 review fix (2026-05-16): additive-mode dense merge noise floor.
-            dense_additive_min_cosine=float(r.get("dense_additive_min_cosine", cfg.retrieval.dense_additive_min_cosine)),
-            # Semantic-wiring arm (2026-06-02).
-            semantic_dense_additive_weight=float(r.get("semantic_dense_additive_weight", cfg.retrieval.semantic_dense_additive_weight)),
-            semantic_broaden_routing=bool(r.get("semantic_broaden_routing", cfg.retrieval.semantic_broaden_routing)),
             pki_weight=float(r.get("pki_weight", cfg.retrieval.pki_weight)),
             pki_enabled=bool(r.get("pki_enabled", cfg.retrieval.pki_enabled)),
             # Issues #222/#223: sharded per-shard fetch depth + co-activation
@@ -2664,7 +2530,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
 
     cfg.hardware = Hardware(
         device=str(hardware_device),
-        dense_device=str(hw.get("dense_device", "auto")),
         splade_device=str(hw.get("splade_device", "auto")),
         sema_device=str(hw.get("sema_device", "auto")),
         rerank_device=str(hw.get("rerank_device", "auto")),

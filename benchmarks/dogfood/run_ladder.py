@@ -87,21 +87,7 @@ def _arms(axes: set[str]) -> list[dict]:
         for combi in ("fused_tier", "eps_band", "off"):
             out.append({"name": f"rerank={combi}", "axis": "rerank",
                         "overrides": {"retrieval.rerank_combinator": combi}})
-    if "dense" in axes:
-        for w in (0.0, 8.0, 16.0):
-            out.append({"name": f"dense_w={w}", "axis": "dense",
-                        "overrides": {"retrieval.dense_additive_weight": w}})
-    if "densecross" in axes:
-        # dense_additive_weight is, by its name, an ADDITIVE-fusion term. Under
-        # the shipped rrf default the dense leg contributes by rank, so the
-        # weight should be inert — and the rrf arm above measures exactly that.
-        # This crossed arm is the control: if the weight moves anything under
-        # additive but nothing under rrf, the knob is fusion-conditional, and
-        # #203's additive-era sweep does not transfer to the rrf default.
-        for w in (0.0, 4.0, 16.0):
-            out.append({"name": f"additive+dense_w={w}", "axis": "densecross",
-                        "overrides": {"retrieval.fusion_mode": "additive",
-                                      "retrieval.dense_additive_weight": w}})
+    # The "dense" / "densecross" axes went with BGE-M3 dense retrieval (#593).
     return out
 
 

@@ -25,15 +25,7 @@ KEPT
                  -> knowledge_store.py:2783 `if self._splade_enabled:` (Tier 3.5)
                  signal key: 'splade' (knowledge_store.py:2842)
 
-  no_dense       [retrieval] dense_embedding_enabled
-                 config.py:478 -> context_manager.py:986
-                 -> knowledge_store.py:710 (self._dense_embedding_enabled)
-                 -> context_manager.py:2946 (ANN vs plain query_docs branch)
-                 -> knowledge_store.py:2972 (Tier 6 dense) and :3757 (dense recall)
-                 signal keys: 'dense' (knowledge_store.py:3040),
-                              'ann_dense_leg' (knowledge_store.py:3906)
-
-  no_sema        [ingestion] sema_embed_on_ingest  (#227 semantics: this is the
+  no_sema       [ingestion] sema_embed_on_ingest  (#227 semantics: this is the
                  GLOBAL sema switch, not merely an ingest-write flag — it gates
                  codec *materialisation*, so the query side dies with it)
                  config.py:291 -> context_manager.py:903-935 (self._sema_codec
@@ -192,7 +184,7 @@ Measurement caveats (on the record)
 Usage::
 
     python benchmarks/dogfood/erb/ablation_ladder.py --stamp 20260805-1200
-    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_dense
+    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_splade
     python benchmarks/dogfood/erb/ablation_ladder.py --per-query   # paired basis
     python benchmarks/dogfood/erb/ablation_ladder.py --arms rerank_on  # #341
 
@@ -298,14 +290,6 @@ ARMS: Tuple[Arm, ...] = (
         expect_absent=("splade", "pki"),
     ),
     Arm(
-        name="no_dense",
-        knobs={"retrieval.dense_embedding_enabled": False},
-        gate=("knowledge_store.py:2972 / :3757 `if self._dense_embedding_enabled` "
-              "+ context_manager.py:2946 ANN-branch selector"),
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("dense", "ann_dense_leg"),
-    ),
-    Arm(
         name="no_sema",
         knobs={"ingestion.sema_embed_on_ingest": False},
         gate=("context_manager.py:903-935 (codec never materialised) -> "
@@ -378,14 +362,6 @@ ARMS: Tuple[Arm, ...] = (
     # lexical floor, complementing the abundant all-on data. Against the
     # shipped all-on config each arm is an identity transform and drops via
     # ``arm_is_identity``, exactly like the rerank pair above.
-    Arm(
-        name="dense_on",
-        knobs={"retrieval.dense_embedding_enabled": True},
-        gate=("knowledge_store.py:2972 / :3757 `if self._dense_embedding_enabled` "
-              "+ context_manager.py:2946 ANN-branch selector"),
-        validation=VALIDATION_SIGNAL_PRESENT,
-        expect_present=("dense", "ann_dense_leg"),
-    ),
     Arm(
         name="splade_on",
         knobs={"ingestion.splade_enabled": True},

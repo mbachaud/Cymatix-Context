@@ -952,16 +952,15 @@ def _tag_pass(
     tagger: Any,
     ribosome: Any,
     sema_vectors: Optional[list] = None,
-    dense_vectors: Optional[list] = None,
 ) -> List[tuple]:
     """Pass 1 of ingest: tag every strand of one document into a Gene, no writes.
 
     ``tagger`` is the ``CpuTagger`` (``None`` = use ``ribosome.encode``).
-    Returns ``[(strand, gene, dense_vec)]``. Shared by ``ingest`` and the
+    Returns ``[(strand, gene)]``. Shared by ``ingest`` and the
     ``ingest_many`` workers so both produce the same documents.
     """
     total_strands = len(strands)
-    prepared: List[tuple] = []  # (strand, gene, dense_vec)
+    prepared: List[tuple] = []  # (strand, gene)
     for i, strand in enumerate(strands):
         if tagger is not None:
             gene = tagger.pack(
@@ -1009,17 +1008,7 @@ def _tag_pass(
         # Attach ΣĒMA vector
         if sema_vectors is not None and i < len(sema_vectors):
             gene.embedding = sema_vectors[i]
-
-        # Tier-0 PR-1 (2026-05-16): hand the precomputed BGE-M3 dense
-        # vector to upsert_doc so it persists embedding_dense_v2 without
-        # re-encoding per strand. None when dense-on-ingest is disabled
-        # or the batch encode failed — upsert_doc then stores NULL.
-        dense_vec = (
-            dense_vectors[i]
-            if dense_vectors is not None and i < len(dense_vectors)
-            else None
-        )
-        prepared.append((strand, gene, dense_vec))
+        prepared.append((strand, gene))
     return prepared
 
 
@@ -1158,13 +1147,6 @@ class CymatixContextManager:
         except Exception:
             self._sema_codec = None
             log.warning("ΣĒMA codec failed to load", exc_info=True)
-
-        # BGE-M3 dense codec (Tier-0 PR-1, 2026-05-16). Lazy-loaded on the
-        # first ingest when [ingestion] dense_embed_on_ingest is true, so a
-        # manager that never ingests (or runs with the knob off) pays no
-        # model-load cost. ingest() batch-encodes all strands of a document
-        # through this and passes each vector to genome.upsert_doc.
-        self._dense_codec = None  # type: ignore[var-annotated]
 
         # KnowledgeStore (SQLite storage) — swapped for a ShardedGenomeAdapter when
         # CYMATIX_USE_SHARDS=1 and the configured path is a routing DB. Writes
@@ -1415,48 +1397,6 @@ class CymatixContextManager:
         # Compaction timer
         self._last_compact = time.time()
 
-    # -- Dense codec lazy-loader (Tier-0 PR-1, 2026-05-16) ----------------------
-
-    def _get_dense_codec(self):
-        """Lazy-load the BGE-M3 dense codec for inline ingest encoding.
-
-        Returns the codec, or ``None`` if dense-on-ingest is disabled or the
-        codec cannot be constructed (e.g. sentence-transformers / FlagEmbedding
-        not installed). ingest() treats ``None`` as "skip dense encoding" and
-        the genome stores rows with a NULL ``embedding_dense_v2`` column.
-
-        Goes through ``get_shared_codec`` like KnowledgeStore does (Fork 1
-        slice 1): the private codec this used to construct directly was a
-        second, unshared ~2 GB model in the same process, was pinned to the
-        ctor's "cpu" default even under a CUDA config, and — being outside the
-        shared factory — was the one dense path an encoder daemon could not
-        substitute.
-        """
-        if not self.config.ingestion.dense_embed_on_ingest:
-            return None
-        if self._dense_codec is None:
-            try:
-                from .backends.bgem3_codec import (
-                    get_shared_codec,
-                    shared_dense_codec_enabled,
-                )
-                from .hardware import resolve_layer_device
-                self._dense_codec = get_shared_codec(
-                    dim=self.config.retrieval.dense_embedding_dim,
-                    model_name=self.config.retrieval.dense_model,  # #207
-                    device=resolve_layer_device("dense"),
-                    share=shared_dense_codec_enabled(),
-                )
-                log.info("BGE-M3 dense codec loaded — dense vectors written at ingest")
-            except Exception:
-                log.warning(
-                    "BGE-M3 dense codec failed to load — ingest will store "
-                    "NULL embedding_dense_v2 (backfill later)",
-                    exc_info=True,
-                )
-                return None
-        return self._dense_codec
-
     # -- Ingest: add new content to the knowledge store -------------------------
 
     def ingest(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
@@ -1487,8 +1427,7 @@ class CymatixContextManager:
         if metadata:
             source_path = metadata.get("path") or metadata.get("source_id")
 
-        # Batch-encode ΣĒMA vectors if codec available. _encode_s accumulates
-        # across BOTH encoder blocks (sema + dense) into the single
+        # Batch-encode ΣĒMA vectors if codec available. _encode_s feeds the
         # encode-if-enabled ingest stage (#372).
         _encode_s = 0.0
         sema_vectors = None
@@ -1501,36 +1440,6 @@ class CymatixContextManager:
                 log.debug("ΣĒMA batch encoding failed, skipping")
             _encode_s += _time.monotonic() - _t0
 
-        # Batch-encode BGE-M3 dense vectors (Tier-0 PR-1, 2026-05-16). One
-        # codec call for every strand of the document — far cheaper than the
-        # per-strand encode upsert_doc would otherwise do. Bound each passage
-        # to [ingestion] dense_passage_char_cap (#207 — default 2000, byte-
-        # identical to the prior PASSAGE_CHAR_CAP literal; must stay identical
-        # to the query-side and backfill slices) with task="passage" (the
-        # codec contract). Soft-fails: on any error dense_vectors stays None
-        # and upsert_doc stores NULL embedding_dense_v2. Disabled entirely
-        # when the config knob is off (_get_dense_codec returns None). Write
-        # path only — retrieval still gates on [retrieval]
-        # dense_embedding_enabled.
-        dense_vectors = None
-        dense_codec = self._get_dense_codec()
-        if dense_codec is not None:
-            _t0 = _time.monotonic()
-            try:
-                cap = self.config.ingestion.dense_passage_char_cap
-                dense_texts = [s.content[:cap] for s in strands]
-                dense_vectors = dense_codec.encode_batch(
-                    dense_texts, task="passage"
-                )
-            except Exception:
-                log.warning(
-                    "BGE-M3 dense batch encoding failed — strands stored with "
-                    "NULL embedding_dense_v2 (backfill later)",
-                    exc_info=True,
-                )
-                dense_vectors = None
-            _encode_s += _time.monotonic() - _t0
-
         use_cpu = (
             self._cpu_tagger is not None
             and self.config.ingestion.backend in ("cpu", "hybrid")
@@ -1539,8 +1448,7 @@ class CymatixContextManager:
         # ── Pass 1 (tag): pack every strand into a Gene BEFORE any write.
         # Issue #372 restructure — tagging (a CPU-model call per strand) must
         # not run inside the document write transaction below, where it would
-        # hold the store's write lock; same never-encode-under-the-lock rule
-        # as upsert_doc's dense encode. ``ingest_many`` runs this same pass in
+        # hold the store's write lock. ``ingest_many`` runs this same pass in
         # worker processes.
         _t0 = _time.monotonic()
         prepared = _tag_pass(
@@ -1551,7 +1459,6 @@ class CymatixContextManager:
             tagger=self._cpu_tagger if use_cpu else None,
             ribosome=self.ribosome,
             sema_vectors=sema_vectors,
-            dense_vectors=dense_vectors,
         )
         _tag_s = _time.monotonic() - _t0
         return self._commit_prepared(
@@ -1573,7 +1480,7 @@ class CymatixContextManager:
     ) -> List[str]:
         """Pass 2 of ``ingest``: write one document's tagged strands in one transaction.
 
-        ``prepared`` is pass 1's ``[(strand, gene, dense_vec)]`` (``_tag_pass``),
+        ``prepared`` is pass 1's ``[(strand, gene)]`` (``_tag_pass``),
         from this process or from an ``ingest_many`` worker.
         """
         _chunk_s, _encode_s, _tag_s, _commit_c0 = chunk_s, encode_s, tag_s, commit_c0
@@ -1595,14 +1502,14 @@ class CymatixContextManager:
         _t0 = _time.monotonic()
         _upsert_s = 0.0
         with _txn:
-            for strand, gene, dense_vec in prepared:
+            for strand, gene in prepared:
                 # Density gate now lives in genome.upsert_doc() itself so that
                 # bulk ingest scripts (ingest_steam.py, ingest_all.py, etc.)
                 # that call upsert_gene directly also respect it. The gate
                 # reads the final lifecycle tier back onto the document object
                 # and sets compression_tier accordingly during the INSERT.
                 # See cymatix_context/genome.py:apply_density_gate for the logic.
-                gid = self.genome.upsert_doc(gene, embedding_dense_v2=dense_vec)
+                gid = self.genome.upsert_doc(gene)
                 gene_ids.append(gid)
 
                 # WS2: stash this chunk's symbols (set on the strand metadata by the
@@ -1786,15 +1693,14 @@ class CymatixContextManager:
         """Whether ``ingest_many`` may tag in worker processes.
 
         Needs the CPU tagger backend (deterministic, so workers produce the
-        same documents) and no ingest-time encoder: the ΣĒMA and dense codecs
-        are per-process models, and loading one per worker is not the trade
-        this path makes. Otherwise ``ingest_many`` stays serial.
+        same documents) and no ingest-time encoder: the ΣĒMA codec is a
+        per-process model, and loading one per worker is not the trade this
+        path makes. Otherwise ``ingest_many`` stays serial.
         """
         return (
             self._cpu_tagger is not None
             and self.config.ingestion.backend in ("cpu", "hybrid")
             and self._sema_codec is None
-            and self._get_dense_codec() is None
         )
 
     def ingest_many(
@@ -2026,14 +1932,10 @@ class CymatixContextManager:
                 "implicit THIS project" signal that real users have but
                 synthetic benches lack. None = no session context, which
                 preserves the previous behaviour exactly.
-            query_type: optional per-call retrieval-intent hint (semantic-wiring
-                arm, PRD 2026-06-02). Forwarded to ``_retrieve`` → sharded
-                ``query_docs`` so that ``"semantic"`` + CYMATIX_SEMANTIC_ARM=1
-                broadens routing and scopes the dense weight. ``None`` (default)
-                or any other value with the arm off is inert / byte-identical —
-                production /context callers omit it; the bench injects the
-                needle's ground-truth type for A/B. Mirrors the /fingerprint
-                ``query_type`` thread.
+            query_type: optional per-call retrieval-intent hint. Still accepted
+                and forwarded, but inert: it only drove the BGE-M3
+                semantic-wiring arm (routing broaden + dense weight), removed
+                in #593.
             max_genes: optional per-call cap on assembled documents.
                 ``None`` (default) honors the static ``[budget]
                 max_genes_per_turn`` config. Plumbed from
@@ -3363,8 +3265,7 @@ class CymatixContextManager:
         per-query combinator override resolved from the stage-0 query
         classifier's class. ``None`` (classifier disabled, empty map, or a class
         not in the map) leaves the store on its global ``rerank_combinator`` —
-        the byte-identical default. Forwarded to BOTH the dense-ANN branch (the
-        dense-on default path) and the plain ``query_docs`` branch; on the
+        the byte-identical default. Forwarded to ``query_docs``; on the
         sharded ``query_docs`` path it rides through to each shard's own
         combinator via the router's verbatim ``**kwargs`` fan-out.
 
@@ -3372,18 +3273,13 @@ class CymatixContextManager:
         rerank on/off override resolved from the same stage-0 classifier
         class via ``resolve_class_flag`` / ``[retrieval] rerank_enabled_by_class``.
         ``None`` leaves the store on its global ``rerank_enabled`` — the
-        byte-identical default. Forwarded to the dense-ANN branch as
-        ``query_docs_ann(..., rerank_override=...)`` and to the plain
-        ``query_docs`` branch as ``query_docs(..., query_text=query_text,
-        rerank_override=...)`` — ``query_text`` must accompany it there since
-        Task 5's lex-path rerank seam only fires when ``query_text`` is
-        supplied.
+        byte-identical default. Forwarded as ``query_docs(...,
+        query_text=query_text, rerank_override=...)`` — ``query_text`` must
+        accompany it since Task 5's lex-path rerank seam only fires when
+        ``query_text`` is supplied.
 
-        ``query_type`` (semantic-wiring arm, PRD 2026-06-02) is forwarded to the
-        sharded ``query_docs`` path so the router can broaden routing and the
-        per-shard merge can scope the dense weight when it is "semantic" and
-        CYMATIX_SEMANTIC_ARM=1. Defaults to None (arm inert). The dense-ANN solo
-        branch is intentionally NOT threaded — the arm is sharded-only.
+        ``query_type`` is still forwarded to ``query_docs``, which ignores it:
+        it only drove the BGE-M3 semantic-wiring arm, removed in #593.
 
         Parameters
         ----------
@@ -3413,37 +3309,20 @@ class CymatixContextManager:
 
         # ── Hot-tier retrieval (lifecycle tier < HETEROCHROMATIN) ────────────
         try:
-            if self.genome._dense_embedding_enabled and query_text:
-                # Step 4: ANN threshold path — uses BGE-M3 dense vectors to
-                # dynamically gate the candidate count by similarity threshold.
-                candidates = self.genome.query_docs_ann(
-                    query=query_text,
-                    domains=domains,
-                    entities=entities,
-                    max_genes=max_genes,
-                    party_id=party_id,
-                    use_harmonic=use_harmonic,
-                    use_sr=use_sr,
-                    use_entity_graph=self.genome._entity_graph_retrieval_enabled,
-                    read_only=read_only,
-                    rerank_combinator=rerank_combinator,
-                    rerank_override=rerank_override,
-                )
-            else:
-                candidates = self.genome.query_docs(
-                    domains,
-                    entities,
-                    max_genes=max_genes,
-                    party_id=party_id,
-                    use_harmonic=use_harmonic,
-                    use_sr=use_sr,
-                    use_entity_graph=self.genome._entity_graph_retrieval_enabled,
-                    read_only=read_only,
-                    query_type=query_type,
-                    rerank_combinator=rerank_combinator,
-                    query_text=query_text,
-                    rerank_override=rerank_override,
-                )
+            candidates = self.genome.query_docs(
+                domains,
+                entities,
+                max_genes=max_genes,
+                party_id=party_id,
+                use_harmonic=use_harmonic,
+                use_sr=use_sr,
+                use_entity_graph=self.genome._entity_graph_retrieval_enabled,
+                read_only=read_only,
+                query_type=query_type,
+                rerank_combinator=rerank_combinator,
+                query_text=query_text,
+                rerank_override=rerank_override,
+            )
         except PromoterMismatch:
             pass
 

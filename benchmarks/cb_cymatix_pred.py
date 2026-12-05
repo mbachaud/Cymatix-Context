@@ -113,34 +113,12 @@ def load_gold_files(tasks):
     return {t["instance_id"]: t.get("gold_files", []) for t in tasks}
 
 
-def _patch_dense_gpu():
-    """Move the BGE-M3 dense codec to CUDA. Results are IDENTICAL to CPU (same model,
-    same vectors) — only faster. v0.6.2/worktree build BGEM3Codec(dim=...) with no device
-    arg, defaulting to cpu; this subclass forces cuda. (SPLADE already uses get_hardware().device.)"""
-    try:
-        from cymatix_context.backends import bgem3_codec as _bc
-    except Exception:  # noqa: BLE001
-        return
-    if getattr(_bc, "_cb_gpu_patched", False):
-        return
-    _Orig = _bc.BGEM3Codec
-
-    class _GpuBGEM3(_Orig):  # noqa: N801
-        def __init__(self, dim=1024, device="cpu", model_name="BAAI/bge-m3"):
-            super().__init__(dim=dim, device="cuda", model_name=model_name)
-
-    _bc.BGEM3Codec = _GpuBGEM3
-    _bc._cb_gpu_patched = True
-
-
 def build_cymatix(genome_dir):
     """Fresh in-process Cymatix on an isolated genome. Imports cymatix AFTER env is set."""
     os.environ.pop("CYMATIX_USE_SHARDS", None)
     os.environ.setdefault("CYMATIX_CONFIG", CYMATIX_CONFIG)  # main sets the real path; fallback only
     os.environ["CYMATIX_GENOME_PATH"] = genome_dir + "/genome.db"
     os.makedirs(genome_dir, exist_ok=True)
-    if os.environ.get("CB_DENSE_DEVICE", "cpu").strip().lower() == "cuda":
-        _patch_dense_gpu()
     from cymatix_context.config import load_config
     from cymatix_context.context_manager import CymatixContextManager
     cfg = load_config()

@@ -99,7 +99,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Tag N files at once in worker processes (default: config "
              "[ingestion] ingest_workers, 0 = auto-size to this machine; "
              "1 = serial). Single-file ingests stay in-process. Falls back "
-             "to serial when an ingest-time encoder (SEMA/dense) is on.",
+             "to serial when an ingest-time encoder (SEMA) is on.",
     )
     parser.add_argument(
         "--no-sidecars", action="store_true",
@@ -124,10 +124,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--deterministic", action="store_true",
-        help="Deterministic-ingest profile: disable SEMA/dense/SPLADE "
+        help="Deterministic-ingest profile: disable SEMA/SPLADE "
              "encodes at ingest so the store contains no float tensors. "
              "Embeddings are backfilled per host afterwards "
-             "(scripts/backfill_bgem3_v2.py) as per-host artifacts — they "
+             "(scripts/backfill_sema.py) as per-host artifacts — they "
              "are never covered by the OKF interop claim. Only with --okf.",
     )
     return parser
@@ -189,7 +189,6 @@ def _run_okf(args) -> int:
 
         config = load_config()
         config.ingestion.sema_embed_on_ingest = False
-        config.ingestion.dense_embed_on_ingest = False
         config.ingestion.splade_enabled = False
 
     try:

@@ -11,7 +11,6 @@ detector treats as "cannot trip".
 
 from __future__ import annotations
 
-import sqlite3
 import sys
 import types
 from pathlib import Path
@@ -321,100 +320,3 @@ def test_drain_applies_rung1_empty_cache_and_continues(monkeypatch):
     assert calls["release"] == 1, "rung 1 must release the CUDA cache"
     assert det.feeds == 2, "detector is fed once per flushed batch"
     assert stats["genes"] == 2, "rung 1 continues the drain, no pause"
-
-
-# -- wire level: backfill path (backfill_bgem3_v2.backfill_dense_db) ---------
-
-
-def _make_genes_db(path: Path, n: int) -> None:
-    """Minimal ``genes`` schema for ``backfill_dense_db``: gene_id +
-    content + the ``chromatin`` column its partial index references."""
-    conn = sqlite3.connect(str(path))
-    conn.execute(
-        "CREATE TABLE genes ("
-        "gene_id TEXT PRIMARY KEY, content TEXT, "
-        "chromatin INTEGER DEFAULT 0)"
-    )
-    conn.executemany(
-        "INSERT INTO genes (gene_id, content) VALUES (?, ?)",
-        [(f"g{i}", f"some content {i} " * 4) for i in range(n)],
-    )
-    conn.commit()
-    conn.close()
-
-
-def test_backfill_demotes_codec_to_cpu_on_demote(tmp_path, monkeypatch):
-    """Terminal rung on the backfill path: tear down the codec and reload
-    it with device=cpu for the remainder of the shard."""
-    import backfill_bgem3_v2 as bf2
-
-    db = tmp_path / "shard.db"
-    _make_genes_db(db, n=6)
-
-    constructed: list[str] = []
-
-    class _FakeCodec:
-        def __init__(self, dim=4, device="cpu", **_kw):
-            self.device = device
-            constructed.append(device)
-
-        def encode_batch(self, texts, task="passage"):
-            return [[0.0, 0.0, 0.0, 0.0] for _ in texts]
-
-    monkeypatch.setattr(bf2, "BGEM3Codec", _FakeCodec)
-    # Pretend to be a GPU box; the codec is fake so no CUDA is touched.
-    monkeypatch.setenv("BGEM3_DEVICE", "cuda")
-
-    class _DemoteOnFirstFeed:
-        def __init__(self):
-            self.feeds = 0
-
-        def feed(self, genes, dt, vram_frac=None):
-            self.feeds += 1
-            return ACTION_DEMOTE if self.feeds == 1 else None
-
-    logs: list[str] = []
-    report = bf2.backfill_dense_db(
-        str(db), dim=4, batch=2,
-        crawl_detector=_DemoteOnFirstFeed(),
-        log_fn=logs.append,
-    )
-    assert constructed == ["cuda", "cpu"], (
-        "codec must be torn down and reloaded on CPU after the demote"
-    )
-    assert report["rows_processed"] == 6
-    assert report["dense_coverage"] == pytest.approx(1.0)
-    assert any(
-        m.startswith("[crawl-watchdog]") and "DEMOTING to CPU" in m
-        for m in logs
-    )
-
-
-def test_backfill_leaves_injected_codec_alone_on_demote(tmp_path):
-    """A caller-injected codec can't be rebuilt on CPU -- demote degrades
-    to a loud log line and the backfill keeps going."""
-    import backfill_bgem3_v2 as bf2
-
-    db = tmp_path / "shard2.db"
-    _make_genes_db(db, n=4)
-
-    class _InjectedCodec:
-        def encode_batch(self, texts, task="passage"):
-            return [[0.0, 0.0] for _ in texts]
-
-    class _AlwaysDemote:
-        def feed(self, genes, dt, vram_frac=None):
-            return ACTION_DEMOTE
-
-    logs: list[str] = []
-    report = bf2.backfill_dense_db(
-        str(db), dim=2, batch=2,
-        codec=_InjectedCodec(),
-        crawl_detector=_AlwaysDemote(),
-        log_fn=logs.append,
-    )
-    assert report["rows_processed"] == 4
-    assert report["dense_coverage"] == pytest.approx(1.0)
-    assert any(
-        m.startswith("[crawl-watchdog]") and "injected" in m for m in logs
-    )
