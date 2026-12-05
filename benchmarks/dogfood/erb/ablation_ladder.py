@@ -1736,9 +1736,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="split each arm's needles across N worker processes "
                          "(needle i -> worker i %% N; each loads its own manager "
                          "and runs its own untimed warmup) and merge the "
-                         "receipt in needle order. Per-needle results equal the "
-                         "serial run; wall_ms is measured under N-way load. "
-                         "1 (default) = the serial in-process loop")
+                         "receipt in needle order. Ranks, recall, final recall "
+                         "and the delivered set equal the serial run; the order "
+                         "of delivered_gene_ids inside a packet can differ, as it "
+                         "does for any change of needle order (it depends on the "
+                         "queries a process ran before). wall_ms is measured "
+                         "under N-way load. 1 (default) = the serial in-process loop")
     ap.add_argument("--checkpoint-dir", default="", dest="checkpoint_dir",
                     help="append one line per finished needle to "
                          "<dir>/<arm>.shard<i>.jsonl and resume from it: a "
@@ -1944,8 +1947,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         payload["workers_note"] = (
             "needle i ran in worker i % workers, each with its own manager and "
             "untimed warmup; per-needle records are merged back in needle order "
-            "and the aggregates recomputed from them. wall_ms / latency_ms were "
-            "measured under that many concurrent workers.")
+            "and the aggregates recomputed from them. Every aggregate, rank and "
+            "the delivered set per needle equal a serial run; the ORDER of "
+            "delivered_gene_ids (and so delivered_gold_rank) can differ on some "
+            "needles, because packet assembly order currently depends on the "
+            "queries a process ran before (a serial run in reversed needle order "
+            "shows the same effect). wall_ms / latency_ms were measured under "
+            "that many concurrent workers.")
     if tracer is not None:
         payload.update(finalize_ladder_trace(
             tracer, _resolve(args.trace_dir), args.trace_level))
