@@ -1,0 +1,32 @@
+{
+ "source": "hf:xiaowu0162/longmemeval-cleaned longmemeval_s_cleaned.json (MIT)",
+ "pull_receipt": {
+  "name": "longmemeval",
+  "repo": "xiaowu0162/longmemeval-cleaned",
+  "revision": "98d7416c24c778c2fee6e6f3006e7a073259d48f",
+  "allow_patterns": [
+   "longmemeval_s_cleaned.json",
+   "longmemeval_oracle.json",
+   "README.md"
+  ],
+  "n_files": 3,
+  "bytes": 292772571,
+  "seconds": 60.7
+ },
+ "protocol": "standard: one bed per question over its own haystack",
+ "base": "F:\\Projects\\longmemeval\\s",
+ "n_questions_scored": 470,
+ "by_type": {
+  "single-session-user": 64,
+  "multi-session": 121,
+  "single-session-preference": 30,
+  "temporal-reasoning": 127,
+  "knowledge-update": 72,
+  "single-session-assistant": 56
+ },
+ "drops": {
+  "abstention": 30,
+  "no_answer_sessions": 0,
+  "answer_session_missing": 0
+ }
+}
