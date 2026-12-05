@@ -75,18 +75,38 @@ STOP_WORDS_SMALL = frozenset({
 # ── Lazy spaCy loading (avoid import-time model download check) ────
 
 _nlp = None
+_nlp_impl: Optional[str] = None
 
 
-def _get_nlp():
-    """Load spaCy model on first use. Cached for process lifetime."""
-    global _nlp
-    if _nlp is None:
+def _resolve_tagger_impl(impl: Optional[str] = None) -> str:
+    """Resolve tagger implementation: env CYMATIX_TAGGER_IMPL > explicit > 'rules'."""
+    env_val = os.environ.get("CYMATIX_TAGGER_IMPL", "").strip().lower()
+    chosen = env_val or (impl.strip().lower() if impl else "") or "rules"
+    if chosen not in ("rules", "spacy"):
+        raise ValueError(f"CYMATIX_TAGGER_IMPL must be 'spacy' or 'rules', got {chosen!r}")
+    return chosen
+
+
+def _get_nlp(impl: Optional[str] = None):
+    """Load tagger NLP pipeline on first use (default: fast rules backend).
+
+    Cached for process lifetime; switches cleanly if the resolved impl changes
+    (e.g. CYMATIX_TAGGER_IMPL or config [ingestion] tagger_impl).
+    """
+    global _nlp, _nlp_impl
+    chosen = _resolve_tagger_impl(impl)
+    if _nlp is None or _nlp_impl != chosen:
+        if chosen == "rules":
+            from .tagger_rules import RuleNlp
+            _nlp = RuleNlp()
+            _nlp_impl = "rules"
+            return _nlp
         try:
             import spacy
         except ImportError as exc:
             raise ImportError(
-                "CpuTagger requires spaCy, which is not installed. "
-                "Install with: pip install 'cymatix-context[cpu]'"
+                "CpuTagger with tagger_impl='spacy' requires spaCy, which is not installed. "
+                "Install with: pip install 'cymatix-context[cpu]' or use tagger_impl='rules'"
             ) from exc
         # Single-line messages on purpose: routes_ingest.py interpolates
         # str(exc) into the /ingest JSON error body (issue #313).
@@ -112,6 +132,7 @@ def _get_nlp():
         # EntityRuler for project-specific terms that statistical NER misses
         ruler = _nlp.add_pipe("entity_ruler", before="ner")
         ruler.add_patterns(_build_project_patterns())
+        _nlp_impl = "spacy"
     return _nlp
 
 
@@ -356,8 +377,13 @@ class CpuTagger:
         6. First sentence heuristic → intent
     """
 
-    def __init__(self, synonym_map: Optional[Dict[str, List[str]]] = None):
+    def __init__(
+        self,
+        synonym_map: Optional[Dict[str, List[str]]] = None,
+        tagger_impl: Optional[str] = None,
+    ):
         self.synonym_map = synonym_map or {}
+        self.tagger_impl = tagger_impl
         self._encoder = CodonEncoder()
         # Reverse synonym map for domain enrichment:
         # "redis" → also tag with "cache"
@@ -381,7 +407,7 @@ class CpuTagger:
         """
         from .genome import Genome
 
-        nlp = _get_nlp()
+        nlp = _get_nlp(self.tagger_impl)
 
         # Truncate for spaCy processing (large files overwhelm the pipeline)
         truncated = content[:50_000]

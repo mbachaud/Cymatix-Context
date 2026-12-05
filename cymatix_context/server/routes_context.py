@@ -234,8 +234,17 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         if session_context is not None and not isinstance(session_context, dict):
             session_context = None  # ignore malformed input
 
-        # CWoLa label-logger identifiers.
-        cwola_session_id = data.get("session_id")
+        # Explicit caller session_id isolates delivery elision and TCM per
+        # agent/subagent. Synthetic IP-bucketed session_ids are used ONLY for
+        # CWoLa query-log bucketing, never for delivery elision or TCM drift —
+        # otherwise concurrent agents on 127.0.0.1 without explicit session_ids
+        # would elide each other's documents and share TCM state.
+        explicit_session_id = data.get("session_id")
+        if isinstance(explicit_session_id, str):
+            explicit_session_id = explicit_session_id.strip() or None
+        else:
+            explicit_session_id = None
+        cwola_session_id = explicit_session_id
         cwola_party_id = data.get("party_id")
         if cwola_session_id is None and config.session.synthetic_session_enabled:
             import hashlib as _hashlib
@@ -248,10 +257,17 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         if cwola_party_id is None:
             cwola_party_id = config.session.default_party_id
 
-        # clean=true: reset per-session caches
+        # clean=true: scope reset to caller's session_id when provided so one
+        # agent never wipes another concurrent agent's TCM state.
         if data.get("clean", False):
             try:
-                cymatix.reset_session_state()
+                if explicit_session_id is not None:
+                    try:
+                        cymatix.reset_session_state(session_id=explicit_session_id)
+                    except TypeError:
+                        cymatix.reset_session_state()
+                else:
+                    cymatix.reset_session_state()
             except Exception:
                 log.debug("reset_session_state failed", exc_info=True)
         read_only = _request_read_only(data)
@@ -341,7 +357,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             session_context=session_context,
             party_id=cwola_party_id,
             prompt_tokens_hint=_prompt_tokens_hint,
-            session_id=cwola_session_id,
+            session_id=explicit_session_id,
             ignore_delivered=_ignore_delivered,
             read_only=read_only,
             decoder_override=_decoder_override,
@@ -700,8 +716,16 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         except (TypeError, ValueError):
             max_item_chars = None
         if data.get("clean", False):
+            _pkt_sid = data.get("session_id")
+            _pkt_sid = _pkt_sid.strip() if isinstance(_pkt_sid, str) and _pkt_sid.strip() else None
             try:
-                cymatix.reset_session_state()
+                if _pkt_sid is not None:
+                    try:
+                        cymatix.reset_session_state(session_id=_pkt_sid)
+                    except TypeError:
+                        cymatix.reset_session_state()
+                else:
+                    cymatix.reset_session_state()
             except Exception:
                 log.debug("reset_session_state failed", exc_info=True)
         read_only = _request_read_only(data)
@@ -791,8 +815,16 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         task_type = data.get("task_type", "edit")
         max_genes = data.get("max_genes", 8)
         if data.get("clean", False):
+            _pkt_sid = data.get("session_id")
+            _pkt_sid = _pkt_sid.strip() if isinstance(_pkt_sid, str) and _pkt_sid.strip() else None
             try:
-                cymatix.reset_session_state()
+                if _pkt_sid is not None:
+                    try:
+                        cymatix.reset_session_state(session_id=_pkt_sid)
+                    except TypeError:
+                        cymatix.reset_session_state()
+                else:
+                    cymatix.reset_session_state()
             except Exception:
                 log.debug("reset_session_state failed", exc_info=True)
         read_only = _request_read_only(data)

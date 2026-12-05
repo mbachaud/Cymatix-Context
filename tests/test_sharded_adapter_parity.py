@@ -168,9 +168,9 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # used inside query_docs; each shard's store keeps its own.
     "_tag_clean_snapshot", "_tag_clean_key", "_tag_clean_key_locked",
     "_rebuild_tag_snapshot", "_rebuild_tag_snapshot_locked", "_close_tag_snapshot",
-    # Tag index sidecar: per-.db <db>.tagidx generation check and the Tier-2
-    # range helper it shares with the prefix SQL; each shard reads its own.
-    "_tagidx_gen", "_tag_prefix_bounds",
+    # Tag & Tantivy sidecars: per-.db <db>.tagidx / <db>.tantivy freshness
+    # checks and the Tier-2 range helper; each shard reads its own.
+    "_tagidx_gen", "_tag_prefix_bounds", "_tantivy_dir_if_fresh",
     # Tag clean fast path: per-.db cold-document exclusion list for a snapshot key.
     "_tag_clean_excluded_for",
     # #552 perf: single-.db Rust scan target and Tier-2/3 SQL overlap pool;

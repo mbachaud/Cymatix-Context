@@ -3644,12 +3644,9 @@ class KnowledgeStore:
         if not bm25_terms:
             return None
         _nt = self._native_scan_target()
-        if (
-            _nt is not None
-            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
-        ):
-            _tdir = f"{_nt[0]}.tantivy"
-            if os.path.isdir(_tdir):
+        if _nt is not None:
+            _tdir = self._tantivy_dir_if_fresh(_nt[0])
+            if _tdir is not None:
                 hits = _native.bm25_search(_tdir, bm25_terms, size)
                 if hits:
                     return {gid for gid, _ in hits}
@@ -3912,6 +3909,51 @@ class KnowledgeStore:
         if not os.path.isfile(f"{self.path}.tagidx"):
             return 0
         return key[2]
+
+    def _tantivy_dir_if_fresh(
+        self,
+        db_path: str,
+        key: Optional[Tuple[int, ...]] = None,
+    ) -> Optional[str]:
+        """Return ``<db_path>.tantivy`` when Tantivy is enabled, present, and fresh.
+
+        Sidecars built by ``storage.sidecars.build_bm25_index`` carry a
+        ``.cymatix_gen`` stamp matching ``tagidx_state(gen, dirty=0)``; any
+        subsequent write flips ``dirty = 1`` via SQLite triggers and queries
+        fall back to live SQLite FTS5 until the sidecar is rebuilt. Legacy
+        unstamped sidecar directories remain usable as-is.
+        """
+        if os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() in ("0", "false", "off", "no"):
+            return None
+        tdir = f"{db_path}.tantivy"
+        if not os.path.isdir(tdir):
+            return None
+        gen_file = os.path.join(tdir, ".cymatix_gen")
+        if not os.path.isfile(gen_file):
+            return tdir
+        try:
+            with open(gen_file, encoding="utf-8") as fh:
+                stamped_gen = int(fh.read().strip())
+        except (OSError, ValueError):
+            return None
+        if stamped_gen <= 0:
+            return None
+        k = key if key is not None else self._tag_clean_key()
+        if k is not None and len(k) >= 4:
+            cur_gen, cur_dirty = k[2], k[3]
+        else:
+            try:
+                row = self.read_conn.execute(
+                    "SELECT gen, dirty FROM tagidx_state WHERE id = 0"
+                ).fetchone()
+            except sqlite3.Error:
+                return None
+            if row is None:
+                return None
+            cur_gen, cur_dirty = int(row[0]), int(row[1])
+        if cur_dirty != 0 or cur_gen != stamped_gen:
+            return None
+        return tdir
 
     def _tag_clean_key(self) -> Optional[Tuple[int, int, int, int]]:
         """Current snapshot key, or None when it cannot be read (caller falls back)."""
@@ -4647,14 +4689,10 @@ class KnowledgeStore:
                 for r in conn_getter().execute(sql, params).fetchall()
             ]
 
-        _tantivy_dir: Optional[str] = None
-        if (
-            _native_target is not None
-            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
-        ):
-            _cand_tdir = f"{_native_target[0]}.tantivy"
-            if os.path.isdir(_cand_tdir):
-                _tantivy_dir = _cand_tdir
+        _tantivy_dir: Optional[str] = (
+            self._tantivy_dir_if_fresh(_native_target[0], _tag_key)
+            if _native_target is not None else None
+        )
 
         def _run_fts_fetch(conn):
             if _tantivy_dir is not None:

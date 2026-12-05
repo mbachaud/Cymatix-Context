@@ -340,7 +340,7 @@ def test_fused_access_rate_skips_second_index_scan_and_matches_legacy(tmp_path, 
 
 
 @pytest.mark.parametrize("raw,want", [
-    ("", 1), ("auto", 0), ("0", 0), ("1", 1), ("4", 4), ("999", 8), ("bogus", 1),
+    ("", 0), ("auto", 0), ("0", 0), ("1", 1), ("4", 4), ("999", 8), ("bogus", 0),
 ])
 def test_scan_workers_env_parsing(monkeypatch, raw, want):
     if raw:
