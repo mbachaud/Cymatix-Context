@@ -46,7 +46,10 @@ Top-level orchestration modules:
   `/context/packet`. `wire.py` — the opt-in canonical wire projection.
 - `lanes.py` — `[[lanes]]` resolution and validation. `store_settings.py` —
   the per-store sidecar (auto-sync folders, Freeze).
-- `tagger.py` — the CPU ingest tagger (spaCy NER + EntityRuler + regex). The
+- `tagger.py` — the CPU ingest tagger. `tagger_rules.py` is its default
+  regex and word-list backend after 0.13.1; spaCy NER + EntityRuler is the
+  `[ingestion] tagger_impl = "spacy"` option. `storage/sidecars.py` builds
+  the native `.tagidx` / `.tantivy` sidecars after `cymatix ingest`. The
   chunker and fragment encoder live in `encoding/fragments.py`.
 - `genome.py`, `ribosome.py`, `codons.py`, `replication.py`, `hgt.py`, and
   `mcp_server.py` are **shims** that re-export from the modules above. They

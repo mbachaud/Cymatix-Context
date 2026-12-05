@@ -33,7 +33,14 @@
   [Opt-in since 0.9.2](#opt-in-since-092). 0.11.4 was never tagged or
   published to PyPI; its knobs first ship in the 0.12.0 wheel and are listed
   under their own heading there. 0.12.0 adds `[plugins]`, which is on by
-  default but does nothing until an add-on is installed.
+  default but does nothing until an add-on is installed. 0.13.1 turns on the
+  tier seat floor (`[budget] tier_seat_floor_enabled`).
+- **After 0.13.1, ingest and tracing defaults change:** a rules-based tagger
+  replaces spaCy, `cymatix ingest` sizes its own worker pool, defers indexes
+  on large runs and builds the native sidecars, and the packet trace is on.
+  New stores are tagged differently, and a fresh `.tantivy` sidecar moves
+  BM25 to Tantivy; see
+  [`[ingestion]` fast-path ingest](#ingestion-fast-path-ingest-after-0131).
 
 ## Where a value comes from
 
@@ -96,7 +103,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[telemetry]` | OpenTelemetry export defaults. | `enabled = false`, `endpoint = "localhost:4317"`, `insecure = true`, `sampler_ratio = 1.0`, `redact_query = true`, `logs_enabled = true`, `logs_level = "INFO"` |
 | `[trace]` | Packet trace (0.11.2; on by default after 0.13.1). Shipped commented out. | `enabled = true`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
 | `[headroom]` | Optional Headroom compression-proxy lifecycle — launcher only. | `enabled = true`, `autostart = true`, `port = 8787`, `mode = "token"`, `route_upstream = false` |
-| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"` (spaCy + regex), `entity_graph = true`, `splade_enabled = false`, `sema_embed_on_ingest = false`, `dense_embed_on_ingest = false`, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
+| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(after 0.13.1; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, after 0.13.1)*, `entity_graph = true`, `splade_enabled = false`, `sema_embed_on_ingest = false`, `dense_embed_on_ingest = false`, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
 | `[context]` | Cold-tier fallthrough, the fingerprint profile, and what decides freshness. | `cold_tier_enabled = false`, `cold_tier_k = 3`, `cold_tier_min_cosine = 0.15`, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (or `"w1"`), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
@@ -357,6 +364,38 @@ Database panel.
   the id contract: [HTTP API](HTTP-API#packet-ids-and-traces). Schema:
   [`docs/specs/packet-trace-v0.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/specs/packet-trace-v0.md).
 
+### `[ingestion]` fast-path ingest (after 0.13.1)
+
+- **`tagger_impl = "rules"`** replaces the spaCy pipeline inside the CPU
+  tagger with a regex and word-list tagger: no `cpu` extra, no model
+  download, about 32x faster per chunk. On 0.13.1 and earlier, spaCy was the
+  only tagger. Go back with `tagger_impl = "spacy"` or
+  `CYMATIX_TAGGER_IMPL=spacy` (needs the `cpu` extra and `en_core_web_sm`).
+  Any other value is an error: in TOML at config load; in the env var, a
+  warning at load, then a `ValueError` at the first tagging.
+- **The two taggers build different stores.** They write different tags,
+  entities and codons (mean Jaccard against spaCy: 0.30 for entities, 0.15
+  for codons, on 600 ERB chunks), and the stored `tagger_version` does not
+  say which one ran. Re-ingest after switching, and record the value with any
+  bed. Every published benchmark bed was built with spaCy; no retrieval
+  receipt for the rules default exists yet.
+- **`ingest_workers = 0`** sizes the multi-file `cymatix ingest` pool from
+  the CPU count (`1` = serial, the 0.13.1 behaviour). Writes stay in one
+  process in file order, so the store is the same as a serial ingest.
+- **`defer_indexes = true`** drops the secondary indexes for a parallel
+  `cymatix ingest` of 50 or more files and rebuilds them once at the end.
+  `CYMATIX_DEFER_INDEXES=0` or `--no-defer-indexes` turns it off.
+- **`build_sidecars_on_ingest = true`** builds `<db>.tagidx` and
+  `<db>.tantivy` after `cymatix ingest` when the `cymatix_native` extension
+  is installed, and does nothing without it. While `.tantivy` is fresh,
+  queries read BM25 from it instead of SQLite FTS5; delivered recall moves
+  per bed (the README board has both columns). Any later write to the store
+  sends queries back to FTS5 until the next rebuild.
+  `CYMATIX_BUILD_SIDECARS=0` or `--no-sidecars` skips the build;
+  `CYMATIX_TANTIVY=0` keeps queries on FTS5.
+- The last three are read only by the `cymatix ingest` CLI, once per run.
+  Server `/ingest`, MCP ingest and `[sync]` use `tagger_impl` only.
+
 ### `[context] freshness_basis`: verify on the source (0.11.2)
 
 - `"clock"` (default) decays freshness by age since last verification, so a
@@ -526,6 +565,9 @@ All process-level overrides use the `CYMATIX_` prefix and beat the TOML file.
 | `CYMATIX_MCP_FULL` | Exposes the full MCP tool surface — see [MCP and IDE Integration](MCP-and-IDE-Integration) |
 | `CYMATIX_OTEL_*` | `[telemetry]` — see the precedence note below |
 | `CYMATIX_TRACE_ENABLED`, `CYMATIX_TRACE_LEVEL`, `CYMATIX_TRACE_PATH` | `[trace] enabled` / `level` / `path`, resolved at use time like the OTel set |
+| `CYMATIX_TAGGER_IMPL` | `[ingestion] tagger_impl` (`rules` / `spacy`) |
+| `CYMATIX_DEFER_INDEXES`, `CYMATIX_BUILD_SIDECARS` | `[ingestion] defer_indexes` / `build_sidecars_on_ingest`; `0`, `false`, `off` or `no` turns it off |
+| `CYMATIX_TAGIDX`, `CYMATIX_TANTIVY` | Query time: `0` stops queries reading the `.tagidx` / `.tantivy` sidecar |
 | `CYMATIX_ADMIN_TOKEN` | Client side, not a server override: the bearer the MCP proxy and `cymatix compare` send. The server reads `[server] admin_token` |
 | `CYMATIX_MCP_HTTP_TOKEN` | Optional bearer for `cymatix mcp serve --http` (0.12.0): when set, a request without `Authorization: Bearer <token>` gets 401 |
 | `CYMATIX_ALLOW_UNSIGNED_PLUGINS` | `1` loads unsigned directory plugins (0.12.0); otherwise only signed ones load |
@@ -555,6 +597,8 @@ CYMATIX_OTEL_ENABLED=1 CYMATIX_OTEL_ENDPOINT=localhost:4317 cymatix-server
   `[budget] wire_format` and `[retrieval] harmonic_batching_enabled`, which
   are installed at startup; a changed value is listed under
   `restart_required` in its response.
+- **Read per `cymatix ingest` run:** `[ingestion] ingest_workers`,
+  `defer_indexes`, `build_sidecars_on_ingest`.
 - **Read per request:** `[budget] foveated_alpha` / `foveated_c_min` /
   `foveated_base_chars`, `[retrieval] ann_threshold_mode`, and
   `[retrieval] fusion_mode`.
