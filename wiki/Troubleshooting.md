@@ -163,8 +163,10 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   header), but `GET /trace/{packet_id}` answers `trace not found` and
   `/trace/recent` is empty.
 - **Fix.** The id is minted on every `/context` and `/context/packet`
-  response; recording is opt-in. Set `[trace] enabled = true` (or
-  `CYMATIX_TRACE_ENABLED=1`) and restart. Packets go to
+  response; recording is on by default after 0.13.1 (opt-in on 0.13.1 and
+  earlier). Check that neither `[trace] enabled = false` nor a
+  `CYMATIX_TRACE_ENABLED` value other than `1` turned it off, then restart.
+  Packets go to
   `<store dir>/traces` unless `[trace] path` says otherwise; ids from before
   the switch were never written.
 

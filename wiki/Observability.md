@@ -17,10 +17,10 @@
   inline, so navigation stays one step. The bidirectional index is
   [Lexicon](Lexicon).
 - Seven Grafana dashboards ship with the repo and are auto-provisioned.
-- Separate from OTel, an opt-in **packet trace** (0.11.2) writes one local
-  JSONL record per `/context` or `/context/packet` request: what was delivered,
-  as keyed hashes, ranks and scores, plus the verdict.
-  [See below](#packet-trace-opt-in).
+- Separate from OTel, a **packet trace** (0.11.2; on by default after 0.13.1)
+  writes one local JSONL record per `/context` or `/context/packet` request:
+  what was delivered, as keyed hashes, ranks and scores, plus the verdict.
+  [See below](#packet-trace).
 
 ## Bring the stack up
 
@@ -263,11 +263,13 @@ Names below are **verbatim** — they are the query contract.
 {logger="cymatix.proxy"} |= "proxy.call"
 ```
 
-## Packet trace (opt-in)
+## Packet trace
 
-- **Experimental, off by default**
+- **Experimental, on by default** at the `metadata` level since the release
+  after 0.13.1; opt-in on 0.13.1 and earlier
   ([#493](https://github.com/mbachaud/Cymatix-Context/issues/493), still
-  open). It is not part of the OTel stack: records go to a local
+  open). Set `[trace] enabled = false` to write nothing. It is not part of the
+  OTel stack: records go to a local
   append-only JSONL file and never leave the machine unless you export them.
 - **Always on, even with tracing off:** every `/context` and `/context/packet`
   response carries a ULID `packet_id` (body field and `X-Cymatix-Packet-Id`
@@ -285,7 +287,7 @@ Names below are **verbatim** — they are the query contract.
 
 | Env var | `[trace]` key | Default | Purpose |
 |---|---|---|---|
-| `CYMATIX_TRACE_ENABLED` | `enabled` | off | Master switch (env: `1` = on). Off means no file and no writer thread |
+| `CYMATIX_TRACE_ENABLED` | `enabled` | on | Master switch (env: `1` = on, any other value = off). Off means no file and no writer thread |
 | `CYMATIX_TRACE_LEVEL` | `level` | `metadata` | `off`, `metadata` or `full` |
 | `CYMATIX_TRACE_PATH` | `path` | `""` | Trace directory; empty = `<genome dir>/traces` |
 | — | `hash_chain` | `false` | Each record carries the sha256 of the previous line |
