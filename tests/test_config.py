@@ -246,9 +246,9 @@ def test_budget_foveated_toml_override(tmp_path):
 
 
 # ── [encoder_daemon] section (Fork 1 slice 1) ─────────────────────────
-# url="" (default) means "off" — every encoder seam stays in-process,
-# byte-identical to pre-daemon behavior. Mirrors the [server].upstream /
-# CYMATIX_SERVER_UPSTREAM three-part pattern above.
+# The daemon was removed (#593). The key still parses (env > toml > default)
+# so old configs load and a set url warns that it is ignored; these tests pin
+# that parsing. Nothing reads the value any more.
 
 
 def test_encoder_daemon_url_default_is_empty():

@@ -73,9 +73,8 @@ KEPT
                  signal PRESENCE, rerank_off is the ordinary ablation
                  validated by signal absence. Whichever one matches the
                  loaded config's current value is identity-dropped at
-                 runtime, which is exactly what makes the order-reversed A/B
-                 (benchmarks/dogfood/erb/rerank_ab.py) safe to drive from a
-                 single arm table.
+                 runtime, which is exactly what makes an order-reversed A/B
+                 safe to drive from a single arm table.
 
   no_classifier  [classifier] enabled
                  config.py:886 -> context_manager.py:1801-1807 (classify_query
@@ -186,9 +185,9 @@ Measurement caveats (on the record)
   (context_manager.py:2348, knowledge_store.py:3462). ``cwola_log`` is written
   by the HTTP route, not by ``build_context``, so an in-process run appends
   nothing there.
-* The encoder daemon is the CALLER's business. This script never starts or
-  stops one; it records ``encoder_client.active_url()`` and the dense codec's
-  concrete class per arm so the receipt says which side the encode ran on.
+* Every encode runs in-process (the encoder daemon was removed, #593). The
+  receipt still carries the remote-url field, always empty, and records the
+  dense codec's concrete class per arm.
 
 Usage::
 
@@ -197,11 +196,8 @@ Usage::
     python benchmarks/dogfood/erb/ablation_ladder.py --per-query   # paired basis
     python benchmarks/dogfood/erb/ablation_ladder.py --arms rerank_on  # #341
 
-For the #341 rerank question specifically, drive this script through
-``benchmarks/dogfood/erb/rerank_ab.py`` rather than by hand: it runs the
-ladder twice with the base value reversed (so the ON side is not always the
-second arm) and proves from the encoder daemon's own access log that the
-cross-encoder really ran out-of-process.
+For the #341 rerank question, run the ladder twice with the base value
+reversed (so the ON side is not always the second arm).
 
 ``--per-query`` closes an audit gap: per-arm aggregates alone cannot tell you
 WHICH needle moved between two arms, so no paired test can be run from the
@@ -357,8 +353,8 @@ ARMS: Tuple[Arm, ...] = (
     # #341 rerank pair. Exactly one of these survives ``arm_is_identity`` for
     # any given config, so both can sit in the table unconditionally: with the
     # shipped default (rerank_enabled=False) rerank_on is live and rerank_off
-    # drops; with a rerank-on config the reverse. rerank_ab.py drives both
-    # directions by pointing each run at the matching config.
+    # drops; with a rerank-on config the reverse. Point each run at the
+    # matching config to drive both directions.
     Arm(
         name="rerank_on",
         knobs={"retrieval.rerank_enabled": True},
@@ -1158,7 +1154,6 @@ def run_arm(
     ``rank_dump`` > 0 adds the top-N ranked gene ids to each per-needle record
     (``rank_dump_fields``); 0 leaves the record shape unchanged.
     """
-    from cymatix_context.backends import encoder_client
     from cymatix_context.config import load_config
     from cymatix_context.context_manager import (
         CymatixContextManager,
@@ -1214,7 +1209,7 @@ def run_arm(
         (see pipeline_ring_mark/events_since_mark). Degrades to None on any
         ring-read failure rather than raising or silently falling back to
         an unmarked (whole-ring) drain, matching run_arm's established
-        guard pattern on foreign calls (encoder_client.active_url() above)."""
+        guard pattern on foreign calls."""
         if mark is _RING_MARK_UNAVAILABLE:
             return None
         try:
@@ -1413,11 +1408,9 @@ def run_arm(
             "cymatics_calls": cymatics_probe.count,
             "cold_tier_queries": cold_tier_queries,
         }
+        # The encoder daemon was removed (#593); the receipt keeps the field,
+        # always empty, so the receipt shape is unchanged.
         remote_url = ""
-        try:
-            remote_url = encoder_client.active_url()
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"encoder_client.active_url failed: {exc}")
         dense_codec = _dense_codec_name(manager.genome)
     finally:
         # Drop the store's connections so the next arm opens the bed clean.

@@ -428,9 +428,6 @@ def test_run_arm_emits_per_query_only_when_flag_is_set(monkeypatch, per_query):
             self.synonym_map = {}
 
     fake_modules = {
-        "cymatix_context.backends.encoder_client": type(
-            "M", (), {"active_url": staticmethod(lambda: "")},
-        ),
         "cymatix_context.config": type(
             "M", (), {"load_config": staticmethod(lambda *a, **kw: _FakeCfg())},
         ),
@@ -452,10 +449,6 @@ def test_run_arm_emits_per_query_only_when_flag_is_set(monkeypatch, per_query):
 
     def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
         # run_arm imports these lazily inside the function body.
-        if name == "cymatix_context.backends" and "encoder_client" in (fromlist or ()):
-            return type("P", (), {
-                "encoder_client": fake_modules["cymatix_context.backends.encoder_client"],
-            })
         if name == "cymatix_context.scoring" and "cymatics" in (fromlist or ()):
             return type("P", (), {
                 "cymatics": fake_modules["cymatix_context.scoring.cymatics"],
@@ -559,9 +552,6 @@ def test_run_arm_splice_n_candidates_does_not_leak_across_needles(monkeypatch):
             self.synonym_map = {}
 
     fake_modules = {
-        "cymatix_context.backends.encoder_client": type(
-            "M", (), {"active_url": staticmethod(lambda: "")},
-        ),
         "cymatix_context.config": type(
             "M", (), {"load_config": staticmethod(lambda *a, **kw: _FakeCfg())},
         ),
@@ -581,10 +571,6 @@ def test_run_arm_splice_n_candidates_does_not_leak_across_needles(monkeypatch):
     real_import = __import__
 
     def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "cymatix_context.backends" and "encoder_client" in (fromlist or ()):
-            return type("P", (), {
-                "encoder_client": fake_modules["cymatix_context.backends.encoder_client"],
-            })
         if name == "cymatix_context.scoring" and "cymatics" in (fromlist or ()):
             return type("P", (), {
                 "cymatics": fake_modules["cymatix_context.scoring.cymatics"],
@@ -659,9 +645,6 @@ def test_run_arm_final_order_fields_do_not_leak_across_needles(monkeypatch):
             self.synonym_map = {}
 
     fake_modules = {
-        "cymatix_context.backends.encoder_client": type(
-            "M", (), {"active_url": staticmethod(lambda: "http://127.0.0.1:11439")},
-        ),
         "cymatix_context.config": type(
             "M", (), {"load_config": staticmethod(lambda *a, **kw: _FakeCfg())},
         ),
@@ -679,10 +662,6 @@ def test_run_arm_final_order_fields_do_not_leak_across_needles(monkeypatch):
     real_import = __import__
 
     def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "cymatix_context.backends" and "encoder_client" in (fromlist or ()):
-            return type("P", (), {
-                "encoder_client": fake_modules["cymatix_context.backends.encoder_client"],
-            })
         if name == "cymatix_context.scoring" and "cymatics" in (fromlist or ()):
             return type("P", (), {
                 "cymatics": fake_modules["cymatix_context.scoring.cymatics"],

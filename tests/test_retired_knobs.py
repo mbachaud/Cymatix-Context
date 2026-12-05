@@ -84,6 +84,23 @@ def test_each_retired_knob_warns_and_is_reported(tmp_path, caplog, section, line
     assert "#593" in msg
 
 
+def test_removed_encoder_daemon_url_is_ignored_and_says_so(tmp_path, caplog):
+    """#593 PR A: the daemon is gone; the key still loads, warns, and does nothing."""
+    import importlib.util
+
+    assert importlib.util.find_spec("cymatix_context.encoder_daemon") is None
+    assert importlib.util.find_spec("cymatix_context.backends.encoder_client") is None
+    path = _write_toml(tmp_path, "encoder_daemon", 'url = "http://127.0.0.1:11440"')
+    with caplog.at_level(logging.WARNING, logger="cymatix_context.config"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            cfg = load_config(str(path))
+    assert deprecated_knobs_set(cfg) == ["encoder_daemon.url"]
+    msg = _retired_records(caplog)[0].getMessage()
+    assert "has been removed" in msg and "ignored" in msg
+    assert "still takes effect" not in msg
+
+
 def test_retired_knob_still_takes_effect(tmp_path):
     path = _write_toml(tmp_path, "retrieval", "dense_embedding_enabled = true")
     with warnings.catch_warnings():

@@ -43,7 +43,7 @@ def _vec_for(text: str) -> list[float]:
 
 
 class _FakeCodec:
-    """Duck-types ``LazySemaCodec.encode_batch`` / ``RemoteSemaCodec.encode_batch``."""
+    """Duck-types ``LazySemaCodec.encode_batch``."""
 
     def __init__(self):
         self.batch_calls = 0

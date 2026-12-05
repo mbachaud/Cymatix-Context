@@ -88,7 +88,7 @@ SECTION_TO_CLASS: Dict[str, Optional[str]] = {
     "vault": "VaultConfig",
     "mem_sync": None,  # scripts/run_mem_sync.py reads this section itself
     "synonyms": None,  # free-form Dict[str, List[str]] -> CymatixConfig.synonym_map
-    "encoder_daemon": "EncoderDaemonConfig",  # Fork 1 slice 1: shared encoder daemon URL
+    "encoder_daemon": "EncoderDaemonConfig",  # removed (#593); key still parsed and ignored
     "sync": "SyncConfig",  # Phase 3: in-process delta sync of tracked folders
     "plugins": "PluginsConfig",  # optional add-ons: entry-point + directory discovery
     "lanes": "LaneConfig",  # [[lanes]] array of tables; one row set describes each entry

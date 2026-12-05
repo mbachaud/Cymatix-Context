@@ -1491,17 +1491,13 @@ class HeadroomConfig:
 
 @dataclass
 class EncoderDaemonConfig:
-    """[encoder_daemon] — optional shared BGE-M3/SPLADE/SEMA process (Fork 1 slice 1).
+    """[encoder_daemon] — REMOVED (#593). Kept only so old configs still load.
 
-    ``url`` empty (default) means "off": every encoder seam (dense, SPLADE,
-    SEMA) runs in-process exactly as before — the off-state is the dataclass
-    default, so byte-identical-when-off holds for free. Set ``url`` to point
-    ``cymatix_context.backends.encoder_client`` at a running
-    ``cymatix_context.encoder_daemon`` process (e.g.
-    "http://127.0.0.1:11440"); leave it empty, or leave
-    ``CYMATIX_ENCODER_URL`` unset, to keep current behavior untouched.
-    Timeouts / batch windows / retry cooldowns are env-tunable constants in
-    ``encoder_client.py``, not config surface, for this slice.
+    The shared encoder daemon and its client were removed; every encoder seam
+    runs in-process. ``url`` (and env ``CYMATIX_ENCODER_URL``) is still parsed
+    so an old ``cymatix.toml`` loads, and a non-empty value warns once that it
+    is ignored. Nothing reads it. The last tree with the daemon is the tag
+    ``tombstone/encoders-v0.13.1``.
     """
 
     url: str = ""
@@ -1821,6 +1817,10 @@ _RETIRED_KNOBS = (
     ("retrieval.blend_mode", lambda c: c.retrieval.blend_mode == "legacy"),
 )
 
+# Retired knobs whose code path is already gone: the key still parses (so old
+# configs load) but nothing reads it, and the warning says so.
+_REMOVED_KNOBS = frozenset({"encoder_daemon.url"})
+
 _RETIRED_WARNED: set = set()
 
 
@@ -1846,11 +1846,17 @@ def _warn_retired_knobs(cfg: CymatixConfig) -> CymatixConfig:
         if key in _RETIRED_WARNED:
             continue
         _RETIRED_WARNED.add(key)
-        msg = (
-            f"{key} is deprecated and will be removed in the next release "
-            f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
-            f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
-        )
+        if key in _REMOVED_KNOBS:
+            msg = (
+                f"{key} has been removed (issue {RETIRED_KNOBS_ISSUE}) and is "
+                f"ignored. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+            )
+        else:
+            msg = (
+                f"{key} is deprecated and will be removed in the next release "
+                f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
+                f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+            )
         log.warning(msg)
         warnings.warn(msg, DeprecationWarning, stacklevel=3)
     return cfg
@@ -1938,9 +1944,8 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
                 os.environ["CYMATIX_SERVER_UPSTREAM_TIMEOUT"],
             )
 
-    # Encoder daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
-    # an empty/unset env var never disables a toml-configured url; only a
-    # non-empty value overrides.
+    # Encoder daemon URL (removed, #593): still read so a set value is reported
+    # by deprecated_knobs_set and warns that it is ignored. Nothing uses it.
     if os.environ.get("CYMATIX_ENCODER_URL"):
         cfg.encoder_daemon.url = os.environ["CYMATIX_ENCODER_URL"]
     _apply_ingestion_env_overrides(cfg.ingestion)
@@ -2093,8 +2098,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             swap_db_roots=list(s.get("swap_db_roots", cfg.server.swap_db_roots)),
         )
 
-    # Encoder daemon (Fork 1 slice 1) — parsed BEFORE _apply_env_overrides so
-    # CYMATIX_ENCODER_URL can win over a toml value below.
+    # Encoder daemon (removed, #593) — still parsed so old configs load and a
+    # set url warns that it is ignored; parsed before _apply_env_overrides so
+    # CYMATIX_ENCODER_URL wins over a toml value, as before.
     if "encoder_daemon" in raw:
         e = raw["encoder_daemon"]
         _warn_unknown("encoder_daemon", e, EncoderDaemonConfig)

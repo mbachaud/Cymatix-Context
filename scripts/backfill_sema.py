@@ -12,15 +12,10 @@ Usage:
     python scripts/backfill_sema.py --db genome.db --batch 128 --limit 5000
     python scripts/backfill_sema.py --db genome.db --dry-run
 
-Codec resolution mirrors ``CymatixContextManager.__init__`` exactly: when
-an encoder daemon URL is active (``encoder_client.active_url()`` truthy —
-env ``CYMATIX_ENCODER_URL`` over the ``[encoder_daemon]`` config slot) the
-script encodes through ``encoder_client.RemoteSemaCodec`` (HTTP, with its
-own explicit per-request timeouts and in-process fallback on outage);
-otherwise it builds a local ``LazySemaCodec`` (sentence-transformers
-MiniLM, loaded lazily on first encode). Both classes are reused verbatim
-from ``cymatix_context.backends`` — this script does not reimplement
-encoding.
+Codec resolution mirrors ``CymatixContextManager.__init__``: a local
+``LazySemaCodec`` (sentence-transformers MiniLM, loaded lazily on first
+encode), reused verbatim from ``cymatix_context.backends`` — this script
+does not reimplement encoding.
 
 The encode input is capped at ``content[:1000]`` — the same cap
 ``CymatixContextManager`` applies at ingest time (``context_manager.py``,
@@ -58,21 +53,12 @@ SEMA_CHAR_CAP = 1000
 
 
 def _resolve_codec(log_fn) -> Any:
-    """Build a SEMA codec the same way ``CymatixContextManager`` does.
-
-    ``RemoteSemaCodec`` when an encoder daemon URL is active, else
-    ``LazySemaCodec`` — both classes reused verbatim, never reimplemented.
-    """
-    from cymatix_context.backends import encoder_client
+    """Build a SEMA codec the same way ``CymatixContextManager`` does."""
     from cymatix_context.backends.sema import LazySemaCodec
     from cymatix_context.config import load_config
 
     cfg = load_config()
     model_name = str(getattr(cfg.ingestion, "sema_model", "all-MiniLM-L6-v2"))
-    encoder_url = encoder_client.active_url()
-    if encoder_url:
-        log_fn(f"[backfill] codec=RemoteSemaCodec url={encoder_url} model={model_name}")
-        return encoder_client.RemoteSemaCodec(model_name=model_name, url=encoder_url)
     log_fn(f"[backfill] codec=LazySemaCodec model={model_name}")
     return LazySemaCodec(model_name=model_name)
 
