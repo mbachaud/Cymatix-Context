@@ -189,10 +189,10 @@ workflow below does not need one.
   ```
 
 - Each of those responses carries a `packet_id` (also the
-  `X-Cymatix-Packet-Id` header) whether or not tracing is on. Set
-  `[trace] enabled = true` to record the packet and read it back with
-  `GET /trace/{packet_id}`; the default `metadata` level stores keyed hashes
-  and ids, no raw query or chunk text.
+  `X-Cymatix-Packet-Id` header) whether or not tracing is on. Tracing is on
+  by default, so you can read the packet back with `GET /trace/{packet_id}`;
+  the default `metadata` level stores keyed hashes and ids, no raw query or
+  chunk text. Set `[trace] enabled = false` to record nothing.
 - In Continue IDE, use **Chat mode, not Agent mode** — the proxy does not
   handle tool routing.
 - A loopback bind is **not** authentication: any process on the host can reach

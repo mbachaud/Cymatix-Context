@@ -17,6 +17,66 @@
   `tombstone/encoders-v0.13.1` (v0.13.1, `118dcad8`); check it out to
   reproduce receipts that cite them. Existing stores keep their embedding
   columns and keep opening unchanged.
+- **feat(ingest): fast-path ingest is the default (#591).** Four new
+  `[ingestion]` keys, all on by default:
+  - `tagger_impl = "rules"` swaps the spaCy pipeline inside the CPU tagger for
+    a regex and word-list tagger (`tagger_rules.py`). On 600 cached ERB
+    chunks it packed 99.0 → 3.1 ms per chunk (32x) and needs no spaCy model.
+    It tags differently: domains matched on 600/600, but mean Jaccard against
+    spaCy was 0.30 for entities and 0.15 for codons. **A store built with the
+    rules tagger is a different bed from a spaCy-built one:** compare beds
+    only after a paired rebuild, and pin `tagger_impl` in receipts. No
+    retrieval A/B receipt for this default is cited yet. Opt back in with
+    `tagger_impl = "spacy"` or `CYMATIX_TAGGER_IMPL=spacy` (needs the `cpu`
+    extra and `en_core_web_sm`). Any other value is an error: in TOML at
+    config load; in the env var, a warning at load and then a `ValueError`
+    at the first tagging.
+  - The other three are read only by the `cymatix ingest` CLI. Server
+    `/ingest`, MCP ingest and `[sync]` are unaffected by them.
+  - `defer_indexes = true` defers the secondary SQLite indexes on a parallel
+    `cymatix ingest` of 50 or more files and rebuilds them once at the end
+    (~2.75x faster writer at depth). `CYMATIX_DEFER_INDEXES=0` or
+    `--no-defer-indexes` disables.
+  - `build_sidecars_on_ingest = true` builds the native `<db>.tagidx` and
+    `<db>.tantivy` sidecars after `cymatix ingest` when `cymatix_native` is
+    installed, and does nothing without it. While `.tantivy` is fresh,
+    query-time BM25 reads it instead of SQLite FTS5 (the v0.13.0 board
+    measured Tantivy against FTS5 per bed), so a store built this way
+    retrieves like the Tantivy column. `CYMATIX_BUILD_SIDECARS=0` or
+    `--no-sidecars` skips the build; `CYMATIX_TANTIVY=0` keeps queries on
+    FTS5.
+  - `ingest_workers = 0` auto-sizes the worker pool for multi-file
+    `cymatix ingest` from the CPU count (was serial); `1` = serial. The store
+    is the same as a serial ingest. Single-file ingest stays in-process.
+- **feat(retrieval): native fast paths on by default (#591).**
+  `CYMATIX_NATIVE_SCAN_WORKERS` now defaults to auto (up to 4 Rust workers
+  for candidate pools of 4,000 or more; was serial). The Tantivy sidecar is
+  used only while fresh: a sidecar built by this release carries a
+  generation stamp, and any later write to the store sends queries back to
+  SQLite FTS5 until the sidecar is rebuilt. Sidecars without a stamp are
+  used as before.
+- **fix(session): delivery elision, TCM and `clean` resets are per explicit
+  `session_id` (#591).** `/context`, `/context/packet` and
+  `/context/refresh-plan` scope elision, TCM drift and `clean: true` resets
+  to the caller's `session_id`, so one agent no longer elides another's
+  documents or wipes its state. **Behaviour change:** the synthetic
+  IP-bucketed session (`[session] synthetic_session_enabled`) is now used
+  only for query-log bucketing. A request without a `session_id` gets no
+  delivery elision and no TCM bonus; pass a `session_id` to keep elision
+  across turns. A `clean` request without a `session_id` still resets every
+  session.
+- **feat(trace): packet trace is on by default (#592).** `[trace] enabled`
+  defaults to `true` at the `metadata` level (keyed HMAC hashes, ids, ranks
+  and timings, no raw query or chunk text), measured at ~0.3 ms per request
+  p50 (`docs/specs/packet-trace-v0.md`). Traces go to `<genome dir>/traces`.
+  Turn it off with `[trace] enabled = false` or `CYMATIX_TRACE_ENABLED` set
+  to anything but `1`. The ablation ladder still traces only with
+  `--trace-dir`.
+- **feat(bed): opt-in file-level tag dedup for lean beds (#592).**
+  `KnowledgeStore(file_tags=True)`, or `CYMATIX_BFM_FILE_TAGS=1` in the bench
+  builder, skips a `promoter_index` (kind, tag) row already indexed for the
+  same source file, and works with deferred secondary indexes. A
+  constructor and bench knob, not a TOML key; off by default.
 
 - **fix(retrieval): packet order no longer depends on earlier queries.** Each
   manager held one Temporal Context Model (TCM) context, drifted by every

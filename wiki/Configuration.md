@@ -94,7 +94,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[server]` | HTTP bind, chat upstream, and the two admin-surface hardening knobs. | `host = "127.0.0.1"`, `port = 11437`, `upstream = "http://localhost:11434"`, `upstream_timeout = 180`, `admin_token = ""`, `swap_db_roots = []`, `bench_enabled = false`, `bench_port = 11439` |
 | `[[lanes]]` | Extra launcher-supervised servers, one per port and store directory (0.11.0). Absent from the shipped file except as a commented example. | Each entry: `name`, `port`, `genome_path` (required); `role = "custom"`, `python_executable = ""`, `engine_path = ""`, `config_path = ""`, `autostart = true`, `genome_source = ""` |
 | `[telemetry]` | OpenTelemetry export defaults. | `enabled = false`, `endpoint = "localhost:4317"`, `insecure = true`, `sampler_ratio = 1.0`, `redact_query = true`, `logs_enabled = true`, `logs_level = "INFO"` |
-| `[trace]` | Opt-in packet trace (0.11.2). Shipped commented out. | `enabled = false`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
+| `[trace]` | Packet trace (0.11.2; on by default after 0.13.1). Shipped commented out. | `enabled = true`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
 | `[headroom]` | Optional Headroom compression-proxy lifecycle — launcher only. | `enabled = true`, `autostart = true`, `port = 8787`, `mode = "token"`, `route_upstream = false` |
 | `[ingestion]` | What happens to content on the way in. | `backend = "cpu"` (spaCy + regex), `entity_graph = true`, `splade_enabled = false`, `sema_embed_on_ingest = false`, `dense_embed_on_ingest = false`, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
 | `[context]` | Cold-tier fallthrough, the fingerprint profile, and what decides freshness. | `cold_tier_enabled = false`, `cold_tier_k = 3`, `cold_tier_min_cosine = 0.15`, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
@@ -338,9 +338,12 @@ content, turns its sync off, and makes `/ingest` and `/consolidate` answer
 **409**. With no sidecar nothing changes. Both are set from the dashboard's
 Database panel.
 
-### `[trace]`: opt-in packet trace (0.11.2, faster in 0.11.3)
+### `[trace]`: packet trace (0.11.2, faster in 0.11.3, on by default after 0.13.1)
 
-- With `enabled = true`, each `/context` and `/context/packet` request
+- **On by default** at the `"metadata"` level since the release after 0.13.1
+  (it was opt-in before). Set `enabled = false`, or `CYMATIX_TRACE_ENABLED`
+  to anything but `1`, to write nothing.
+- While on, each `/context` and `/context/packet` request
   appends one event to `packets.jsonl` under `path`, through an async writer.
   `"metadata"` holds keyed HMAC hashes, ids, ranks, scores and the verdict,
   never raw query or chunk text; `"full"` adds the raw text and is for local
