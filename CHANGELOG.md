@@ -13,18 +13,26 @@
     only after a paired rebuild, and pin `tagger_impl` in receipts. No
     retrieval A/B receipt for this default is cited yet. Opt back in with
     `tagger_impl = "spacy"` or `CYMATIX_TAGGER_IMPL=spacy` (needs the `cpu`
-    extra and `en_core_web_sm`). An unknown value is an error in TOML and is
-    ignored with a warning from the env var.
-  - `defer_indexes = true` defers the secondary SQLite indexes during bulk
-    multi-file ingests and rebuilds them once at the end (~2.75x faster
-    writer at depth). `CYMATIX_DEFER_INDEXES=0` disables.
+    extra and `en_core_web_sm`). Any other value is an error: in TOML at
+    config load; in the env var, a warning at load and then a `ValueError`
+    at the first tagging.
+  - The other three are read only by the `cymatix ingest` CLI. Server
+    `/ingest`, MCP ingest and `[sync]` are unaffected by them.
+  - `defer_indexes = true` defers the secondary SQLite indexes on a parallel
+    `cymatix ingest` of 50 or more files and rebuilds them once at the end
+    (~2.75x faster writer at depth). `CYMATIX_DEFER_INDEXES=0` or
+    `--no-defer-indexes` disables.
   - `build_sidecars_on_ingest = true` builds the native `<db>.tagidx` and
-    `<db>.tantivy` sidecars after CLI and bulk ingest when `cymatix_native`
-    is installed, and does nothing without it. `CYMATIX_BUILD_SIDECARS=0`
-    disables.
+    `<db>.tantivy` sidecars after `cymatix ingest` when `cymatix_native` is
+    installed, and does nothing without it. While `.tantivy` is fresh,
+    query-time BM25 reads it instead of SQLite FTS5 (the v0.13.0 board
+    measured Tantivy against FTS5 per bed), so a store built this way
+    retrieves like the Tantivy column. `CYMATIX_BUILD_SIDECARS=0` or
+    `--no-sidecars` skips the build; `CYMATIX_TANTIVY=0` keeps queries on
+    FTS5.
   - `ingest_workers = 0` auto-sizes the worker pool for multi-file
-    `cymatix ingest` from the CPU count; `1` = serial. Single-file ingest
-    stays in-process.
+    `cymatix ingest` from the CPU count (was serial); `1` = serial. The store
+    is the same as a serial ingest. Single-file ingest stays in-process.
 - **feat(retrieval): native fast paths on by default (#591).**
   `CYMATIX_NATIVE_SCAN_WORKERS` now defaults to auto (up to 4 Rust workers
   for candidate pools of 4,000 or more; was serial). The Tantivy sidecar is
