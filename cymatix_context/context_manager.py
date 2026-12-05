@@ -109,6 +109,10 @@ _pipeline_events: "_collections.deque[dict]" = _collections.deque(
     maxlen=_PIPELINE_RING_MAX
 )
 
+# TCM drift is kept per session_id (see CymatixContextManager._tcm_for).
+# The oldest session's context is dropped past this many live sessions.
+TCM_SESSION_CAP = 256
+
 
 def _capture_request_signals(signals, pool_total) -> None:
     """Copy the store's last-query signal ms + Tier-5 pool size into the
@@ -1379,14 +1383,17 @@ class CymatixContextManager:
         else:
             self._cymatics_peak_width = 3.0
 
-        # TCM session context (Howard & Kahana 2002 temporal drift)
-        self._tcm_session = None
-        try:
-            from .scoring.tcm import SessionContext
-            self._tcm_session = SessionContext(n_dims=20, beta=0.5)
-            log.info("TCM session context initialized (20D, beta=0.5)")
-        except Exception:
-            log.debug("TCM not available", exc_info=True)
+        # TCM temporal drift (Howard & Kahana 2002), one context per
+        # session_id. A call without a session_id gets no TCM bonus and
+        # drifts nothing, so its packet order is a function of (query,
+        # store) alone. Until 2026-12-04 one manager-wide context drifted
+        # on every call from every caller, so a packet's order depended
+        # on whatever the process had run before (79/400 coir_csn_ruby
+        # needles reordered when the same queries ran reversed).
+        self._tcm_sessions: "_collections.OrderedDict[str, Any]" = (
+            _collections.OrderedDict()
+        )
+        self._tcm_lock = threading.Lock()
 
         # Shadow pool (soft elimination — documents cut from top-k keep
         # residual weight, eligible for Lagrange pull-back if the
@@ -2393,6 +2400,7 @@ class CymatixContextManager:
                 use_harmonic_bin=True,
                 use_tcm=True,
                 query_scores=query_scores,
+                session_id=session_id,
             )
 
         if _measurement is not None:
@@ -2812,12 +2820,14 @@ class CymatixContextManager:
                     if batch:
                         self.genome.store_relations_batch(batch)
 
-            # Update TCM session context with retrieved documents (in-memory only,
-            # not gated — TCM session is per-process state, not knowledge store state).
-            if self._tcm_session is not None:
+            # Drift this session's TCM context with the retrieved documents
+            # (in-memory only, not gated by read_only — TCM is session
+            # state, not knowledge store state). No session_id, no drift.
+            _tcm = self._tcm_for(session_id, create=True)
+            if _tcm is not None:
                 try:
                     for doc in candidates:
-                        self._tcm_session.update_from_gene(doc)
+                        _tcm.update_from_gene(doc)
                 except Exception:
                     pass  # TCM is diagnostic, not critical
 
@@ -2900,7 +2910,7 @@ class CymatixContextManager:
 
         Resets:
           - _intent_cache (LRU of LLM-expanded queries)
-          - _tcm_session (re-initializes the temporal context to zero)
+          - _tcm_sessions (drops every session's temporal context)
           - genome.last_query_scores (per-call but better cleared)
           - _last_shadow_pool / _last_shadow_scores (Lagrange leftovers)
 
@@ -2918,12 +2928,8 @@ class CymatixContextManager:
                 self._intent_cache.clear()
         except Exception:
             pass
-        try:
-            if self._tcm_session is not None:
-                from .scoring.tcm import SessionContext
-                self._tcm_session = SessionContext(n_dims=20, beta=0.5)
-        except Exception:
-            pass
+        with self._tcm_lock:
+            self._tcm_sessions.clear()
         try:
             self.genome.last_query_scores = {}
         except Exception:
@@ -3563,6 +3569,7 @@ class CymatixContextManager:
         use_harmonic_bin: bool = True,
         use_tcm: bool = True,
         query_scores: Optional[Dict[str, float]] = None,
+        session_id: Optional[str] = None,
     ) -> Tuple[List[Gene], Dict[str, Dict[str, float]]]:
         """Apply post-retrieve candidate refiners before assembly or fingerprinting.
 
@@ -3572,6 +3579,9 @@ class CymatixContextManager:
         bugbash, score/result atomicity): when provided, the blend layer
         reads/mutates it instead of the shared ``genome.last_query_scores``
         so a concurrent request cannot cross-wire scores mid-turn.
+
+        ``session_id`` selects the TCM context; ``None`` (or a session
+        with no history yet) applies no TCM bonus.
         """
         from .scoring.blend import apply_candidate_refiners as _blend
         return _blend(
@@ -3586,12 +3596,40 @@ class CymatixContextManager:
             use_cymatics=use_cymatics,
             use_harmonic_bin=use_harmonic_bin,
             use_tcm=use_tcm,
-            tcm_session=self._tcm_session,
+            tcm_session=self._tcm_for(session_id),
             ray_trace_theta=getattr(self.config.retrieval, "ray_trace_theta", False),
             theta_weight=self.config.retrieval.theta_weight,
             blend_mode=self._blend_mode,
             query_scores=query_scores,
         )
+
+    def _tcm_for(self, session_id: Optional[str], create: bool = False):
+        """Return *session_id*'s TCM ``SessionContext``, or ``None``.
+
+        ``None`` session -> ``None`` always, so sessionless calls neither
+        read nor drift temporal context. ``create=True`` makes a context
+        for a new session, dropping the least recently used one past
+        ``TCM_SESSION_CAP``.
+        """
+        if session_id is None:
+            return None
+        with self._tcm_lock:
+            ctx = self._tcm_sessions.get(session_id)
+            if ctx is not None:
+                self._tcm_sessions.move_to_end(session_id)
+                return ctx
+            if not create:
+                return None
+            try:
+                from .scoring.tcm import SessionContext
+                ctx = SessionContext(n_dims=20, beta=0.5)
+            except Exception:
+                log.debug("TCM not available", exc_info=True)
+                return None
+            self._tcm_sessions[session_id] = ctx
+            while len(self._tcm_sessions) > TCM_SESSION_CAP:
+                self._tcm_sessions.popitem(last=False)
+            return ctx
 
     # -- Internal: Step 5 (assemble) -----------------------------------
 
