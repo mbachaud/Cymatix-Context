@@ -2932,29 +2932,22 @@ class CymatixContextManager:
             max_genes,
         )
 
-    def reset_session_state(self) -> None:
+    def reset_session_state(self, session_id: Optional[str] = None) -> None:
         """Clear per-session caches and TCM drift between unrelated queries.
 
-        Intended for synthetic benches (N=1000+) where every needle is
-        independent of the previous one — letting TCM drift accumulate
-        across unrelated queries pollutes the temporal context signal,
-        and lets the intent-expansion LRU grow without bound.
-
-        Resets:
+        When ``session_id`` is provided, only that session's TCM state is
+        dropped so concurrent agents/subagents sharing this server are never
+        disturbed. When ``session_id`` is ``None``, clears all ephemeral
+        process-wide session state (benchmark / full-reset mode):
           - _intent_cache (LRU of LLM-expanded queries)
           - _tcm_sessions (drops every session's temporal context)
           - genome.last_query_scores (per-call but better cleared)
           - _last_shadow_pool / _last_shadow_scores (Lagrange leftovers)
-
-        Does NOT touch:
-          - knowledge store content (documents, embeddings, attribution)
-          - LRU-cached parse results (those are content-keyed)
-          - lifecycle tier tier state (per-document)
-
-        Safe to call between every /context request when running
-        in synthetic-bench mode. Typical real-user sessions should NOT
-        call this — the TCM drift IS the value-add for related queries.
         """
+        if session_id is not None:
+            with self._tcm_lock:
+                self._tcm_sessions.pop(session_id, None)
+            return
         try:
             if hasattr(self, "_intent_cache"):
                 self._intent_cache.clear()
