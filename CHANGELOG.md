@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **fix(retrieval): packet order no longer depends on earlier queries.** Each
+  manager held one Temporal Context Model (TCM) context, drifted by every
+  `build_context` call from every caller (read-only included), and its bonus
+  re-sorts the top-k after the `max_genes` cut. So the ORDER of
+  `expressed_gene_ids` depended on whatever the process had run before: on
+  coir_csn_ruby, 79/400 needles reordered when the same needles ran in reverse
+  (adjacent swaps; set and every rank metric unchanged). TCM drift is now kept
+  per `session_id` (least recently used dropped past 256 sessions); a call
+  without a `session_id` gets no TCM bonus and drifts nothing, and one
+  session's history no longer reorders another session's packet.
+  `reset_session_state()` drops every session's context; `/fingerprint` and
+  the admin refiner calls are sessionless and so TCM-free. Ladder repro after
+  the fix: serial vs reversed 0/400 differ. Bench callers (ladder, witness)
+  pass no session, so their delivered order changes vs earlier receipts. The
+  v0.13.1 11-bed board re-run on the fix (`b2eb3e91`, same config, env and
+  native extension) against the v0.13.1 witness receipts (`ba0d3819`): delivered
+  SET identical on all 6,509 questions; delivered rate, r@12 and every rank
+  field identical on every bed (ERB 947k delivered 0.6809); only order moved —
+  722/6,509 questions (`delivered_gene_ids`), 60 of them with a different
+  `delivered_gold_rank` (LoCoMo 179/2378, CodeRAG solutions 92/663, CoSQA
+  90/500, CodeRAG docs 83/709, FinanceBench 15/150, EnronQA v2 84/500,
+  SWE-bench 10/489, MULoc 38/680, EnronQA padded 47/500, ERB 947k 38/470,
+  ERB 947k lean 46/470).
+
 ## 0.13.1 (2026-12-04)
 
 - **Release gate: merged-stack witness PASS, exact on all 11 beds.** The
