@@ -959,10 +959,10 @@ class RetrievalConfig:
     #                      but REJECTED for serving: delivery inverts on all 6
     #                      serving cells (see the receipt doc above).
     blend_mode: str = "scale_relative"      # legacy (DEPRECATED-FOR-REMOVAL) | scale_relative (default) | off
-    fts5_weight: float = 3.0                # cap-only in additive: cap = 2.0 × this (6.0)
+    fts5_weight: float = 12.0               # BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12)
     splade_weight: float = 3.5              # leading coeff == tier cap
-    tag_exact_weight: float = 3.0           # current weight × match_count
-    tag_prefix_weight: float = 1.5          # current weight × match_count
+    tag_exact_weight: float = 1.0           # reduced under BM25-dominant RRF
+    tag_prefix_weight: float = 0.5          # reduced under BM25-dominant RRF
     # Issue #327 (2026-07-31 tagger A/B, docs/benchmarks/2026-07-31-tagger-
     # ab-tag-flood.md): Tier-1 scores a flat weight per matched tag with no
     # corpus-frequency discipline, so a tag on 25%+ of the corpus ('cymatix'
@@ -994,7 +994,7 @@ class RetrievalConfig:
     # Default == old literal, so untouched configs are bit-identical.
     sema_boost_weight: float = 2.0
     sema_cold_weight: float = 3.0           # current sim·3.0 multiplier
-    lex_anchor_weight: float = 1.5          # idf coeff; cap = 2.0 × this (3.0)
+    lex_anchor_weight: float = 0.75         # idf coeff; reduced under BM25-dominant RRF
     harmonic_weight: float = 1.0            # per-link weight; cap = 3.0 × this (3.0)
     # #431: execute oversized harmonic pools using temporary candidate
     # storage. Off until paired measurements on a populated link bed pass.
@@ -1104,12 +1104,21 @@ class RetrievalConfig:
     # (rerank_enabled False reproduces the pre-#341 pipeline byte-for-byte);
     # measured effect + cost live in
     # docs/benchmarks/2026-08-07-rerank-wiring-receipts.md.
-    rerank_enabled: bool = False            # Master switch; false = Stage 3 skipped entirely
-    # Candidates fed through the cross-encoder before the pool is cut back
+    rerank_enabled: bool = True             # Master switch; true with model-free "coverage" rerank by default
+    # Candidates fed through the reranker before the pool is cut back
     # to max_genes. Must be >= 1 (enforced in __post_init__) — rerank over
     # zero candidates is a config error, not a silent no-op.
     rerank_depth: int = 50
-    rerank_model: str = DEFAULT_RERANK_MODEL  # HF cross-encoder model ID — shares the literal with IngestionConfig.rerank_model above
+    rerank_model: str = "coverage"          # Model-free Rust/Python coverage rerank by default (no neural model loaded)
+    # Opt-in profile-specific parent-folder entity+period pre-filter for
+    # filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12).
+    # Keep false for multi-folder email/chat/code corpora.
+    filing_scope_enabled: bool = False
+    # Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries
+    # with >= N non-stopword terms fall back to FTS5 Porter stemming + OR
+    # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
+    long_query_fts5_min_terms: int = 10
+    long_query_fts5_fallback: bool = True
     # Per-query-class override, same resolution contract as
     # rerank_combinator_by_class above (see resolve_class_flag in
     # retrieval/rerank_combinators.py): an explicit class key wins, else
@@ -2318,6 +2327,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             rerank_enabled=bool(r.get("rerank_enabled", cfg.retrieval.rerank_enabled)),
             rerank_depth=int(r.get("rerank_depth", cfg.retrieval.rerank_depth)),
             rerank_model=str(r.get("rerank_model", cfg.retrieval.rerank_model)),
+            filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
+            long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
+            long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
             rerank_enabled_by_class=dict(
                 r.get(
                     "rerank_enabled_by_class",

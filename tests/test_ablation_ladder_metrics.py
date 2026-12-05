@@ -252,7 +252,8 @@ def test_rerank_off_arm_is_identity_dropped_when_base_config_is_off():
     lad = _load_ladder()
     from cymatix_context.config import CymatixConfig
 
-    cfg = CymatixConfig()          # ships rerank_enabled=False
+    cfg = CymatixConfig()
+    cfg.retrieval.rerank_enabled = False
     assert lad.arm_is_identity(cfg, _arm(lad, "rerank_off")) is not None
     assert lad.arm_is_identity(cfg, _arm(lad, "rerank_on")) is None
     cfg.retrieval.rerank_enabled = True
