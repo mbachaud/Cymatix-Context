@@ -1140,8 +1140,17 @@ def run_arm(
     rank_dump: int = 0,
     tracer: Any = None,
     trace_session_id: str = "ladder",
+    on_record: Optional[Any] = None,
+    n_total: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Build a manager for *arm*, run every needle, return the receipt row.
+
+    ``on_record(record, aux)`` (default None = off) is called once per needle,
+    right after its record is complete, with ``aux`` holding what the row's
+    aggregates need beyond the record (raw wall ms, raw signal timings, scored,
+    tier keys, classifier/cold-tier flags, cymatics calls, this needle's
+    errors). ``n_total`` (default ``len(needles)``) is the needle count the
+    per-needle ``recall_contribution`` divides by, for a shard of a larger run.
 
     ``per_query`` attaches the per-needle basis (see ``per_query_record``).
     Off by default: the row is byte-identical to the pre-flag shape when it is
@@ -1234,10 +1243,17 @@ def run_arm(
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"warmup: {type(exc).__name__}: {exc}")
 
+        n_rec = len(needles) if n_total is None else n_total
+
+        def _emit(record: Dict[str, Any], aux: Dict[str, Any]) -> None:
+            if on_record is not None:
+                on_record(record, aux)
+
         with _CallProbe(cymatics_mod, "query_spectrum") as cymatics_probe:
             for needle in needles:
                 name = needle["name"]
                 gold = gold_by_needle.get(name, set())
+                cym0, err0 = cymatics_probe.count, len(errors)
                 t0 = time.perf_counter()
                 # #341 review fix: mark the ring immediately BEFORE this
                 # call. context_manager._pipeline_events is a process-
@@ -1279,7 +1295,7 @@ def run_arm(
                     # also a delivered-gold miss: nothing was delivered.
                     error_record = per_query_record(
                         name, gold_ranks=[], first_rank=None, k=k,
-                        n_queries=len(needles), wall_ms=wall_ms, signal_ms={},
+                        n_queries=n_rec, wall_ms=wall_ms, signal_ms={},
                         error=detail,
                     )
                     error_record.update(delivered_gold_fields([], set(gold)))
@@ -1303,6 +1319,12 @@ def run_arm(
                     if per_query:
                         error_record["stage_provenance"] = stage_capture.report()
                     records.append(error_record)
+                    _emit(error_record, {
+                        "wall_ms": wall_ms, "signal": None, "scored": False,
+                        "tier_keys": [], "classifier": False, "cold": False,
+                        "cymatics_calls": cymatics_probe.count - cym0,
+                        "errors": errors[err0:],
+                    })
                     continue
                 wall_ms = (time.perf_counter() - t0) * 1000.0
                 latencies.append(wall_ms)
@@ -1326,7 +1348,7 @@ def run_arm(
                     delivered_gold_hits += 1
                 record = per_query_record(
                     name, gold_ranks=ranks, first_rank=first, k=k,
-                    n_queries=len(needles), wall_ms=wall_ms, signal_ms=sig,
+                    n_queries=n_rec, wall_ms=wall_ms, signal_ms=sig,
                 )
                 record.update(dg_fields)
                 # Grain-size ladder: how much the packet actually carried.
@@ -1363,16 +1385,25 @@ def run_arm(
                         session_id=trace_session_id)
 
                 contribs = getattr(manager.genome, "last_tier_contributions", None) or {}
+                needle_tiers: set = set()
                 for per_gene in contribs.values():
-                    tier_keys.update(per_gene.keys())
+                    needle_tiers.update(per_gene.keys())
+                tier_keys.update(needle_tiers)
 
                 meta = getattr(window, "metadata", None) or {}
                 if "classifier" in meta:
                     classifier_metadata_queries += 1
                 # build_context resets this per turn (context_manager.py:1844),
                 # so reading it after the call is a per-query observation.
-                if getattr(manager, "_last_cold_tier_used", False):
+                cold_used = bool(getattr(manager, "_last_cold_tier_used", False))
+                if cold_used:
                     cold_tier_queries += 1
+                _emit(record, {
+                    "wall_ms": wall_ms, "signal": sig, "scored": bool(scores),
+                    "tier_keys": sorted(needle_tiers), "classifier": "classifier" in meta,
+                    "cold": cold_used, "cymatics_calls": cymatics_probe.count - cym0,
+                    "errors": errors[err0:],
+                })
 
         observables = {
             "signal_keys": sorted(signal_keys),
@@ -1441,7 +1472,231 @@ def run_arm(
     return row
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+# ── Sharded / checkpointed runs (--workers, --checkpoint-dir) ──────────────
+
+
+def shard_paths(ckpt_dir: Path, arm_name: str, shard: int) -> Tuple[Path, Path]:
+    """(per-needle checkpoint jsonl, shard-finished marker) for one shard."""
+    return (ckpt_dir / f"{arm_name}.shard{shard}.jsonl",
+            ckpt_dir / f"{arm_name}.shard{shard}.done.json")
+
+
+def read_checkpoint(path: Path) -> List[Dict[str, Any]]:
+    """Checkpoint lines in file order. A torn last line (the process died
+    mid-write) is dropped, so its needle simply runs again."""
+    out: List[Dict[str, Any]] = []
+    if not path.exists():
+        return out
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def run_shard(
+    arm: Arm,
+    *,
+    shard: int,
+    workers: int,
+    ckpt_dir: Path,
+    genome_path: str,
+    config_path: Optional[str],
+    needles: Sequence[Mapping[str, str]],
+    gold_by_needle: Mapping[str, set],
+    k: int,
+    per_query: bool,
+    rank_dump: int,
+) -> Dict[str, Any]:
+    """Run needles[shard::workers] of *arm*, appending one checkpoint line per
+    needle, skipping needles already checkpointed. Writes the done marker last
+    and returns it. A shard whose marker exists is not run again."""
+    ck, done = shard_paths(ckpt_dir, arm.name, shard)
+    if done.exists():
+        return json.loads(done.read_text(encoding="utf-8"))
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    have = {line["record"]["needle"] for line in read_checkpoint(ck)}
+    todo = [n for n in needles[shard::workers] if n["name"] not in have]
+    with open(ck, "a", encoding="utf-8") as fh:
+        def _append(record: Dict[str, Any], aux: Dict[str, Any]) -> None:
+            fh.write(json.dumps({"record": record, "aux": aux}) + "\n")
+            fh.flush()
+
+        row = run_arm(
+            arm, genome_path=genome_path, config_path=config_path, needles=todo,
+            gold_by_needle=gold_by_needle, k=k, per_query=per_query,
+            rank_dump=rank_dump, on_record=_append, n_total=len(needles),
+        )
+    if row.get("skipped"):
+        return {"skipped": row}
+    needle_errs = {e for line in read_checkpoint(ck) for e in line["aux"].get("errors", [])}
+    marker = {
+        "shard": shard, "workers": workers, "ran_now": len(todo), "resumed": len(have),
+        "warmup_ran": row["warmup_ran"] or not todo,
+        "encoder_url": row["encoder_url"], "dense_codec_class": row["dense_codec_class"],
+        "synonym_expansions": row["observables"]["synonym_expansions"],
+        "run_errors": [e for e in row["errors"] if e not in needle_errs],
+    }
+    done.write_text(json.dumps(marker) + "\n", encoding="utf-8")
+    return marker
+
+
+def merge_shards(
+    arm: Arm,
+    *,
+    ckpt_dir: Path,
+    workers: int,
+    needles: Sequence[Mapping[str, str]],
+    k: int,
+    per_query: bool,
+) -> Dict[str, Any]:
+    """Assemble the arm's receipt row from its shard checkpoints, in needle
+    order, with the same aggregate definitions as run_arm."""
+    by_name: Dict[str, Dict[str, Any]] = {}
+    markers: List[Dict[str, Any]] = []
+    for s in range(workers):
+        ck, done = shard_paths(ckpt_dir, arm.name, s)
+        for line in read_checkpoint(ck):
+            by_name[line["record"]["needle"]] = line
+        markers.append(json.loads(done.read_text(encoding="utf-8")))
+    for m in markers:
+        if "skipped" in m:
+            return m["skipped"]
+    missing = [n["name"] for n in needles if n["name"] not in by_name]
+    if missing:
+        raise RuntimeError(f"{arm.name}: {len(missing)} needles missing from checkpoints, "
+                           f"e.g. {missing[:3]}")
+    lines = [by_name[n["name"]] for n in needles]
+    records = [ln["record"] for ln in lines]
+    auxes = [ln["aux"] for ln in lines]
+
+    first_ranks = [r["rank_of_first_gold"] for r in records]
+    final_ranks = [r.get("final_rank_of_first_gold") for r in records]
+    all_ranks = [x for r in records for x in r["gold_ranks"]]
+    hit_ranks = [r for r in first_ranks if r is not None]
+    recall_val = recall_at_k(first_ranks, k)
+    delivered_rate = delivered_gold_rate(records)
+    signals = [a["signal"] for a in auxes if a["signal"] is not None]
+    signal_keys: set = set()
+    tier_keys: set = set()
+    for a in auxes:
+        signal_keys.update((a["signal"] or {}).keys())
+        tier_keys.update(a["tier_keys"])
+    errors = [e for a in auxes for e in a.get("errors", [])]
+    for m in markers:
+        errors.extend(m.get("run_errors", []))
+    dense_codec = markers[0]["dense_codec_class"]
+    row: Dict[str, Any] = {
+        "arm": arm.name,
+        "knobs_changed": dict(arm.knobs),
+        "gate": arm.gate,
+        "arm_valid": None,
+        "validation": arm.validation,
+        "validation_detail": "",
+        "recall_at_k": recall_val,
+        "final_recall_at_k": recall_at_k(final_ranks, k),
+        "mean_rank_of_gold": (round(statistics.mean(hit_ranks), 2) if hit_ranks else None),
+        "median_rank_of_gold": median_or_none(hit_ranks),
+        "gold_found_queries": len(hit_ranks),
+        "gold_ranks_total": len(all_ranks),
+        "delivered_gold_queries": sum(1 for r in records if r.get("delivered_gold")),
+        "delivered_gold_rate": delivered_rate,
+        "pool_delivery_gap": round(recall_val - delivered_rate, 4),
+        "queries_with_scores": sum(1 for a in auxes if a["scored"]),
+        "latency_ms": {
+            "p50": percentile([a["wall_ms"] for a in auxes], 50),
+            "p95": percentile([a["wall_ms"] for a in auxes], 95),
+        },
+        "signal_ms_median": layer_signal_medians(signals),
+        "n_queries": len(needles),
+        "warmup_ran": all(m["warmup_ran"] for m in markers),
+        "encoder_url": markers[0]["encoder_url"],
+        "dense_codec_class": dense_codec,
+        "remote_dense": bool(dense_codec and dense_codec.startswith("Remote")),
+        "observables": {
+            "signal_keys": sorted(signal_keys),
+            "tier_keys": sorted(tier_keys),
+            "classifier_metadata_queries": sum(1 for a in auxes if a["classifier"]),
+            "synonym_expansions": markers[0]["synonym_expansions"],
+            "cymatics_calls": sum(a["cymatics_calls"] for a in auxes),
+            "cold_tier_queries": sum(1 for a in auxes if a["cold"]),
+        },
+        "errors": errors,
+    }
+    if per_query:
+        row["per_query"] = records
+    return row
+
+
+def _count_lines(path: Path) -> int:
+    try:
+        with open(path, "rb") as fh:
+            return sum(1 for _ in fh)
+    except OSError:
+        return 0
+
+
+def run_arm_sharded(
+    arm: Arm,
+    *,
+    workers: int,
+    ckpt_dir: Path,
+    raw_argv: Sequence[str],
+    genome_path: str,
+    config_path: Optional[str],
+    needles: Sequence[Mapping[str, str]],
+    gold_by_needle: Mapping[str, set],
+    k: int,
+    per_query: bool,
+    rank_dump: int,
+    progress_s: float,
+) -> Dict[str, Any]:
+    """Run *arm* as ``workers`` shards (in-process when 1, else one child
+    process per shard re-running this script with ``--_shard``), print
+    progress from the checkpoint files, then merge."""
+    if workers == 1:
+        run_shard(arm, shard=0, workers=1, ckpt_dir=ckpt_dir, genome_path=genome_path,
+                  config_path=config_path, needles=needles, gold_by_needle=gold_by_needle,
+                  k=k, per_query=per_query, rank_dump=rank_dump)
+    else:
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        procs = []
+        for s in range(workers):
+            if shard_paths(ckpt_dir, arm.name, s)[1].exists():
+                continue
+            cmd = [sys.executable, str(Path(__file__).resolve()), *raw_argv,
+                   "--_shard", str(s), "--_arm", arm.name]
+            log = open(ckpt_dir / f"{arm.name}.shard{s}.log", "a", encoding="utf-8")
+            procs.append((s, subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                              creationflags=no_window), log))
+        total = len(needles)
+        start_done = sum(_count_lines(shard_paths(ckpt_dir, arm.name, s)[0]) for s in range(workers))
+        t0 = time.time()
+        last = 0.0
+        while any(p.poll() is None for _, p, _ in procs):
+            time.sleep(1.0)
+            if time.time() - last >= progress_s:
+                last = time.time()
+                done_n = sum(_count_lines(shard_paths(ckpt_dir, arm.name, s)[0])
+                             for s in range(workers))
+                rate = (done_n - start_done) / max(last - t0, 1e-9)
+                eta = (total - done_n) / rate if rate > 0 else float("inf")
+                print(f"  progress {arm.name}: {done_n}/{total} needles, "
+                      f"{rate:.1f}/s, eta {eta / 60:.1f} min", flush=True)
+        for s, p, log in procs:
+            log.close()
+            if p.returncode != 0:
+                raise RuntimeError(f"{arm.name} shard {s} exited {p.returncode}; see "
+                                   f"{ckpt_dir / f'{arm.name}.shard{s}.log'} (rerun resumes)")
+    return merge_shards(arm, ckpt_dir=ckpt_dir, workers=workers, needles=needles,
+                        k=k, per_query=per_query)
+
+
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="In-process per-layer ablation probe (ERB beds).",
     )
@@ -1477,7 +1732,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                          "off (default): background autobuild disabled, index "
                          "left as on the bed; prebuild: build it synchronously "
                          "before the first query and record the time")
-    args = ap.parse_args(argv)
+    ap.add_argument("--workers", type=int, default=1,
+                    help="split each arm's needles across N worker processes "
+                         "(needle i -> worker i %% N; each loads its own manager "
+                         "and runs its own untimed warmup) and merge the "
+                         "receipt in needle order. Ranks, recall, final recall "
+                         "and the delivered set equal the serial run; the order "
+                         "of delivered_gene_ids inside a packet can differ, as it "
+                         "does for any change of needle order (it depends on the "
+                         "queries a process ran before). wall_ms is measured "
+                         "under N-way load. 1 (default) = the serial in-process loop")
+    ap.add_argument("--checkpoint-dir", default="", dest="checkpoint_dir",
+                    help="append one line per finished needle to "
+                         "<dir>/<arm>.shard<i>.jsonl and resume from it: a "
+                         "rerun skips needles already there. Implied (as "
+                         "<out>.ckpt) when --workers > 1; empty with "
+                         "--workers 1 = no checkpoint, receipt unchanged")
+    ap.add_argument("--progress-s", type=float, default=60.0, dest="progress_s",
+                    help="with --workers > 1: seconds between progress lines")
+    # internal: one shard of a --workers run (set by the coordinator)
+    ap.add_argument("--_shard", type=int, default=None, dest="shard", help=argparse.SUPPRESS)
+    ap.add_argument("--_arm", default="", dest="shard_arm", help=argparse.SUPPRESS)
+    return ap
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = build_parser().parse_args(raw_argv)
+    if args.workers < 1:
+        print("--workers must be >= 1", file=sys.stderr)
+        return 2
 
     resolved_path = _resolve(args.resolved)
     gold_path = _resolve(args.gold)
@@ -1493,11 +1777,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not Path(genome_path).exists():
         print(f"genome not found: {genome_path}", file=sys.stderr)
         return 2
-    # Before any store opens: pin the covering-index state for this run.
-    cover_index = apply_cover_index_mode(args.cover_index, genome_path)
-    print(f"cover-index: mode={cover_index['mode']} "
-          f"present_at_start={cover_index['index_present_at_start']} "
-          f"prebuild_s={cover_index['prebuild_elapsed_s']}", flush=True)
+    # Before any store opens: pin the covering-index state for this run. A
+    # shard child inherits the coordinator's choice (env included) instead.
+    cover_index: Dict[str, Any] = {}
+    if args.shard is None:
+        cover_index = apply_cover_index_mode(args.cover_index, genome_path)
+        print(f"cover-index: mode={cover_index['mode']} "
+              f"present_at_start={cover_index['index_present_at_start']} "
+              f"prebuild_s={cover_index['prebuild_elapsed_s']}", flush=True)
     os.environ["CYMATIX_GENOME_PATH"] = genome_path
 
     config_path: Optional[str] = None
@@ -1507,6 +1794,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"config not found: {candidate}", file=sys.stderr)
             return 2
         config_path = str(candidate)
+
+    out_path = _resolve(args.out)
+    ckpt_dir: Optional[Path] = None
+    if args.checkpoint_dir:
+        ckpt_dir = _resolve(args.checkpoint_dir)
+    elif args.workers > 1:
+        ckpt_dir = out_path.parent / (out_path.name + ".ckpt")
+    if ckpt_dir is not None and args.trace_dir:
+        print("--trace-dir is not supported with --workers/--checkpoint-dir", file=sys.stderr)
+        return 2
+
+    if args.shard is not None:
+        arm = next((a for a in ARMS if a.name == args.shard_arm), None)
+        if arm is None or ckpt_dir is None:
+            print(f"bad shard invocation: arm={args.shard_arm!r} ckpt={ckpt_dir}", file=sys.stderr)
+            return 2
+        marker = run_shard(arm, shard=args.shard, workers=args.workers, ckpt_dir=ckpt_dir,
+                           genome_path=genome_path, config_path=config_path, needles=needles,
+                           gold_by_needle=gold_by_needle, k=args.k, per_query=args.per_query,
+                           rank_dump=args.rank_dump)
+        print(f"shard {args.shard}/{args.workers} {arm.name}: "
+              f"ran {marker.get('ran_now')} resumed {marker.get('resumed')}", flush=True)
+        return 0
 
     from cymatix_context.config import load_config
 
@@ -1546,18 +1856,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.trace_dir:
         tracer = build_ladder_tracer(_resolve(args.trace_dir), args.trace_level)
     for arm in selected:
-        row = run_arm(
-            arm,
-            genome_path=genome_path,
-            config_path=config_path,
-            needles=needles,
-            gold_by_needle=gold_by_needle,
-            k=args.k,
-            per_query=args.per_query,
-            rank_dump=args.rank_dump,
-            tracer=tracer,
-            trace_session_id=f"ladder-{args.stamp}" if args.stamp else "ladder",
-        )
+        if ckpt_dir is not None:
+            row = run_arm_sharded(
+                arm, workers=args.workers, ckpt_dir=ckpt_dir, raw_argv=raw_argv,
+                genome_path=genome_path, config_path=config_path, needles=needles,
+                gold_by_needle=gold_by_needle, k=args.k, per_query=args.per_query,
+                rank_dump=args.rank_dump, progress_s=args.progress_s,
+            )
+        else:
+            row = run_arm(
+                arm,
+                genome_path=genome_path,
+                config_path=config_path,
+                needles=needles,
+                gold_by_needle=gold_by_needle,
+                k=args.k,
+                per_query=args.per_query,
+                rank_dump=args.rank_dump,
+                tracer=tracer,
+                trace_session_id=f"ladder-{args.stamp}" if args.stamp else "ladder",
+            )
         if row.get("skipped"):
             rows.append(row)
             print(f"  SKIP {arm.name}: {row['validation']}", file=sys.stderr)
@@ -1622,6 +1940,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "cover_index": cover_index,
         "arms": rows,
     }
+    if ckpt_dir is not None:
+        # Only on a sharded/checkpointed run: the default receipt shape is unchanged.
+        payload["workers"] = args.workers
+        payload["checkpoint_dir"] = str(ckpt_dir)
+        payload["workers_note"] = (
+            "needle i ran in worker i % workers, each with its own manager and "
+            "untimed warmup; per-needle records are merged back in needle order "
+            "and the aggregates recomputed from them. Every aggregate, rank and "
+            "the delivered set per needle equal a serial run; the ORDER of "
+            "delivered_gene_ids (and so delivered_gold_rank) can differ on some "
+            "needles, because packet assembly order currently depends on the "
+            "queries a process ran before (a serial run in reversed needle order "
+            "shows the same effect). wall_ms / latency_ms were measured under "
+            "that many concurrent workers.")
     if tracer is not None:
         payload.update(finalize_ladder_trace(
             tracer, _resolve(args.trace_dir), args.trace_level))
