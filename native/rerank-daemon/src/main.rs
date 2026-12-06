@@ -1,0 +1,296 @@
+//! Rust ONNX Runtime cross-encoder reranker daemon for cymatix-context.
+//!
+//! Speaks the exact HTTP JSON contract of ``cymatix_context/encoder_daemon.py``:
+//! - ``GET  /health``        -> ``{"status": "ok", "family": "rerank", ...}``
+//! - ``GET  /ready``         -> ``{"ready": true, "families": ["rerank"], ...}``
+//! - ``POST /encode/rerank`` -> accepts ``{"query": str, "texts": [str, ...]}``
+//!                              returns ``{"scores": [f32, ...], "elapsed_ms": f64}``
+//!
+//! Point ``CYMATIX_ENCODER_DAEMON_URL=http://127.0.0.1:11438`` (or
+//! ``[encoder_daemon] url``) at this process; ``backends/rerank_backend.py``
+//! and ``backends/encoder_client.py`` use it with zero Python changes.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use anyhow::{Context, Result};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use clap::Parser;
+use ndarray::Array2;
+use ort::session::builder::GraphOptimizationLevel;
+use ort::session::Session;
+use serde::{Deserialize, Serialize};
+use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
+use tokio::sync::Mutex;
+
+#[derive(Parser, Debug)]
+#[command(name = "cymatix-rerank-daemon", about = "Fast Rust ONNX Runtime cross-encoder daemon")]
+struct Args {
+    /// Path to exported ONNX cross-encoder model (e.g. bge-reranker-v2-m3.onnx or minilm-l6.onnx).
+    #[arg(long, env = "CYMATIX_RERANK_ONNX")]
+    model: PathBuf,
+
+    /// Path to HuggingFace tokenizer.json matching the ONNX model.
+    #[arg(long, env = "CYMATIX_RERANK_TOKENIZER")]
+    tokenizer: PathBuf,
+
+    /// Bind host.
+    #[arg(long, default_value = "127.0.0.1", env = "CYMATIX_RERANK_HOST")]
+    host: String,
+
+    /// Bind port (defaults to encoder_daemon port 11438).
+    #[arg(long, default_value_t = 11438, env = "CYMATIX_RERANK_PORT")]
+    port: u16,
+
+    /// Max token length per (query, doc) pair. Use 512..2048 for long-context rerankers
+    /// (e.g. bge-reranker-v2-m3 / ModernBERT) so long corporate emails aren't truncated.
+    #[arg(long, default_value_t = 512, env = "CYMATIX_RERANK_MAX_LENGTH")]
+    max_length: usize,
+
+    /// Max batch size per ONNX Runtime forward pass.
+    #[arg(long, default_value_t = 32, env = "CYMATIX_RERANK_BATCH_SIZE")]
+    batch_size: usize,
+
+    /// CPU intra-op threads (used when CUDA/TensorRT EP is not active).
+    #[arg(long, default_value_t = 8, env = "CYMATIX_RERANK_THREADS")]
+    intra_threads: usize,
+}
+
+struct AppState {
+    session: Mutex<Session>,
+    tokenizer: Tokenizer,
+    model_name: String,
+    provider: String,
+    max_length: usize,
+    batch_size: usize,
+    has_token_type_ids: bool,
+}
+
+#[derive(Deserialize)]
+struct RerankRequest {
+    query: String,
+    texts: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RerankResponse {
+    scores: Vec<f32>,
+    elapsed_ms: f64,
+    provider: String,
+}
+
+#[derive(Serialize)]
+struct HealthResponse {
+    status: &'static str,
+    ready: bool,
+    model: String,
+    provider: String,
+    max_length: usize,
+    families: Vec<&'static str>,
+}
+
+fn build_session(args: &Args) -> Result<(Session, String, bool)> {
+    let mut builder = Session::builder()?
+        .with_optimization_level(GraphOptimizationLevel::Level3)?
+        .with_intra_threads(args.intra_threads)?;
+
+    #[allow(unused_mut)]
+    let mut provider = "CPUExecutionProvider".to_string();
+
+    #[cfg(feature = "tensorrt")]
+    {
+        if let Ok(b) = builder.with_execution_providers([
+            ort::execution_providers::TensorRTExecutionProvider::default()
+                .with_fp16(true)
+                .build(),
+            ort::execution_providers::CUDAExecutionProvider::default().build(),
+        ]) {
+            builder = b;
+            provider = "TensorRT-FP16".to_string();
+        }
+    }
+
+    #[cfg(all(feature = "cuda", not(feature = "tensorrt")))]
+    {
+        if let Ok(b) = builder.with_execution_providers([
+            ort::execution_providers::CUDAExecutionProvider::default().build(),
+        ]) {
+            builder = b;
+            provider = "CUDAExecutionProvider".to_string();
+        }
+    }
+
+    let session = builder
+        .commit_from_file(&args.model)
+        .with_context(|| format!("failed to load ONNX model: {}", args.model.display()))?;
+
+    let has_token_type_ids = session.inputs.iter().any(|i| i.name == "token_type_ids");
+    Ok((session, provider, has_token_type_ids))
+}
+
+fn build_tokenizer(path: &PathBuf, max_length: usize) -> Result<Tokenizer> {
+    let mut tok = Tokenizer::from_file(path)
+        .map_err(|e| anyhow::anyhow!("failed to load tokenizer {}: {e}", path.display()))?;
+    tok.with_truncation(Some(TruncationParams {
+        max_length,
+        ..Default::default()
+    }))
+    .map_err(|e| anyhow::anyhow!("truncation config failed: {e}"))?;
+    tok.with_padding(Some(PaddingParams {
+        strategy: PaddingStrategy::BatchLongest,
+        ..Default::default()
+    }));
+    Ok(tok)
+}
+
+async fn health(State(st): State<Arc<AppState>>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok",
+        ready: true,
+        model: st.model_name.clone(),
+        provider: st.provider.clone(),
+        max_length: st.max_length,
+        families: vec!["rerank"],
+    })
+}
+
+async fn encode_rerank(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<RerankRequest>,
+) -> Result<Json<RerankResponse>, (StatusCode, String)> {
+    let t0 = Instant::now();
+    if req.texts.is_empty() {
+        return Ok(Json(RerankResponse {
+            scores: Vec::new(),
+            elapsed_ms: 0.0,
+            provider: st.provider.clone(),
+        }));
+    }
+
+    let mut all_scores: Vec<f32> = Vec::with_capacity(req.texts.len());
+    for chunk in req.texts.chunks(st.batch_size) {
+        let pairs: Vec<(String, String)> = chunk
+            .iter()
+            .map(|doc| (req.query.clone(), doc.clone()))
+            .collect();
+
+        let encodings = st
+            .tokenizer
+            .encode_batch(pairs, true)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("tokenize error: {e}")))?;
+
+        let batch = encodings.len();
+        let seq_len = encodings.iter().map(|e| e.get_ids().len()).max().unwrap_or(1);
+
+        let mut input_ids = vec![0i64; batch * seq_len];
+        let mut attn_mask = vec![0i64; batch * seq_len];
+        let mut type_ids = vec![0i64; batch * seq_len];
+
+        for (b, enc) in encodings.iter().enumerate() {
+            let row = b * seq_len;
+            for (s, &id) in enc.get_ids().iter().enumerate() {
+                input_ids[row + s] = id as i64;
+            }
+            for (s, &m) in enc.get_attention_mask().iter().enumerate() {
+                attn_mask[row + s] = m as i64;
+            }
+            for (s, &t) in enc.get_type_ids().iter().enumerate() {
+                type_ids[row + s] = t as i64;
+            }
+        }
+
+        let ids_arr = Array2::from_shape_vec((batch, seq_len), input_ids)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let mask_arr = Array2::from_shape_vec((batch, seq_len), attn_mask)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+        let sess = st.session.lock().await;
+        let outputs = if st.has_token_type_ids {
+            let type_arr = Array2::from_shape_vec((batch, seq_len), type_ids)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            sess.run(ort::inputs![
+                "input_ids" => ids_arr,
+                "attention_mask" => mask_arr,
+                "token_type_ids" => type_arr
+            ]
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?)
+        } else {
+            sess.run(ort::inputs![
+                "input_ids" => ids_arr,
+                "attention_mask" => mask_arr
+            ]
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?)
+        }
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("ort run error: {e}")))?;
+
+        let logits = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits: {e}")))?;
+
+        let shape = logits.shape();
+        if shape.len() == 2 && shape[1] >= 1 {
+            let col = shape[1] - 1;
+            for b in 0..shape[0] {
+                all_scores.push(logits[[b, col]]);
+            }
+        } else {
+            all_scores.extend(logits.iter().copied());
+        }
+    }
+
+    Ok(Json(RerankResponse {
+        scores: all_scores,
+        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+        provider: st.provider.clone(),
+    }))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt::init();
+    let args = Args::parse();
+
+    let (session, provider, has_token_type_ids) = build_session(&args)?;
+    let tokenizer = build_tokenizer(&args.tokenizer, args.max_length)?;
+    let model_name = args
+        .model
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "unknown.onnx".to_string());
+
+    tracing::info!(
+        "Loaded {} on {} (max_length={}, batch_size={}, token_type_ids={})",
+        model_name,
+        provider,
+        args.max_length,
+        args.batch_size,
+        has_token_type_ids
+    );
+
+    let state = Arc::new(AppState {
+        session: Mutex::new(session),
+        tokenizer,
+        model_name,
+        provider,
+        max_length: args.max_length,
+        batch_size: args.batch_size,
+        has_token_type_ids,
+    });
+
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/ready", get(health))
+        .route("/encode/rerank", post(encode_rerank))
+        .with_state(state);
+
+    let addr: SocketAddr = format!("{}:{}", args.host, args.port).parse()?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!("cymatix-rerank-daemon listening on http://{}", addr);
+    axum::serve(listener, app).await?;
+    Ok(())
+}

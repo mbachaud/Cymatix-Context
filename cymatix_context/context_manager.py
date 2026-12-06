@@ -2485,6 +2485,37 @@ class CymatixContextManager:
         self._last_shadow_pool = _tier.shadow_pool
         self._last_shadow_scores = _tier.shadow_scores
 
+        # Opt-in dynamic r@1..2 tight-packet pruning (targets <1 invalid extra doc).
+        _tight_env = os.environ.get("CYMATIX_TIGHT_PACKET")
+        _use_tight_packet = (
+            _tight_env.strip().lower() in ("1", "true", "on", "yes")
+            if _tight_env is not None
+            else bool(getattr(_budget_cfg, "tight_packet_enabled", False))
+        )
+        if _use_tight_packet and candidates:
+            from .retrieval.tight_packet import select_tight_packet
+            _tp = select_tight_packet(
+                query,
+                [g.gene_id for g in candidates],
+                [g.content or "" for g in candidates],
+                [float((query_scores or {}).get(g.gene_id, 0.0)) for g in candidates],
+                [(tier_contribs or {}).get(g.gene_id, {}) for g in candidates],
+            )
+            if _tp.tier == "abstain":
+                _abstain_win = self._build_abstain_window(
+                    query=query,
+                    effective_decoder_prompt=effective_decoder_prompt,
+                    top_score=_tp.top1_cov,
+                    ratio=_tp.top12_sep,
+                    reason="tight_packet_abstain",
+                )
+                _abstain_win.retrieval_scores = query_scores
+                _abstain_win.tier_contributions = tier_contribs
+                return _abstain_win
+            _keep_set = set(_tp.selected_ids)
+            candidates = [g for g in candidates if g.gene_id in _keep_set]
+            budget_tier = "tight"
+
         # Step 3.6: Apply classifier assembly cap.
         # Invariant: classifier can only LOWER the assembled document count.
         # It cannot raise it, and it cannot reduce retrieval depth — the
