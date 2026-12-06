@@ -43,7 +43,7 @@ install two or three extras, not `[all]`.
 |---|---|---|
 | *(core)* | HTTP server, `/context`, `/context/packet`, FTS5 retrieval | Always — it is the base wheel |
 | `cpu` | The spaCy NER ingest tagger | You set `[ingestion] tagger_impl = "spacy"`. On 0.13.1 and earlier spaCy is the only tagger, so it is needed for any ingest; after 0.13.1 the default rules tagger needs no extra |
-| `embeddings` | `numpy` + `sentence-transformers`: the SEMA codec and the BGE-M3 dense recall path | You opt in to dense recall or cold-tier retrieval (both default-off) |
+| `embeddings` | `numpy` + `sentence-transformers`: the SEMA codec (and, on 0.13.1 and earlier, the BGE-M3 dense recall path, removed after 0.13.1) | You opt in to SEMA or cold-tier retrieval (both default-off) |
 | `mcp` | `python -m cymatix_context.mcp_server` | Claude Code, Codex, Gemini CLI, Antigravity, or any MCP host |
 | `ast` | Tree-sitter chunking for Python / Rust / JS / TS | You ingest source code, not just prose |
 | `nli` | Standalone `torch` + `transformers` for the DeBERTa backend | You flipped the compressor backend to `"deberta"` |
@@ -64,7 +64,7 @@ Two things that have bitten operators:
   you want the tray.
 - `[embeddings]` transitively pulls `torch`. Per `docs/SETUP.md`: if you do
   not need semantic retrieval you do not need torch — skip the extra and
-  accept that the ΣĒMA-cosine tier and dense recall become no-ops. Note the
+  accept that the ΣĒMA-cosine tier becomes a no-op. Note the
   documented lean install set is still `[embeddings,cpu]`, because
   `docs/TROUBLESHOOTING.md` records the proxy as requiring `embeddings` for
   the SEMA cache; drop it only if you are running CLI-only and can test the
@@ -136,12 +136,12 @@ For a headless proxy instead of the CLI, the lean set is
   `enabled = true` and `roots = [...]` — default off, it runs inside the
   server, and `GET /sync/status` reports it
   ([#473](https://github.com/mbachaud/Cymatix-Context/pull/473), 0.11.0).
-- **Dense vectors are not written at ingest by default**
-  (`[ingestion] dense_embed_on_ingest = false` since 2026-08-19,
-  [#371](https://github.com/mbachaud/Cymatix-Context/issues/371)). If you
-  later opt in to dense recall, run
-  `python scripts/backfill_bgem3_v2.py genomes/main/genome.db` — the dense
-  tier retrieves nothing until the column is populated.
+- **No dense vectors are written at ingest.** On 0.13.1 and earlier
+  `[ingestion] dense_embed_on_ingest` was off by default (since 2026-08-19,
+  [#371](https://github.com/mbachaud/Cymatix-Context/issues/371)); after
+  0.13.1 BGE-M3 dense is removed entirely
+  ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) and the
+  knob is ignored.
 
 ## Verify
 

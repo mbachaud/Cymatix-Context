@@ -511,69 +511,23 @@ contract is enforced only by you.
 
 ---
 
-## Dense recall returns nothing / /context retrieval rate plateaus low
+## "dense_embedding_enabled has been removed" warning
 
-**Symptom.** `bench_needle_1000.py` retrieval rate stays under 30%;
-`/context` debug logs show
-`query_genes_dense_recall: empty matrix, falling back to lexical-only`.
-The knowledge store was ingested before the 7-stage merge, or pulled but never
-backfilled.
+**Symptom.** At startup the log warns once that
+`retrieval.dense_embedding_enabled` (or `ingestion.dense_embed_on_ingest`) has
+been removed and is ignored, and `/admin/config-dump` lists it under
+`deprecated_knobs_set`.
 
-**Cause.** Stage 2's backfill was not run after pulling the 7-stage
-merge. The `embedding_dense_v2 BLOB` column is empty; the in-memory
-dense matrix loader at `cymatix_context/genome.py` returns `[]` and
-emits a one-time WARN. Stage 2 promoted dense from a 12-candidate
-re-ranker to a parallel first-class recall source returning top-K=500
-over the full corpus (spec
-`docs/specs/2026-05-08-stage-2-dense-recall.md` §1). Without the v2
-column populated, dense recall silently degrades to lexical-only.
+**Cause.** BGE-M3 dense retrieval, its ingest-time write and
+`scripts/backfill_bgem3_v2.py` were removed after 0.13.1
+([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). Dense had
+been off by default since 2026-08-15.
 
-**Fix.**
-
-1. Stop cymatix:
-   ```bash
-   _stop_bench_cymatix.bat       # Windows bench helper
-   # Or Ctrl+C the uvicorn process
-   ```
-
-2. Snapshot-copy `genomes/main/genome.db` to a working location:
-   ```bash
-   cp genomes/main/genome.db genomes/main/genome.db.backfill-working
-   ```
-
-3. Run the backfill:
-   ```bash
-   python scripts/backfill_bgem3_v2.py \
-     genomes/main/genome.db.backfill-working
-   ```
-   Wall-clock estimate: ~30-90 min on CPU sentence-transformers
-   BGE-M3, ~5-15 min on GPU (FlagEmbedding). Idempotent and
-   resumable: rows with a non-NULL v2 BLOB are skipped (script
-   header at `scripts/backfill_bgem3_v2.py:1-22`).
-
-4. Verify the script ends with `coverage=100.00%`.
-
-5. Hot-swap the populated DB into place during a maintenance window:
-   ```bash
-   mv genomes/main/genome.db genomes/main/genome.db.pre-backfill
-   mv genomes/main/genome.db.backfill-working genomes/main/genome.db
-   ```
-
-6. Restart cymatix.
-
-**Verify.**
-```bash
-sqlite3 genomes/main/genome.db \
-  "SELECT COUNT(*) FROM genes WHERE embedding_dense_v2 IS NOT NULL;"
-sqlite3 genomes/main/genome.db "SELECT COUNT(*) FROM genes;"
-```
-Expected: both counts are equal. A delta means the backfill is
-incomplete — re-run step 3.
-
-**Prevention.** After every cymatix-context upgrade, check the
-changelog for new backfill operator actions. The post-merge runbook
-lives in `docs/operator-runbooks.md`; new backfills are also called
-out in the corresponding stage spec under `docs/specs/`.
+**Fix.** Delete the key from `cymatix.toml`. Deleted dense and ANN tuning keys
+(`dense_model`, `dense_pool_size`, `ann_threshold_mode`, ...) produce the
+loader's "Unknown keys" warning instead; delete those too. To run dense again,
+use 0.13.1 or check out tag `tombstone/encoders-v0.13.1`, where this entry has
+the old backfill runbook.
 
 ---
 

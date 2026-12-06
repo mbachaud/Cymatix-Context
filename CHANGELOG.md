@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- **Removed: BGE-M3 dense retrieval, dense ingest and the ANN gate (#593, PR B).**
+  Off by default since 2026-08-15 (four-scale isolation receipts measured
+  dense displacing gold at every scale). Gone:
+  - `backends/bgem3_codec.py`
+  - the dense tier in `query_docs`
+  - `query_docs_ann` with its threshold gate, dense pool floor and
+    margin-over-random calibration
+  - the dense matrix and the ingest-time dense encode
+  - the sharded stubs, the `dense_bgem3` admin component, the
+    `cymatix_ingest_vram_bytes` gauge and the `gemma` extra
+  - `scripts/backfill_bgem3_v2.py`, `scripts/bench_dense_recall_latency.py`
+    and eleven dense-only benchmark scripts
+
+  `[retrieval] dense_embedding_enabled` and `[ingestion] dense_embed_on_ingest`
+  still parse (old configs load) but are ignored and warn once. The dense and
+  ANN tuning keys are deleted outright; an old config that sets one gets the
+  loader's "Unknown keys" warning: `dense_embedding_dim`, `dense_model`,
+  `ann_*` (5), `dense_pool_floor_genes`, `dense_pool_size`, `dense_weight`,
+  `dense_additive_weight`, `dense_additive_min_cosine`,
+  `semantic_dense_additive_weight`, `semantic_broaden_routing`,
+  `[ingestion] dense_passage_char_cap`, `[hardware] dense_device`.
+
+  Unchanged:
+  - **Wire fields.** `agent.ann_threshold_mode` on `/context` and
+    `calibration.ann_threshold_mode` on `/health` keep their keys, frozen at
+    `"absolute"` (deprecated).
+  - **`query_type`.** Still accepted end to end, and inert.
+  - **Old stores.** They keep their `embedding_dense_v2` column,
+    `idx_genes_dense_v2_hot` index and `genome_calibration` table and open
+    unchanged. New ingests leave the column NULL, as default ingest always did.
+  - **`dense_cosine` histogram.** It keeps its name; only the cold-tier SEMA
+    arm records to it now.
+
+  Script changes:
+  - **`scripts/calibrate_thresholds.py`** is floors-only (report `version` 2;
+    `--genome` optional and recorded for provenance only).
+  - **`scripts/build_fixture_matrix.py`** no longer runs a dense backfill, so
+    new bench beds are smaller and carry NULL dense columns (`bed_bytes`
+    changes; retrieval at defaults never read them). Its shard salvage now
+    requires an explicit `<shard>.db.complete` marker instead of "100% dense
+    coverage"; shards built before this change carry no marker and are
+    rebuilt rather than trusted.
+  - **`ablation_ladder.py`** drops the `no_dense` and `dense_on` arms.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
 - **Removed: the Python encoder daemon and its dense, SPLADE and SEMA routes
   (#593, PR A).** `cymatix_context.encoder_daemon` is gone, along with the
   remote branches in the dense, SPLADE and SEMA seams; those encoders run

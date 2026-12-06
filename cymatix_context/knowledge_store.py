@@ -27,14 +27,7 @@ import time
 import urllib.parse
 import uuid
 from contextlib import contextmanager, nullcontext
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
-
-if TYPE_CHECKING:
-    # Annotation-only imports: numpy and the BGE-M3 codec are heavy,
-    # optional deps loaded lazily at their call sites.
-    import numpy as np
-
-    from .backends.bgem3_codec import BGEM3Codec
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .request_scoped import LastQueryValue, own_last
 from .serialized_conn import SerializedConnection
@@ -51,7 +44,7 @@ from .exceptions import PromoterMismatch
 from .hardware import SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .backends.sema_codec import decode_embedding, sema_vec_to_blob
-from .retrieval.measurement import current_capture, current_retrieval, trace_retrieval
+from .retrieval.measurement import current_retrieval, trace_retrieval
 
 log = logging.getLogger(__name__)
 
@@ -765,108 +758,6 @@ def _sqlite_variable_limit(conn) -> int:
     return limit if limit > 0 else _SQLITE_VARIABLE_LIMIT_FALLBACK
 
 
-def _dense_matrix_dtype():
-    """Resident dtype for the per-shard dense matrix (A2 RAM lever).
-
-    Default ``float32`` (byte-identical to the historical path). Set
-    ``CYMATIX_DENSE_MATRIX_DTYPE=float16`` to halve the resident dense-matrix
-    footprint at 100-shard scale (~3.3 GB -> ~1.65 GB); numpy promotes to
-    fp32 inside the matmul so cosine precision is unaffected -- only storage
-    shrinks. OFF by default because it is a real (if tiny) precision change.
-    """
-    import numpy as _np
-    val = os.environ.get("CYMATIX_DENSE_MATRIX_DTYPE", "float32").strip().lower()
-    return _np.float16 if val in ("float16", "fp16", "half") else _np.float32
-
-
-def apply_ann_gate(
-    scored: "list[tuple[str, float]]",
-    dense_hits: "list[tuple[str, float]]",
-    *,
-    threshold: float,
-    min_genes: int,
-    max_genes: int,
-    dense_pool_floor_genes: int = 0,
-) -> "list[str]":
-    """ANN pool cut: threshold + ``min_genes`` floor + ``max_genes`` cap,
-    plus the Issue #214 dense pool floor.
-
-    Pure function over ``(gene_id, score)`` pairs so the gate semantics are
-    unit-testable without a KnowledgeStore (``tests/test_dense_pool_floor.py``).
-
-    Parameters
-    ----------
-    scored:
-        Full union pool, sorted descending by score. Lexical-only candidates
-        carry the ``threshold - 0.01`` pin from ``query_docs_ann``;
-        dense-scored candidates carry their real cosine.
-    dense_hits:
-        The dense leg — ``(gene_id, cosine)`` sorted descending by cosine,
-        exactly as ``query_docs_dense_recall`` returns it.
-    dense_pool_floor_genes:
-        Issue #214. The margin-over-random calibration computes
-        ``mu + sigma_mult*sigma`` over RANDOM gene pairs; embedding
-        anisotropy can push that bound ABOVE every real query-doc cosine.
-        Measured twice, independently:
-
-        * cc-exchange embedding-upgrade L1b: calibrated threshold 0.779 sat
-          above the corpus max query-doc cosine ~0.713 (golds 0.46-0.68) —
-          0/5000 pool-doc chunks cleared the gate by dense, so the 200-pool
-          was built almost entirely from lexically-pinned docs;
-        * a 480-question ERB run with 70.0% never-surfaced golds (gold not
-          in top-10), corroborating an independent 67.2% measurement.
-
-        Pool membership is strictly upstream of fusion ranking, so no dense
-        re-weighting can recover candidates the gate already dropped. A
-        threshold that admits ZERO dense candidates is mis-calibration by
-        definition; the floor makes the dense leg degrade gracefully instead
-        of dying. When fewer than N dense-scored candidates survive the
-        legacy cut — but the dense leg HAD scored candidates — the top-N
-        dense hits by cosine are appended to the pool. They then compete
-        normally in downstream fusion scoring; nothing else about them is
-        marked different. ``0`` disables (legacy gate-only behavior).
-
-    Returns the kept ``gene_id`` list: the legacy cut order (score
-    descending, truncated at ``max_genes``) with any floor-rescued dense ids
-    appended in cosine order. When the gate is healthy (>= N dense-scored
-    survivors) the output is byte-identical to the legacy cut.
-
-    Blast-radius note: the floor appends AFTER the ``max_genes`` cap, so the
-    pool exceeds ``max_genes`` only while the threshold is starving the
-    dense leg, and by at most ``dense_pool_floor_genes`` entries.
-    """
-    # Legacy cut (pre-#214, byte-for-byte): admit everything at/above the
-    # threshold; below it, only the min_genes rescue keeps admitting; stop at
-    # the first non-rescued below-threshold candidate; cap at max_genes.
-    kept: list[str] = []
-    for gid, score in scored:
-        if score >= threshold or len(kept) < min_genes:
-            kept.append(gid)
-        else:
-            break
-    kept = kept[:max_genes]
-
-    if dense_pool_floor_genes <= 0 or not dense_hits:
-        return kept
-
-    dense_ids = {gid for gid, _ in dense_hits}
-    admitted = sum(1 for gid in kept if gid in dense_ids)
-    if admitted >= dense_pool_floor_genes:
-        # Gate is healthy — the floor changes nothing.
-        return kept
-
-    kept_set = set(kept)
-    for gid, _cosine in dense_hits:  # already sorted descending by cosine
-        if admitted >= dense_pool_floor_genes:
-            break
-        if gid in kept_set:
-            continue
-        kept.append(gid)
-        kept_set.add(gid)
-        admitted += 1
-    return kept
-
-
 # Issue #341: chars of a document handed to the cross-encoder. The
 # tokenizer re-truncates at 256 tokens anyway (rerank_backend._MAX_LENGTH),
 # so this only bounds the string-slicing / tokenizer input cost — it is not
@@ -922,11 +813,6 @@ class KnowledgeStore:
         splade_enabled: bool = False,
         splade_model: str = "naver/splade-cocondenser-ensembledistil",  # #207
         splade_content_cap: int = 1000,  # #207: chars SPLADE-encoded at ingest
-        # #207 dense fast-follow: BGE-M3 model ID + passage char cap, threaded
-        # through to get_shared_codec / _encode_dense_v2_blob. Defaults
-        # reproduce the prior hardwired literals byte-for-byte.
-        dense_model: str = "BAAI/bge-m3",
-        dense_passage_char_cap: int = 2000,
         # Issue #207 item 5: structural deny-list extensibility. Extra regex
         # fragments ORed onto DENY_PATTERNS, and an on/off switch for the
         # LOCALE_DENY_PATTERN non-English demotion. Defaults reproduce the
@@ -975,15 +861,6 @@ class KnowledgeStore:
         bm25_prefilter_size: int = 200,
         fts5_candidate_depth: int = 0,
         entity_graph_retrieval_enabled: bool = False,
-        dense_embedding_enabled: bool = False,
-        # Stage 2 (2026-05-08): default dim raised from 256 -> 1024 (full
-        # BGE-M3 Matryoshka). dim=256 collapsed random-pair cosine.
-        dense_embedding_dim: int = 1024,
-        # Tier-0 PR-1 (2026-05-16): when true, upsert_doc computes and
-        # persists genes.embedding_dense_v2 inline (unless the caller passes
-        # a precomputed vector). This is the WRITE path only and is
-        # independent of dense_embedding_enabled, which gates RETRIEVAL.
-        dense_embed_on_ingest: bool = False,
         # Issue #164: size-aware SPLADE auto-toggle thresholds. Both
         # default 0 (toggle off; ``splade_enabled`` is authoritative on
         # every upsert). When non-zero, ``upsert_doc`` consults the
@@ -992,29 +869,6 @@ class KnowledgeStore:
         # docstring for the regime curve rationale.
         splade_auto_enable_below_genes: int = 0,
         splade_auto_disable_above_genes: int = 0,
-        # Issue #139 (2026-05-18): default recalibrated 0.35 -> 0.58 for the
-        # dim-1024 BGE-M3 v2 vectors. Callers normally pass the configured
-        # value (config.retrieval.ann_similarity_threshold); this default is
-        # the fallback for direct construction.
-        ann_similarity_threshold: float = 0.58,
-        ann_threshold_min_genes: int = 1,
-        ann_threshold_max_genes: int = 12,
-        # Stage 4 (2026-05-08): margin-over-random ANN calibration. When
-        # ``ann_threshold_mode == "margin_over_random"``, query_genes_ann
-        # reads the persisted threshold from ``genome_calibration``, falling
-        # back to ``ann_similarity_threshold`` if the row is missing (with
-        # one-time WARN). ``"absolute"`` keeps the legacy hand-picked value.
-        # See docs/specs/2026-05-08-stage-4-threshold-calibration.md §3.
-        ann_threshold_mode: str = "absolute",
-        ann_threshold_sigma_multiplier: float = 3.0,
-        # Issue #214: minimum dense-leg presence in the query_docs_ann pool
-        # cut. When fewer than this many dense-scored candidates survive the
-        # ANN threshold (but the dense leg had scored candidates), the top-N
-        # dense hits by cosine are admitted anyway. 0 disables (legacy
-        # gate-only). Full rationale + evidence: apply_ann_gate docstring.
-        dense_pool_floor_genes: int = 8,
-        # Stage 2: dense recall pool size, decoupled from ann_threshold_max_genes.
-        dense_pool_size: int = 500,
         # Stage 3 (2026-05-08): Reciprocal Rank Fusion (spec
         # docs/specs/2026-05-08-stage-3-rrf-fusion.md). Default "rrf"
         # matches RetrievalConfig.fusion_mode (#256 harmonized the layer
@@ -1087,25 +941,6 @@ class KnowledgeStore:
         lex_anchor_weight: float = 1.5,
         harmonic_weight: float = 1.0,
         entity_graph_weight: float = 0.5,
-        dense_weight: float = 1.0,
-        # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight.
-        # Under fusion_mode == "additive", a dense hit's cosine is
-        # multiplied by this before it enters gene_scores. BM25-comparable
-        # (tag-exact weight is 3.0). Unused under RRF, where dense ranks
-        # are fused, not summed.
-        dense_additive_weight: float = 4.0,
-        # Tier-0 review fix (2026-05-16): noise floor for the additive-mode
-        # dense merge. A dense hit whose cosine is below this does not
-        # contribute to gene_scores (still kept as a candidate with
-        # negligible weight). Consistent with query_cold_tier's 0.15
-        # min_cosine. Unused under RRF.
-        dense_additive_min_cosine: float = 0.15,
-        # Semantic-wiring arm (PRD 2026-06-02). semantic_dense_additive_weight
-        # is consulted only when query_type=="semantic" AND CYMATIX_SEMANTIC_ARM=1.
-        # semantic_broaden_routing is read by ShardRouter; accepted here so the
-        # fanned genome_kwargs don't raise (Genome ignores it).
-        semantic_dense_additive_weight: float = 16.0,
-        semantic_broaden_routing: bool = True,
         # Sharded-retrieval router knobs (#222/#223): read by ShardRouter;
         # accepted here so the fanned genome_kwargs don't raise (a solo
         # Genome ignores them — they only bind on the cross-shard merge path).
@@ -1175,8 +1010,6 @@ class KnowledgeStore:
         self._splade_enabled = splade_enabled
         self._splade_model = splade_model  # #207 item 1
         self._splade_content_cap = splade_content_cap  # #207 item 3
-        self._dense_model = dense_model  # #207 dense fast-follow
-        self._dense_passage_char_cap = dense_passage_char_cap  # #207 dense fast-follow
         # #207 item 5: deny-list extensibility. Compiled once at construction
         # (extra patterns / locale toggle don't change over a store's life).
         self._deny_list_extra = list(deny_list_extra or [])
@@ -1222,41 +1055,6 @@ class KnowledgeStore:
         self._fts5_candidate_depth = int(fts5_candidate_depth) if fts5_candidate_depth else 0
         # #327: scale the source-authority boost by matching-term selectivity.
         self._authority_path_selectivity = bool(authority_path_selectivity)
-        # Step 4 — BGE-M3 dense vectors + ANN threshold (2026-05-08).
-        self._dense_embedding_enabled: bool = bool(dense_embedding_enabled)
-        self._dense_embedding_dim: int = int(dense_embedding_dim)
-        # Tier-0 PR-1 (2026-05-16): inline dense-vector write at ingest.
-        # Independent of _dense_embedding_enabled (retrieval gate).
-        self._dense_embed_on_ingest: bool = bool(dense_embed_on_ingest)
-        self._ann_threshold: float = float(ann_similarity_threshold)
-        self._ann_min_genes: int = int(ann_threshold_min_genes)
-        self._ann_max_genes: int = int(ann_threshold_max_genes)
-        # Stage 4: persisted calibration mode + cache.
-        # ``_ann_threshold_calibrated`` is the lazily-loaded value from
-        # ``genome_calibration``; ``None`` means "not loaded yet" and the
-        # next ``_get_effective_ann_threshold`` call will populate it.
-        self._ann_threshold_mode: str = str(ann_threshold_mode)
-        self._ann_threshold_sigma_multiplier: float = float(ann_threshold_sigma_multiplier)
-        self._ann_threshold_calibrated: Optional[float] = None
-        self._ann_threshold_calibration_meta: Optional[Dict[str, Any]] = None
-        self._ann_threshold_fallback_warned: bool = False
-        # Issue #214: dense pool floor (0 = legacy gate-only). Applies inside
-        # apply_ann_gate, i.e. per-store — in sharded mode each per-shard
-        # KnowledgeStore receives this via the fanned genome_kwargs, so the
-        # floor holds per shard and the router-level merge dedups as usual.
-        self._dense_pool_floor_genes: int = int(dense_pool_floor_genes)
-        # Stage 2 (2026-05-08): pool size for dense + lex recall, decoupled
-        # from max_genes (the post-ranking final cut).
-        self._dense_pool_size: int = int(dense_pool_size)
-        self._dense_codec: "BGEM3Codec | None" = None  # lazy-loaded
-        # Stage 2: in-memory hot-tier dense matrix cache. Populated lazily by
-        # _ensure_dense_matrix() on first dense recall query; invalidated by
-        # _invalidate_dense_matrix() after upsert/delete batches.
-        self._dense_matrix: "np.ndarray | None" = None
-        self._dense_matrix_ids: "list[str] | None" = None
-        self._dense_matrix_lock = threading.Lock()
-        # One-time-only flags so we don't spam logs.
-        self._dense_v2_partial_warned: bool = False
         # ── Stage 3 (2026-05-08): RRF fusion mode + per-tier weights ──
         # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md.
         # When "additive", query_genes() uses the legacy gene_scores +=
@@ -1338,15 +1136,6 @@ class KnowledgeStore:
         # large bed logs the skipped harmonic query once, not per retrieval.
         self._harmonic_limit_warned: bool = False
         self._entity_graph_weight: float = float(entity_graph_weight)
-        self._dense_weight: float = float(dense_weight)
-        # Tier-0 PR-3: additive-mode dense merge weight (see ctor param).
-        self._dense_additive_weight: float = float(dense_additive_weight)
-        # Tier-0 review fix: additive-mode dense merge noise floor (see ctor param).
-        self._dense_additive_min_cosine: float = float(dense_additive_min_cosine)
-        # Semantic-wiring arm (PRD 2026-06-02): scoped dense weight, gated at
-        # query time by query_type=="semantic" + env CYMATIX_SEMANTIC_ARM=1.
-        self._semantic_dense_additive_weight: float = float(semantic_dense_additive_weight)
-        self._semantic_broaden_routing: bool = bool(semantic_broaden_routing)
         self._pki_weight: float = float(pki_weight)
         self._pki_enabled: bool = bool(pki_enabled)
         # Issue #341: pre-cap cross-encoder rerank (see ctor params).
@@ -1359,7 +1148,6 @@ class KnowledgeStore:
         self._rerank_scorer: Optional[Callable[[str, List[str]], List[float]]] = (
             rerank_scorer
         )
-        self._threshold_dim_warned: bool = False
         # Phase 2 claims layer (2026-04-19). Optional hook — when a main.db
         # connection is supplied, upsert_gene emits literal claims into it
         # after each ingest. None = no auto-hook, preserving legacy behavior.
@@ -1468,26 +1256,15 @@ class KnowledgeStore:
         # identical rank basis and the metric can never silently read a stale
         # ordering.
         #
-        # KNOWN ASYMMETRY — the two paths publish different DEPTHS, and a
-        # consumer computing rank-of-gold has to know which one it is reading:
-        #
-        #   query_docs_ann  -> the FULL union pool (~pool_size, default 500)
-        #                      in final order, i.e. every candidate the ANN
-        #                      path considered, both above and below the gate.
-        #   query_docs      -> the POST-CUT list only (max_genes * 2). Ids
-        #                      that ranked below that cut are simply absent,
-        #                      so a gold document outside the cut reads as
-        #                      "not retrieved" rather than "retrieved at rank
-        #                      N" — an unmeasurable, not a zero.
-        #
-        # Deliberately not unified: widening the lex publication would mean
-        # widening the ranking itself. The ladder's A/B runs dense-on, so the
-        # ANN (full-pool) semantics are the ones the receipts actually use.
+        # Depth: query_docs publishes the POST-CUT list only (max_genes * 2).
+        # Ids that ranked below that cut are simply absent, so a gold document
+        # outside the cut reads as "not retrieved" rather than "retrieved at
+        # rank N" — an unmeasurable, not a zero. (The removed ANN path, #593,
+        # published its full union pool instead.)
         self.last_ranked_ids: List[str] = []
-        # Issue #341 companion: {"gate_kept": n, "floor_appended": n} from the
-        # last query_docs_ann call (both arms). Lets the ablation ladder slice
-        # needles that only surfaced through the #214 dense pool floor.
-        # Written by query_docs_ann only; {} everywhere else.
+        # Issue #341 companion, kept for consumers that snapshot it (the
+        # ablation ladder): the ANN path that wrote {"gate_kept", "floor_appended"}
+        # was removed in #593, so it is always {} now.
         self.last_rerank_diag: Dict[str, int] = {}
         # Perf slice 1 (W0.3): every COMMIT executed on the writer connection,
         # including raw conn.commit() calls from call sites that bypass
@@ -2042,120 +1819,11 @@ class KnowledgeStore:
             log.debug("cold-tier ΣĒMA retrieval failed", exc_info=True)
             return []
 
-    # ── Stage 4: calibrated ANN threshold reader ─────────────────────
-
-    def _get_effective_ann_threshold(self) -> float:
-        """Return the active ANN cosine cutoff for ``query_genes_ann``.
-
-        Stage 4 (spec §3): when ``ann_threshold_mode == "margin_over_random"``,
-        read the persisted ``ann_threshold`` row from ``genome_calibration``
-        on first call and cache it. If the row is missing (e.g. operator has
-        not yet run ``scripts/calibrate_thresholds.py``), log a one-time WARN
-        and fall back to the legacy absolute ``self._ann_threshold``.
-
-        ``"absolute"`` mode returns the legacy value with no DB read —
-        ``mode="global"`` callers (the default) get byte-identical pre-Stage-4
-        behavior.
-
-        Cache invalidation: ``set_replication_manager`` clears the cache so
-        readers connected through a swapped replica re-read on next call.
-        """
-        if self._ann_threshold_mode != "margin_over_random":
-            return self._ann_threshold
-        if self._ann_threshold_calibrated is not None:
-            return self._ann_threshold_calibrated
-
-        try:
-            row = self.read_conn.execute(
-                "SELECT value_json FROM genome_calibration WHERE key = 'ann_threshold'"
-            ).fetchone()
-        except Exception:
-            # Table may not exist on a pre-Stage-4 database — treat as missing.
-            log.debug("genome_calibration read failed", exc_info=True)
-            row = None
-
-        if row is None:
-            if not self._ann_threshold_fallback_warned:
-                log.warning(
-                    "ann_threshold_mode='margin_over_random' but no calibration row in "
-                    "genome_calibration — falling back to ann_similarity_threshold=%.3f. "
-                    "Run scripts/calibrate_thresholds.py to populate.",
-                    self._ann_threshold,
-                )
-                self._ann_threshold_fallback_warned = True
-            self._ann_threshold_calibrated = self._ann_threshold
-            return self._ann_threshold
-
-        try:
-            meta = json_loads(row["value_json"]) if hasattr(row, "__getitem__") else json_loads(row[0])
-            value = float(meta["value"])
-        except Exception:
-            log.warning(
-                "genome_calibration ann_threshold row is malformed; falling back to "
-                "ann_similarity_threshold=%.3f",
-                self._ann_threshold,
-                exc_info=True,
-            )
-            self._ann_threshold_calibrated = self._ann_threshold
-            return self._ann_threshold
-
-        self._ann_threshold_calibrated = value
-        self._ann_threshold_calibration_meta = meta
-        return value
-
-    def get_calibration_provenance(self) -> Optional[Dict[str, Any]]:
-        """Return the cached calibration metadata (for /health and /context).
-
-        Triggers a lazy load via ``_get_effective_ann_threshold`` if the cache
-        is empty AND mode is ``margin_over_random``. Returns ``None`` if the
-        mode is ``absolute`` OR no calibration row is present.
-        """
-        if self._ann_threshold_mode != "margin_over_random":
-            return None
-        # Trigger lazy load.
-        self._get_effective_ann_threshold()
-        if self._ann_threshold_calibration_meta is None:
-            return None
-        # Defensive copy — callers may mutate.
-        return dict(self._ann_threshold_calibration_meta)
-
-    def upsert_calibration(self, key: str, value: Dict[str, Any]) -> None:
-        """UPSERT a row into ``genome_calibration``. Used by the calibration
-        script and tests. Idempotent — last write wins.
-
-        SQLite's ``busy_timeout=30000`` and the journal_mode=WAL configuration
-        on ``self.conn`` (set in ``__init__``) handle CROSS-PROCESS writer
-        serialization; cross-THREAD access to this one shared connection is
-        serialized by ``_write_lock`` (W2.3 Phase A — unlocked, a concurrent
-        committer steals the implicit transaction or deadlocks on py3.14).
-        """
-        payload = json_dumps(value)
-        now = time.time()
-        with self._write_lock:
-            self.conn.execute(
-                "INSERT INTO genome_calibration (key, value_json, computed_at) "
-                "VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET "
-                "  value_json = excluded.value_json, "
-                "  computed_at = excluded.computed_at",
-                (key, payload, now),
-            )
-            self.conn.commit()
-        # Invalidate cache so the next read sees the new value.
-        if key == "ann_threshold":
-            self._ann_threshold_calibrated = None
-            self._ann_threshold_calibration_meta = None
-            self._ann_threshold_fallback_warned = False
-
     # ── Persistence ──────────────────────────────────────────────────
 
     def set_replication_manager(self, mgr) -> None:
         """Attach a ReplicationManager for distributed knowledge store clones."""
         self._replication_mgr = mgr
-        # Stage 4: invalidate calibration cache so a swapped replica re-reads.
-        self._ann_threshold_calibrated = None
-        self._ann_threshold_calibration_meta = None
-        self._ann_threshold_fallback_warned = False
 
     def corpus_size(self) -> int:
         """Return the memoized total document count for IDF weighting.
@@ -2431,9 +2099,8 @@ class KnowledgeStore:
 
         Reentrant: nested scopes join the outermost transaction. Holding
         ``_write_lock`` across the per-strand cache invalidations inside
-        the scope is deadlock-free because no ``_dense_matrix_lock``
-        holder ever acquires ``_write_lock`` (``_ensure_dense_matrix``
-        reads without it).
+        the scope is deadlock-free: the invalidations take no lock that is
+        ever held while acquiring ``_write_lock``.
         """
         if self.read_only:
             yield self  # upserts no-op in read_only; nothing to defer
@@ -2527,7 +2194,6 @@ class KnowledgeStore:
         gene: Gene,
         apply_gate: bool = True,
         splade_sparse: Optional[Dict[str, float]] = None,
-        embedding_dense_v2: Optional[List[float]] = None,
     ) -> str:
         """
         Insert or replace a document in the knowledge store.
@@ -2539,18 +2205,9 @@ class KnowledgeStore:
         re-runs — can pass ``apply_gate=False`` to preserve the incoming
         lifecycle tier as-is.
 
-        ``embedding_dense_v2`` (Tier-0 PR-1, 2026-05-16) is an optional
-        precomputed BGE-M3 dense vector (a ``dense_embedding_dim``-length
-        float list). A batched caller — e.g. ``context_manager.ingest()`` —
-        encodes all strands in one codec call and passes each vector here so
-        per-document encoding is not repeated. When it is *not* supplied and
-        ``dense_embed_on_ingest`` is true on this store, the vector is
-        computed lazily via the store's BGE-M3 codec. When the knob is false
-        and no vector is passed, the ``embedding_dense_v2`` column is left
-        NULL (callers can backfill later via
-        ``scripts/backfill_bgem3_v2.py``). This is purely the *write* path —
-        dense recall during ``query_docs`` is gated separately on
-        ``dense_embedding_enabled``.
+        The legacy ``embedding_dense_v2`` column (BGE-M3, removed in #593) is
+        no longer written; ``INSERT OR REPLACE`` leaves it NULL, as default
+        ingest always did.
 
         Returns the gene_id (content-addressed if not pre-populated).
         """
@@ -2610,16 +2267,6 @@ class KnowledgeStore:
             gene.last_verified_at
             if gene.last_verified_at is not None
             else (observed_at if observed_at is not None else time.time())
-        )
-
-        # Tier-0 PR-1 (2026-05-16): compute the BGE-M3 dense vector inline so
-        # every ingest path populates genes.embedding_dense_v2. Uses the
-        # caller-supplied vector when present (batched ingest), else encodes
-        # lazily iff dense_embed_on_ingest is set; NULL otherwise. Soft-fails.
-        # Computed BEFORE the write lock so codec encoding (potentially a
-        # model call) never serializes other writers.
-        dense_v2_blob = self._encode_dense_v2_blob(
-            gene.content, precomputed=embedding_dense_v2
         )
 
         # Bug bash 2026-07-18: the write connection is shared across threads
@@ -2695,8 +2342,8 @@ class KnowledgeStore:
                     "chromatin, is_fragment, embedding, source_id, repo_root, source_kind, "
                     "observed_at, mtime, content_hash, volatility_class, authority_class, "
                     "support_span, last_verified_at, version, supersedes, key_values, "
-                    "compression_tier, last_seen, embedding_dense_v2) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "compression_tier, last_seen) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         gene_id,
                         gene.content,
@@ -2722,8 +2369,6 @@ class KnowledgeStore:
                         json_dumps(gene.key_values) if gene.key_values else None,
                         tier,
                         time.time(),  # last_seen: always stamp current epoch on every upsert
-                        # Tier-0 PR-1: raw little-endian fp32 BGE-M3 vector, or NULL.
-                        sqlite3.Binary(dense_v2_blob) if dense_v2_blob is not None else None,
                     ),
                 )
                 # Invalidate parse cache for this document's promoter/epigenetics
@@ -2837,10 +2482,6 @@ class KnowledgeStore:
         # just gained a vector must re-check on its next cache build.
         self.invalidate_sema_cache()
         self.invalidate_cold_sema_cache()
-        # Stage 2: invalidate the in-memory dense matrix. Rebuild is full
-        # (~78 MiB / sub-200 ms at 18.9k rows) on first dense recall after
-        # this batch. See spec §4 "Invalidation".
-        self._invalidate_dense_matrix()
         # IDF denominator: a new document changes the count.
         self._invalidate_corpus_size()
 
@@ -3260,7 +2901,6 @@ class KnowledgeStore:
                  else bool(use_entity_graph))
         if (sr_on or eg_on or self._pki_enabled
                 or self._splade_enabled or self._sema_codec is not None
-                or self._dense_embedding_enabled
                 or self._harmonic_batching_enabled):
             return False
         if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
@@ -4261,8 +3901,7 @@ class KnowledgeStore:
         ``query_text`` is a separate parameter (not derived from
         ``domains``/``entities``) because the cross-encoder wants the user's
         raw question, not the expanded keyword bag. Omitting it disables the
-        seam entirely, which is how ``query_docs_ann`` suppresses a double
-        rerank on its inner lex-pool call.
+        seam entirely.
 
         ``rerank_combinator`` (issue #255, classifier-gated combinator): a
         per-query override selecting the post-fusion rerank combinator for THIS
@@ -4273,11 +3912,9 @@ class KnowledgeStore:
         map; on the sharded path it rides ``**kwargs`` to each shard's
         ``query_docs``. Values are validated at config load.
 
-        ``query_type`` (semantic-wiring arm, PRD 2026-06-02): when "semantic"
-        AND env CYMATIX_SEMANTIC_ARM=1, the additive-mode dense term is scaled by
-        ``self._semantic_dense_additive_weight`` instead of the default
-        ``self._dense_additive_weight``. All other tiers are untouched. Any
-        other value (or arm off) is byte-identical to the prior behaviour.
+        ``query_type`` is accepted and ignored. It only scaled the BGE-M3 dense
+        term (semantic-wiring arm), which was removed in #593; callers and the
+        HTTP request field still pass it.
 
         Multi-tier retrieval:
             1. Exact tag match (highest confidence)
@@ -5377,99 +5014,6 @@ class KnowledgeStore:
             except Exception:
                 log.debug("ΣĒMA retrieval failed, continuing without")
 
-        # ── Stage 2/3: dense recall — first-class in BOTH modes ─────
-        # Stage 2's query_genes_dense_recall returns [(gid, cosine), ...]
-        # already sorted descending.
-        #
-        # Tier-0 PR-3 (2026-05-16): dense recall is decoupled from
-        # ``fusion_mode``. The old gate (``and self._fusion_mode ==
-        # "rrf"``) meant dense recall never ran under the default
-        # ``additive`` mode — so the BGE-M3 vectors PR-1 computes at
-        # ingest were dark in the shipped configuration. The gate is now
-        # ``self._dense_embedding_enabled`` alone; the *mode* only
-        # decides HOW dense hits enter the ranking:
-        #   - RRF mode: feed the Fuser as a tier so cosine ordering
-        #     rank-fuses with the lex tiers (the rank-1 dense hit gets
-        #     the same 1/(k+1) weight as the rank-1 FTS hit).
-        #   - additive mode: merge each dense hit into ``gene_scores``
-        #     with ``cosine * self._dense_additive_weight``. The weight
-        #     (default 4.0, BM25-comparable — tag-exact is 3.0) puts the
-        #     dense contribution on the same scale as the lex tiers
-        #     instead of the ``cosine·1.0`` epsilon-noise the old
-        #     comment correctly flagged. The lexical accumulator is
-        #     otherwise byte-identical; dense is purely *added* on top.
-        if self._dense_embedding_enabled:
-            try:
-                _dense_t0 = time.monotonic()
-                dense_hits = self.query_docs_dense_recall(
-                    " ".join(query_terms),
-                    k=min(self._dense_pool_size, limit * 4),
-                    party_id=party_id,
-                    read_only=read_only,
-                )
-                # #209 phase 1: observe every raw dense cosine at its
-                # computation site (pre-weight, pre-floor; identical list
-                # feeds both fusion modes) so live traffic calibrates
-                # dense_additive_weight / dense_additive_min_cosine.
-                # No-op instrument when OTel is off.
-                try:
-                    from .telemetry import dense_cosine_histogram
-                    _dch = dense_cosine_histogram()
-                    for _gid, _cos in dense_hits:
-                        _dch.record(float(_cos), {"arm": "hot"})
-                except Exception:
-                    pass
-                if self._fusion_mode == "rrf":
-                    # Stage 3: feed Fuser. raw_score = cosine.
-                    fuser.add_tier(
-                        "dense", dense_hits, weight=self._dense_weight,
-                    )
-                    for gid, cosine in dense_hits:
-                        # Telemetry observes raw cosine, not multiplied
-                        # (spec §6 "raw pre-RRF scores").
-                        tier_contrib.setdefault(gid, {})["dense"] = float(cosine)
-                        # Ensure dense-only documents appear in
-                        # gene_scores so they survive the eligible_ids
-                        # gate at the sort. A tiny epsilon is enough —
-                        # the actual ordering comes from the Fuser.
-                        if gid not in gene_scores:
-                            gene_scores[gid] = 1e-9
-                else:
-                    # Additive mode: merge dense hits into the score
-                    # accumulator at a BM25-comparable weight so a
-                    # semantic-only match can surface alongside lexical
-                    # hits. ``tier_contrib`` records the *weighted*
-                    # contribution so telemetry reflects what actually
-                    # entered the additive sum.
-                    #
-                    # Tier-0 review fix (2026-05-16): apply a min-cosine
-                    # noise floor, consistent with the cosine cutoffs the
-                    # sibling recall paths (query_cold_tier, query_docs_ann)
-                    # already enforce. A below-floor hit does NOT contribute
-                    # to the score, but is still seeded as a candidate with
-                    # a 1e-9 epsilon (same set-membership treatment the RRF
-                    # branch above gives dense-only genes); its tier_contrib
-                    # is recorded as 0.0 so telemetry stays coherent with
-                    # what entered the sum.
-                    # Semantic-wiring arm (PRD 2026-06-02): scale ONLY the dense
-                    # term by the scoped weight for semantic queries when the arm
-                    # is enabled, so dense cosine ordering clears the lexical
-                    # stack into @10. Computed once; lex/tag/SPLADE are untouched.
-                    _dense_w = self._dense_additive_weight
-                    if query_type == "semantic" and os.environ.get("CYMATIX_SEMANTIC_ARM") == "1":
-                        _dense_w = self._semantic_dense_additive_weight
-                    for gid, cosine in dense_hits:
-                        if float(cosine) >= self._dense_additive_min_cosine:
-                            contribution = float(cosine) * _dense_w
-                            gene_scores[gid] = gene_scores.get(gid, 0.0) + contribution
-                            tier_contrib.setdefault(gid, {})["dense"] = contribution
-                        else:
-                            gene_scores.setdefault(gid, 1e-9)
-                            tier_contrib.setdefault(gid, {})["dense"] = 0.0
-                _sig("dense", _dense_t0)
-            except Exception:
-                log.debug("dense recall tier skipped", exc_info=True)
-
         if not gene_scores:
             raise PromoterMismatch("Zero genes matched across all tiers")
 
@@ -6222,8 +5766,7 @@ class KnowledgeStore:
         # last_query_scores publication point above.
         #
         # Depth caveat (see the __init__ declaration): this is the POST-CUT
-        # list (max_genes * 2), NOT the full candidate pool — query_docs_ann
-        # publishes the full union pool instead. A consumer computing
+        # list (max_genes * 2), NOT the full candidate pool. A consumer computing
         # rank-of-gold off this path reads a gold document below the cut as
         # absent, which is an unmeasurable, not a rank of zero.
         with self._last_query_scores_lock:
@@ -6322,67 +5865,6 @@ class KnowledgeStore:
             _measurement.record("retrieval_returned", (g.gene_id for g in result[:limit]))
         return result[:limit]
 
-    # ── BGE-M3 dense retrieval (Step 4, 2026-05-08; Stage 2 first-class) ─────
-
-    def _get_dense_codec(self):
-        """Lazy-load the BGE-M3 codec on first use.
-
-        Stage 2 (2026-05-08): KnowledgeStore wires _dense_embedding_dim from config,
-        which now defaults to 1024 (full BGE-M3 Matryoshka). The codec itself
-        warns if the dim is not a sanctioned breakpoint.
-        """
-        if self._dense_codec is None:
-            from .backends.bgem3_codec import get_shared_codec, shared_dense_codec_enabled
-            # A1: share ONE BGE-M3 model process-wide instead of building a
-            # ~2 GB instance per shard (the dominant 100-shard RAM driver).
-            # Default on; CYMATIX_SHARE_DENSE_CODEC=0 reverts to per-instance.
-            # Perf slice 1 (W0.2): time the codec CONSTRUCTION (metadata
-            # only, near-zero). The real ~2 GB weight load happens lazily
-            # on first encode inside BGEM3Codec._load(), which records
-            # itself under "dense" — receipts subtract THAT one.
-            _load_t0 = time.monotonic()
-            # 2026-08-04: pass the per-layer resolved device. Without it
-            # BGEM3Codec fell to its "cpu" ctor default and dense NEVER used
-            # the GPU, even under a CUDA torch with [hardware] device="cuda".
-            from .hardware import resolve_layer_device
-            self._dense_codec = get_shared_codec(
-                dim=self._dense_embedding_dim,
-                model_name=self._dense_model,  # #207 dense fast-follow
-                device=resolve_layer_device("dense"),
-                share=shared_dense_codec_enabled(),
-            )
-            try:
-                from .telemetry import record_model_load
-                record_model_load("dense_codec", time.monotonic() - _load_t0)
-            except Exception:
-                pass
-            # One-time threshold-staleness warn: ann_similarity_threshold is
-            # calibrated for dim=1024 (Issue #139 / Stage 4, 2026-05-18). If
-            # this knowledge store runs at a different dense_embedding_dim, the
-            # absolute threshold no longer matches the geometry — surface it.
-            if (
-                self._dense_embedding_enabled
-                and not self._threshold_dim_warned
-                and self._dense_embedding_dim != 1024
-            ):
-                try:
-                    coverage = self._reader.execute(
-                        "SELECT COUNT(*) AS c FROM genes WHERE embedding_dense_v2 IS NOT NULL"
-                    ).fetchone() if self._reader is not None else None
-                    has_v2 = bool(coverage and coverage["c"] > 0)
-                except Exception:
-                    has_v2 = False
-                if has_v2:
-                    log.warning(
-                        "ann_similarity_threshold=%.3f is calibrated for dim=1024; "
-                        "v2 vectors are dim=%d. The absolute threshold will not "
-                        "transfer — re-measure for this dim. Recall pool is "
-                        "independent of threshold.",
-                        self._ann_threshold, self._dense_embedding_dim,
-                    )
-                    self._threshold_dim_warned = True
-        return self._dense_codec
-
     def _trace_commit(self, sql: str) -> None:
         """sqlite3 trace hook on the writer connection (W0.3).
 
@@ -6409,437 +5891,9 @@ class KnowledgeStore:
         except Exception:
             log.debug("commit trace callback unavailable", exc_info=True)
 
-    def _encode_dense_v2_blob(
-        self,
-        content: Optional[str],
-        precomputed: Optional[List[float]] = None,
-    ) -> Optional[bytes]:
-        """Return the ``embedding_dense_v2`` BLOB for an ingest row, or None.
-
-        Tier-0 PR-1 (2026-05-16). Resolution order:
-
-        1. If ``precomputed`` is supplied (a batched caller already encoded
-           the vector), pack and return it.
-        2. Otherwise, only if ``self._dense_embed_on_ingest`` is true,
-           lazy-load the BGE-M3 codec and encode ``content`` as a passage.
-        3. Otherwise return ``None`` — the column stays NULL and a later
-           ``scripts/backfill_bgem3_v2.py`` run can populate it.
-
-        Encoding is bounded to ``self._dense_passage_char_cap`` chars (#207
-        dense fast-follow — configurable via ``[ingestion]
-        dense_passage_char_cap``, default 2000, byte-identical to the prior
-        ``PASSAGE_CHAR_CAP`` literal) and uses ``task="passage"`` — the same
-        contract as the offline backfill, so an inline-ingested genome
-        satisfies the backfill's ``length(blob) == dim*4`` idempotency
-        skip-clause. Packing goes through the shared ``vec_to_blob`` helper so
-        the two write paths cannot drift.
-
-        Encode failures are soft — ingest must never break because the dense
-        model is unavailable; the row is stored with a NULL v2 column and a
-        WARN is logged.
-        """
-        from .backends.bgem3_codec import vec_to_blob
-
-        dim = self._dense_embedding_dim
-        try:
-            if precomputed is not None:
-                return vec_to_blob(precomputed, dim)
-            if not self._dense_embed_on_ingest:
-                return None
-            text = (content or "").strip()
-            if not text:
-                return None
-            codec = self._get_dense_codec()
-            vec = codec.encode(text[:self._dense_passage_char_cap], task="passage")
-            return vec_to_blob(vec, dim)
-        except Exception:
-            log.warning(
-                "dense v2 encode failed at ingest — storing row with NULL "
-                "embedding_dense_v2 (backfill later)",
-                exc_info=True,
-            )
-            return None
-
-    def _invalidate_dense_matrix(self, force: bool = False) -> None:
-        """Drop the in-memory dense matrix so it rebuilds on next query.
-
-        Called from upsert/delete paths after an ingest batch. Rebuild is full
-        (not incremental) — at ~78 MiB and 18.9k rows this is sub-200 ms and
-        triggers only on the first dense recall after an ingest batch.
-
-        ``force=True`` is a no-op flag retained for API symmetry (spec §4) —
-        the rebuild semantics are always full.
-        """
-        with self._dense_matrix_lock:
-            self._dense_matrix = None
-            self._dense_matrix_ids = None
-
-    def _ensure_dense_matrix(self):
-        """Build/load the hot-tier (lifecycle tier < 2) dense matrix.
-
-        Returns ``(matrix, gene_ids)`` or ``(None, None)`` if the v2 column is
-        empty. Hot-tier only — heterochromatin (lifecycle tier=2) is reachable via
-        ``query_cold_tier()``. Stage 7 surfaces cold matches as MissBlocks.
-
-        Raw BLOB layout: little-endian fp32, ``dim * 4`` bytes per row,
-        zero-copy via ``np.frombuffer``.
-        """
-        with self._dense_matrix_lock:
-            if self._dense_matrix is not None and self._dense_matrix_ids is not None:
-                return self._dense_matrix, self._dense_matrix_ids
-
-            try:
-                import numpy as np
-            except ImportError:
-                log.debug("numpy unavailable; dense recall disabled")
-                return None, None
-
-            # Perf slice 2 (W0.2): the first build scans every hot-tier
-            # blob into RAM — a cold cost that must not be silently booked
-            # to the express stage. Recorded under "dense_matrix".
-            _build_t0 = time.monotonic()
-
-            # Hot-tier scan. Partial index idx_genes_dense_v2_hot makes this
-            # an index range scan rather than a full table scan during
-            # partial-rollout / backfill.
-            cur = self._reader.cursor() if self._reader is not None else self.conn.cursor()
-            rows = cur.execute(
-                "SELECT gene_id, embedding_dense_v2 FROM genes "
-                "WHERE embedding_dense_v2 IS NOT NULL AND chromatin < ?",
-                (int(ChromatinState.HETEROCHROMATIN),),
-            ).fetchall()
-            if not rows:
-                return None, None
-
-            dim = self._dense_embedding_dim
-            expected_bytes = dim * 4  # fp32
-            ids: list[str] = []
-            vecs: list[np.ndarray] = []
-            for r in rows:
-                blob = r["embedding_dense_v2"]
-                if blob is None or len(blob) != expected_bytes:
-                    continue
-                # Little-endian fp32, zero-copy view -> copy into accum array.
-                vec = np.frombuffer(blob, dtype="<f4")
-                if vec.shape[0] != dim:
-                    continue
-                ids.append(r["gene_id"])
-                vecs.append(vec)
-            if not vecs:
-                return None, None
-            # A2 (RAM): optionally store the resident dense matrix as fp16,
-            # halving its heap footprint (~3.3 GB -> ~1.65 GB across 100
-            # shards). Default float32 = byte-identical to the prior path; set
-            # CYMATIX_DENSE_MATRIX_DTYPE=float16 to opt in. Cosine ranking is
-            # robust to fp16, but it is a real precision change so it is OFF by
-            # default. (numpy promotes to fp32 inside the matmul, so the
-            # per-query compute is unaffected; only resident storage shrinks.)
-            matrix = np.stack(vecs).astype(_dense_matrix_dtype(), copy=False)
-            self._dense_matrix = matrix
-            self._dense_matrix_ids = ids
-            try:
-                from .telemetry import record_model_load
-                record_model_load("dense_matrix", time.monotonic() - _build_t0)
-            except Exception:
-                pass
-            log.debug(
-                "dense matrix loaded: shape=%s dtype=%s ids=%d",
-                matrix.shape, matrix.dtype, len(ids),
-            )
-            return matrix, ids
-
-    def query_docs_dense_recall(
-        self,
-        query: str,
-        *,
-        k: int = 500,
-        party_id: Optional[str] = None,
-        read_only: bool = False,
-    ) -> List[tuple[str, float]]:
-        """Stage 2 first-class dense recall.
-
-        Returns ``[(gene_id, cosine), ...]`` sorted descending. Hot-tier only.
-        Does NOT load document bodies — that's deferred to ``query_genes_ann`` so
-        we body-fetch once after the lex+dense union.
-
-        Falls back to ``[]`` (with one-time warn) if v2 coverage is empty —
-        callers degrade to lexical-only.
-
-        ``party_id`` and ``read_only`` are accepted for API symmetry with
-        ``query_genes_ann``; party-aware sharding is out of scope for Stage 2
-        (spec §13 punts it to a later release).
-        """
-        del party_id, read_only  # reserved; spec §13 explicitly defers sharding
-        if not self._dense_embedding_enabled:
-            return []
-        try:
-            import numpy as np
-        except ImportError:
-            return []
-
-        matrix, ids = self._ensure_dense_matrix()
-        if matrix is None or ids is None:
-            if not self._dense_v2_partial_warned:
-                log.warning(
-                    "embedding_dense_v2 coverage is empty; dense recall disabled. "
-                    "Run scripts/backfill_bgem3_v2.py against this genome to populate."
-                )
-                self._dense_v2_partial_warned = True
-            return []
-
-        codec = self._get_dense_codec()
-        query_vec = np.asarray(codec.encode(query, task="query"), dtype=np.float32)
-        if query_vec.shape[0] != matrix.shape[1]:
-            log.warning(
-                "dense recall dim mismatch: query=%d matrix=%d; returning []",
-                query_vec.shape[0], matrix.shape[1],
-            )
-            return []
-
-        # All vectors are L2-normalized at encode/backfill time (codec
-        # contract). matmul == cosine.
-        # When the matrix is fp16 (A2), numpy promotes this matmul to fp32
-        # internally, so cosine values are computed at full precision and only
-        # the *stored* matrix is halved. ``query_vec`` is small (1024,).
-        sims = matrix @ query_vec
-        n = sims.shape[0]
-        k_eff = min(int(k), n)
-        if k_eff <= 0:
-            return []
-        # argpartition is O(n); the ~k tail is then sorted.
-        idx_part = np.argpartition(-sims, k_eff - 1)[:k_eff]
-        # Sort the partition descending by similarity.
-        idx_sorted = idx_part[np.argsort(-sims[idx_part])]
-        return [(ids[int(i)], float(sims[int(i)])) for i in idx_sorted]
-
-    def query_docs_ann(
-        self,
-        query: str,
-        threshold: float | None = None,
-        max_genes: int | None = None,
-        min_genes: int | None = None,
-        domains: list[str] | None = None,
-        entities: list[str] | None = None,
-        party_id: Optional[str] = None,
-        use_harmonic: bool = True,
-        use_sr: Optional[bool] = None,
-        use_entity_graph: Optional[bool] = None,
-        read_only: bool = False,
-        *,
-        pool_size: int | None = None,
-        rerank_combinator: Optional[str] = None,
-        rerank_override: Optional[bool] = None,
-    ) -> List[Gene]:
-        """Stage 2 retrieval: parallel lex + dense recall, union, threshold cut.
-
-        Refactor (spec §6):
-
-        1. Resolve ``pool_size = pool_size or self._dense_pool_size``.
-        2. Fan out:
-           - lex pool via ``query_genes(..., max_genes=pool_size)``
-           - dense pool via ``query_genes_dense_recall(query, k=pool_size)``
-        3. Union by gene_id, preserving best score per source.
-        4. Body-fetch once via ``_load_genes_by_ids``.
-        5. Apply threshold + ``min_genes`` floor; cap at ``max_genes``.
-           Issue #214: if fewer than ``dense_pool_floor_genes`` dense-scored
-           candidates survive, admit the top-N dense hits by cosine anyway
-           (see ``apply_ann_gate``) so a mis-calibrated threshold can no
-           longer gate the dense leg out of pool construction entirely.
-
-        ``ann_similarity_threshold`` was recalibrated for dim=1024 v2 vectors
-        in Issue #139 / Stage 4 (2026-05-18): measured unrelated-pair cosine
-        mean ~0.50 over the bench fixtures, so the default was raised 0.35 ->
-        0.58 (just above the p90 of unrelated pairs). ``max_genes`` remains the
-        hard cap, so blast radius is bounded regardless of the threshold.
-
-        Issue #341 (``rerank_override``): step 6 re-scores the union pool with
-        a cross-encoder BEFORE the gate's count is applied — see the seam
-        below. ``None`` defers to the store's ``rerank_enabled``.
-
-        Back-compat: callers that pass only positional/keyword args still
-        work; ``pool_size`` is keyword-only and optional.
-        """
-        _measurement = current_capture()
-        if _measurement is not None:
-            _measurement.unsupported.append("query_docs_ann: union and ANN gate are not captured")
-
-        # Stage 4: when mode='margin_over_random', read the calibrated value
-        # from genome_calibration; falls back to self._ann_threshold (legacy
-        # absolute) on missing row. Caller-supplied ``threshold`` still wins.
-        threshold = threshold if threshold is not None else self._get_effective_ann_threshold()
-        max_genes = max_genes if max_genes is not None else self._ann_max_genes
-        min_genes = min_genes if min_genes is not None else self._ann_min_genes
-        pool_size = pool_size if pool_size is not None else self._dense_pool_size
-        domains = domains or []
-        entities = entities or []
-
-        # ── 1. Lex recall pool (size = pool_size, NOT max_genes). ─────
-        lex_pool = self.query_docs(
-            domains,
-            entities,
-            max_genes=pool_size,
-            party_id=party_id,
-            use_harmonic=use_harmonic,
-            use_sr=use_sr,
-            use_entity_graph=use_entity_graph,
-            read_only=read_only,
-            # Issue #255: forward the per-query combinator override so the
-            # dense-ANN path (dense-on default) honors the classifier gate too;
-            # the combinator runs inside this internal query_docs call.
-            rerank_combinator=rerank_combinator,
-            # Issue #341 — double-rerank suppression: deliberately NO
-            # query_text and NO rerank_override here. This call only builds the
-            # lex recall pool; reranking it would burn a cross-encoder pass on
-            # a pool that the union + gate below immediately re-orders, and
-            # would then rerank the survivors a second time. The single
-            # authoritative rerank for this path is the one at step 5b.
-        )
-
-        # Dense disabled -> degrade to legacy lex-only flow, capped at max_genes.
-        if not self._dense_embedding_enabled:
-            return lex_pool[:max_genes]
-
-        # ── 2. Dense recall pool (id+score, no bodies). ──────────────
-        _ann_dense_t0 = time.monotonic()
-        dense_hits = self.query_docs_dense_recall(
-            query, k=pool_size, party_id=party_id, read_only=read_only,
-        )
-        _ann_dense_ms = (time.monotonic() - _ann_dense_t0) * 1000.0
-
-        # ── 3. Union by gene_id. Lex documents get sim=threshold-0.01 unless
-        # they also appeared in the dense pool. Dense-only ids get loaded
-        # via _load_genes_by_ids so we body-fetch once.
-        sim_by_id: dict[str, float] = {gid: float(s) for gid, s in dense_hits}
-        ordered_ids: list[str] = [gid for gid, _ in dense_hits]
-        seen: set[str] = set(ordered_ids)
-        for doc in lex_pool:
-            if doc.gene_id not in seen:
-                seen.add(doc.gene_id)
-                ordered_ids.append(doc.gene_id)
-                # Lex-only id w/o dense score: pin slightly below threshold so
-                # the min_genes floor can still rescue them. Spec §8 retains
-                # this behavior; Stage 3 (RRF) replaces the placeholder.
-                sim_by_id[doc.gene_id] = threshold - 0.01
-
-        # Body-fetch missing ids in bulk. Lex pool already has bodies; only
-        # dense-only ids need loading.
-        lex_by_id = {d.gene_id: d for d in lex_pool}
-        missing_ids = [gid for gid in ordered_ids if gid not in lex_by_id]
-        _ann_body_t0 = time.monotonic()
-        loaded = self._load_genes_by_ids(missing_ids) if missing_ids else {}
-        _ann_body_ms = (time.monotonic() - _ann_body_t0) * 1000.0
-
-        # Perf slice 1 (W0.2): merge this function's own leg timings into
-        # the signal map the inner query_docs just published, so one read
-        # of last_signal_timings covers the whole ANN retrieval.
-        with self._last_query_scores_lock:
-            _merged = dict(own_last(self, "last_signal_timings") or {})
-            _merged["ann_dense_leg"] = _merged.get("ann_dense_leg", 0.0) + _ann_dense_ms
-            _merged["ann_body_fetch"] = _merged.get("ann_body_fetch", 0.0) + _ann_body_ms
-            self.last_signal_timings = _merged
-
-        # ── 4. Resolve final Document objects in score order. ────────────
-        scored: list[tuple[Gene, float]] = []
-        for gid in ordered_ids:
-            doc = lex_by_id.get(gid) or loaded.get(gid)
-            if doc is None:
-                continue
-            scored.append((doc, sim_by_id[gid]))
-        scored.sort(key=lambda x: x[1], reverse=True)
-
-        # ── 5. Threshold cut + min_genes floor + max_genes cap, plus the
-        # Issue #214 dense pool floor. The cut is a module-level pure
-        # function (apply_ann_gate) so the gate semantics are unit-testable
-        # without a store; with the floor disabled — or whenever >= N
-        # dense-scored candidates survive — it reproduces the legacy loop
-        # byte-for-byte.
-        gate_ids = apply_ann_gate(
-            [(doc.gene_id, sim) for doc, sim in scored],
-            dense_hits,
-            threshold=threshold,
-            min_genes=min_genes,
-            max_genes=max_genes,
-            dense_pool_floor_genes=self._dense_pool_floor_genes,
-        )
-        by_id = {doc.gene_id: doc for doc, _ in scored}
-        kept_ids = gate_ids
-        final_order = [doc.gene_id for doc, _ in scored]
-        head_id_set = {
-            doc.gene_id
-            for doc, _ in scored[: min(self._rerank_depth, len(scored))]
-        }
-        # Gate-kept ids that sit BEYOND the sim head — i.e. what the #214
-        # floor rescued (or what a deep max_genes admitted past rerank_depth).
-        n_floor = sum(1 for g in gate_ids if g not in head_id_set)
-        # The gate's count AS DELIVERED. apply_ann_gate can hand back an id
-        # with no loaded body (a #214 floor rescue whose dense-matrix entry
-        # outlived its genes row, or a row _row_to_gene rejected); the return
-        # filter at the bottom silently drops those on BOTH arms. Pinning the
-        # rerank cut to len(gate_ids) instead would re-fill those slots from
-        # the pool and make the ON arm longer than the OFF arm — so pin it to
-        # what the OFF arm actually delivers.
-        n_deliverable = sum(1 for g in gate_ids if g in by_id)
-
-        # ── 5b. Issue #341: pre-cap cross-encoder rerank. ────────────────
-        # The gate decides HOW MANY documents survive; with this on, the
-        # cross-encoder decides WHICH. len(kept_ids) is pinned to
-        # n_deliverable (see the comment above for why that, and not
-        # len(gate_ids)), so THIS FUNCTION returns the same number of
-        # documents on both arms. That invariance is scoped to this
-        # function's return length and nothing further: membership changes
-        # propagate to the downstream budget/assembly cuts, which are
-        # score-dependent, so the count entering splice can and does differ
-        # between arms — see docs/benchmarks/2026-08-07-rerank-wiring-receipts.md
-        # Finding 2.
-        if self._rerank_effective(rerank_override) and scored:
-            _xenc_t0 = time.monotonic()
-            depth = min(self._rerank_depth, len(scored))
-            # Candidate set = the sim head PLUS every gate-kept id beyond it
-            # (#214 floor rescues land there). The cross-encoder therefore
-            # JUDGES rescued documents rather than blindly evicting them, and
-            # cand_ids is always a superset of gate_ids — which is what makes
-            # the [:n_deliverable] cut below exact.
-            head_ids = [doc.gene_id for doc, _ in scored[:depth]]
-            cand_ids = head_ids + [g for g in gate_ids if g not in head_id_set]
-            cand_docs = [by_id[g] for g in cand_ids if g in by_id]
-            # Bodies for the whole pool were fetched in step 3 — no extra I/O.
-            xenc = self._score_rerank(query, cand_docs)
-            if xenc is not None:
-                order = sorted(
-                    range(len(cand_docs)),
-                    key=lambda i: (-xenc[i], cand_docs[i].gene_id),
-                )
-                ranked_cand = [cand_docs[i].gene_id for i in order]
-                # Count from the gate; order + membership from the cross-encoder.
-                kept_ids = ranked_cand[:n_deliverable]
-                _in_cand = set(ranked_cand)
-                final_order = ranked_cand + [
-                    d.gene_id for d, _ in scored if d.gene_id not in _in_cand
-                ]
-            with self._last_query_scores_lock:
-                _m = dict(own_last(self, "last_signal_timings") or {})
-                _m["xenc_rerank"] = (
-                    _m.get("xenc_rerank", 0.0) + (time.monotonic() - _xenc_t0) * 1000.0
-                )
-                self.last_signal_timings = _m
-
-        with self._last_query_scores_lock:
-            # Overwrites the inner query_docs publication with the ANN-final
-            # order: the FULL union pool (~pool_size), post-rerank when it
-            # ran, spanning candidates both above and below the gate. This is
-            # the deeper of the two publication semantics — see the
-            # last_ranked_ids declaration in __init__ for why the lex path's
-            # post-cut list is deliberately not unified with it.
-            self.last_ranked_ids = final_order
-            # Published on BOTH arms so the verdict can slice floor-fired needles.
-            self.last_rerank_diag = {
-                "gate_kept": len(gate_ids), "floor_appended": n_floor,
-            }
-        return [by_id[gid] for gid in kept_ids if gid in by_id]
-
     def _load_genes_by_ids(self, gene_ids: list[str]) -> dict[str, Gene]:
-        """Bulk-load Document objects by id. Used by query_genes_ann to fetch
-        bodies for dense-only hits exactly once.
+        """Bulk-load Document objects by id (the lex rerank path fetches
+        bodies through it exactly once).
         """
         if not gene_ids:
             return {}
@@ -7991,10 +7045,8 @@ class KnowledgeStore:
             log.debug("read_only: skipping compress_to_heterochromatin")
             return False
         # W2.3 Phase A: check-then-write + commit on the shared writer —
-        # hold the write lock for the whole section. Cache/dense-matrix
-        # invalidation stays OUTSIDE the lock (lock-ordering rule: never
-        # take _dense_matrix_lock while holding _write_lock — mirrors
-        # upsert_doc / delete_gene).
+        # hold the write lock for the whole section. Cache invalidation stays
+        # OUTSIDE the lock (mirrors upsert_doc / delete_gene).
         with self._write_lock:
             cur = self.conn.cursor()
             row = cur.execute(
@@ -8016,8 +7068,6 @@ class KnowledgeStore:
         # sema-vectorless auto-gate flags) are now stale.
         self.invalidate_sema_cache()
         self.invalidate_cold_sema_cache()
-        # Stage 2: hot/cold transitions change the dense matrix membership too.
-        self._invalidate_dense_matrix()
         log.debug("Moved gene %s to HETEROCHROMATIN (non-destructive)", gene_id)
         return True
 
@@ -8128,7 +7178,6 @@ class KnowledgeStore:
             # the dead gene.
             self.invalidate_sema_cache()
             self.invalidate_cold_sema_cache()
-            self._invalidate_dense_matrix()
             self._invalidate_corpus_size()
             log.debug("Deleted gene %s (+ index, symbol, and edge rows)", gene_id)
         return deleted
@@ -8374,8 +7423,6 @@ class KnowledgeStore:
     # method-name surface moved.
     upsert_gene              = upsert_doc
     query_genes              = query_docs
-    query_genes_ann          = query_docs_ann
-    query_genes_dense_recall = query_docs_dense_recall
     get_gene                 = get_doc
 
 

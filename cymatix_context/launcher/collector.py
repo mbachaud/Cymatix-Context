@@ -64,18 +64,16 @@ _COMPONENT_GLOSSARY = {
     "sema": "Semantic encoder (MiniLM): similarity boosts at ingest and query time.",
     "cpu_tagger": "Ingest-time tagger: assigns keywords and entities to each chunk, on CPU.",
     "splade": "Sparse term-expansion encoder. Opt-in; off by default.",
-    "dense_bgem3": "BGE-M3 dense embeddings for semantic recall. Opt-in; off by default.",
     "entity_graph": "Entity index: links chunks that mention the same entity.",
     "headroom": "Headroom proxy integration: routes upstream requests through Headroom.",
 }
 
 
 def _switchboard_summary(settings: List[Dict[str, Any]]) -> str:
-    """One-line chip summary for the dashboard: 'rrf · dense:on · rerank:off · ...'."""
+    """One-line chip summary for the dashboard: 'rrf · splade:off · rerank:off · ...'."""
     pick = {s["label"]: s["value"] for s in settings}
     chips = [
         pick.get("fusion_mode", "?"),
-        f"dense:{pick.get('dense_embedding_enabled', '?')}",
         f"splade:{pick.get('splade_enabled', '?')}",
         f"rerank:{pick.get('rerank_enabled', '?')}",
         f"decoder:{pick.get('decoder_mode', '?')}",
@@ -944,10 +942,6 @@ class StateCollector:
         settings: List[Dict[str, Any]] = [
             _entry("fusion_mode", retrieval.fusion_mode, "retrieval",
                    "additive | rrf — how per-tier scores combine"),
-            _entry("dense_embedding_enabled", retrieval.dense_embedding_enabled,
-                   "retrieval", "BGE-M3 dense recall participates in ranking"),
-            _entry("ann_similarity_threshold", retrieval.ann_similarity_threshold,
-                   "retrieval", "Minimum cosine for a dense hit to count"),
             _entry("pki_enabled", retrieval.pki_enabled, "retrieval",
                    "Tier-0 path_key_index read gate"),
             _entry("splade_enabled", ingestion.splade_enabled, "ingestion",

@@ -148,18 +148,18 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   unchanged on disk is verified, a changed one needs refresh, and one that is
   not on this disk is unknown (`stale_risk`) rather than stale.
 
-### Dense recall returns nothing
+### "dense_embedding_enabled has been removed" warning
 
-- **Symptom.** The log warns once
-  `embedding_dense_v2 coverage is empty; dense recall disabled`, and
-  needle-bench retrieval rate stays low.
-- **Fix.** First check whether you meant to be running dense at all — it is
-  **default-off since 2026-08-15** and ingest-time dense writes are off since
-  2026-08-19, so this is expected behavior at shipped defaults. If you have
-  deliberately set `[retrieval] dense_embedding_enabled = true`, the
-  `embedding_dense_v2` column must be populated: stop cymatix, snapshot-copy
-  the store, run `python scripts/backfill_bgem3_v2.py <copy>` until it reports
-  `coverage=100.00%`, then hot-swap it in.
+- **Symptom.** The log warns once that `retrieval.dense_embedding_enabled` (or
+  `ingestion.dense_embed_on_ingest`) has been removed and is ignored, and
+  `/admin/config-dump` lists it under `deprecated_knobs_set`.
+- **Fix.** Delete the key from `cymatix.toml`. BGE-M3 dense retrieval was
+  removed after 0.13.1
+  ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); it had been
+  off by default since 2026-08-15. A config that sets one of the deleted dense
+  or ANN tuning keys (`dense_model`, `ann_threshold_mode`, ...) gets the
+  loader's "Unknown keys" warning instead. To run dense again, use 0.13.1 or
+  tag `tombstone/encoders-v0.13.1`.
 
 ### `GET /trace/{packet_id}` returns 404
 

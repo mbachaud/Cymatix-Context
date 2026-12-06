@@ -13,7 +13,7 @@ the vector only feeds cosine ranking. ``struct`` (stdlib, explicit little-endian
 is used rather than numpy so the storage layer stays numpy-free — the SEMA vector
 is the encoder's output, but reading it back for cosine must not require numpy.
 
-See docs/design/2026-07-05-efficiency-cost-reduction.md and bgem3_codec.py.
+See docs/design/2026-07-05-efficiency-cost-reduction.md.
 """
 from __future__ import annotations
 

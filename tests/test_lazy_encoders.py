@@ -206,8 +206,9 @@ def test_manager_init_constructs_no_encoders(tmp_path, fake_sema, monkeypatch):
     # Already-lazy components stayed unloaded too.
     assert splade_backend._model is None
     assert getattr(tagger_mod, "_nlp", None) is None
-    assert mgr._dense_codec is None
-    assert getattr(mgr.genome, "_dense_codec", None) is None
+    # BGE-M3 is gone (#593): no dense codec slot on either holder.
+    assert not hasattr(mgr, "_dense_codec")
+    assert not hasattr(mgr.genome, "_dense_codec")
 
 
 def test_sema_disabled_when_dependency_missing(tmp_path, monkeypatch):

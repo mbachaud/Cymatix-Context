@@ -56,7 +56,6 @@ _INGEST_KNOBS: tuple[tuple[str, str], ...] = (
     ("ingestion", "entity_autolink_hub_cutoff"),
     ("ingestion", "symbol_graph"),
     ("ingestion", "splade_content_cap"),
-    ("ingestion", "dense_passage_char_cap"),
     ("ingestion", "locale_demotion_enabled"),
     ("ingestion", "citation_path_anchors"),
     ("cymatics", "harmonic_links"),

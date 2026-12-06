@@ -250,10 +250,8 @@ class ShardedGenomeAdapter:
 
         # Mirror the KnowledgeStore attributes that context_manager._retrieve
         # and routes_admin read directly off self.genome. The adapter itself
-        # doesn't run dense or entity-graph retrieval — each per-shard
-        # Genome handles those internally during fan-out — so the
-        # adapter-level flags default to False.
-        self._dense_embedding_enabled: bool = False
+        # doesn't run entity-graph retrieval — each per-shard Genome handles
+        # it internally during fan-out — so the adapter-level flag is False.
         self._entity_graph_retrieval_enabled: bool = False
         # context_manager._build_signals uses this lock when fanning sub-queries
         # across threads to read last_query_scores atomically.
@@ -517,27 +515,6 @@ class ShardedGenomeAdapter:
             }
         return out
 
-    def query_docs_ann(self, *args: Any, **kwargs: Any) -> List:
-        """ANN-dense retrieval is per-shard, not adapter-level.
-
-        ``context_manager._retrieve`` only calls this when
-        ``self.genome._dense_embedding_enabled`` is true; that flag is
-        False on the adapter, so the path is unreachable in V1. Provide
-        an empty list anyway so future callers don't ``AttributeError``.
-        """
-        return []
-
-    # Back-compat alias for callers still using the pre-R3 name.
-    query_genes_ann = query_docs_ann
-
-    def get_calibration_provenance(self):
-        """No cross-shard calibration record in V1 — return None.
-
-        Mirrors ``KnowledgeStore.get_calibration_provenance`` which can
-        also return None when no calibration has been recorded.
-        """
-        return None
-
     def health_history(self, limit: int = 10) -> list:
         """No cross-shard health log in V1 — return empty."""
         return []
@@ -587,7 +564,6 @@ class ShardedGenomeAdapter:
     # Sema is main-only in V1 (see _sema_cache below), so the vectorless
     # auto-gate probe has nothing to scan here — no-op shim for surface parity.
     def _probe_sema_vectorless(self, *_a, **_kw) -> None: pass
-    def _invalidate_dense_matrix(self, *_a, **_kw) -> None: pass
     # #372: document-scoped transactions are per-connection; V1 sharding has
     # no cross-shard transaction, so both seams are no-op scopes — each shard
     # store keeps the historical commit-per-call behavior (the same semantics
@@ -635,8 +611,6 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         splade_enabled=ingestion.splade_enabled,
         splade_model=ingestion.splade_model,  # #207 item 1
         splade_content_cap=ingestion.splade_content_cap,  # #207 item 3
-        dense_model=retrieval.dense_model,  # #207 dense fast-follow
-        dense_passage_char_cap=ingestion.dense_passage_char_cap,  # #207
         deny_list_extra=ingestion.deny_list_extra,  # #207 item 5
         locale_demotion_enabled=ingestion.locale_demotion_enabled,  # #207 item 5
         # Issue #164: size-aware SPLADE auto-toggle thresholds.
@@ -644,8 +618,6 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         splade_auto_disable_above_genes=ingestion.splade_auto_disable_above_genes,
         entity_graph=ingestion.entity_graph,
         entity_autolink_hub_cutoff=ingestion.entity_autolink_hub_cutoff,
-        # Tier-0 PR-1 (2026-05-16): inline BGE-M3 dense write at ingest.
-        dense_embed_on_ingest=ingestion.dense_embed_on_ingest,
         sr_enabled=retrieval.sr_enabled,
         sr_gamma=retrieval.sr_gamma,
         sr_k_steps=retrieval.sr_k_steps,
@@ -664,17 +636,6 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         bm25_prefilter_size=retrieval.bm25_prefilter_size,
         fts5_candidate_depth=retrieval.fts5_candidate_depth,
         entity_graph_retrieval_enabled=retrieval.entity_graph_retrieval_enabled,
-        dense_embedding_enabled=retrieval.dense_embedding_enabled,
-        dense_embedding_dim=retrieval.dense_embedding_dim,
-        ann_similarity_threshold=retrieval.ann_similarity_threshold,
-        ann_threshold_min_genes=retrieval.ann_threshold_min_genes,
-        ann_threshold_max_genes=retrieval.ann_threshold_max_genes,
-        # Stage 4 (2026-05-08): margin-over-random calibration mode.
-        ann_threshold_mode=retrieval.ann_threshold_mode,
-        ann_threshold_sigma_multiplier=retrieval.ann_threshold_sigma_multiplier,
-        # Issue #214: dense pool floor.
-        dense_pool_floor_genes=retrieval.dense_pool_floor_genes,
-        dense_pool_size=retrieval.dense_pool_size,
         # Stage 3 (2026-05-08): RRF fusion + per-tier weights.
         fusion_mode=retrieval.fusion_mode,
         rrf_k=retrieval.rrf_k,
@@ -719,14 +680,6 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         harmonic_weight=retrieval.harmonic_weight,
         harmonic_batching_enabled=retrieval.harmonic_batching_enabled,
         entity_graph_weight=retrieval.entity_graph_weight,
-        dense_weight=retrieval.dense_weight,
-        # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight + floor.
-        dense_additive_weight=retrieval.dense_additive_weight,
-        dense_additive_min_cosine=retrieval.dense_additive_min_cosine,
-        # Semantic-wiring arm (2026-06-02): scoped dense weight + broaden
-        # routing for query_type=="semantic" under CYMATIX_SEMANTIC_ARM.
-        semantic_dense_additive_weight=retrieval.semantic_dense_additive_weight,
-        semantic_broaden_routing=retrieval.semantic_broaden_routing,
         pki_weight=retrieval.pki_weight,
         # Tier-0 PKI read gate (PR #361): threaded here so boot AND
         # /admin/swap-db inherit it via the shared builder.

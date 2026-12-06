@@ -201,7 +201,7 @@ Seven stages per turn, all LLM-free except the optional splice. Stage by stage, 
     ▼
   1. Extract    heuristic keyword + entity extraction
     ▼
-  2. Retrieve   FTS5 BM25 + tags (+ opt-in BGE-M3 dense) + synonym expansion
+  2. Retrieve   FTS5 BM25 + tags + synonym expansion
     │           + co-activation + SR + cymatics 256-bin spectrum scoring,
     ▼           ranked via RRF (default) or additive fusion
   3. Re-rank    CPU classifier scores (optional)
@@ -261,7 +261,7 @@ The **[wiki](https://github.com/mbachaud/Cymatix-Context/wiki)** is the narrativ
 | [docs/benchmarks/BASELINES.md](docs/benchmarks/BASELINES.md) | The receipt ledger and its comparability rules |
 | [wiki: Lexicon](https://github.com/mbachaud/Cymatix-Context/wiki/Lexicon) | Biology-to-software lexicon ([docs/ROSETTA.md](docs/ROSETTA.md) is now a stub that points there) |
 
-Built on SQLite FTS5 BM25, optional [spaCy](https://spacy.io/) NER (the `tagger_impl = "spacy"` ingest tagger), [BGE-M3](https://huggingface.co/BAAI/bge-m3), [Kompress](https://huggingface.co/chopratejas/kompress-base), [Headroom](https://github.com/chopratejas/headroom), and the Howard 2005 TCM / Stachenfeld 2017 SR literature — full attributions in [NOTICE](NOTICE).
+Built on SQLite FTS5 BM25, optional [spaCy](https://spacy.io/) NER (the `tagger_impl = "spacy"` ingest tagger), [BGE-M3](https://huggingface.co/BAAI/bge-m3) (dense recall on 0.13.1 and earlier), [Kompress](https://huggingface.co/chopratejas/kompress-base), [Headroom](https://github.com/chopratejas/headroom), and the Howard 2005 TCM / Stachenfeld 2017 SR literature — full attributions in [NOTICE](NOTICE).
 
 ## How this was built
 

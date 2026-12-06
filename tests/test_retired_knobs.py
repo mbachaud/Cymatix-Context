@@ -98,12 +98,65 @@ def test_python_encoder_daemon_is_gone_but_rerank_client_stays():
         assert not hasattr(encoder_client, gone), gone
 
 
+# Knobs whose code path has been removed (#593 step 2), with the modules that
+# went with them. Each removal PR adds its rows here.
+REMOVED = [
+    # (toml section, toml line, dotted key, modules that must be gone)
+    # PR B — BGE-M3 dense retrieval + dense ingest + the ANN gate
+    ("retrieval", "dense_embedding_enabled = true", "retrieval.dense_embedding_enabled",
+     ("cymatix_context.backends.bgem3_codec",)),
+    ("ingestion", "dense_embed_on_ingest = true", "ingestion.dense_embed_on_ingest",
+     ("cymatix_context.backends.bgem3_codec",)),
+]
+
+
+@pytest.mark.parametrize("section,line,key,modules", REMOVED, ids=[r[2] for r in REMOVED])
+def test_removed_knob_is_ignored_and_says_so(tmp_path, caplog, section, line, key, modules):
+    """#593 step 2: the path is gone; the key still loads, warns once, does nothing."""
+    import importlib.util
+
+    for mod in modules:
+        assert importlib.util.find_spec(mod) is None, f"{mod} should be removed"
+    path = _write_toml(tmp_path, section, line)
+    with caplog.at_level(logging.WARNING, logger="cymatix_context.config"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            cfg = load_config(str(path))
+    assert deprecated_knobs_set(cfg) == [key]
+    msg = _retired_records(caplog)[0].getMessage()
+    assert "has been removed" in msg and "ignored" in msg
+    assert "still takes effect" not in msg
+
+
+def test_removed_dense_tuning_keys_are_no_longer_config_fields():
+    """#593 PR B: the dense/ANN tuning knobs are deleted outright (an old
+    config that sets one gets the loader's "Unknown keys" warning)."""
+    from dataclasses import fields as dc_fields
+
+    from cymatix_context.config import Hardware, IngestionConfig, RetrievalConfig
+
+    gone = {
+        RetrievalConfig: {"dense_embedding_dim", "dense_model", "dense_pool_floor_genes",
+                          "dense_pool_size", "dense_weight", "dense_additive_weight",
+                          "dense_additive_min_cosine", "semantic_dense_additive_weight",
+                          "semantic_broaden_routing", "ann_similarity_threshold",
+                          "ann_threshold_min_genes", "ann_threshold_max_genes",
+                          "ann_threshold_mode", "ann_threshold_sigma_multiplier"},
+        IngestionConfig: {"dense_passage_char_cap"},
+        Hardware: {"dense_device"},
+    }
+    for cls, names in gone.items():
+        present = names & {f.name for f in dc_fields(cls)}
+        assert not present, f"{cls.__name__} still has {sorted(present)}"
+
+
 def test_retired_knob_still_takes_effect(tmp_path):
-    path = _write_toml(tmp_path, "retrieval", "dense_embedding_enabled = true")
+    # A deprecated-but-not-yet-removed knob (fusion_mode goes last, in PR F).
+    path = _write_toml(tmp_path, "retrieval", 'fusion_mode = "additive"')
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         cfg = load_config(str(path))
-    assert cfg.retrieval.dense_embedding_enabled is True
+    assert cfg.retrieval.fusion_mode == "additive"
 
 
 def test_warns_once_per_key_per_process(tmp_path, caplog):

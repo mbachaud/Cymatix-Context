@@ -603,17 +603,12 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         }
 
         calibration_block = {
-            "ann_threshold_mode": config.retrieval.ann_threshold_mode,
+            # Deprecated field, frozen at its last default: the ANN threshold
+            # it described was removed with BGE-M3 dense retrieval (#593).
+            "ann_threshold_mode": "absolute",
             "abstain_mode": config.abstain.mode,
             "abstain_classes": sorted(config.abstain.per_class.keys()),
         }
-        try:
-            ann_meta = cymatix.genome.get_calibration_provenance()
-        except Exception:
-            ann_meta = None
-            log.debug("/health calibration provenance read failed", exc_info=True)
-        if ann_meta is not None:
-            calibration_block["ann_threshold"] = ann_meta
 
         # Issue #239: surface KnowBlock confidence-logistic staleness so
         # agents can tell when the know/miss contract was last trued-up
@@ -691,7 +686,6 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     async def admin_refresh():
         """Reopen knowledge store connection to see external changes."""
         cymatix.genome.refresh()
-        cymatix.genome._invalidate_dense_matrix(force=True)
         getattr(cymatix, "_mtime_cache", {}).clear()
         new_count = cymatix.genome.total_genes(exact=True)
         return {"refreshed": True, "genes": new_count}
@@ -1117,42 +1111,6 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 "kind": "encoder",
                 "status": _status(splade_loaded),
                 "loaded": splade_loaded,
-            })
-
-        # BGE-M3 dense codec — surfaced so operators can see whether the
-        # ~2 GB model is resident. Loaded when either holder (manager
-        # ingest-side, store query-side) has a materialized model; the
-        # codec wrapper itself is cheap and loads weights on first encode.
-        dense_enabled = bool(
-            getattr(cymatix.genome, "_dense_embedding_enabled", False)
-            or getattr(config.ingestion, "dense_embed_on_ingest", False)
-        )
-        if dense_enabled:
-            dense_holders = (
-                getattr(cymatix, "_dense_codec", None),
-                getattr(cymatix.genome, "_dense_codec", None),
-            )
-            dense_loaded = any(
-                holder is not None and getattr(holder, "_model", None) is not None
-                for holder in dense_holders
-            )
-            # #376: the transport the last dense encode actually used, not
-            # the wrapper class — "daemon" / "in-process"; None for a purely
-            # local codec or before the first encode.
-            dense_transport = next(
-                (
-                    t
-                    for t in (getattr(h, "last_transport", None) for h in dense_holders)
-                    if t is not None
-                ),
-                None,
-            )
-            components.append({
-                "name": "dense_bgem3",
-                "kind": "encoder",
-                "status": _status(dense_loaded),
-                "loaded": dense_loaded,
-                "transport": dense_transport,
             })
 
         if getattr(cymatix.genome, "_entity_graph_enabled", False):

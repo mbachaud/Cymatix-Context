@@ -114,8 +114,9 @@ def test_encoders_on_falls_back_to_serial(tmp_path, monkeypatch):
     items = _items(tmp_path / "docs")[:3]
     m = _manager(tmp_path, "p")
     try:
-        monkeypatch.setattr(m, "_get_dense_codec", lambda: object())
-        monkeypatch.setattr(m, "_parallel_ingest_possible", m._parallel_ingest_possible)
+        # The SEMA codec is the remaining ingest-time encoder (BGE-M3 dense
+        # was removed in #593).
+        monkeypatch.setattr(m, "_sema_codec", object())
         assert m._parallel_ingest_possible() is False
     finally:
         m.close()
