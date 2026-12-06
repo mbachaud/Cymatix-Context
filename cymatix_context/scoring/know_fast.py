@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .. import native
+from ..request_scoped import own_last
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]{3,}", re.IGNORECASE)
 _STOP = frozenset({
@@ -229,8 +230,9 @@ def calibrate_store_null(
                 read_only=True,
             )
             texts = [d.content for d in docs]
-            score_map = getattr(store, "last_query_scores", {}) or {}
-            tc_map = getattr(store, "last_tier_contributions", {}) or {}
+            # own_last: this thread's publication, not a concurrent query's.
+            score_map = own_last(store, "last_query_scores", {}) or {}
+            tc_map = own_last(store, "last_tier_contributions", {}) or {}
             sc = [float(score_map.get(d.gene_id, 0.0)) for d in docs]
             tcs = [tc_map.get(d.gene_id, {}) for d in docs]
             feats = extract_fast_know_features(q, texts, sc, tcs)
