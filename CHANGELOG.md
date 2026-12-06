@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Deprecated: retired encoder paths and killed retrieval arms (#593).**
+  Nine knobs turn on paths that are off by default, each switched off by a
+  receipt, and are scheduled for removal in the next release:
+  `[retrieval] dense_embedding_enabled`, `[ingestion] dense_embed_on_ingest`,
+  `[ingestion] splade_enabled`, `[ingestion] sema_embed_on_ingest`,
+  `[encoder_daemon] url` (and `CYMATIX_ENCODER_URL`),
+  `[retrieval] cover_walk_enabled`, `[retrieval] pki_enabled`,
+  `[retrieval] fusion_mode = "additive"` and `[retrieval] blend_mode = "legacy"`.
+  Setting one still works in this release. It now logs a WARNING and raises a
+  `DeprecationWarning` once per key per process, and `/admin/config-dump`
+  lists it under `deprecated_knobs_set`. Nothing changes at defaults or with
+  the shipped `cymatix.toml`. The last tree that still has these paths is tag
+  `tombstone/encoders-v0.13.1` (v0.13.1, `118dcad8`); check it out to
+  reproduce receipts that cite them. Existing stores keep their embedding
+  columns and keep opening unchanged.
 - **feat(ingest): fast-path ingest is the default (#591).** Four new
   `[ingestion]` keys, all on by default:
   - `tagger_impl = "rules"` swaps the spaCy pipeline inside the CPU tagger for
