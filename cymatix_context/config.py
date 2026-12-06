@@ -213,6 +213,11 @@ class BudgetConfig:
     # unchanged, ~5% more characters per packet. BASELINES row
     # 2026-12-02-seat-floor-flip; false = legacy 6-seat FOCUSED cut.
     tier_seat_floor_enabled: bool = True
+    # Opt-in dynamic r@1..2 tight-packet pruning using zero-LLM know_fast
+    # coverage + rank-1/2 score separation (targets <1.0 invalid extra docs
+    # per query on judges that penalize extra context, e.g. ERB). Env
+    # CYMATIX_TIGHT_PACKET=1 also enables.
+    tight_packet_enabled: bool = False
     # Grain-size ladder: TIGHT / FOCUSED cuts in characters instead of
     # documents (keep ranked candidates while their content fits). 0 =
     # legacy 3 / 6 seats. 4500 / 9000 reproduce what the legacy cuts ship
@@ -2048,6 +2053,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             # W2.4: delivered-seat floor. Default-inert (0).
             min_delivered_docs=int(b.get("min_delivered_docs", cfg.budget.min_delivered_docs)),
             tier_seat_floor_enabled=bool(b.get("tier_seat_floor_enabled", cfg.budget.tier_seat_floor_enabled)),
+            tight_packet_enabled=bool(b.get("tight_packet_enabled", cfg.budget.tight_packet_enabled)),
             tier_tight_chars=int(b.get("tier_tight_chars", cfg.budget.tier_tight_chars)),
             tier_focused_chars=int(b.get("tier_focused_chars", cfg.budget.tier_focused_chars)),
             classifier_cap_ref_chars=int(b.get("classifier_cap_ref_chars", cfg.budget.classifier_cap_ref_chars)),
