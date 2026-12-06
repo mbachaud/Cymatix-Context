@@ -1124,6 +1124,13 @@ class RetrievalConfig:
     # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
     long_query_fts5_min_terms: int = 10
     long_query_fts5_fallback: bool = True
+    # Opt-in deterministic multi-pass depth cascade for neural cross-encoder
+    # rerankers (e.g. Rust cymatix-rerank-daemon with bge-reranker-v2-m3 FP16).
+    # Pass 1 scores top depths[0] (24); deeper slices (50, 200) run only when
+    # max_logit < depth_cascade_tau_gate.
+    depth_cascade_enabled: bool = False
+    depth_cascade_depths: List[int] = field(default_factory=lambda: [24, 50, 200])
+    depth_cascade_tau_gate: float = 3.6
     # Per-query-class override, same resolution contract as
     # rerank_combinator_by_class above (see resolve_class_flag in
     # retrieval/rerank_combinators.py): an explicit class key wins, else
@@ -2336,6 +2343,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
             long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
             long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
+            depth_cascade_enabled=bool(r.get("depth_cascade_enabled", cfg.retrieval.depth_cascade_enabled)),
+            depth_cascade_depths=[int(x) for x in r.get("depth_cascade_depths", cfg.retrieval.depth_cascade_depths)],
+            depth_cascade_tau_gate=float(r.get("depth_cascade_tau_gate", cfg.retrieval.depth_cascade_tau_gate)),
             rerank_enabled_by_class=dict(
                 r.get(
                     "rerank_enabled_by_class",

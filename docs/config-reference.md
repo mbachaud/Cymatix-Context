@@ -894,6 +894,9 @@ which stay additive) lives in
 | `filing_scope_enabled` | `bool` | `false` | Opt-in profile-specific parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12). Keep false for multi-folder email/chat/code corpora. |
 | `long_query_fts5_min_terms` | `int` | `10` | Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries with >= N non-stopword terms fall back to FTS5 Porter stemming + OR matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp). |
 | `long_query_fts5_fallback` | `bool` | `true` |  |
+| `depth_cascade_enabled` | `bool` | `false` | Opt-in deterministic multi-pass depth cascade for neural cross-encoder rerankers (e.g. Rust cymatix-rerank-daemon with bge-reranker-v2-m3 FP16). Pass 1 scores top depths[0] (24); deeper slices (50, 200) run only when max_logit < depth_cascade_tau_gate. |
+| `depth_cascade_depths` | `List[int]` | `[24, 50, 200]` |  |
+| `depth_cascade_tau_gate` | `float` | `3.6` |  |
 | `rerank_enabled_by_class` | `Dict[str, bool]` | `{}` | Per-query-class override, same resolution contract as rerank_combinator_by_class above (see resolve_class_flag in retrieval/rerank_combinators.py): an explicit class key wins, else "default", else None (fall back to the global rerank_enabled). Empty map (the default) is a no-op — every class uses the global flag. Validated at load: an unknown class key or non-bool value is a hard config error (fail loud at load, not silently at query time). |
 <!-- END GENERATED -->
 
