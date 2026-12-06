@@ -28,7 +28,7 @@
 | `server/` | FastAPI app factory plus route modules (context, ingest, registry, admin, sync, trace) |
 | `storage/` | DDL, indexes, co-activation graph |
 | `sync/` | In-process delta sync of tracked folders (`[sync]`, off by default): tracker and worker |
-| `telemetry/` | OpenTelemetry metrics and histogram instrumentation, plus the opt-in packet trace (writer, eval checks, label taxonomy, export) |
+| `telemetry/` | OpenTelemetry metrics and histogram instrumentation, plus the packet trace (writer, eval checks, label taxonomy, export) |
 | `vault/` | Obsidian vault export — read-only diagnostic traces |
 | `launcher/` | System-tray supervisor for the backend, extra lanes, and the telemetry stack |
 | `mcp/` | The MCP tool surface for Claude Code, Codex, Gemini CLI, and Antigravity |
@@ -46,7 +46,10 @@ Top-level orchestration modules:
   `/context/packet`. `wire.py` — the opt-in canonical wire projection.
 - `lanes.py` — `[[lanes]]` resolution and validation. `store_settings.py` —
   the per-store sidecar (auto-sync folders, Freeze).
-- `tagger.py` — the CPU ingest tagger (spaCy NER + EntityRuler + regex). The
+- `tagger.py` — the CPU ingest tagger. `tagger_rules.py` is its default
+  regex and word-list backend after 0.13.1; spaCy NER + EntityRuler is the
+  `[ingestion] tagger_impl = "spacy"` option. `storage/sidecars.py` builds
+  the native `.tagidx` / `.tantivy` sidecars after `cymatix ingest`. The
   chunker and fragment encoder live in `encoding/fragments.py`.
 - `genome.py`, `ribosome.py`, `codons.py`, `replication.py`, `hgt.py`, and
   `mcp_server.py` are **shims** that re-export from the modules above. They

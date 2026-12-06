@@ -42,7 +42,7 @@ install two or three extras, not `[all]`.
 | Extra | Enables | Install when |
 |---|---|---|
 | *(core)* | HTTP server, `/context`, `/context/packet`, FTS5 retrieval | Always — it is the base wheel |
-| `cpu` | spaCy NER ingest tagging (`[ingestion] backend = "cpu"`, the default) | You are ingesting anything at all |
+| `cpu` | The spaCy NER ingest tagger | You set `[ingestion] tagger_impl = "spacy"`. On 0.13.1 and earlier spaCy is the only tagger, so it is needed for any ingest; after 0.13.1 the default rules tagger needs no extra |
 | `embeddings` | `numpy` + `sentence-transformers`: the SEMA codec and the BGE-M3 dense recall path | You opt in to dense recall or cold-tier retrieval (both default-off) |
 | `mcp` | `python -m cymatix_context.mcp_server` | Claude Code, Codex, Gemini CLI, Antigravity, or any MCP host |
 | `ast` | Tree-sitter chunking for Python / Rust / JS / TS | You ingest source code, not just prose |
@@ -81,7 +81,9 @@ pip install "cymatix-context[embeddings,cpu,mcp]"
 # Betas of the next release (vX.Y.ZbN, cut from the beta branch) are opt-in:
 # pip install --pre "cymatix-context[embeddings,cpu,mcp]"
 
-# 2. Install the spaCy pipeline — pip never pulls it, and ingest fails without it
+# 2. On 0.13.1 and earlier only: install the spaCy pipeline. pip never pulls
+#    it, and ingest fails without it. After 0.13.1 the default rules tagger
+#    needs no model (skip this step unless you set tagger_impl = "spacy").
 python -m spacy download en_core_web_sm
 
 # 3. Ingest your project
@@ -96,12 +98,21 @@ For a headless proxy instead of the CLI, the lean set is
 
 ## First ingest
 
-- **The spaCy pipeline is a hard requirement of the ingest path.** The `cpu`
-  extra installs the spaCy *library*; `en_core_web_sm` is a separate artifact.
-  Without it every `/ingest` POST returns HTTP 422 and nothing is ingested
+- **Which tagger runs at ingest.** After 0.13.1 the default
+  `[ingestion] tagger_impl = "rules"` needs no spaCy. On 0.13.1 and earlier,
+  or with `tagger_impl = "spacy"`, the spaCy pipeline is a hard requirement:
+  the `cpu` extra installs the spaCy *library*, `en_core_web_sm` is a
+  separate artifact, and without it every `/ingest` POST returns HTTP 422
+  and nothing is ingested
   ([#313](https://github.com/mbachaud/Cymatix-Context/issues/313)). Pin the
   build if you need reproducibility:
-  `python -m spacy download en_core_web_sm-3.8.0 --direct`.
+  `python -m spacy download en_core_web_sm-3.8.0 --direct`. The two taggers
+  build different stores, so re-ingest after switching
+  ([Configuration](Configuration#ingestion-fast-path-ingest-after-0131)).
+- **Multi-file ingest (after 0.13.1)** runs a worker pool sized to the
+  machine. A parallel run of 50 or more files defers secondary indexes to the
+  end, and the run then builds the native `.tagidx` / `.tantivy` sidecars if
+  `cymatix_native` is installed. Flags: [CLI](CLI).
 - **Extension filter.** `cymatix ingest` walks top-level only unless you pass
   `--recursive`, and filters to `.txt .md .rst .py .ts .js .json .toml .yml
   .yaml` by default. Repeat `--ext` to add more; single files are filtered too.
@@ -189,10 +200,10 @@ workflow below does not need one.
   ```
 
 - Each of those responses carries a `packet_id` (also the
-  `X-Cymatix-Packet-Id` header) whether or not tracing is on. Set
-  `[trace] enabled = true` to record the packet and read it back with
-  `GET /trace/{packet_id}`; the default `metadata` level stores keyed hashes
-  and ids, no raw query or chunk text.
+  `X-Cymatix-Packet-Id` header) whether or not tracing is on. Tracing is on
+  by default, so you can read the packet back with `GET /trace/{packet_id}`;
+  the default `metadata` level stores keyed hashes and ids, no raw query or
+  chunk text. Set `[trace] enabled = false` to record nothing.
 - In Continue IDE, use **Chat mode, not Agent mode** — the proxy does not
   handle tool routing.
 - A loopback bind is **not** authentication: any process on the host can reach

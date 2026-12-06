@@ -35,10 +35,14 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
 - **Fix.** The base wheel ships only the proxy spine; encoders, taggers,
   launcher, and codec live behind extras. Install the set that matches your
   deployment — `pip install -e ".[embeddings,cpu]"` (lean),
-  `".[embeddings,cpu,launcher,launcher-tray]"` (desktop), or `".[all]"` — then
-  `python -m spacy download en_core_web_sm` and restart. Verify with
-  `python -c "import cymatix_context; print(cymatix_context.CpuTagger)"`; a
-  `None` means `spacy` or the pipeline is missing. Note the proxy itself wants
+  `".[embeddings,cpu,launcher,launcher-tray]"` (desktop), or `".[all]"` — and
+  restart. The `cpu` extra and `python -m spacy download en_core_web_sm` are
+  needed only with `[ingestion] tagger_impl = "spacy"`, or on 0.13.1 and
+  earlier, where spaCy is the only tagger. Verify with
+  `python -c "import cymatix_context; print(cymatix_context.CpuTagger)"`. On
+  0.13.1 and earlier a `None` means `spacy` or the pipeline is missing; after
+  0.13.1 the class imports without spaCy, so a `None` points at another
+  import failure in the server log. Note the proxy itself wants
   `embeddings` for the SEMA cache even though the neural retrieval tiers are
   default-off, which is why the lean set includes it.
 
@@ -163,8 +167,10 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   header), but `GET /trace/{packet_id}` answers `trace not found` and
   `/trace/recent` is empty.
 - **Fix.** The id is minted on every `/context` and `/context/packet`
-  response; recording is opt-in. Set `[trace] enabled = true` (or
-  `CYMATIX_TRACE_ENABLED=1`) and restart. Packets go to
+  response; recording is on by default after 0.13.1 (opt-in on 0.13.1 and
+  earlier). Check that neither `[trace] enabled = false` nor a
+  `CYMATIX_TRACE_ENABLED` value other than `1` turned it off, then restart.
+  Packets go to
   `<store dir>/traces` unless `[trace] path` says otherwise; ids from before
   the switch were never written.
 
@@ -203,13 +209,31 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
 
 ### spaCy NER model not downloaded — `/ingest` returns 422
 
+- **Applies to** `[ingestion] tagger_impl = "spacy"` (or
+  `CYMATIX_TAGGER_IMPL=spacy`), and to every install on 0.13.1 and earlier.
+  After 0.13.1 the default rules tagger has no model to download: if you did
+  not opt into spaCy, check that `CYMATIX_TAGGER_IMPL` is unset.
 - **Symptom.** Every `/ingest` POST returns HTTP 422 and nothing is ingested;
   the error body names the fix. On a contributor install the ingest-path tests
   skip with the same message.
 - **Fix.** `python -m spacy download en_core_web_sm`, then restart — the
   tagger's pipeline cache is process-local. Re-send every document whose
   ingest failed; none of them were stored
-  ([#313](https://github.com/mbachaud/Cymatix-Context/issues/313)).
+  ([#313](https://github.com/mbachaud/Cymatix-Context/issues/313)). Or go
+  back to the default rules tagger (remove `tagger_impl = "spacy"`, unset
+  `CYMATIX_TAGGER_IMPL`); the two taggers build different stores, so re-ingest
+  anything you need to compare.
+
+### `tagger_impl must be 'rules' or 'spacy'`
+
+- **Symptom.** The server or CLI exits at config load with
+  `ValueError: [ingestion] tagger_impl must be 'rules' or 'spacy'`. Or config
+  loads with a `CYMATIX_TAGGER_IMPL=... must be 'rules' or 'spacy'` warning
+  and the first ingest then fails with
+  `ValueError: CYMATIX_TAGGER_IMPL must be 'spacy' or 'rules'`.
+- **Fix.** Set `tagger_impl` to `"rules"` or `"spacy"`, or unset
+  `CYMATIX_TAGGER_IMPL`, and restart. Unlike most keys, a bad value here is
+  an error rather than a warning.
 
 ### Calibration drift — `per_classifier` floors gone stale
 
