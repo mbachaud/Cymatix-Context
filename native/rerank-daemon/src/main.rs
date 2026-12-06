@@ -250,18 +250,29 @@ async fn encode_rerank(
         }
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("ort run error: {e}")))?;
 
-        let (shape, data) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits: {e}")))?;
-
-        if shape.len() == 2 && shape[1] >= 1 {
-            let cols = shape[1] as usize;
-            let rows = shape[0] as usize;
-            for b in 0..rows {
-                all_scores.push(data[b * cols + (cols - 1)]);
+        if let Ok((shape, data)) = outputs[0].try_extract_tensor::<f32>() {
+            if shape.len() == 2 && shape[1] >= 1 {
+                let cols = shape[1] as usize;
+                let rows = shape[0] as usize;
+                for b in 0..rows {
+                    all_scores.push(data[b * cols + (cols - 1)]);
+                }
+            } else {
+                all_scores.extend_from_slice(data);
             }
         } else {
-            all_scores.extend_from_slice(data);
+            let (shape, data) = outputs[0]
+                .try_extract_tensor::<half::f16>()
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits (f32/f16): {e}")))?;
+            if shape.len() == 2 && shape[1] >= 1 {
+                let cols = shape[1] as usize;
+                let rows = shape[0] as usize;
+                for b in 0..rows {
+                    all_scores.push(data[b * cols + (cols - 1)].to_f32());
+                }
+            } else {
+                all_scores.extend(data.iter().map(|v| v.to_f32()));
+            }
         }
     }
 
