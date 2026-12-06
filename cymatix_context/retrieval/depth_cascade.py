@@ -1,0 +1,116 @@
+"""Deterministic multi-pass depth cascade for neural cross-encoder reranking.
+
+Pulls buried golds from deeper Tantivy BM25 ranks (r@25..50 and r@51..200)
+into top-12 and tight sub-1 invalid-extra packets without any LLM rephrasing:
+
+- Pass 1: score BM25 ranks ``1..depths[0]`` (default 24).
+- Pass 2: if ``max_logit < tau_gate``, score ranks ``depths[0]+1..depths[1]`` (default 25..50).
+- Pass 3: if STILL ``max_logit < tau_gate``, score ranks ``depths[1]+1..depths[2]`` (default 51..200).
+
+100% deterministic: every candidate is scored at most once, and high-confidence
+Pass-1 hits exit immediately with zero extra passes.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable, List, Sequence, Tuple
+
+from .tight_packet import (
+    AdaptiveNeuralDecision,
+    AdaptiveNeuralPolicy,
+    select_adaptive_neural_packet,
+)
+
+
+@dataclass(frozen=True)
+class DepthCascadeConfig:
+    """Configuration for deterministic depth-widening neural rerank cascade."""
+    depths: Tuple[int, ...] = (24, 50, 200)
+    tau_gate: float = 3.6
+    top_k: int = 12
+
+
+@dataclass
+class DepthCascadeResult:
+    ranked_ids: List[str]
+    ranked_logits: List[float]
+    tight_decision: AdaptiveNeuralDecision
+    passes_used: int
+    total_scored: int
+    max_logit: float
+    pass_max_logits: List[float] = field(default_factory=list)
+
+
+def run_depth_cascade(
+    query: str,
+    all_candidate_ids: Sequence[str],
+    fetch_texts_fn: Callable[[Sequence[str], int], List[str]],
+    score_fn: Callable[[str, Sequence[str]], List[float]],
+    *,
+    config: DepthCascadeConfig = DepthCascadeConfig(),
+    tight_policy: AdaptiveNeuralPolicy = AdaptiveNeuralPolicy.sweet_spot(),
+) -> DepthCascadeResult:
+    """Run deterministic depth-widening rerank passes over ``all_candidate_ids``.
+
+    ``fetch_texts_fn(gids, pass_index)`` returns pair-text snippets for the
+    novel slice in ``pass_index`` (0-based, allowing tighter snippets on Pass 3).
+    ``score_fn(query, texts)`` returns raw cross-encoder logits (e.g. from
+    ``cymatix-rerank-daemon`` / ``backends.rerank_backend.score_pairs``).
+    """
+    if not all_candidate_ids or not config.depths:
+        empty_dec = AdaptiveNeuralDecision([], 0, "abstain", -10.0)
+        return DepthCascadeResult([], [], empty_dec, 0, 0, -10.0, [])
+
+    pool_ids: List[str] = []
+    pool_logits: List[float] = []
+    pool_ranks: List[int] = []
+    pass_max_logits: List[float] = []
+    prev_end = 0
+    passes_used = 0
+    max_logit = -1e9
+
+    for pass_idx, depth in enumerate(config.depths):
+        if depth <= prev_end or prev_end >= len(all_candidate_ids):
+            break
+        if pass_idx > 0 and max_logit >= config.tau_gate:
+            break
+
+        slice_ids = list(all_candidate_ids[prev_end:depth])
+        if not slice_ids:
+            break
+
+        passes_used += 1
+        texts = fetch_texts_fn(slice_ids, pass_idx)
+        logits = score_fn(query, texts)
+
+        for offset, (gid, lg) in enumerate(zip(slice_ids, logits)):
+            lf = float(lg)
+            pool_ids.append(gid)
+            pool_logits.append(lf)
+            pool_ranks.append(prev_end + offset + 1)
+            if lf > max_logit:
+                max_logit = lf
+
+        pass_max_logits.append(max_logit)
+        prev_end = depth
+
+    order = sorted(range(len(pool_ids)), key=lambda i: -pool_logits[i])
+    ranked_ids = [pool_ids[i] for i in order[: config.top_k]]
+    ranked_logits = [pool_logits[i] for i in order[: config.top_k]]
+
+    tight_dec = select_adaptive_neural_packet(
+        pool_ids,
+        pool_logits,
+        bm25_ranks=pool_ranks,
+        policy=tight_policy,
+    )
+
+    return DepthCascadeResult(
+        ranked_ids=ranked_ids,
+        ranked_logits=ranked_logits,
+        tight_decision=tight_dec,
+        passes_used=passes_used,
+        total_scored=len(pool_ids),
+        max_logit=max_logit if pool_logits else -10.0,
+        pass_max_logits=pass_max_logits,
+    )

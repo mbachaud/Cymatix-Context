@@ -650,6 +650,9 @@ rerank_model = "coverage"               # Model-free Rust/Python coverage rerank
 filing_scope_enabled = false            # Opt-in parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench)
 long_query_fts5_min_terms = 10          # Min query terms to trigger Tantivy -> SQLite FTS5 long-query escape
 long_query_fts5_fallback = true         # Escape long queries (>=10 terms) from Tantivy to SQLite FTS5 Porter stemming
+depth_cascade_enabled = false           # Opt-in deterministic 24->50->200 neural rerank depth cascade
+depth_cascade_depths = [24, 50, 200]    # Cumulative BM25 rank cutoffs per pass
+depth_cascade_tau_gate = 3.6            # Max cross-encoder logit threshold to stop cascading early
 # rerank_enabled_by_class = {}            # Per-query-class override map; explicit class key wins, else "default", else the global flag above
 #
 # EXPERIMENTAL model-free variant: rerank_model = "coverage" scores the head
