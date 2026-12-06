@@ -6,8 +6,8 @@
   index. Back it up by copying the file; delete it to start fresh.
 - The server on `127.0.0.1:11437` and the optional supervisor on `:11438`. The
   supervisor can also run extra servers, one per `[[lanes]]` entry, each on its
-  own port and store (0.11.0). An optional encoder daemon takes `:11440` when
-  you route encoding out of process.
+  own port and store (0.11.0). An optional rerank server (`native/rerank-daemon`)
+  takes `:11440` when you score the cross-encoder rerank out of process.
 - This page is the *where things live* map. What the code does per turn is
   [Pipeline](Pipeline); what each retrieval signal is, is
   [Retrieval Dimensions](Retrieval-Dimensions).
@@ -239,9 +239,10 @@ Lane keys: [Configuration](Configuration); `cymatix compare` and
   [#377](https://github.com/mbachaud/Cymatix-Context/issues/377) ledger, gap
   not fixed). Prefer the unsharded engine for accuracy-sensitive corpora until
   that closes.
-- **Ports.** `11437` server, `11438` launcher, `11440` optional encoder daemon
-  (`[encoder_daemon] url`, empty by default = every seam encodes in-process;
-  `native/rerank-daemon` binds it by default for the rerank stage).
+- **Ports.** `11437` server, `11438` launcher, `11440` optional rerank server
+  (`[encoder_daemon] url`, empty by default = rerank scores in-process;
+  `native/rerank-daemon` binds it by default; after 0.13.1 the Python encoder
+  daemon that used to take this port is gone, #593).
   `11439` is the bench port and is deliberately distinct
   ([#376](https://github.com/mbachaud/Cymatix-Context/issues/376)). Extra
   lanes take the ports you declare; validation rejects duplicates and the

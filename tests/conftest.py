@@ -215,10 +215,10 @@ def _stub_dense_codec(request, monkeypatch):
 def _clean_encoder_url_env(request, monkeypatch):
     """Autouse: strip CYMATIX_ENCODER_URL for every non-``live`` test.
 
-    The encoder daemon was removed (#593), but ``load_config`` still reads
-    CYMATIX_ENCODER_URL so a set value warns that it is ignored. A dev shell
-    that still exports it would add that warning to every config load and
-    show up in ``deprecated_knobs_set``, so tests run with it unset.
+    CYMATIX_ENCODER_URL points the cross-encoder rerank seam at a remote
+    server (e.g. native/rerank-daemon). A dev shell that exports it would send
+    every rerank test's scoring over HTTP, so tests run with it unset; the
+    client's own tests set it explicitly.
 
     ``live``-marked tests are skipped entirely, same as ``_stub_dense_codec``
     above — they exercise the real stack as configured.

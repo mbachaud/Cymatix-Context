@@ -1088,6 +1088,17 @@ class CymatixContextManager:
     def __init__(self, config: CymatixConfig):
         self.config = config
 
+        # Remote rerank server ([encoder_daemon] url, e.g. native/rerank-daemon).
+        # Backends never import config, so the manager hands the configured
+        # URL to the client; env CYMATIX_ENCODER_URL still wins over it inside
+        # the client. Empty (the default) scores rerank in-process. The
+        # getattr is defensive for tests that build partial config objects.
+        from .backends import encoder_client
+        from .config import EncoderDaemonConfig as _EncoderDaemonConfig
+        encoder_client.configure(
+            getattr(config, "encoder_daemon", _EncoderDaemonConfig()).url
+        )
+
         # Blend-layer mode (Issue #255 / audit §4 item 5). "legacy" is
         # byte-identical to the shipped additive blend. Validated first so a
         # typo in cymatix.toml fails fast — before any genome construction —

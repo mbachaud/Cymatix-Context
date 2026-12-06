@@ -2,16 +2,18 @@
 
 ## Unreleased
 
-- **Removed: the shared encoder daemon and its client (#593, PR A).**
-  `cymatix_context.encoder_daemon` and `cymatix_context.backends.encoder_client`
-  are gone, along with the remote branches in the dense, SPLADE, SEMA and
-  cross-encoder seams; every encoder runs in-process. `[encoder_daemon] url`
-  and `CYMATIX_ENCODER_URL` still parse, so old configs load, but they are
-  ignored and warn once that they were removed. The bench harnesses that only
-  served the daemon (`encoder_daemon_capacity.py`, `check_encoder_receipts.py`,
-  `rerank_ab.py`) are removed too. `ablation_ladder.py` receipts keep their
-  remote-url field, always empty now. `/admin/components` keeps its `transport`
-  field, always `null` now. The last tree with the daemon is tag
+- **Removed: the Python encoder daemon and its dense, SPLADE and SEMA routes
+  (#593, PR A).** `cymatix_context.encoder_daemon` is gone, along with the
+  remote branches in the dense, SPLADE and SEMA seams; those encoders run
+  in-process. The cross-encoder rerank seam keeps its remote branch:
+  `backends/encoder_client.py` is now a rerank-only client (`/ready` and
+  `/encode/rerank`), and `[encoder_daemon] url` / `CYMATIX_ENCODER_URL` point
+  it at a server such as `native/rerank-daemon`. The url is not deprecated.
+  The bench harnesses that only served the Python daemon
+  (`encoder_daemon_capacity.py`, `check_encoder_receipts.py`, `rerank_ab.py`)
+  are removed too. `ablation_ladder.py` receipts keep their remote-url field,
+  always empty now. `/admin/components` keeps its `transport` field, always
+  `null` now. The last tree with the Python daemon is tag
   `tombstone/encoders-v0.13.1`.
 
 - **Deprecated: retired encoder paths and killed retrieval arms (#593).**
