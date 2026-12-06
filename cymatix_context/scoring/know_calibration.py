@@ -431,16 +431,16 @@ def producible_inputs(cfg) -> frozenset[str]:
 
     top_score, score_gap, coordinate_confidence and freshness_min come from
     every retrieval. lexical_dense_agree needs a dense-type ranker (one of
-    ``know_decision._DENSE_TIERS``): SPLADE, the SEMA boost, or the SEMA cold
-    tier (BGE-M3 dense recall was removed in #593, so its retired
-    ``dense_embedding_enabled`` knob no longer counts). When none is enabled
+    ``know_decision._DENSE_TIERS``): the SEMA boost or the SEMA cold tier
+    (BGE-M3 dense recall and SPLADE were removed in #593, so their retired
+    ``dense_embedding_enabled`` / ``splade_enabled`` knobs no longer count).
+    When none is enabled
     the agreement input cannot exist, so a calibration that relied on it is
     mis-specified -- flipping a lane on or off is picked up here with no
     manual edit.
     """
     names = set(FEATURE_NAMES) - {"lexical_dense_agree"}
     dense_lane = any((
-        bool(getattr(getattr(cfg, "ingestion", None), "splade_enabled", False)),
         bool(getattr(getattr(cfg, "ingestion", None), "sema_embed_on_ingest", False)),
         bool(getattr(getattr(cfg, "context", None), "cold_tier_enabled", False)),
     ))

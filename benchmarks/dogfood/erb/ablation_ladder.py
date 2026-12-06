@@ -19,11 +19,7 @@ no such branch are DROPPED, with the evidence recorded in the receipt under
 ``dropped_arms`` (and repeated below).
 
 KEPT
-  no_splade      [ingestion] splade_enabled
-                 config.py:271 -> context_manager.py:965 (splade_enabled=)
-                 -> knowledge_store.py:667 (self._splade_enabled)
-                 -> knowledge_store.py:2783 `if self._splade_enabled:` (Tier 3.5)
-                 signal key: 'splade' (knowledge_store.py:2842)
+  (no_splade / splade_on / no_splade_no_pki went with SPLADE, #593.)
 
   no_sema       [ingestion] sema_embed_on_ingest  (#227 semantics: this is the
                  GLOBAL sema switch, not merely an ingest-write flag — it gates
@@ -184,7 +180,7 @@ Measurement caveats (on the record)
 Usage::
 
     python benchmarks/dogfood/erb/ablation_ladder.py --stamp 20260805-1200
-    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_splade
+    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_pki
     python benchmarks/dogfood/erb/ablation_ladder.py --per-query   # paired basis
     python benchmarks/dogfood/erb/ablation_ladder.py --arms rerank_on  # #341
 
@@ -265,29 +261,12 @@ ARMS: Tuple[Arm, ...] = (
         validation=VALIDATION_CONTROL,
     ),
     Arm(
-        name="no_splade",
-        knobs={"ingestion.splade_enabled": False},
-        gate="knowledge_store.py:2783 `if self._splade_enabled:`",
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("splade",),
-    ),
-    Arm(
         name="no_pki",
         knobs={"retrieval.pki_enabled": False},
         gate=("knowledge_store.py `if q_lower_tokens and self._pki_enabled:` "
               "(Tier 0 path-key compound index)"),
         validation=VALIDATION_SIGNAL,
         expect_absent=("pki",),
-    ),
-    Arm(
-        name="no_splade_no_pki",
-        knobs={
-            "ingestion.splade_enabled": False,
-            "retrieval.pki_enabled": False,
-        },
-        gate="both gates above (B3 combined arm, issues #333/#334)",
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("splade", "pki"),
     ),
     Arm(
         name="no_sema",
@@ -362,13 +341,6 @@ ARMS: Tuple[Arm, ...] = (
     # lexical floor, complementing the abundant all-on data. Against the
     # shipped all-on config each arm is an identity transform and drops via
     # ``arm_is_identity``, exactly like the rerank pair above.
-    Arm(
-        name="splade_on",
-        knobs={"ingestion.splade_enabled": True},
-        gate="knowledge_store.py:2783 `if self._splade_enabled:`",
-        validation=VALIDATION_SIGNAL_PRESENT,
-        expect_present=("splade",),
-    ),
     Arm(
         name="pki_on",
         knobs={"retrieval.pki_enabled": True},

@@ -104,7 +104,7 @@ Returns `count: 0` with **no error** when the SEMA codec is unavailable — the
 | `--no-default-excludes` | Walk vendored and generated trees too (`.venv`, `node_modules`, `.git`, `__pycache__`, `dist`, `build`, …). Off by default — ingesting a virtualenv poisons the store with third-party source |
 | `--okf` | Treat the path as an OKF v0.1 knowledge bundle directory. Walks every non-reserved `.md` file itself; `--recursive` / `--ext` do not apply |
 | `--bundle-id ID` | Override the OKF bundle id (default: the directory name). `--okf` only |
-| `--deterministic` | Deterministic-ingest profile: no SEMA / dense / SPLADE encodes at ingest, so the store holds no float tensors. `--okf` only |
+| `--deterministic` | Deterministic-ingest profile: no SEMA encodes at ingest, so the store holds no float tensors. `--okf` only |
 | `--workers N` | Tag N files at once in worker processes; writes stay in one process in file order, so the store is the same as a serial ingest. Without the flag: `[ingestion] ingest_workers`, `0` (size to the machine) after 0.13.1. `1` = serial. Single files stay in-process |
 | `--no-defer-indexes` | Keep secondary indexes live. By default (after 0.13.1) a parallel run of 50 or more files drops them and rebuilds them once at the end |
 | `--no-sidecars` | Skip building `<db>.tagidx` + `<db>.tantivy` after ingest. Built by default after 0.13.1 when `cymatix_native` is installed; a fresh `.tantivy` moves query-time BM25 from FTS5 to Tantivy |

@@ -184,17 +184,17 @@ def test_baseline_arm_is_always_valid():
 
 
 def test_signal_arm_valid_when_signal_present_at_baseline_and_gone_in_arm():
-    baseline = {"signal_keys": ["fts5", "splade"]}
+    baseline = {"signal_keys": ["fts5", "pki"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, detail = ladder.validate_arm(_arm("no_splade"), observed, baseline)
+    valid, detail = ladder.validate_arm(_arm("no_pki"), observed, baseline)
     assert valid is True
-    assert "splade" in detail
+    assert "pki" in detail
 
 
 def test_signal_arm_invalid_when_ablation_did_not_take():
-    baseline = {"signal_keys": ["fts5", "splade"]}
-    observed = {"signal_keys": ["fts5", "splade"]}
-    valid, detail = ladder.validate_arm(_arm("no_splade"), observed, baseline)
+    baseline = {"signal_keys": ["fts5", "pki"]}
+    observed = {"signal_keys": ["fts5", "pki"]}
+    valid, detail = ladder.validate_arm(_arm("no_pki"), observed, baseline)
     assert valid is False
     assert "did not take" in detail
 
@@ -204,25 +204,35 @@ def test_signal_arm_invalid_when_layer_never_fired_at_baseline():
     # and reporting the arm as a clean null would be a lie.
     baseline = {"signal_keys": ["fts5"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, detail = ladder.validate_arm(_arm("no_splade"), observed, baseline)
+    valid, detail = ladder.validate_arm(_arm("no_pki"), observed, baseline)
     assert valid is False
     assert "unfalsifiable" in detail
 
 
+def _two_signal_arm() -> ladder.Arm:
+    # The shipped two-signal arms (no_dense, then no_splade_no_pki) went with
+    # their encoders (#593); the validator logic is still exercised here.
+    return ladder.Arm(
+        name="two_signal",
+        knobs={"retrieval.pki_enabled": False, "retrieval.sr_enabled": False},
+        gate="test-only",
+        validation=ladder.VALIDATION_SIGNAL,
+        expect_absent=("sema_boost", "pki"),
+    )
+
+
 def test_two_signal_arm_requires_only_one_of_its_signals_at_baseline():
-    # 'splade' and 'pki' come from different code paths; either one firing at
-    # baseline makes the combined arm falsifiable. (Was the no_dense arm until
-    # BGE-M3 was removed, #593.)
-    baseline = {"signal_keys": ["splade"]}
+    # Either signal firing at baseline makes the combined arm falsifiable.
+    baseline = {"signal_keys": ["sema_boost"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, _ = ladder.validate_arm(_arm("no_splade_no_pki"), observed, baseline)
+    valid, _ = ladder.validate_arm(_two_signal_arm(), observed, baseline)
     assert valid is True
 
 
 def test_two_signal_arm_invalid_if_either_signal_survives():
-    baseline = {"signal_keys": ["splade", "pki"]}
+    baseline = {"signal_keys": ["sema_boost", "pki"]}
     observed = {"signal_keys": ["pki"]}
-    valid, detail = ladder.validate_arm(_arm("no_splade_no_pki"), observed, baseline)
+    valid, detail = ladder.validate_arm(_two_signal_arm(), observed, baseline)
     assert valid is False
     assert "pki" in detail
 

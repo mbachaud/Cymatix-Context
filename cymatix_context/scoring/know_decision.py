@@ -234,6 +234,8 @@ _LEXICAL_TIERS: frozenset[str] = frozenset({
 # ``last_tier_contributions`` unchanged). It was missing here, so
 # ``lexical_dense_agree`` never fired for a BGE-M3 dense retrieval.
 # Follow-up to PR #135 (the plumbing fix that surfaced this signal).
+# ``splade`` and ``dense`` stay listed so traces and tier maps recorded
+# before #593 (which removed both tiers) still read the same way.
 _DENSE_TIERS: frozenset[str] = frozenset({
     "splade",
     "sema_boost",

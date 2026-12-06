@@ -180,7 +180,7 @@ _layer_resolved: Dict[str, str] = {}
 def resolve_layer_device(layer: str) -> str:
     """Per-layer device resolution (2026-08-04 CUDA A/B enablement).
 
-    ``[hardware] {dense,splade,sema,rerank}_device`` pin individual encoder
+    ``[hardware] {sema,rerank}_device`` pin individual encoder
     layers so the GPU can serve the expensive layers while cheaper ones stay
     on CPU (or vice versa for the low-cost operating profile).
 
@@ -379,24 +379,24 @@ def _detect() -> HardwareInfo:
 # observed value. See spec §7.1 for calibration rationale.
 _BATCH_TABLE: Dict[tuple, Dict[str, int]] = {
     # CUDA / ROCm tiers — keyed on TOTAL VRAM (invariant per GPU).
-    ("cuda", 24.0): {"rerank": 64, "splice": 128, "splade": 32, "nli": 32},
-    ("cuda", 12.0): {"rerank": 32, "splice": 64,  "splade": 16, "nli": 16},
-    ("cuda",  8.0): {"rerank": 16, "splice": 32,  "splade":  8, "nli":  8},
-    ("cuda",  4.0): {"rerank":  8, "splice": 16,  "splade":  4, "nli":  4},
-    ("cuda",  0.0): {"rerank":  4, "splice":  8,  "splade":  2, "nli":  2},
-    ("rocm", 24.0): {"rerank": 64, "splice": 128, "splade": 32, "nli": 32},
-    ("rocm", 12.0): {"rerank": 32, "splice": 64,  "splade": 16, "nli": 16},
-    ("rocm",  8.0): {"rerank": 16, "splice": 32,  "splade":  8, "nli":  8},
-    ("rocm",  4.0): {"rerank":  8, "splice": 16,  "splade":  4, "nli":  4},
-    ("rocm",  0.0): {"rerank":  4, "splice":  8,  "splade":  2, "nli":  2},
+    ("cuda", 24.0): {"rerank": 64, "splice": 128, "nli": 32},
+    ("cuda", 12.0): {"rerank": 32, "splice": 64,  "nli": 16},
+    ("cuda",  8.0): {"rerank": 16, "splice": 32,  "nli":  8},
+    ("cuda",  4.0): {"rerank":  8, "splice": 16,  "nli":  4},
+    ("cuda",  0.0): {"rerank":  4, "splice":  8,  "nli":  2},
+    ("rocm", 24.0): {"rerank": 64, "splice": 128, "nli": 32},
+    ("rocm", 12.0): {"rerank": 32, "splice": 64,  "nli": 16},
+    ("rocm",  8.0): {"rerank": 16, "splice": 32,  "nli":  8},
+    ("rocm",  4.0): {"rerank":  8, "splice": 16,  "nli":  4},
+    ("rocm",  0.0): {"rerank":  4, "splice":  8,  "nli":  2},
     # MPS — keyed on system_ram_gb (MPS shares system RAM).
-    ("mps", 16.0): {"rerank": 16, "splice": 32, "splade":  8, "nli":  8},
-    ("mps",  8.0): {"rerank":  8, "splice": 16, "splade":  4, "nli":  4},
-    ("mps",  0.0): {"rerank":  4, "splice":  8, "splade":  2, "nli":  2},
+    ("mps", 16.0): {"rerank": 16, "splice": 32, "nli":  8},
+    ("mps",  8.0): {"rerank":  8, "splice": 16, "nli":  4},
+    ("mps",  0.0): {"rerank":  4, "splice":  8, "nli":  2},
     # CPU — keyed on system_ram_gb.
-    ("cpu", 16.0): {"rerank":  8, "splice": 16, "splade":  4, "nli":  4},
-    ("cpu",  8.0): {"rerank":  4, "splice":  8, "splade":  2, "nli":  2},
-    ("cpu",  0.0): {"rerank":  2, "splice":  4, "splade":  1, "nli":  1},
+    ("cpu", 16.0): {"rerank":  8, "splice": 16, "nli":  4},
+    ("cpu",  8.0): {"rerank":  4, "splice":  8, "nli":  2},
+    ("cpu",  0.0): {"rerank":  2, "splice":  4, "nli":  1},
 }
 
 

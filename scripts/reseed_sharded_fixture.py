@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
             log.warning("shard %s: db missing at %s, skipping", shard_name, shard_path)
             continue
         genome = Genome(
-            path=shard_path, synonym_map={}, splade_enabled=False, entity_graph=True,
+            path=shard_path, synonym_map={}, entity_graph=True,
         )
         try:
             gene_ids = [

@@ -144,11 +144,11 @@ def test_component_rows_carry_a_description_tooltip():
 
 def test_glossary_fills_in_a_missing_description():
     c = StateCollector(supervisor=MagicMock())
-    filled = c._with_description({"name": "splade", "kind": "encoder"})
-    assert "Opt-in" in filled["description"]
+    filled = c._with_description({"name": "ribosome", "kind": "encoder"})
+    assert "Off by default" in filled["description"]
     assert "description" not in c._with_description({"name": "nope", "kind": "x"})
     # the server's own text wins
-    assert c._with_description({"name": "splade", "description": "mine"})["description"] == "mine"
+    assert c._with_description({"name": "ribosome", "description": "mine"})["description"] == "mine"
 
 
 # ── compact switchboard ─────────────────────────────────────────────────
@@ -169,7 +169,7 @@ def test_switchboard_template_folds_inactive_settings():
     state = {**STOPPED, "switchboard": {"summary": "s", "settings": [
         {"label": "fusion_mode", "value": "rrf", "description": "d1", "active": True},
         {"label": "pki_enabled", "value": "off", "description": "d2", "active": False},
-        {"label": "splade_enabled", "value": "off", "description": "d3", "active": False},
+        {"label": "cover_walk_enabled", "value": "off", "description": "d3", "active": False},
     ]}}
     with _client(state) as c:
         html = c.get("/api/state/panels").text

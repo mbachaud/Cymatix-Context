@@ -45,7 +45,7 @@ A transparent OpenAI-compatible proxy that intercepts LLM requests and injects c
 
 0. **Classify** — rule-based query classifier picks decoder mode + assembly cap (no model call)
 1. **Extract** — heuristic keyword extraction from query (no model call)
-2. **Retrieve** — FTS5 lexical + tag lookup + synonym expansion + co-activation + cymatics 256-bin spectrum scoring, all algorithmic with no model inference, fused by Reciprocal Rank Fusion (`[retrieval] fusion_mode = "rrf"`). BGE-M3 dense recall was **removed in #593** (last tree with it: tag `tombstone/encoders-v0.13.1`); SPLADE sparse expansion exists but is **off by default** since 2026-08 (receipts showed dense and SPLADE null or negative; see `docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md`)
+2. **Retrieve** — FTS5 lexical + tag lookup + synonym expansion + co-activation + cymatics 256-bin spectrum scoring, all algorithmic with no model inference, fused by Reciprocal Rank Fusion (`[retrieval] fusion_mode = "rrf"`). BGE-M3 dense recall and SPLADE sparse expansion were **removed in #593** (last tree with them: tag `tombstone/encoders-v0.13.1`; receipts showed both null or negative, see `docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md`)
 3. **Re-rank** — CPU model scores candidates by relevance (optional, off by default)
 4. **Splice** — CPU model compresses each candidate, keeping high-value fragments (batched)
 5. **Assemble** — join spliced parts, enforce token budget, attach per-document legibility headers (fired tiers, confidence marker, compression ratio), elide already-delivered documents via session working-set register
@@ -62,7 +62,7 @@ After the repo restructure, `cymatix_context/` is organized into 17 sub-packages
 | Package | Purpose |
 |---------|---------|
 | `adapters/` | Cache, DAL, retriever abstractions |
-| `backends/` | Compressor (formerly ribosome), DeBERTa, NLI, SEMA codec, SPLADE |
+| `backends/` | Compressor (formerly ribosome), cross-encoder rerank, DeBERTa, NLI, SEMA codec |
 | `cli/` | `cymatix` CLI: query, packet, ingest, gene, neighbors, diag, config, status |
 | `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
@@ -108,7 +108,7 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 | `[trace]` | Packet trace (experimental, #493, `docs/specs/packet-trace-v0.md`): enabled (**true** since 2026-10-18, metadata level; `enabled = false` or `CYMATIX_TRACE_ENABLED=0` writes nothing), level (`"metadata"` / `"full"` / `"off"`; metadata holds HMAC hashes and ids only), path, hash_chain, sampler_ratio, rotate_bytes. A packet id is returned on every `/context` response even when off; read with `GET /trace/{id}` |
 | `[headroom]` | route_upstream toggle for Headroom proxy integration |
 | `[encoder_daemon]` | url (`""` = off, rerank in-process; `CYMATIX_ENCODER_URL` env wins; routes the cross-encoder rerank stage only, to the Rust server under native/rerank-daemon, port 11440; the Python daemon and its dense, SPLADE and SEMA routing were removed in #593, last tree with them: tag `tombstone/encoders-v0.13.1`) |
-| `[ingestion]` | backend (`"cpu"` / `"ollama"` / `"hybrid"`), tagger_impl (**`"rules"`** after 0.13.1; `"spacy"` = legacy NER, needs the cpu extra and the spaCy small English model; `CYMATIX_TAGGER_IMPL` wins), defer_indexes (**true**), build_sidecars_on_ingest (**true**), ingest_workers (**0** = auto; these three are read by `cymatix ingest` only), splade_enabled (**false**), rerank_model, entity_graph, sema_embed_on_ingest (**false**; backfill with `scripts/backfill_sema.py`), dense_embed_on_ingest (**REMOVED, #593**; still parsed, ignored, warns once), entity_autolink_hub_cutoff (**200**; 0 = legacy linking; bench builder reads `CYMATIX_BFM_HUB_CUTOFF`) |
+| `[ingestion]` | backend (`"cpu"` / `"ollama"` / `"hybrid"`), tagger_impl (**`"rules"`** after 0.13.1; `"spacy"` = legacy NER, needs the cpu extra and the spaCy small English model; `CYMATIX_TAGGER_IMPL` wins), defer_indexes (**true**), build_sidecars_on_ingest (**true**), ingest_workers (**0** = auto; these three are read by `cymatix ingest` only), splade_enabled (**REMOVED, #593**; still parsed, ignored, warns once when true; the SPLADE tuning knobs are gone), rerank_model, entity_graph, sema_embed_on_ingest (**false**; backfill with `scripts/backfill_sema.py`), dense_embed_on_ingest (**REMOVED, #593**; still parsed, ignored, warns once), entity_autolink_hub_cutoff (**200**; 0 = legacy linking; bench builder reads `CYMATIX_BFM_HUB_CUTOFF`) |
 | `[context]` | cold_tier_enabled, cold_tier_k, cold_tier_min_cosine, freshness_basis (`"clock"` default, age-based decay that turns a static store all-stale ~15 days after ingest / `"source"` opt-in, verify against the file on disk, #482) |
 | `[cymatics]` | enabled, distance_metric (`"cosine"` / `"w1"`), harmonic_links |
 | `[classifier]` | Rule-based query classifier: `enabled` toggle only; per-class caps/decoder hints are code constants pending #205 |
@@ -199,7 +199,7 @@ See [`docs/architecture/OBSERVABILITY.md`](docs/architecture/OBSERVABILITY.md) f
 
 ## Gotchas
 
-- **Windows-only bench paths:** many scripts under `scripts/` and `benchmarks/` default to `F:\Projects\...` checkouts, some still at the pre-rename checkout name. On Linux or a cloud VM, pass the corpus and bed paths explicitly. Bench builders may still write SPLADE vectors at ingest even though retrieval keeps it off; check the builder's flags before a long build.
+- **Windows-only bench paths:** many scripts under `scripts/` and `benchmarks/` default to `F:\Projects\...` checkouts, some still at the pre-rename checkout name. On Linux or a cloud VM, pass the corpus and bed paths explicitly.
 - **Dates in `git log` lie for old files:** the July 2026 rename sweeps touched almost every file, so "last modified" often means "renamed", not "reviewed".
 - **Knowledge store path:** Default is `genomes/main/genome.db` (not project root). Delete to start fresh; auto-creates on first use.
 - **Synonym map is critical:** If queries return "no relevant context", check that query keywords map to the tags assigned at ingest. Add synonyms in `[synonyms]`.

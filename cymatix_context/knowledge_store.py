@@ -810,9 +810,6 @@ class KnowledgeStore:
         path: str,
         synonym_map: Optional[Dict[str, List[str]]] = None,
         sema_codec=None,
-        splade_enabled: bool = False,
-        splade_model: str = "naver/splade-cocondenser-ensembledistil",  # #207
-        splade_content_cap: int = 1000,  # #207: chars SPLADE-encoded at ingest
         # Issue #207 item 5: structural deny-list extensibility. Extra regex
         # fragments ORed onto DENY_PATTERNS, and an on/off switch for the
         # LOCALE_DENY_PATTERN non-English demotion. Defaults reproduce the
@@ -861,14 +858,6 @@ class KnowledgeStore:
         bm25_prefilter_size: int = 200,
         fts5_candidate_depth: int = 0,
         entity_graph_retrieval_enabled: bool = False,
-        # Issue #164: size-aware SPLADE auto-toggle thresholds. Both
-        # default 0 (toggle off; ``splade_enabled`` is authoritative on
-        # every upsert). When non-zero, ``upsert_doc`` consults the
-        # current ``gene_count`` per upsert and routes through
-        # ``storage.indexes.resolve_splade_enabled``. See IngestionConfig
-        # docstring for the regime curve rationale.
-        splade_auto_enable_below_genes: int = 0,
-        splade_auto_disable_above_genes: int = 0,
         # Stage 3 (2026-05-08): Reciprocal Rank Fusion (spec
         # docs/specs/2026-05-08-stage-3-rrf-fusion.md). Default "rrf"
         # matches RetrievalConfig.fusion_mode (#256 harmonized the layer
@@ -916,7 +905,6 @@ class KnowledgeStore:
         rerank_band_delta: float = 0.05,   # eps_band relative tie width δ
         rerank_tier_weight: float = 1.0,   # fused_tier per-class rank multiplier
         fts5_weight: float = 3.0,
-        splade_weight: float = 3.5,
         tag_exact_weight: float = 3.0,
         tag_prefix_weight: float = 1.5,
         # #552: overlap the Tier-2/3 fetches with Tier 1 on worker readers.
@@ -928,10 +916,6 @@ class KnowledgeStore:
         # #327 iteration 2: exclude tags with df > cap×N from Tier-1
         # entirely (membership relief). 0.0 = off.
         tag_df_cap: float = 0.0,
-        # 2026-08-03 ERB fix: same discipline for SPLADE query terms —
-        # drop terms with df > cap×N before the postings join (one real
-        # query vector touched 5.06M posting rows at 829k genes). 0.0 = off.
-        splade_df_cap_fraction: float = 0.0,
         # Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight. NEW knob --
         # the tier's additive literal was 2.0 and it had no per-tier
         # weight at all (under RRF it is a post-fusion additive, so it
@@ -1007,9 +991,6 @@ class KnowledgeStore:
         self.synonym_map = synonym_map or {}
         self._sema_codec = sema_codec  # Optional SemaCodec for Tier 4 retrieval
         self._replication_mgr = None  # Set by set_replication_manager()
-        self._splade_enabled = splade_enabled
-        self._splade_model = splade_model  # #207 item 1
-        self._splade_content_cap = splade_content_cap  # #207 item 3
         # #207 item 5: deny-list extensibility. Compiled once at construction
         # (extra patterns / locale toggle don't change over a store's life).
         self._deny_list_extra = list(deny_list_extra or [])
@@ -1018,13 +999,6 @@ class KnowledgeStore:
             extra_patterns=self._deny_list_extra,
             locale_demotion_enabled=self._locale_demotion_enabled,
         )
-        # Issue #164: per-upsert SPLADE auto-toggle thresholds.
-        self._splade_auto_enable_below: int = int(splade_auto_enable_below_genes or 0)
-        self._splade_auto_disable_above: int = int(splade_auto_disable_above_genes or 0)
-        # Cached gene_count used by the per-upsert auto-toggle resolver.
-        # Refreshed lazily from the DB on each upsert that has the toggle
-        # opted in; avoids hammering COUNT(*) when the toggle is off.
-        self._splade_auto_cached_count: int = 0
         self._entity_graph_enabled = entity_graph
         self._entity_autolink_enabled = bool(entity_autolink)
         self._entity_autolink_hub_cutoff = int(entity_autolink_hub_cutoff)
@@ -1115,11 +1089,9 @@ class KnowledgeStore:
         self._rerank_band_delta: float = float(rerank_band_delta)
         self._rerank_tier_weight: float = float(rerank_tier_weight)
         self._fts5_weight: float = float(fts5_weight)
-        self._splade_weight: float = float(splade_weight)
         self._tag_exact_weight: float = float(tag_exact_weight)
         self._tag_idf_enabled: bool = bool(tag_idf_enabled)
         self._tag_df_cap: float = float(tag_df_cap)
-        self._splade_df_cap_fraction: float = float(splade_df_cap_fraction)
         self._tag_prefix_weight: float = float(tag_prefix_weight)
         self._tier_sql_overlap: bool = (
             _tier_sql_overlap_from_env() if tier_sql_overlap is None
@@ -1345,27 +1317,10 @@ class KnowledgeStore:
         self._reader_owner_thread = threading.get_ident()
         self._thread_reader_registry: list = []
         self._thread_reader_registry_lock = threading.Lock()
-
-        # Create SPLADE inverted index if enabled, or if the size-aware
-        # auto-toggle (issue #164) could turn it on later. Without this
-        # table the auto-enable arm has nowhere to write and silently
-        # no-ops, so any non-zero ``splade_auto_enable_below_genes`` --
-        # even paired with ``splade_enabled=False`` -- still warrants
-        # the table.
-        _need_splade_table = (
-            self._splade_enabled or self._splade_auto_enable_below > 0
-        )
-        if _need_splade_table:
-            try:
-                from .backends import splade_backend
-                splade_backend.create_splade_table(self.conn)
-                log.info("SPLADE inverted index ready")
-            except ImportError:
-                log.warning("SPLADE backend not available (transformers not installed)")
-                self._splade_enabled = False
-            except Exception:
-                log.warning("SPLADE table creation failed", exc_info=True)
-                self._splade_enabled = False
+        # SPLADE sparse expansion was removed in #593 (last tree with it: tag
+        # tombstone/encoders-v0.13.1). New stores no longer create the
+        # splade_terms table; an old store's table is left in place and only
+        # touched by delete_gene's orphan sweep.
 
     def _rrf_gate_params(self) -> Tuple[int, float]:
         """Effective (gate_top_m, gate_min_score) for the per-store Fuser (#260).
@@ -2193,7 +2148,6 @@ class KnowledgeStore:
         self,
         gene: Gene,
         apply_gate: bool = True,
-        splade_sparse: Optional[Dict[str, float]] = None,
     ) -> str:
         """
         Insert or replace a document in the knowledge store.
@@ -2381,8 +2335,6 @@ class KnowledgeStore:
                     sync_entity_graph,
                     sync_path_key_index,
                     sync_filename_index,
-                    sync_splade_index,
-                    resolve_splade_enabled,
                 )
                 _ft_seen = None
                 if self._file_tags and gene.source_id:
@@ -2423,31 +2375,8 @@ class KnowledgeStore:
                     )
                 else:
                     sync_filename_index(cur, gene_id, gene.source_id)
-                # Issue #164: size-aware SPLADE auto-toggle. Refresh the cached
-                # gene_count whenever EITHER threshold is opted in; otherwise
-                # the resolver short-circuits to the static flag and the count
-                # is unused.
-                if self._splade_auto_enable_below > 0 or self._splade_auto_disable_above > 0:
-                    try:
-                        self._splade_auto_cached_count = int(
-                            cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
-                        )
-                    except sqlite3.Error:
-                        self._splade_auto_cached_count = 0
-                effective_splade = resolve_splade_enabled(
-                    splade_enabled=self._splade_enabled,
-                    current_gene_count=self._splade_auto_cached_count,
-                    auto_enable_below=self._splade_auto_enable_below,
-                    auto_disable_above=self._splade_auto_disable_above,
-                )
-                sync_splade_index(
-                    cur, gene_id, gene.content, effective_splade,
-                    splade_sparse=splade_sparse,
-                    content_cap=self._splade_content_cap,
-                    model_name=self._splade_model,
-                )
                 # _write_unit commits on exit (document + tags + FTS5 +
-                # entity graph + SPLADE, single atomic commit) and rolls
+                # entity graph, single atomic commit) and rolls
                 # back on failure so a partial unit cannot ride along with
                 # the next caller's commit (bug bash 2026-07-18).
 
@@ -2876,7 +2805,7 @@ class KnowledgeStore:
         Compact mode needs every consumer of the full candidate pool to be
         off, so that only shortlisted documents' scores are ever read: RRF
         with the BM25 shortlist, no tier that adds candidates or reads the
-        pool (PKI, SPLADE, ΣĒMA, dense, SR, entity graph,
+        pool (PKI, ΣĒMA, SR, entity graph,
         party attribution, harmonic batching, layered fingerprints), no
         per-stage capture and no live tier telemetry. Anything else keeps
         the materialized path. ``CYMATIX_COMPACT_TIERS=0`` turns it off.
@@ -2900,7 +2829,7 @@ class KnowledgeStore:
         eg_on = (self._entity_graph_retrieval_enabled if use_entity_graph is None
                  else bool(use_entity_graph))
         if (sr_on or eg_on or self._pki_enabled
-                or self._splade_enabled or self._sema_codec is not None
+                or self._sema_codec is not None
                 or self._harmonic_batching_enabled):
             return False
         if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
@@ -3920,7 +3849,6 @@ class KnowledgeStore:
             1. Exact tag match (highest confidence)
             2. Prefix tag match — "server" matches "serverconfig" (medium)
             3. FTS5 content search — searches document text directly (fallback)
-            3.5 SPLADE sparse retrieval
             4. SEMA semantic retrieval + re-ranking
             5. Harmonic co-activation boost (mutual reinforcement)
             Tiebreaker: access-rate bonus for equal-scored documents
@@ -4798,77 +4726,6 @@ class KnowledgeStore:
                 finally:
                     _sig("fts5", _fts5_t0)
 
-        # ── Tier 3.5: SPLADE sparse retrieval (weight: splade_weight) ─
-        if self._splade_enabled:
-            _splade_t0 = time.monotonic()
-            try:
-                from .backends import splade_backend
-                # Check if splade_terms table exists
-                has_table = cur.execute(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='splade_terms'"
-                ).fetchone()[0]
-                if has_table:
-                    # Issue #341 fix: a LOCAL keyword-bag string for SPLADE's
-                    # own sparse encoder — deliberately NOT named ``query_text``,
-                    # which is the function PARAMETER the cross-encoder rerank
-                    # seam reads (~:3695). Reusing that name here used to
-                    # silently overwrite the caller's raw query with
-                    # ``" ".join(query_terms)`` whenever SPLADE ran (the
-                    # shipped default), defeating the "raw question, not the
-                    # expanded keyword bag" contract documented on the
-                    # ``query_text`` parameter above.
-                    _splade_query_text = " ".join(query_terms)
-                    query_sparse = splade_backend.encode(_splade_query_text)
-                    splade_hits = splade_backend.query_splade(
-                        self.read_conn, query_sparse, limit=limit * 2,
-                        max_df_fraction=self._splade_df_cap_fraction,
-                        total_docs=(
-                            self.total_genes()
-                            if self._splade_df_cap_fraction > 0.0 else None
-                        ),
-                    )
-                    if _prefilter_set is not None:
-                        splade_hits = [(gid, s) for gid, s in splade_hits if gid in _prefilter_set]
-                    # Chromatin filter (batch lookup) — mirror the FTS5 tier so
-                    # cold-demoted genes don't leak back into hot results via
-                    # SPLADE. compress_to_heterochromatin is now non-destructive
-                    # (it keeps SPLADE terms so the cold tier can reactivate a
-                    # gene), so demoted genes still match here and must be
-                    # dropped by chromatin < HETEROCHROMATIN. Filter the list
-                    # ONCE, before the scoring loop, so both the additive
-                    # gene_scores accumulator and the fuser.add_tier("splade")
-                    # path receive the filtered set.
-                    if splade_hits:
-                        _splade_ids = [gid for gid, _ in splade_hits]
-                        _splade_id_ph = ",".join("?" * len(_splade_ids))
-                        _splade_valid = cur.execute(
-                            f"SELECT gene_id FROM genes g "
-                            f"WHERE g.gene_id IN ({_splade_id_ph}) AND g.chromatin < ?",
-                            (*_splade_ids, int(ChromatinState.HETEROCHROMATIN)),
-                        ).fetchall()
-                        _splade_valid_ids = {r["gene_id"] for r in _splade_valid}
-                        splade_hits = [
-                            (gid, s) for gid, s in splade_hits if gid in _splade_valid_ids
-                        ]
-                    _splade_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
-                    for gid, score in splade_hits:
-                        # Normalize SPLADE score to be comparable with
-                        # other tiers. #202: leading coefficient =
-                        # splade_weight (default 3.5 == legacy literal), so
-                        # the tier caps at splade_weight.
-                        splade_score = min(score, 20.0) * self._splade_weight / 20.0
-                        gene_scores[gid] = gene_scores.get(gid, 0) + splade_score
-                        tier_contrib.setdefault(gid, {})["splade"] = splade_score
-                        # Stage 3: feed Fuser with the RAW SPLADE score
-                        # (uncapped) so saturated documents still have a
-                        # well-defined rank.
-                        _splade_ranked.append((gid, float(score)))
-                    fuser.add_tier("splade", _splade_ranked, weight=self._splade_weight)
-            except Exception:
-                log.warning("SPLADE retrieval failed", exc_info=True)
-            finally:
-                _sig("splade", _splade_t0)
-
         # ── Tier 4: ΣĒMA semantic retrieval + re-ranking ───────────────
         # Two modes:
         #   A) Boost existing candidates (when Tiers 1-3.5 have candidates)
@@ -4904,8 +4761,7 @@ class KnowledgeStore:
                     self._probe_sema_vectorless()
 
                 if not self._sema_vectorless:
-                    # Issue #341 fix: same shadowing hazard as the SPLADE tier
-                    # above — a local keyword-bag string for ΣĒMA's own dense
+                    # Issue #341 fix: a local keyword-bag string for ΣĒMA's own dense
                     # encode, kept out of the ``query_text`` parameter name so
                     # it can't clobber the raw query the rerank seam reads.
                     _sema_query_text = " ".join(query_terms)

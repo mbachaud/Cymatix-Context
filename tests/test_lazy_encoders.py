@@ -8,8 +8,8 @@ verifies the fix WITHOUT any real models: constructors are monkeypatched
 with counting (or raising) fakes.
 
 Covered:
-- CymatixContextManager init constructs NO encoder (sema / spacy / splade /
-  bgem3 / deberta all untouched);
+- CymatixContextManager init constructs NO encoder (sema / spacy /
+  deberta all untouched; splade and bgem3 were removed in #593);
 - first use constructs exactly once; later uses reuse the instance;
 - concurrent first use constructs exactly once (double-checked lock);
 - [hardware] lazy_encoders = false restores eager construction at init;
@@ -44,8 +44,8 @@ from tests.conftest import make_cymatix_config
 
 # ── test isolation: pristine view of the process-lifetime singletons ──
 #
-# The encoder caches these tests assert on (spaCy in ``tagger._nlp``, the
-# SPLADE model/tokenizer/device in ``splade_backend``) are DELIBERATE
+# The encoder cache these tests assert on (spaCy in ``tagger._nlp``) is a
+# DELIBERATE
 # process-lifetime singletons — first use loads them once and every later
 # caller in the process reuses them. That is correct production behaviour
 # and must NOT change.
@@ -67,12 +67,8 @@ from tests.conftest import make_cymatix_config
 @pytest.fixture(autouse=True)
 def _pristine_encoder_singletons(monkeypatch):
     import cymatix_context.tagger as tagger_mod
-    from cymatix_context.backends import splade_backend
 
     monkeypatch.setattr(tagger_mod, "_nlp", None, raising=False)
-    monkeypatch.setattr(splade_backend, "_model", None, raising=False)
-    monkeypatch.setattr(splade_backend, "_tokenizer", None, raising=False)
-    monkeypatch.setattr(splade_backend, "_device", None, raising=False)
 
 
 # ── fakes ────────────────────────────────────────────────────────────
@@ -192,7 +188,6 @@ def test_manager_init_constructs_no_encoders(tmp_path, fake_sema, monkeypatch):
     monkeypatch.setitem(sys.modules, "spacy", fake_spacy)
 
     import cymatix_context.tagger as tagger_mod
-    from cymatix_context.backends import splade_backend
 
     mgr = CymatixContextManager(_config(tmp_path))
 
@@ -204,7 +199,6 @@ def test_manager_init_constructs_no_encoders(tmp_path, fake_sema, monkeypatch):
     # tier-4 encode is the (single) load trigger.
     assert mgr.genome._sema_codec is mgr._sema_codec
     # Already-lazy components stayed unloaded too.
-    assert splade_backend._model is None
     assert getattr(tagger_mod, "_nlp", None) is None
     # BGE-M3 is gone (#593): no dense codec slot on either holder.
     assert not hasattr(mgr, "_dense_codec")

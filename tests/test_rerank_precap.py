@@ -143,39 +143,8 @@ def test_lex_path_rerank_via_query_text(lex_store_with_pool):
     assert _MARKER in rr[0].content
 
 
-def test_lex_path_rerank_survives_splade_tier_shadowing(monkeypatch):
-    """Regression (Task 6 self-review, issue #341): the SPLADE tier used to
-    reassign a LOCAL variable also named ``query_text`` (``query_text = "
-    ".join(query_terms)`` for its own sparse encode), silently clobbering the
-    function parameter before the cross-encoder rerank seam read it a few
-    hundred lines later — so with SPLADE enabled (the shipped
-    ``[ingestion] splade_enabled`` default), the reranker scored against a
-    keyword bag (e.g. ``"topic"``) instead of the caller's actual question.
-    Pins that the raw ``query_text`` now survives SPLADE running in the same
-    call. ``splade_backend.encode``/``query_splade`` are monkeypatched to
-    cheap fakes so this test loads no real model (file contract)."""
-    from cymatix_context.backends import splade_backend
-
-    monkeypatch.setattr(splade_backend, "encode", lambda text, **kw: {})
-    monkeypatch.setattr(
-        splade_backend, "query_splade",
-        lambda conn, sparse, limit=20, **kw: [],
-    )
-
-    g = Genome(path=":memory:", splade_enabled=True, fusion_mode="rrf")
-    try:
-        _build_pool(g)
-        seen = {}
-
-        def spy_scorer(query, texts):
-            seen["query"] = query
-            return [1.0 if _MARKER in t else 0.01 for t in texts]
-
-        g._rerank_enabled, g._rerank_scorer = True, spy_scorer
-        g.query_docs(["topic"], [], max_genes=12, query_text="query text")
-    finally:
-        g.close()
-    assert seen["query"] == "query text"       # not "topic" (the keyword bag)
+# test_lex_path_rerank_survives_splade_tier_shadowing went with SPLADE (#593):
+# the tier that shadowed ``query_text`` no longer exists.
 
 
 def test_lex_path_rerank_widens_pool_but_preserves_count(lex_store_with_pool):

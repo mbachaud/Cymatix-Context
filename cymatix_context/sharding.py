@@ -608,14 +608,8 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         sema_codec=sema_codec,
         synchronous=config.genome.synchronous,  # #372: writer PRAGMA synchronous
         cover_index_autobuild=config.genome.cover_index_autobuild,
-        splade_enabled=ingestion.splade_enabled,
-        splade_model=ingestion.splade_model,  # #207 item 1
-        splade_content_cap=ingestion.splade_content_cap,  # #207 item 3
         deny_list_extra=ingestion.deny_list_extra,  # #207 item 5
         locale_demotion_enabled=ingestion.locale_demotion_enabled,  # #207 item 5
-        # Issue #164: size-aware SPLADE auto-toggle thresholds.
-        splade_auto_enable_below_genes=ingestion.splade_auto_enable_below_genes,
-        splade_auto_disable_above_genes=ingestion.splade_auto_disable_above_genes,
         entity_graph=ingestion.entity_graph,
         entity_autolink_hub_cutoff=ingestion.entity_autolink_hub_cutoff,
         sr_enabled=retrieval.sr_enabled,
@@ -666,13 +660,11 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         long_query_fts5_min_terms=retrieval.long_query_fts5_min_terms,
         long_query_fts5_fallback=retrieval.long_query_fts5_fallback,
         fts5_weight=retrieval.fts5_weight,
-        splade_weight=retrieval.splade_weight,
         tag_exact_weight=retrieval.tag_exact_weight,
         tag_prefix_weight=retrieval.tag_prefix_weight,
         # Issue #327: tag-tier IDF discipline (flag-gated, default off).
         tag_idf_enabled=retrieval.tag_idf_enabled,
         tag_df_cap=retrieval.tag_df_cap,
-        splade_df_cap_fraction=retrieval.splade_df_cap_fraction,
         # Issue #202: ΣĒMA boost knobs (additive-mode Tier 4A).
         sema_boost_weight=retrieval.sema_boost_weight,
         sema_cold_weight=retrieval.sema_cold_weight,

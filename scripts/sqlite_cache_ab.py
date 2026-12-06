@@ -113,7 +113,7 @@ def _child(bed: str, files_json: str) -> int:
     except Exception:
         proc, io0 = None, None
 
-    genome = bfm.Genome(path=bed, synonym_map={}, splade_enabled=False, entity_graph=True)
+    genome = bfm.Genome(path=bed, synonym_map={}, entity_graph=True)
     stats = {"files": 0, "genes": 0, "skipped": 0, "errors": 0,
              "missing_roots": [], "mode": "ab", "t0": time.perf_counter()}
 

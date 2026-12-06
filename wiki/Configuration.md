@@ -103,7 +103,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[telemetry]` | OpenTelemetry export defaults. | `enabled = false`, `endpoint = "localhost:4317"`, `insecure = true`, `sampler_ratio = 1.0`, `redact_query = true`, `logs_enabled = true`, `logs_level = "INFO"` |
 | `[trace]` | Packet trace (0.11.2; on by default after 0.13.1). Shipped commented out. | `enabled = true`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
 | `[headroom]` | Optional Headroom compression-proxy lifecycle — launcher only. | `enabled = true`, `autostart = true`, `port = 8787`, `mode = "token"`, `route_upstream = false` |
-| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(after 0.13.1; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, after 0.13.1)*, `entity_graph = true`, `splade_enabled = false`, `sema_embed_on_ingest = false`, `dense_embed_on_ingest = false` *(removed after 0.13.1, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
+| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(after 0.13.1; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, after 0.13.1)*, `entity_graph = true`, `splade_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `sema_embed_on_ingest = false`, `dense_embed_on_ingest = false` *(removed after 0.13.1, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
 | `[context]` | Cold-tier fallthrough, the fingerprint profile, and what decides freshness. | `cold_tier_enabled = false`, `cold_tier_k = 3`, `cold_tier_min_cosine = 0.15`, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (or `"w1"`), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
@@ -132,7 +132,7 @@ retrieval path has made **zero model calls** since 0.9.1 as a result.
 | Knob | Default | Since | Why |
 |---|---|---|---|
 | `[retrieval] dense_embedding_enabled` | `false` | 2026-08-15 | Four-scale isolation receipts (100k / 250k / 500k carves + the 829k blob, every pair replicated) measured dense **displacing** gold from the delivered top-k at every scale — final recall −0.20..−0.33 against the lexical floor — for at most +0.02 pool recall. The dense path itself was removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
-| `[ingestion] splade_enabled` | `false` | 2026-08-16 | At n=469 on the 829k blob, query-side SPLADE over the full 147M-row expansion index was null-to-negative against the lexical floor, and the index contributed nothing passively (floors byte-identical with and without it) |
+| `[ingestion] splade_enabled` | `false` | 2026-08-16 | At n=469 on the 829k blob, query-side SPLADE over the full 147M-row expansion index was null-to-negative against the lexical floor, and the index contributed nothing passively (floors byte-identical with and without it). SPLADE itself was removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `[retrieval] pki_enabled` | `false` | **2026-08-17** ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) | The exact-shipped-default confirm at full power (n=469, delivered basis) measured PKI on as **−1 delivered needle** — null-to-hair-negative. Flipping it back does not reclaim an existing `path_key_index` table |
 | `[ingestion] sema_embed_on_ingest` | `false` | 2026-08-19 ([#371](https://github.com/mbachaud/Cymatix-Context/issues/371)) | Its only live retrieval consumer at shipped defaults is the Tier-4 `sema_boost` re-rank, and the deciding read-gate cell was a wash (+1 delivered needle, ranks byte-identical). Riders: ~9.7 s cold start removed, ingest wall 835.9 s → 761.5 s on the 1,181-file corpus |
 | `[ingestion] dense_embed_on_ingest` | `false` | 2026-08-19 ([#371](https://github.com/mbachaud/Cymatix-Context/issues/371)) | A dead write at neural-free retrieval defaults — nothing read the vectors. Removed after 0.13.1 with the rest of BGE-M3 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
@@ -153,6 +153,17 @@ keys" warning: `[retrieval] dense_embedding_dim`, `dense_model`,
 `[hardware] dense_device`. Old stores keep their `embedding_dense_v2` column
 and open unchanged. On 0.13.1 and earlier, or to reproduce a receipt that ran
 dense, check out tag `tombstone/encoders-v0.13.1`.
+
+**SPLADE is gone after 0.13.1** ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). `[ingestion] splade_enabled`
+still parses so old configs load, but it is ignored, warns once, and shows in
+`/admin/config-dump` `deprecated_knobs_set`. The SPLADE tuning keys were
+deleted outright, so an old config that sets one gets the loader's "Unknown
+keys" warning: `[ingestion] splade_model`, `splade_content_cap`,
+`splade_auto_enable_below_genes`, `splade_auto_disable_above_genes`;
+`[retrieval] splade_weight`, `splade_df_cap_fraction`; `[hardware]
+splade_device`. Old stores keep their `splade_terms` tables and open
+unchanged; new stores do not create them. The same tag,
+`tombstone/encoders-v0.13.1`, is the last tree with SPLADE.
 
 **Two consequences worth internalizing.** Turning a retrieval knob back on is
 not enough on its own — SEMA additionally needs its vectors to exist, so a

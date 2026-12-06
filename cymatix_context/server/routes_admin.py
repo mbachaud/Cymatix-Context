@@ -1098,21 +1098,6 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 "loaded": tagger_loaded,
             })
 
-        if getattr(cymatix.genome, "_splade_enabled", False):
-            # splade_backend keeps its model in a module global, set on
-            # first encode (already first-use-lazy pre-#219).
-            try:
-                from ..backends import splade_backend as _splade_mod
-                splade_loaded = getattr(_splade_mod, "_model", None) is not None
-            except Exception:
-                splade_loaded = False
-            components.append({
-                "name": "splade",
-                "kind": "encoder",
-                "status": _status(splade_loaded),
-                "loaded": splade_loaded,
-            })
-
         if getattr(cymatix.genome, "_entity_graph_enabled", False):
             components.append({
                 "name": "entity_graph",

@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+- **Removed: SPLADE sparse expansion (#593, PR C).** Off by default since
+  2026-08-16 (n=469 receipts on the 829k blob measured query-side SPLADE
+  null-to-negative against the lexical floor, and the expansion index added
+  nothing passively). Gone:
+  - `backends/splade_backend.py`
+  - the Tier 3.5 SPLADE tier in `query_docs`
+  - the ingest-time SPLADE write (`storage.indexes.sync_splade_index`), the
+    #164 size-aware auto-toggle (`resolve_splade_enabled`) and the
+    `splade_sparse` argument of `KnowledgeStore.upsert_doc`
+  - the `splade` admin component, the launcher's `splade_enabled` switchboard
+    row and chip, and the `splade` batch-size key in the hardware table
+  - `benchmarks/sweep_splade_scale_curve.py` and `benchmarks/cb_score_splade.py`
+
+  `[ingestion] splade_enabled` still parses (old configs load) but is ignored
+  and warns once. The SPLADE tuning keys are deleted outright; an old config
+  that sets one gets the loader's "Unknown keys" warning:
+  `[ingestion] splade_model`, `splade_content_cap`,
+  `splade_auto_enable_below_genes`, `splade_auto_disable_above_genes`,
+  `[retrieval] splade_weight`, `splade_df_cap_fraction`,
+  `[hardware] splade_device`.
+
+  Unchanged:
+  - **Old stores.** They keep their `splade_terms` and `splade_term_df`
+    tables and open unchanged; `delete_gene` still sweeps a deleted
+    document's `splade_terms` rows. New stores no longer create the tables.
+  - **Tier labels.** `splade` stays in the PLR, CWoLa and know-lane feature
+    lists so recorded traces and the trained PLR model read the same way;
+    it never fires now.
+  - **Compact tag tiers.** SPLADE no longer blocks the compact (Rust) tag-tier
+    mode; at shipped defaults it was already off, so defaults are unaffected.
+
+  Script changes:
+  - **`scripts/build_fixture_matrix.py`** drops the batched SPLADE encode and
+    the `CYMATIX_BFM_SPLADE` switch (bench beds were already SPLADE-dark by
+    default); `_drain_with_batched_splade` keeps its name for its callers.
+  - **`ablation_ladder.py`** drops the `no_splade`, `no_splade_no_pki` and
+    `splade_on` arms.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
 - **Removed: BGE-M3 dense retrieval, dense ingest and the ANN gate (#593, PR B).**
   Off by default since 2026-08-15 (four-scale isolation receipts measured
   dense displacing gold at every scale). Gone:

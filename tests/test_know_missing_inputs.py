@@ -126,9 +126,14 @@ def test_producible_inputs_follow_the_enabled_lanes(tmp_path: Path):
     retired = tmp_path / "retired.toml"
     retired.write_text("[retrieval]\ndense_embedding_enabled = true\n", encoding="utf-8")
     assert producible_inputs(load_config(str(retired))) == ALL - {"lexical_dense_agree"}
+    # Same for the retired splade_enabled knob (SPLADE removed, #593).
     splade = tmp_path / "splade.toml"
     splade.write_text("[ingestion]\nsplade_enabled = true\n", encoding="utf-8")
-    assert "lexical_dense_agree" in producible_inputs(load_config(str(splade)))
+    assert producible_inputs(load_config(str(splade))) == ALL - {"lexical_dense_agree"}
+    # A live dense-type lane (the SEMA cold tier) still produces it.
+    cold = tmp_path / "cold.toml"
+    cold.write_text("[context]\ncold_tier_enabled = true\n", encoding="utf-8")
+    assert "lexical_dense_agree" in producible_inputs(load_config(str(cold)))
 
 
 def test_an_input_the_calibration_was_not_fit_on_is_treated_as_unknown():

@@ -2,11 +2,10 @@
 
 The encoder A/B needs each layer independently pinnable — GPU for fast
 benchmarking, CPU as the cheaper-to-operate default — instead of the
-single global [hardware] device. Three knobs, all defaulting "auto"
+single global [hardware] device. Two knobs, all defaulting "auto"
 (= inherit the global hardware resolution, i.e. today's behavior):
 
     [hardware]
-    splade_device = "auto"
     sema_device   = "auto"
     rerank_device = "auto"   # consumed when the pre-cap rerank lands
 
@@ -33,7 +32,7 @@ def _reset_hardware():
 
 def test_hardware_config_layer_defaults():
     hw = Hardware()
-    assert hw.splade_device == "auto"
+    assert not hasattr(hw, "splade_device")  # removed, #593
     assert hw.sema_device == "auto"
     assert hw.rerank_device == "auto"
 
@@ -41,14 +40,13 @@ def test_hardware_config_layer_defaults():
 def test_layer_devices_load_from_toml(tmp_path):
     p = tmp_path / "cymatix.toml"
     p.write_text(
-        "[hardware]\ndevice = \"cpu\"\nsplade_device = \"cuda\"\n"
+        "[hardware]\ndevice = \"cpu\"\nrerank_device = \"cuda\"\n"
         "sema_device = \"cpu\"\n",
         encoding="utf-8",
     )
     cfg = load_config(str(p))
-    assert cfg.hardware.splade_device == "cuda"
+    assert cfg.hardware.rerank_device == "cuda"
     assert cfg.hardware.sema_device == "cpu"
-    assert cfg.hardware.rerank_device == "auto"
 
 
 # ── resolution semantics ─────────────────────────────────────────────
@@ -75,9 +73,9 @@ def test_unavailable_explicit_device_falls_back_to_cpu():
     if torch.cuda.is_available():
         pytest.skip("box has CUDA; fallback path not exercisable")
     hardware.init_from_config(
-        config_device="cpu", layer_devices={"splade": "cuda"}
+        config_device="cpu", layer_devices={"sema": "cuda"}
     )
-    assert hardware.resolve_layer_device("splade") == "cpu"
+    assert hardware.resolve_layer_device("sema") == "cpu"
 
 
 def test_unknown_layer_inherits_global():
@@ -88,14 +86,13 @@ def test_unknown_layer_inherits_global():
 # ── consumer plumbing ────────────────────────────────────────────────
 
 
-def test_splade_and_sema_consume_layer_resolution():
-    """Source gate: the splade loader and SEMA auto-branch must resolve
+def test_sema_consumes_layer_resolution():
+    """Source gate: the SEMA auto-branch must resolve
     through resolve_layer_device, not the raw global."""
     import inspect
 
-    from cymatix_context.backends import sema, splade_backend
+    from cymatix_context.backends import sema
 
-    assert "resolve_layer_device" in inspect.getsource(splade_backend)
     assert "resolve_layer_device" in inspect.getsource(sema)
 
 

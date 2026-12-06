@@ -62,7 +62,7 @@ device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in
 # cymatix_context/hardware.py. Override per model when tuning:
-#   batch_sizes = { rerank = 16, splice = 32, splade = 8, nli = 8 }
+#   batch_sizes = { rerank = 16, splice = 32, nli = 8 }
 batch_sizes = "auto"
 
 # Soft-warn threshold. Below this, /health returns a "low_vram" hint and
@@ -74,8 +74,8 @@ low_vram_threshold_gb = 4.0
 # serving process stays lean (an 829K-gene server measured 20.3 GB RSS with
 # the fully-eager stack; tray backend + bench server + build workers each
 # paid it — the #176/#191 3-CUDA-context incident class). false restores
-# eager warmup at boot: first-query latency paid up front. SPLADE / BGE-M3 /
-# spaCy load on first use either way. /admin/components shows
+# eager warmup at boot: first-query latency paid up front. spaCy loads on
+# first use either way. /admin/components shows
 # "idle (not loaded)" vs loaded per component.
 lazy_encoders = true
 
@@ -332,12 +332,6 @@ tagger_impl = "rules"                   # "rules" (default, fast) | "spacy" (leg
 defer_indexes = true                    # Defer secondary indexes on bulk multi-file ingests (CYMATIX_DEFER_INDEXES=0 disables)
 build_sidecars_on_ingest = true         # Auto-build <db>.tagidx + <db>.tantivy after ingest when native is installed (CYMATIX_BUILD_SIDECARS=0 disables)
 ingest_workers = 0                      # Default multi-file ingest workers: 0 = auto-size from CPU count, 1 = serial
-# 2026-08-16: flipped to false. n=469 blob isolation receipts: query-side
-# SPLADE over the full expansion index is null-to-negative vs the lexical
-# floor, and the ingest-side A/B showed the 147M-row index contributes
-# nothing passively (floors byte-identical with/without it). Set true to opt
-# in. Receipts: docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-splade_enabled = false                  # Phase 2: SPLADE sparse expansion at index time
 # legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model
 rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 # colbert_enabled REMOVED (#219 slice 5, 2026-08-19): parsed since the
@@ -369,23 +363,10 @@ entity_autolink_hub_cutoff = 200
 # fallback covers vectorless docs by design (#227).
 sema_embed_on_ingest = false            # default off since 2026-08-19 (#371)
 # BGE-M3 dense (dense_embed_on_ingest, [retrieval] dense_embedding_enabled and
-# the ANN knobs) was removed in #593; last tree with it: tag
+# the ANN knobs) and SPLADE (splade_enabled, the #164 auto-toggle,
+# splade_model, splade_content_cap, [retrieval] splade_weight and
+# splade_df_cap_fraction) were removed in #593; last tree with them: tag
 # tombstone/encoders-v0.13.1.
-
-# ── Issue #164: size-aware SPLADE auto-toggle (opt-in) ──────────────────
-# SPLADE's value follows a corpus-regime curve: useful below ~50K genes,
-# likely net-negative above ~200K (disk + p95 + SQL fan-out — see issue
-# body's storage breakdown of the 850K v2 Onyx fixture). Below
-# splade_auto_enable_below_genes the per-upsert resolver forces SPLADE
-# ON even when splade_enabled = false; above
-# splade_auto_disable_above_genes it forces OFF even when
-# splade_enabled = true. Both `0` (the default) disables the toggle
-# entirely — byte-identical to pre-#164 behaviour. Replace with
-# non-zero values to opt in once the scale curve at
-# benchmarks/sweep_splade_scale_curve.py has identified the transition
-# band on your corpus shape.
-splade_auto_enable_below_genes = 0
-splade_auto_disable_above_genes = 0
 
 
 # WS2 (symbol graph, code only): at ingest, index symbol definitions and emit
@@ -525,7 +506,6 @@ rrf_k = 20                              # graduated 2026-08-28 (Cormack 2009 def
 # arm). Pass an explicit {} to restore global-combinator behavior.
 rerank_combinator_by_class = { arithmetic = "eps_band", factual = "eps_band", procedural = "eps_band", multi_hop = "eps_band", default = "eps_band" }
 fts5_weight = 12.0                      # BM25-dominant RRF default (Probe 3b 10-bed receipt)
-splade_weight = 3.5                     # SPLADE leading coeff (== tier cap)
 tag_exact_weight = 1.0                  # Tier 1 weight (reduced under BM25-dominant RRF)
 tag_prefix_weight = 0.5                 # Tier 2 weight (reduced under BM25-dominant RRF)
 sema_boost_weight = 2.0                 # ΣĒMA warm boost (Tier 4 Mode A) — new knob (#202)

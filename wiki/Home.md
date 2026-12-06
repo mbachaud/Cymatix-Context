@@ -58,8 +58,9 @@ path.
   recall@10 / ~30pp MRR on the xl bed
   ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)), so prefer
   unsharded for accuracy-sensitive corpora.
-- **LLM-free by default on the retrieval path.** Dense (BGE-M3), SPLADE, and
-  PKI all ship default-off since 2026-08-15..19, each flip receipt-gated; the
+- **LLM-free by default on the retrieval path.** Dense (BGE-M3) and SPLADE
+  were turned off in 2026-08 and removed after 0.13.1; PKI ships default-off
+  since 2026-08-17, each flip receipt-gated; the
   cross-encoder rerank has always shipped default-off. The only model stage
   is the optional splice/compressor (legacy: ribosome), which is disabled by
   default. See [Pipeline](Pipeline).
