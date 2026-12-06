@@ -235,6 +235,12 @@ jobs:
       - name: Rust kernel unit tests (no Python linkage)
         run: cargo test --manifest-path native/Cargo.toml
 
+      # The optional Rust rerank server (#602). `--locked` builds the committed
+      # Cargo.lock, so a floating pre-release dependency cannot break it
+      # silently again; `load-dynamic` needs no onnxruntime at build time.
+      - name: Rerank daemon builds (locked)
+        run: cargo check --locked --manifest-path native/rerank-daemon/Cargo.toml
+
       - name: Install CPU-only torch
         run: pip install --index-url https://download.pytorch.org/whl/cpu torch
 
