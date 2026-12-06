@@ -51,7 +51,9 @@
 ## Stage 1 — Extract
 
 - Heuristic keyword, domain, and entity extraction from the query — the same
-  CPU tagger (spaCy NER + EntityRuler + regex) that runs at ingest.
+  CPU tagger that runs at ingest: rules-based by default after 0.13.1
+  (regex and word lists); spaCy NER + EntityRuler + regex with
+  `[ingestion] tagger_impl = "spacy"`, the only tagger on 0.13.1 and earlier.
   **Algorithmic.**
 - A caller-supplied `session_context` contributes path tokens, which are
   injected into the entity set. Those tokens are what later give
