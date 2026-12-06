@@ -78,7 +78,7 @@ block, lines 39–113.
 | Extra | What it enables | Install when |
 |---|---|---|
 | `accel` ([`pyproject.toml:43`](../pyproject.toml)) | `orjson` fast-path for JSON encode/decode on the `/context` and `/ingest` paths. | Optional perf boost — small but always-on. |
-| `embeddings` ([`pyproject.toml:44`](../pyproject.toml)) | `numpy` + `sentence-transformers`. Powers the SEMA codec (MiniLM 20-dim sparse projection used for cold-tier retrieval) and the BGE-M3 dense recall path. | Semantic retrieval enabled — required for Tier 7 (`ΣĒMA cosine`) and Stage 2 dense recall. |
+| `embeddings` ([`pyproject.toml:44`](../pyproject.toml)) | `numpy` + `sentence-transformers`. Powers the SEMA codec (MiniLM 20-dim sparse projection used for cold-tier retrieval). On 0.13.1 and earlier it also powered BGE-M3 dense recall, removed after 0.13.1 (#593). | Semantic retrieval enabled — required for Tier 7 (`ΣĒMA cosine`). |
 | `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. After 0.13.1 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
 | `mcp` ([`pyproject.toml:49`](../pyproject.toml)) | `mcp>=2,<3` Python SDK for the MCP shim. Required for `python -m cymatix_context.mcp_server`. | You are integrating with Claude Code, Codex, Gemini CLI, Antigravity, or another MCP host. |
 | `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. If you have `embeddings` already, sentence-transformers transitively pulls torch — you only need this extra for the standalone deberta-only path. |
@@ -96,7 +96,7 @@ A few notes on the matrix that have bitten operators:
 
 - `[all]` does **not** include `[launcher-tray]`. If you `pip install "cymatix-context[all]"` then run `start-cymatix-tray.bat`, the tray icon will not appear and the launcher falls back to the native window or browser. Add `,launcher-tray` explicitly if you want the tray.
 - `[all]` does **not** include `[scorerift]`. ScoreRift is a separate companion package and stays opt-in.
-- `[embeddings]` transitively pulls `torch`. If you do not need semantic retrieval, you do not need torch — skip this extra and accept that Tier 7 (ΣĒMA cosine) and Stage 2 dense recall will be no-ops.
+- `[embeddings]` transitively pulls `torch`. If you do not need semantic retrieval, you do not need torch — skip this extra and accept that Tier 7 (ΣĒMA cosine) will be a no-op.
 - `[codec]` pulls `headroom-ai` which itself has nontrivial dependencies. Only install if you want the Headroom proxy lifecycle.
 
 ## Install workflows
@@ -531,53 +531,20 @@ that need explicit operator action after `pip install -e .[...]`. These
 actions are idempotent; running them twice is a no-op once they
 converge.
 
-### One-time backfill of full-1024-dim BGE-M3 vectors
+### BGE-M3 dense vectors (removed after 0.13.1)
 
-Stage 2 promoted BGE-M3 dense retrieval from a 12-candidate re-ranker
-to a parallel first-class recall source over the full corpus, and
-restored the full 1024-dim Matryoshka representation (the previous
-256-dim truncation collapsed random-pair cosine to ~0.6). To use the
-new path, every document's `embedding_dense_v2` BLOB column must be
-populated.
+Stage 2 made BGE-M3 dense retrieval a parallel recall source, which needed
+every document's `embedding_dense_v2` column filled by
+`scripts/backfill_bgem3_v2.py`. Dense was switched off by default on
+2026-08-15 (four-scale isolation receipts measured it displacing gold) and,
+after 0.13.1, removed together with the backfill script
+([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). No action is
+needed: `[retrieval] dense_embedding_enabled` is ignored (it warns once if
+set), and existing stores keep their `embedding_dense_v2` column and open
+unchanged. On 0.13.1 and earlier, the runbook is in this file at tag
+`tombstone/encoders-v0.13.1`.
 
-```bash
-python scripts/backfill_bgem3_v2.py path/to/genome.db
-```
-
-If you omit the path argument, the script reads `[genome] path` from
-`cymatix.toml`. The script is idempotent: rows already populated with a
-non-NULL fp32 BLOB of the expected length are skipped. Runtime
-estimate from
-[`scripts/backfill_bgem3_v2.py`](../scripts/backfill_bgem3_v2.py) lines
-22–24:
-
-- ~30–90 minutes on CPU `sentence-transformers` BGE-M3 at 18.9k documents.
-- ~5–15 minutes with `FlagEmbedding` + GPU.
-
-Recommended runbook from the same script (lines 15–20):
-
-1. Make a snapshot copy of `genomes/main/genome.db` first.
-2. Run the script against the copy. Verify it reports `coverage=100%`.
-3. Hot-swap the populated DB into place during a maintenance window.
-4. Stage 4 follows: recalibrate `ann_similarity_threshold` at dim=1024.
-
-After backfill, flip dense recall on by editing
-[`cymatix.toml`](../cymatix.toml):
-
-```toml
-[retrieval]
-dense_embedding_enabled = true     # was false (line 255)
-dense_embedding_dim = 1024         # default; do not change
-dense_pool_size = 500              # default
-```
-
-Without the backfill, `query_genes_dense_recall` logs a one-time WARN
-and returns `[]`, falling back to lexical-only retrieval (degraded but
-not broken). See spec
-[`docs/specs/2026-05-08-stage-2-dense-recall.md`](specs/2026-05-08-stage-2-dense-recall.md)
-§4 for the exact fallback contract.
-
-### Threshold calibration (optional, recommended after backfill)
+### Threshold calibration (optional)
 
 Stage 4 replaces the legacy hard-coded `TIGHT_SCORE_FLOOR=5.0`,
 `FOCUSED_SCORE_FLOOR=2.5`, `abstain=2.5` constants with per-classifier
@@ -588,20 +555,20 @@ new path you run the calibration script and flip
 
 ```bash
 python scripts/calibrate_thresholds.py \
-    --genome genomes/main/genome.db \
     --bench results/located_n1000.json
 ```
 
-The script samples random document pairs from the knowledge store's
-`embedding_dense_v2` BLOBs, computes a `mu + sigma_mult * sigma` ANN
-cosine cutoff (margin-over-random), and segments
-`agent.score_top` distributions by classifier class. It outputs:
+The script segments the bench's `agent.score_top` distributions by
+classifier class and derives per-class floors from them. It outputs:
 
-- A TOML snippet with `[retrieval]` overrides and per-classifier
-  `[abstain.<cls>]` blocks. Paste these into your `cymatix.toml`.
-- `calibration_report.json` with full provenance.
-- An UPSERT into the `genome_calibration` table when `--write-db`
-  (default).
+- A TOML snippet with per-classifier `[abstain.<cls>]` blocks. Paste these
+  into your `cymatix.toml`.
+- `calibration_report.json` with full provenance (report `version` 2).
+  `--genome` is optional and only recorded in the report.
+
+On 0.13.1 and earlier the script also computed a margin-over-random ANN
+cosine cutoff from the store's dense vectors and wrote it to the
+`genome_calibration` table; that half went with BGE-M3 after 0.13.1 (#593).
 
 After pasting, flip the mode in `cymatix.toml`:
 
@@ -620,18 +587,10 @@ Other classes (`factual`, `multi_hop`, `arithmetic`, `procedural`) may
 be omitted — runtime falls back to `[abstain.default]`. Without
 `[abstain.default]`, the config loader raises `ConfigError` at boot.
 
-Also flip the ANN threshold mode if you want margin-over-random:
-
-```toml
-[retrieval]
-ann_threshold_mode = "margin_over_random"   # was "absolute" (line 267)
-```
-
-The runtime then reads the persisted threshold from `genome_calibration`
-and falls back to `ann_similarity_threshold` (with a one-time WARN) if
-the row is missing. See
+See
 [`docs/specs/2026-05-08-stage-4-threshold-calibration.md`](specs/2026-05-08-stage-4-threshold-calibration.md)
-§3 + §6.
+§3 + §6. (Its `ann_threshold_mode = "margin_over_random"` step applied to the
+ANN gate, which was removed with BGE-M3 after 0.13.1.)
 
 ### Confidence calibration (optional, recommended after Stage 1 bench output exists)
 
@@ -715,11 +674,10 @@ Spec:
 ### Idempotency and re-runs
 
 All three calibration runs are idempotent. Re-run after corpus changes
-that materially shift the document-pair cosine distribution or the
-classifier-segmented score distribution. Typical triggers:
+that materially shift the classifier-segmented score distribution.
+Typical triggers:
 
 - A new ingest batch that adds more than ~20% of total document count.
-- A schema migration that changes the BGE-M3 codec version.
 - A bench discipline change (different `located_n1000` sampling).
 
 A no-op re-run after no corpus change writes the same numbers and

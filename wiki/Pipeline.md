@@ -76,8 +76,10 @@
   spectrum, TCM session drift, ray-trace evidence, and an access-rate
   tiebreaker — plus a `party_id` scoping gate. Detail per signal:
   [Retrieval Dimensions](Retrieval-Dimensions).
-- **Opt-in, off at shipped defaults:** BGE-M3 dense recall (`[retrieval]
-  dense_embedding_enabled`, off since 2026-08-15), SPLADE sparse expansion
+- **Removed after 0.13.1:** BGE-M3 dense recall (`[retrieval]
+  dense_embedding_enabled`, off since 2026-08-15, removed in
+  [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
+- **Opt-in, off at shipped defaults:** SPLADE sparse expansion
   (`[ingestion] splade_enabled`, off since 2026-08-16), and the Tier-0
   path-key index (`[retrieval] pki_enabled`, off since 2026-08-17). Each flip
   is receipt-gated; the receipts are on

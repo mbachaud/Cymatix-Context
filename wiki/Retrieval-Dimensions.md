@@ -38,8 +38,9 @@ Auxiliary tiers that fire but are not numbered dimensions:
 - **Lexical IDF anchor** — an inverse-document-frequency anchor over the tag
   index. It issues its own probes *outside* the D2 tag gate, so disabling the
   tag tiers does not stop the tag table being read.
-- **Stage-2 dense recall (BGE-M3)** — `[retrieval] dense_embedding_enabled`
-  **off** since 2026-08-15.
+- **Stage-2 dense recall (BGE-M3)** — off since 2026-08-15 and **removed**
+  after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593));
+  `[retrieval] dense_embedding_enabled` is ignored.
 
 ## Fusion: how the signals become one ranking
 

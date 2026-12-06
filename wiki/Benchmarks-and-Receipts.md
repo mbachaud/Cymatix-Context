@@ -478,7 +478,10 @@ receipt.
 - **Opting back in is one config line per store.** Existing beds keep their
   vectors and expansion tables — unused until you set the flag. If a bed was
   built while the ingest-side knobs were off, re-enabling retrieval also needs
-  `scripts/backfill_bgem3_v2.py` (dense) or `scripts/backfill_sema.py` (SEMA).
+  `scripts/backfill_sema.py` (SEMA). Dense can no longer be re-enabled: it was
+  removed after 0.13.1
+  ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); reproduce
+  dense receipts from tag `tombstone/encoders-v0.13.1`.
 - Full receipt:
   [`docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md).
 

@@ -145,6 +145,9 @@ The full tuple, in wire order (clients that index into it depend on the order):
 - The `agent` block on every `/context` response (not the packet routes)
   carries `ann_threshold_mode` and `abstain_mode`, so you can see *which*
   calibration set produced a response without a second `/health` round trip.
+  After 0.13.1 `ann_threshold_mode` is always `"absolute"` (deprecated; the ANN
+  gate it described was removed with BGE-M3,
+  [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
   Its `warnings` list adds `calibration_stale` and, when the calibration's
   recorded fit profile differs from what the enabled lanes can produce,
   `calibration_profile_mismatch`.
