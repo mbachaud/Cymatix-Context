@@ -19,13 +19,15 @@
   jwt-related expenses calculated last month.").
 
 - **Deprecated: retired encoder paths and killed retrieval arms (#593).**
-  Nine knobs turn on paths that are off by default, each switched off by a
+  Eight knobs turn on paths that are off by default, each switched off by a
   receipt, and are scheduled for removal in the next release:
   `[retrieval] dense_embedding_enabled`, `[ingestion] dense_embed_on_ingest`,
   `[ingestion] splade_enabled`, `[ingestion] sema_embed_on_ingest`,
-  `[encoder_daemon] url` (and `CYMATIX_ENCODER_URL`),
   `[retrieval] cover_walk_enabled`, `[retrieval] pki_enabled`,
   `[retrieval] fusion_mode = "additive"` and `[retrieval] blend_mode = "legacy"`.
+  `[encoder_daemon] url` (and `CYMATIX_ENCODER_URL`) is not deprecated: it
+  also routes the cross-encoder rerank seam, which `native/rerank-daemon`
+  serves. Its dense, SPLADE and SEMA routing goes away with those encoders.
   Setting one still works in this release. It now logs a WARNING and raises a
   `DeprecationWarning` once per key per process, and `/admin/config-dump`
   lists it under `deprecated_knobs_set`. Nothing changes at defaults or with

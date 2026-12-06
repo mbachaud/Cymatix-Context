@@ -30,7 +30,6 @@ RETIRED = [
     ("ingestion", "dense_embed_on_ingest = true", "ingestion.dense_embed_on_ingest"),
     ("ingestion", "splade_enabled = true", "ingestion.splade_enabled"),
     ("ingestion", "sema_embed_on_ingest = true", "ingestion.sema_embed_on_ingest"),
-    ("encoder_daemon", 'url = "http://127.0.0.1:11440"', "encoder_daemon.url"),
     ("retrieval", "cover_walk_enabled = true", "retrieval.cover_walk_enabled"),
     ("retrieval", "pki_enabled = true", "retrieval.pki_enabled"),
     ("retrieval", 'fusion_mode = "additive"', "retrieval.fusion_mode"),
@@ -102,13 +101,29 @@ def test_warns_once_per_key_per_process(tmp_path, caplog):
     assert len(_retired_records(caplog)) == 1
 
 
-def test_env_encoder_url_without_config_file_warns(tmp_path, monkeypatch, caplog):
-    monkeypatch.setenv("CYMATIX_ENCODER_URL", "http://127.0.0.1:11440")
+def _load_silently(path: str, caplog):
     with caplog.at_level(logging.WARNING, logger="cymatix_context.config"):
-        with pytest.warns(DeprecationWarning, match=r"encoder_daemon\.url"):
-            cfg = load_config(str(tmp_path / "missing.toml"))
-    assert deprecated_knobs_set(cfg) == ["encoder_daemon.url"]
-    assert len(_retired_records(caplog)) == 1
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            return load_config(path)
+
+
+def test_encoder_daemon_url_in_toml_is_supported(tmp_path, caplog):
+    """[encoder_daemon] url stays: it points the cross-encoder rerank seam at
+    native/rerank-daemon (#602), so it is not a retired knob."""
+    path = _write_toml(tmp_path, "encoder_daemon", 'url = "http://127.0.0.1:11438"')
+    cfg = _load_silently(str(path), caplog)
+    assert cfg.encoder_daemon.url == "http://127.0.0.1:11438"
+    assert deprecated_knobs_set(cfg) == []
+    assert _retired_records(caplog) == []
+
+
+def test_env_encoder_url_is_supported(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("CYMATIX_ENCODER_URL", "http://127.0.0.1:11438")
+    cfg = _load_silently(str(tmp_path / "missing.toml"), caplog)
+    assert cfg.encoder_daemon.url == "http://127.0.0.1:11438"
+    assert deprecated_knobs_set(cfg) == []
+    assert _retired_records(caplog) == []
 
 
 def test_config_dump_lists_deprecated_knobs():

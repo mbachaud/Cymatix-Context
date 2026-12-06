@@ -116,7 +116,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[synonyms]` | Query-keyword → tag expansion. Flat `key = [values]` map; read once at start. | Ships ~40 rows (`cache`, `auth`, `db`, `api`, …). **Add your own project vocabulary here** — see the note below |
 | `[abstain]` | Confidence floors for the ABSTAIN tier. | `mode = "global"` (legacy hard-coded floors, byte-for-byte), `ratio_threshold = 1.8` (additive), `ratio_threshold_rrf_norm = 1.5` (RRF). `"per_classifier"` requires an `[abstain.default]` sub-table |
 | `[vault]` | Obsidian-style read-only export plus diagnostic `/context` traces. Shipped commented out. | `enabled = false`, `path = "~/.cymatix/vault"`, `redact_body = false`, `[vault.traces] retention_hours = 48` |
-| `[encoder_daemon]` | Route dense / SPLADE / SEMA encoding through one shared process instead of loading weights per seam. Absent from the shipped file. | `url = ""` (off — every seam encodes in-process, byte-identical). Set e.g. `"http://127.0.0.1:11440"`; `CYMATIX_ENCODER_URL` wins over the TOML value |
+| `[encoder_daemon]` | Route the cross-encoder rerank stage (and, until #593 removes them, dense / SPLADE / SEMA) through one shared process instead of loading weights per seam. `native/rerank-daemon` is a Rust server for the rerank part. Absent from the shipped file. | `url = ""` (off — every seam encodes in-process, byte-identical). Set e.g. `"http://127.0.0.1:11440"`; `CYMATIX_ENCODER_URL` wins over the TOML value. Not deprecated: the dense, SPLADE and SEMA routing goes away with those encoders, the rerank routing stays |
 
 **The synonym map earns its own warning.** Retrieval matches query keywords
 against the tags assigned at ingest time. When a query returns "no relevant

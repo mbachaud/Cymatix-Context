@@ -1516,6 +1516,12 @@ class EncoderDaemonConfig:
     ``CYMATIX_ENCODER_URL`` unset, to keep current behavior untouched.
     Timeouts / batch windows / retry cooldowns are env-tunable constants in
     ``encoder_client.py``, not config surface, for this slice.
+
+    The same URL routes the cross-encoder rerank seam
+    (``[retrieval] rerank_enabled``), so it can point at
+    ``native/rerank-daemon`` (#602), which serves ``/encode/rerank`` only. The
+    key is not retired by #593; its dense/SPLADE/SEMA routing goes away with
+    those encoders.
     """
 
     url: str = ""
@@ -1828,7 +1834,9 @@ _RETIRED_KNOBS = (
     ("ingestion.dense_embed_on_ingest", lambda c: bool(c.ingestion.dense_embed_on_ingest)),
     ("ingestion.splade_enabled", lambda c: bool(c.ingestion.splade_enabled)),
     ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
-    ("encoder_daemon.url", lambda c: bool((c.encoder_daemon.url or "").strip())),
+    # [encoder_daemon] url is NOT retired: it also points the cross-encoder
+    # rerank seam at native/rerank-daemon (#602). Its dense/SPLADE/SEMA
+    # routing goes away with those encoders, which are retired above.
     ("retrieval.cover_walk_enabled", lambda c: bool(c.retrieval.cover_walk_enabled)),
     ("retrieval.pki_enabled", lambda c: bool(c.retrieval.pki_enabled)),
     ("retrieval.fusion_mode", lambda c: c.retrieval.fusion_mode == "additive"),
