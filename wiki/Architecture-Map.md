@@ -240,7 +240,8 @@ Lane keys: [Configuration](Configuration); `cymatix compare` and
   not fixed). Prefer the unsharded engine for accuracy-sensitive corpora until
   that closes.
 - **Ports.** `11437` server, `11438` launcher, `11440` optional encoder daemon
-  (`[encoder_daemon] url`, empty by default = every seam encodes in-process).
+  (`[encoder_daemon] url`, empty by default = every seam encodes in-process;
+  `native/rerank-daemon` binds it by default for the rerank stage).
   `11439` is the bench port and is deliberately distinct
   ([#376](https://github.com/mbachaud/Cymatix-Context/issues/376)). Extra
   lanes take the ports you declare; validation rejects duplicates and the
