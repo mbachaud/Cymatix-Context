@@ -361,6 +361,17 @@ def test_decoder_mode_lookup_table_complete():
 _GOLDEN_PATH = Path(__file__).parent / "golden" / "pre_stage5_responses.jsonl"
 
 
+# Archived misses that deliver now because of a deliberate retrieval change.
+# Each entry names the commit; any other change in whether a row delivers
+# still fails. A row here must deliver now (it is not a "maybe").
+_GAINED_DELIVERY = {
+    # dd80530f (#602): BM25 _fts_terms are built from the raw query text, so
+    # "jwt" reaches FTS and matches the two JWT seed documents. The archive
+    # (pre-Stage-5) returned no context for this query.
+    10: "dd80530f raw-query FTS terms",
+}
+
+
 def _historical_responses():
     # A missing committed fixture is a failure, never a silent skip.
     with _GOLDEN_PATH.open(encoding="utf-8") as fh:
@@ -389,20 +400,24 @@ def test_generic_rendering_matches_pre_stage5_contract(caller_kwargs):
             win = mgr.build_context(row["query"], **caller_kwargs)
             label = f"idx={row['idx']} query={row['query']!r}"
             assert win.ribosome_prompt == expected["ribosome_prompt"], label
-            assert bool(win.expressed_gene_ids) == bool(expected["expressed_gene_ids"]), label
+            gained = row["idx"] in _GAINED_DELIVERY
+            expected_delivers = bool(expected["expressed_gene_ids"]) or gained
+            assert bool(win.expressed_gene_ids) == expected_delivers, label
             if win.expressed_gene_ids:
                 delivered_count += 1
                 classifier = win.metadata["classifier"]
-                expected_classifier = expected["metadata"]["classifier"]
-                for key in ("class", "decoder_selected", "assembly_max_genes_cap"):
-                    assert classifier[key] == expected_classifier[key], (label, key)
+                if not gained:  # an archived miss carries no classifier block
+                    expected_classifier = expected["metadata"]["classifier"]
+                    for key in ("class", "decoder_selected", "assembly_max_genes_cap"):
+                        assert classifier[key] == expected_classifier[key], (label, key)
                 delivered_classes.add(classifier["class"])
                 assert "[gene=" in win.expressed_context, label
                 assert "<expressed_context>" in win.expressed_context, label
                 assert "<cymatix:slate>" not in win.ribosome_prompt, label
         # Exercise real assembly in every classifier branch, not just decoder
-        # selection on an early abstain return. The archive has eight misses.
-        assert delivered_count == 92
+        # selection on an early abstain return. The archive has eight misses,
+        # minus the rows in _GAINED_DELIVERY.
+        assert delivered_count == 92 + len(_GAINED_DELIVERY)
         assert delivered_classes == {"arithmetic", "factual", "procedural", "multi_hop", "default"}
     finally:
         mgr.close()

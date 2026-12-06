@@ -95,7 +95,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 |---|---|---|
 | `[compressor]` *(legacy `[ribosome]`)* | The optional compression / enrichment layer. Off the retrieval hot path entirely. | `enabled = false`, `backend = "none"` (only `"litellm"` and `"deberta"` are honored when enabled; anything else, including `"claude"` and legacy `"ollama"`, dispatches the no-op DisabledBackend), `model = "gemma4:e2b"`, `timeout = 120`, `query_expansion_enabled = false` |
 | `[hardware]` | Device picker and per-model batch-size policy. | `device = "auto"` (cuda → rocm → mps → cpu), `batch_sizes = "auto"`, `low_vram_threshold_gb = 4.0`, `lazy_encoders = true` |
-| `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)* |
+| `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)*, `tight_packet_enabled = false` *(after 0.13.1, opt-in)* |
 | `[session]` | Session and party attribution fallbacks for the CWoLa label logger. | `default_party_id = "default"`, `synthetic_session_enabled = true`, `synthetic_session_window_s = 300` |
 | `[knowledge_store]` *(legacy `[genome]`)* | Store path, compaction cadence, write durability. | `path = "genomes/main/genome.db"`, `compact_interval = 3600`, `cold_start_threshold = 10`, `replicas = []`, `synchronous = "NORMAL"` (WAL-safe; skips SQLite's per-commit fsync) |
 | `[server]` | HTTP bind, chat upstream, and the two admin-surface hardening knobs. | `host = "127.0.0.1"`, `port = 11437`, `upstream = "http://localhost:11434"`, `upstream_timeout = 180`, `admin_token = ""`, `swap_db_roots = []`, `bench_enabled = false`, `bench_port = 11439` |
@@ -107,7 +107,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[context]` | Cold-tier fallthrough, the fingerprint profile, and what decides freshness. | `cold_tier_enabled = false`, `cold_tier_k = 3`, `cold_tier_min_cosine = 0.15`, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (or `"w1"`), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
-| `[retrieval]` | The big one: every recall tier, the fuser, the rerank layer. | `fusion_mode = "rrf"`, `rrf_k = 20` *(0.9.1; was 60)*, `rerank_combinator_by_class` = all five classes → `eps_band` *(0.9.1; was `{multi_hop, default}`)*, `cover_walk_enabled = false` *(0.9.1, W2.1 — shipped inert, killed by its receipt, [#408](https://github.com/mbachaud/Cymatix-Context/pull/408))*, `dense_embedding_enabled = false`, `pki_enabled = false`, `rerank_enabled = false`, `filename_anchor_enabled = true`, `bm25_shortlist_enabled = true`, `sr_enabled = false`, `seeded_edges_enabled = false`, `harmonic_batching_enabled = false` *(0.10.0, opt-in)*, `blend_mode = "scale_relative"` |
+| `[retrieval]` | The big one: every recall tier, the fuser, the rerank layer. | `fusion_mode = "rrf"`, `rrf_k = 20` *(0.9.1; was 60)*, `rerank_combinator_by_class` = all five classes → `eps_band` *(0.9.1; was `{multi_hop, default}`)*, `cover_walk_enabled = false` *(0.9.1, W2.1 — shipped inert, killed by its receipt, [#408](https://github.com/mbachaud/Cymatix-Context/pull/408))*, `dense_embedding_enabled = false`, `pki_enabled = false`, `rerank_enabled = true`, `rerank_model = "coverage"` *(after 0.13.1, model-free, experimental; the stage was off before)*, `fts5_weight = 12.0`, `tag_exact_weight = 1.0`, `tag_prefix_weight = 0.5`, `lex_anchor_weight = 0.75` *(after 0.13.1, BM25-dominant fusion; were 3.0 / 3.0 / 1.5 / 1.5)*, `long_query_fts5_fallback = true`, `long_query_fts5_min_terms = 10`, `filing_scope_enabled = false` *(these three after 0.13.1)*, `filename_anchor_enabled = true`, `bm25_shortlist_enabled = true`, `sr_enabled = false`, `seeded_edges_enabled = false`, `harmonic_batching_enabled = false` *(0.10.0, opt-in)*, `blend_mode = "scale_relative"` |
 | `[plr]` | The PLR query-confidence head that decorates `/context/packet`. | `enabled = true`, `model_path = "training/models/stacked_plr.joblib"`, `expected_sha256 = ""` (empty trusts the trainer's `.sha256` sidecar), `high_risk_threshold = 0.5` |
 | `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `calibrated_at` / `calibrated_on_n` written by `scripts/calibrate_know_confidence.py`, `stale_after_days = 30`. Opt-in since 0.11.1/0.11.2: `model = "legacy"` (or `"lanes"`), `lanes_intercept`, `lanes_betas`, `lanes_platt_a = 1.0`, `lanes_platt_b = 0.0`, `lanes_ce_model = ""`, `neutral` / `fitted_inputs` (unset) |
 | `[sync]` | In-process delta sync of tracked folders (0.11.0). | `enabled = false`, `roots = []`, `include` (same extension set as `cymatix ingest`), `exclude` (`.git`, `node_modules`, `.venv`, …), `interval_s = 30`, `max_delete_fraction = 0.2`, `max_files_per_pass = 200`, `max_file_bytes = 2000000` |
@@ -136,7 +136,7 @@ retrieval path has made **zero model calls** since 0.9.1 as a result.
 | `[retrieval] pki_enabled` | `false` | **2026-08-17** ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) | The exact-shipped-default confirm at full power (n=469, delivered basis) measured PKI on as **−1 delivered needle** — null-to-hair-negative. Flipping it back does not reclaim an existing `path_key_index` table |
 | `[ingestion] sema_embed_on_ingest` | `false` | 2026-08-19 ([#371](https://github.com/mbachaud/Cymatix-Context/issues/371)) | Its only live retrieval consumer at shipped defaults is the Tier-4 `sema_boost` re-rank, and the deciding read-gate cell was a wash (+1 delivered needle, ranks byte-identical). Riders: ~9.7 s cold start removed, ingest wall 835.9 s → 761.5 s on the 1,181-file corpus |
 | `[ingestion] dense_embed_on_ingest` | `false` | 2026-08-19 ([#371](https://github.com/mbachaud/Cymatix-Context/issues/371)) | A dead write at neural-free retrieval defaults — nothing read the vectors |
-| `[retrieval] rerank_enabled` | `false` | always ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341)) | The cross-encoder costs roughly 270–560 ms/query at 829k documents on a GPU encoder daemon; enable it only on populations with near-cutoff rerank headroom |
+| `[retrieval] rerank_model` set to a cross-encoder | not the default | always ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341)) | The cross-encoder costs roughly 270–560 ms/query at 829k documents on a GPU encoder daemon; use it only on populations with near-cutoff rerank headroom. After 0.13.1 `rerank_enabled` ships on with the model-free `"coverage"` scorer, so the default path still loads no model |
 | `[compressor] enabled` | `false` | always | The design pillar. With it false the backend string is ignored entirely and `/context` never touches an LLM |
 
 **Two consequences worth internalizing.** Turning a retrieval knob back on is
@@ -395,6 +395,44 @@ Database panel.
   `CYMATIX_TANTIVY=0` keeps queries on FTS5.
 - The last three are read only by the `cymatix ingest` CLI, once per run.
   Server `/ingest`, MCP ingest and `[sync]` use `tagger_impl` only.
+
+### `[retrieval]` BM25-dominant fusion and coverage rerank (after 0.13.1)
+
+These came in with [#599](https://github.com/mbachaud/Cymatix-Context/pull/599)
+and [#602](https://github.com/mbachaud/Cymatix-Context/pull/602). They change
+rankings on every store, so receipts taken on 0.13.1 and earlier are not
+comparable without a rerun. The coverage rerank's ten-bed board is in the
+CHANGELOG entry that added it (ERB 947k gold delivered .666 → .692, one bed
+lost). The fusion weights and the raw-query BM25 terms cite a 10-bed probe and
+an ERB 947k gain in their commit messages; those receipts are not linked from
+the repo yet.
+
+- **BM25 dominates the fusion.** `fts5_weight = 12.0` (was 3.0),
+  `tag_exact_weight = 1.0` (was 3.0), `tag_prefix_weight = 0.5` (was 1.5) and
+  `lex_anchor_weight = 0.75` (was 1.5). Set the old values in `[retrieval]` to
+  go back.
+- **BM25 terms come from the raw query text**, deduplicated (#602, not a
+  config key). Terms the keyword extractor used to drop now reach FTS, so some
+  queries that used to return nothing now deliver.
+- **Model-free coverage rerank is on** (experimental): `rerank_enabled = true`
+  with `rerank_model = "coverage"`. The #341 pre-cap rerank stage scores the
+  head of the fused list by how much of the query (IDF-weighted) each
+  candidate's full text covers, plus its fused position; no model loads, and
+  the Rust kernel runs it when `cymatix_native` has it. On 0.13.1 and earlier
+  the stage was off. Turn it off with `rerank_enabled = false`, or name a
+  cross-encoder in `rerank_model` to get the old neural rerank.
+- **Long queries skip the Tantivy sidecar.** With
+  `long_query_fts5_fallback = true` and `long_query_fts5_min_terms = 10`, a
+  query with 10 or more BM25 terms reads SQLite FTS5 (Porter stemming) even
+  while a fresh `.tantivy` sidecar exists. It only matters on stores that have
+  the sidecar. `CYMATIX_SHORTLIST_RESCUE_MIN_TERMS` and
+  `CYMATIX_SHORTLIST_RESCUE_FTS5_FALLBACK` override the two keys.
+- **Two opt-ins, off by default:** `[retrieval] filing_scope_enabled` (a
+  parent-folder entity and period pre-filter for filing or table corpora such
+  as FinanceBench; `CYMATIX_FILING_SCOPE=1` also turns it on) and
+  `[budget] tight_packet_enabled` (cuts the 12-document packet to 1 document
+  on a sharp winner, 2 on a moderate one, and 0 when no candidate covers the
+  query; `CYMATIX_TIGHT_PACKET=1` also turns it on).
 
 ### `[context] freshness_basis`: verify on the source (0.11.2)
 

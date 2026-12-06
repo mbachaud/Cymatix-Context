@@ -109,13 +109,17 @@
 
 ## Stage 3 — Re-rank
 
-- **Optional, and off.** Two different things are called "rerank" here, and
-  only the first involves a model:
-  1. **Cross-encoder rerank** — a CPU cross-encoder (`ms-marco-MiniLM-L-6-v2`)
-     scores the candidate list. `[retrieval] rerank_enabled` has **always
-     shipped `false`** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341));
-     with it off, this stage is skipped entirely. This is the pipeline's only
-     retrieval-path model stage.
+- **Model-free by default.** Two different things are called "rerank" here:
+  1. **Pre-cap rerank** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341))
+     — rescores the head of the fused list before the cap. After 0.13.1 it
+     ships on (`[retrieval] rerank_enabled = true`) with the model-free,
+     experimental `rerank_model = "coverage"` scorer: IDF-weighted query
+     coverage over each candidate's full text plus its fused position, in
+     Rust when `cymatix_native` has the kernel. On 0.13.1 and earlier the
+     stage was off. Naming a cross-encoder in `rerank_model` (for example
+     `cross-encoder/ms-marco-MiniLM-L-6-v2`) makes this the pipeline's only
+     retrieval-path model stage; `[encoder_daemon] url` can move that model to
+     a separate server such as `native/rerank-daemon`.
   2. **Post-fusion rerank classes** — four algorithmic signals (authority,
      `sema_boost`, party attribution, access rate) that combine with the fused
      score through a per-class combinator. `eps_band` lets them break ties only
