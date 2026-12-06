@@ -380,9 +380,9 @@ def test_resolve_class_flag_precedence():
 
 def test_retrieval_rerank_knob_defaults_and_validation(tmp_path):
     cfg = load_config(None)
-    assert cfg.retrieval.rerank_enabled is False
+    assert cfg.retrieval.rerank_enabled is True
     assert cfg.retrieval.rerank_depth == 50
-    assert cfg.retrieval.rerank_model == "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    assert cfg.retrieval.rerank_model == "coverage"
     assert cfg.retrieval.rerank_enabled_by_class == {}
 
     toml = tmp_path / "cymatix.toml"
@@ -416,6 +416,6 @@ def test_config_threads_rerank_toml_to_retrieval_config(tmp_path):
     cfg = load_config(str(toml))
     assert cfg.retrieval.rerank_enabled is True
     assert cfg.retrieval.rerank_depth == 25
-    # Untouched knobs stay at their defaults (default-inert).
-    assert cfg.retrieval.rerank_model == "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # Untouched knobs stay at their shipped defaults.
+    assert cfg.retrieval.rerank_model == "coverage"
     assert cfg.retrieval.rerank_enabled_by_class == {}

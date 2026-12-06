@@ -1136,6 +1136,9 @@ class KnowledgeStore:
         rerank_enabled: bool = False,
         rerank_depth: int = 50,
         rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        filing_scope_enabled: bool = False,
+        long_query_fts5_min_terms: int = 10,
+        long_query_fts5_fallback: bool = True,
         # DI seam: a (query, texts) -> scores callable. None (the default)
         # lazy-imports backends.rerank_backend.score_pairs on first use, so
         # torch/transformers never enter the import graph of a store that
@@ -1350,6 +1353,9 @@ class KnowledgeStore:
         self._rerank_enabled: bool = bool(rerank_enabled)
         self._rerank_depth: int = int(rerank_depth)
         self._rerank_model: str = str(rerank_model)
+        self._filing_scope_enabled: bool = bool(filing_scope_enabled)
+        self._long_query_fts5_min_terms: int = int(long_query_fts5_min_terms)
+        self._long_query_fts5_fallback: bool = bool(long_query_fts5_fallback)
         self._rerank_scorer: Optional[Callable[[str, List[str]], List[float]]] = (
             rerank_scorer
         )
@@ -4632,7 +4638,27 @@ class KnowledgeStore:
             # validating join (the sidecar reader excludes them itself).
             join_genes=not (_tag_clean and not _tag_excl),
         )
-        _fts_terms = [t for t in query_terms if len(t) > 2]
+        # Build BM25/FTS terms cleanly from raw query_text when available so
+        # tagger plural expansions ("handlings", "includings", "specifys") and
+        # duplicate tag terms do not distort BM25 IDF weights or drop raw tokens.
+        _fts_terms: List[str] = []
+        if query_text:
+            _fts_stop = frozenset({
+                "the", "and", "for", "that", "this", "with", "from", "have", "are", "was",
+                "were", "not", "but", "can", "all", "one", "has", "had", "you", "your",
+                "they", "their", "will", "would", "could", "should", "about", "into",
+                "than", "then", "them", "these", "those", "which", "when", "where", "what",
+                "who", "how", "why", "also", "been", "being", "some", "such", "only", "more",
+                "does", "did", "any", "its", "out", "our", "his", "her", "she", "him",
+            })
+            _seen_ft: set = set()
+            for _raw_tok in re.findall(r"[A-Za-z0-9_]{3,}", query_text):
+                _tl = _raw_tok.lower()
+                if _tl not in _fts_stop and _tl not in _seen_ft:
+                    _fts_terms.append(_tl)
+                    _seen_ft.add(_tl)
+        if not _fts_terms:
+            _fts_terms = list(dict.fromkeys(t for t in query_terms if len(t) > 2))
         _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()
         if _fts_df_cap_env and _fts_terms:
             try:
@@ -4660,20 +4686,47 @@ class KnowledgeStore:
                 except Exception:
                     pass
         _fts_query = " OR ".join(f'"{t}"' for t in _fts_terms)
+        # Long-query FTS5 escape & optional shortlist rescue switches.
+        _env_rescue_min = os.environ.get("CYMATIX_SHORTLIST_RESCUE_MIN_TERMS")
+        _rescue_min_terms = (
+            int(_env_rescue_min or "0")
+            if _env_rescue_min is not None
+            else (self._long_query_fts5_min_terms if self._long_query_fts5_fallback else 0)
+        )
+        _rescue_tag_cap = int(os.environ.get("CYMATIX_SHORTLIST_RESCUE_TAG_CAP", "0") or "0")
+        _rescue_fts_depth = int(os.environ.get("CYMATIX_SHORTLIST_RESCUE_FTS_DEPTH", "0") or "0")
+        _env_fts5_fb = os.environ.get("CYMATIX_SHORTLIST_RESCUE_FTS5_FALLBACK")
+        _rescue_fts5_fallback = (
+            _env_fts5_fb.strip().lower() in ("1", "true", "on", "yes")
+            if _env_fts5_fb is not None
+            else self._long_query_fts5_fallback
+        )
+        _rescue_triggered = _rescue_min_terms > 0 and len(_fts_terms) >= _rescue_min_terms
+        _eff_shortlist_size = (
+            max(self._bm25_shortlist_size, _rescue_fts_depth)
+            if (_rescue_triggered and _rescue_fts_depth > 0)
+            else self._bm25_shortlist_size
+        )
+        if _rescue_triggered and _rescue_fts_depth > 0:
+            _fts_fetch_depth = max(_fts_fetch_depth, _rescue_fts_depth)
+        if _rescue_triggered and _rescue_tag_cap > 0:
+            # Need materialized pre-shortlist tag scores to rescue top-K tag hits.
+            _compact = False
+
         _fts_sql = _fts_match_sql(_prefilter_bare_clause)
         # #552: when bm25_shortlist is enabled (without prefilter), it runs the
         # exact same unfiltered genes_fts MATCH query as Tier 3. Fetch
-        # max(_fts_fetch_depth, bm25_shortlist_size) rows once in Tier 3 and
+        # max(_fts_fetch_depth, _eff_shortlist_size) rows once in Tier 3 and
         # slice for both consumers, eliminating a duplicate full-corpus FTS5 scan.
         _shortlist_can_reuse = (
             getattr(self, "_bm25_shortlist_enabled", False)
             and not self._bm25_prefilter_enabled
             and self._fts_available
-            and isinstance(self._bm25_shortlist_size, int)
-            and 0 < self._bm25_shortlist_size <= 0x7FFF_FFFF_FFFF_FFFF
+            and isinstance(_eff_shortlist_size, int)
+            and 0 < _eff_shortlist_size <= 0x7FFF_FFFF_FFFF_FFFF
         )
         _fts_sql_limit = (
-            max(_fts_fetch_depth, self._bm25_shortlist_size)
+            max(_fts_fetch_depth, _eff_shortlist_size)
             if _shortlist_can_reuse else _fts_fetch_depth
         )
         _fts_params = (_fts_query, *_prefilter_params, _fts_sql_limit)
@@ -4709,17 +4762,47 @@ class KnowledgeStore:
 
         _tantivy_dir: Optional[str] = (
             self._tantivy_dir_if_fresh(_native_target[0], _tag_key)
-            if _native_target is not None else None
+            if (_native_target is not None and not (_rescue_triggered and _rescue_fts5_fallback))
+            else None
         )
+
+        _filing_scope_ids: Optional[set] = None
+        _env_fs = os.environ.get("CYMATIX_FILING_SCOPE")
+        _use_filing_scope = (
+            _env_fs.strip().lower() in ("1", "true", "on", "yes")
+            if _env_fs is not None
+            else self._filing_scope_enabled
+        )
+        if query_text and _use_filing_scope:
+            from .scoring.filing_scope import resolve_filing_scope_gene_ids
+            _filing_scope_ids = resolve_filing_scope_gene_ids(self, query_text)
 
         def _run_fts_fetch(conn):
             if _tantivy_dir is not None:
                 _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
+                if _filing_scope_ids is not None:
+                    _fetch_n = max(_fetch_n, 2000)
                 hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n)
                 if hits is not None:
+                    if _filing_scope_ids is not None:
+                        _scoped_hits = [(g, s) for g, s in hits if g in _filing_scope_ids]
+                        if _scoped_hits:
+                            hits = _scoped_hits
                     if _prefilter_set is not None:
                         hits = [(g, s) for g, s in hits if g in _prefilter_set][:_fts_sql_limit]
+                    else:
+                        hits = hits[:_fts_sql_limit]
                     return [{"gene_id": gid, "rank": neg_score} for gid, neg_score in hits]
+            if _filing_scope_ids is not None and len(_filing_scope_ids) <= 2000:
+                _fmarks = ",".join("?" * len(_filing_scope_ids))
+                _scoped_rows = conn.execute(
+                    f"SELECT gene_id, rank FROM genes_fts "
+                    f"WHERE genes_fts MATCH ? AND gene_id IN ({_fmarks}) "
+                    f"ORDER BY rank LIMIT ?",
+                    (_fts_query, *sorted(_filing_scope_ids), _fts_sql_limit),
+                ).fetchall()
+                if _scoped_rows:
+                    return _scoped_rows
             return conn.execute(_fts_sql, _fts_params).fetchall()
 
         _fts_fut = (
@@ -4980,11 +5063,11 @@ class KnowledgeStore:
             _cp_ids = list(dict.fromkeys(
                 list(gene_scores)
                 + [r["gene_id"] for r in (_cp_rows or [])[:max(
-                    _fts_fetch_depth, self._bm25_shortlist_size)]]
+                    _fts_fetch_depth, _eff_shortlist_size)]]
             ))
             if (not _cp_rows
                     or self._shortlist_scope_set(
-                        _cp_rows[:self._bm25_shortlist_size], query_terms) is None
+                        _cp_rows[:_eff_shortlist_size], query_terms) is None
                     or 2 * _cp_union <= _bind_limit
                     or max(self.corpus_size(), 100) < _cp_union + len(_cp_ids)):
                 # The shortlist might not filter, the pool is small enough
@@ -5017,7 +5100,7 @@ class KnowledgeStore:
                             lambda: _run_fts_fetch(cur),
                         )
                     if _shortlist_can_reuse:
-                        _shortlist_fts_rows = _fts_all_rows[:self._bm25_shortlist_size]
+                        _shortlist_fts_rows = _fts_all_rows[:_eff_shortlist_size]
                     fts_rows = _fts_all_rows[:_fts_fetch_depth]
 
                     # Filter by lifecycle tier (batch lookup)
@@ -5797,6 +5880,19 @@ class KnowledgeStore:
                                 (bm25_match, self._bm25_shortlist_size),
                             ).fetchall()
                         shortlist = _shortlist_ids(shortlist_rows)
+                    if _rescue_triggered and _rescue_tag_cap > 0 and shortlist:
+                        # Rescue top-K tag-scored candidates outside BM25 top-N.
+                        _tag_rescued = sorted(
+                            (
+                                (s, g)
+                                for g, s in gene_scores.items()
+                                if g not in shortlist
+                                and ("tag_exact" in tier_contrib.get(g, {}) or "lex_anchor" in tier_contrib.get(g, {}))
+                            ),
+                            reverse=True,
+                        )[:_rescue_tag_cap]
+                        if _tag_rescued:
+                            shortlist = set(shortlist) | {g for _, g in _tag_rescued}
                     # Empty shortlist (BM25 found nothing) → don't filter;
                     # the tier-only ranking is better than nothing.
                     if shortlist:

@@ -89,6 +89,7 @@ min_delivered_docs = 12                 # W2.4 delivered-seat floor — GRADUATE
 # Measurement arm (#417); stays legacy until its paired gate passes.
 wire_format = "legacy"                  # "canonical" enables software vocabulary on the wire
 tier_seat_floor_enabled = true          # #430 floor TIGHT/FOCUSED cuts at min_delivered_docs — ON since 2026-12-02 (#469 gate, [seat-floor-flip]): ERB 947k +6/−0 to +11/−0 delivered on four beds, r@12 unchanged, ~+5% chars/packet; false = legacy 6-seat FOCUSED cut
+tight_packet_enabled = false            # Opt-in dynamic r@1..2 tight-packet pruning (targets <1.0 invalid extra docs/query); env CYMATIX_TIGHT_PACKET=1 also enables
 max_genes_per_turn = 12
 max_fingerprints_per_turn = 40          # navigation-first fingerprint payload cap (final returned count, not frontier width)
 splice_aggressiveness = 0.3             # 0=keep all, 1=ruthless trim (lower preserves more literal detail)
@@ -575,13 +576,13 @@ rrf_k = 20                              # graduated 2026-08-28 (Cormack 2009 def
 # unbanded rerank additives dropped semantic r@12 0.32 → 0.16 (w1_map_empty
 # arm). Pass an explicit {} to restore global-combinator behavior.
 rerank_combinator_by_class = { arithmetic = "eps_band", factual = "eps_band", procedural = "eps_band", multi_hop = "eps_band", default = "eps_band" }
-fts5_weight = 3.0                       # FTS5 cap-only knob: additive cap = 2.0 × this (6.0)
+fts5_weight = 12.0                      # BM25-dominant RRF default (Probe 3b 10-bed receipt)
 splade_weight = 3.5                     # SPLADE leading coeff (== tier cap)
-tag_exact_weight = 3.0                  # Tier 1 weight × match_count
-tag_prefix_weight = 1.5                 # Tier 2 weight × match_count
+tag_exact_weight = 1.0                  # Tier 1 weight (reduced under BM25-dominant RRF)
+tag_prefix_weight = 0.5                 # Tier 2 weight (reduced under BM25-dominant RRF)
 sema_boost_weight = 2.0                 # ΣĒMA warm boost (Tier 4 Mode A) — new knob (#202)
 sema_cold_weight = 3.0                  # ΣĒMA cold-start sim multiplier
-lex_anchor_weight = 1.5                 # IDF anchor coeff; cap = 2.0 × this (3.0)
+lex_anchor_weight = 0.75                # IDF anchor coeff (reduced under BM25-dominant RRF)
 harmonic_weight = 1.0                   # Tier 5 per-link weight; cap = 3.0 × this (3.0)
 harmonic_batching_enabled = false        # #431: execute oversized pools; requires populated-link gate
 entity_graph_weight = 0.5               # Tier 5b per-row bonus; cap = 4.0 × this (2.0)
@@ -643,9 +644,12 @@ coact_link_boost = 0.5                  # linked-doc score = boost × source sco
 # On a GPU encoder daemon this costs ~270-560ms/query at 829k documents
 # (~285-315ms at 100k); enable it only on populations with near-cutoff
 # rerank headroom (see that receipt).
-# rerank_enabled = false                  # Master switch; false = Stage 3 skipped entirely
-# rerank_depth = 50                       # Candidates fed through the cross-encoder before the pool is cut back to max_genes
-# rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # HF cross-encoder model ID (shared literal with [ingestion] rerank_model)
+rerank_enabled = true                   # Master switch; true with model-free "coverage" rerank by default
+rerank_depth = 50                       # Candidates fed through the reranker before the pool is cut back to max_genes
+rerank_model = "coverage"               # Model-free Rust/Python coverage rerank by default (no neural model loaded)
+filing_scope_enabled = false            # Opt-in parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench)
+long_query_fts5_min_terms = 10          # Min query terms to trigger Tantivy -> SQLite FTS5 long-query escape
+long_query_fts5_fallback = true         # Escape long queries (>=10 terms) from Tantivy to SQLite FTS5 Porter stemming
 # rerank_enabled_by_class = {}            # Per-query-class override map; explicit class key wins, else "default", else the global flag above
 #
 # EXPERIMENTAL model-free variant: rerank_model = "coverage" scores the head

@@ -448,17 +448,16 @@ def test_zero_weight_kills_tier(tier, weight_kwarg, gene_ids):
 
 
 def test_retrieval_config_defaults_match_additive_literals():
-    """The dataclass defaults ARE the legacy additive literals (the
-    leading coefficients), so untouched configs stay bit-identical."""
+    """Verify RetrievalConfig shipped defaults (BM25-dominant RRF + preserved tiers)."""
     from cymatix_context.config import RetrievalConfig
     cfg = RetrievalConfig()
-    assert cfg.fts5_weight == 3.0          # additive cap = 2.0 × 3.0 = 6.0
+    assert cfg.fts5_weight == 12.0
     assert cfg.splade_weight == 3.5
-    assert cfg.tag_exact_weight == 3.0
-    assert cfg.tag_prefix_weight == 1.5
+    assert cfg.tag_exact_weight == 1.0
+    assert cfg.tag_prefix_weight == 0.5
     assert cfg.sema_boost_weight == 2.0    # new knob (#202)
     assert cfg.sema_cold_weight == 3.0
-    assert cfg.lex_anchor_weight == 1.5    # additive cap = 2.0 × 1.5 = 3.0
+    assert cfg.lex_anchor_weight == 0.75
     assert cfg.harmonic_weight == 1.0      # additive cap = 3.0 × 1.0 = 3.0
     assert cfg.entity_graph_weight == 0.5  # additive cap = 4.0 × 0.5 = 2.0
 
