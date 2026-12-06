@@ -92,6 +92,7 @@ def _store(rerank_on: bool) -> Genome:
         rerank_enabled=rerank_on,
         rerank_depth=POOL,
         rerank_model="coverage",
+        fts5_weight=0.0,
     )
     for i in range(POOL):
         body = f"Document {i:02d} covers the subject matter at hand in prose. "

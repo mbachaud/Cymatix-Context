@@ -222,6 +222,7 @@ the dataclass.
 | `neutralize_control_tags` | `bool` | `true` | Control-tag neutralization (2026-08-08 audit). When on, the assembly loop escapes content-sourced "<cymatix:" to "&lt;cymatix:" so a document cannot forge the genuine control tags (<cymatix:no_match/>, <cymatix:slate>) that downstream agents adopting CYMATIX_NO_MATCH_FRAGMENT trust. The genuine no-match tag is emitted on a separate parts-empty branch and is never escaped. Closes tag-forgery only — general indirect prompt injection via document text remains (inherent to context injection). 2026-08-19: default flipped to true (#351 decision 2). The escape runs at ASSEMBLY time (after retrieval/fusion/rank publication), so retrieval metrics are unchangeable by construction; the 141-needle 100k-carve A/B receipt measured the delivered basis AND assembled window bytes identical across arms (141/141 windows byte-identical, genuine abstain tags untouched) — receipt: benchmarks/dogfood/erb/receipts/neutralize_ab_100k.json. Set false to opt out (documents legitimately containing literal "<cymatix:" then ship verbatim). |
 | `min_delivered_docs` | `int` | `12` | W2.4 (2026-08-28): delivered-seat floor, guarding BOTH seat-losing mechanisms. (1) The classifier's per-rule assembly cap (2/5/6/8, retrieval/query_classifier.py) cuts the candidate list BEFORE splice — the measured crater cat-(b) mechanism (w1c receipts: splice_n_candidates == delivered_count on every such needle; gold at map rank 9-12 above the cap never gets a seat); the floor lifts that cap to at least N (model-class caps like small_moe=4 are a model- capability concern and stay untouched). (2) The Stage-5 budget trimmer's whole-document eviction; at the floor the trimmer switches to shrinking the LARGEST parts (tail-truncation, header-preserving, marked " ...[budget-trimmed]") until the prompt fits — and if every part is at the truncation char floor and the prompt still overflows, eviction resumes below the floor: the token budget always wins last. 0 = both mechanisms byte-identical legacy. Wave-1's 235/235 coupling attribution unlocked cap raises (phase-plan L1.2); this is the knob-gated form. GRADUATED 12 (2026-08-30, [w24-floor-flip]): receipt-gated on three corpora with zero paired delivered losses — ERB 829k .630→.668 (+18/−0, w24 arm receipt), EnronQA v2 .820→.856 (+18/−0), EnronQA padded 597k .776→.792 (+8/−0); ranking bases (r@12/fr@12) untouched in every cell. Rows: BASELINES 2026-08-30-v091-gate-sweep + 2026-08-27-ranking-under-width-wave1; revert = git revert of the [w24-floor-flip] commit. When tier_seat_floor_enabled is true, this also floors TIGHT/FOCUSED tier cuts, subject to available eligible candidates and token limits. |
 | `tier_seat_floor_enabled` | `bool` | `true` | #430: extend min_delivered_docs to TIGHT/FOCUSED tier cuts while preserving tier labels. DEFAULT ON since 2026-12-02 (#469 gate, commit subject-tagged [seat-floor-flip]): paired ERB 947k ladders gained delivered needles with zero losses on four beds (board .668->.681 +6/-0; lean spaCy +7/-0; full/lean rules-tagger +11/-0), recall@12 unchanged, ~5% more characters per packet. BASELINES row 2026-12-02-seat-floor-flip; false = legacy 6-seat FOCUSED cut. |
+| `tight_packet_enabled` | `bool` | `false` | Opt-in dynamic r@1..2 tight-packet pruning using zero-LLM know_fast coverage + rank-1/2 score separation (targets <1.0 invalid extra docs per query on judges that penalize extra context, e.g. ERB). Env CYMATIX_TIGHT_PACKET=1 also enables. |
 | `tier_tight_chars` | `int` | `0` | Grain-size ladder: TIGHT / FOCUSED cuts in characters instead of documents (keep ranked candidates while their content fits). 0 = legacy 3 / 6 seats. 4500 / 9000 reproduce what the legacy cuts ship on 4000-char beds (2026-10-15 BEIR grain ladder); opt-in, unreceipted. |
 | `tier_focused_chars` | `int` | `0` |  |
 | `classifier_cap_ref_chars` | `int` | `0` | Grain-size ladder: the classifier's per-class assembly cap (2/5/6/8 seats) becomes seats x classifier_cap_ref_chars content chars, never fewer than the legacy seats. 0 = legacy seat cap. Opt-in, unreceipted (ERB c580 no-floor arms delivered exactly 8 chunks on 268/470 needles). |
@@ -850,16 +851,16 @@ which stay additive) lives in
 | `rerank_tier_weight` | `float` | `1.0` | fused_tier uniform per-class rank post-multiplier (single weight — a per-class weight would re-introduce hand-picked exchange rates). |
 | `rerank_combinator_by_class` | `Dict[str, str]` | `{arithmetic = "eps_band", factual = "eps_band", procedural = "eps_band", multi_hop = "eps_band", default = "eps_band"}` | Issue #255 (classifier-gated combinator, 2026-07-12): per-query-class rerank combinator override map {classifier_class: combinator_name}. The stage-0 rule-based query classifier assigns each query a class (arithmetic / factual / procedural / multi_hop / default); a populated entry makes THAT class use its mapped combinator instead of the global rerank_combinator above. An empty map => every query uses the global combinator (byte-identical fallback). The design is per-class (not a global flip) because the winning combinator is CORPUS-DEPENDENT: the desk test found rerank additives are load-bearing on literal beds while eps_band/off win the semantic 10k ERB bed (docs/research/2026-07-10- rerank-combinator-desktest.md + the 2026-07-11 semantic-arm re-run). GRADUATED 2026-07-16 on the knob-graduation receipt (PR #293, docs/research/2026-07-16-knob-graduation-receipts.md / issues/255#issuecomment-5005983077): {multi_hop: eps_band, default: eps_band} vs the empty-map control replicated flat delivery (gold_delivered byte-identical) with the median gold rank halved on both semantic beds (10k 10→5, 50k 12→6); lift was confined to the mapped classes and unmapped rows (xl literal, 37/50 needles) came back byte-identical, so this is now the shipped default. Keys are validated against the classifier class set and values against VALID_COMBINATORS at load (RetrievalConfig.__post_init__); an unknown key or value is a hard config error (fail loud at load, not silently at query time). Classifier disabled => map ignored, global combinator used. Pass an explicit empty dict ({}) in TOML to restore the pre-graduation byte-identical global-combinator behavior. RE-GRADUATED 2026-08-28 to ALL FIVE classes (wave-1 ranking-under- width, docs/archive/superpowers/plans/2026-08-27-ranking-under-width-wave1.md): extending eps_band to arithmetic/factual/procedural was +3/−1 r@12 / +7/−2 delivered on the 829k v09x bed and stacks with rrf_k=20 (combo receipts ladder_v09x_w1c_*_2026-08-28.json). The band also PROTECTS paraphrastic gold: unbanded additives (w1_map_empty arm) dropped semantic r@12 0.32 → 0.16. Classifier_off still bypasses the map entirely (#255 coupling — attributed 235/235 by that same arm). |
 | `blend_mode` | `str` | `"scale_relative"` | legacy (DEPRECATED-FOR-REMOVAL) \| scale_relative (default) \| off |
-| `fts5_weight` | `float` | `3.0` | cap-only in additive: cap = 2.0 × this (6.0) |
+| `fts5_weight` | `float` | `12.0` | BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12) |
 | `splade_weight` | `float` | `3.5` | leading coeff == tier cap |
-| `tag_exact_weight` | `float` | `3.0` | current weight × match_count |
-| `tag_prefix_weight` | `float` | `1.5` | current weight × match_count |
+| `tag_exact_weight` | `float` | `1.0` | reduced under BM25-dominant RRF |
+| `tag_prefix_weight` | `float` | `0.5` | reduced under BM25-dominant RRF |
 | `tag_idf_enabled` | `bool` | `false` | Issue #327 (2026-07-31 tagger A/B, docs/benchmarks/2026-07-31-tagger- ab-tag-flood.md): Tier-1 scores a flat weight per matched tag with no corpus-frequency discipline, so a tag on 25%+ of the corpus ('cymatix' on 1,596/6,276 genes) floods the pool and drowns gold. When true, each matched tag's contribution is scaled by selectivity log(N/df)/log(N) (df=1 → 1.0, ubiquitous → ~0.0) — scale, don't drop. Default off pending the A/B receipt; target set by the tagger-ablation Arm D (density-only relief reached recall@12 0.833 vs flat-tag 0.667). |
 | `tag_df_cap` | `float` | `0.0` | #327 second iteration (2026-07-31): IDF *scaling* measured NULL on both beds — under RRF the flood is tier MEMBERSHIP, not score magnitude (flood-tied genes stay tied when scaled uniformly). This cap EXCLUDES a tag from Tier-1 when its df exceeds this fraction of the corpus (0.0 = off). Tag-side drop is not covered by the query- side "scale, don't drop" verdict — the tag is not query signal, it is index noise above this coverage. |
 | `splade_df_cap_fraction` | `float` | `0.0` | 2026-08-03 ERB step-test fix: the tag_df_cap discipline applied to SPLADE query terms — drop terms whose posting-list df exceeds this fraction of the corpus before the postings join (one real query vector touched 5.06M posting rows at 829k genes; flood terms carry score mass but no discrimination). 0.0 = off. Needs the splade_term_df counters (auto-maintained on ingest; older beds are capless until backfilled). |
 | `sema_boost_weight` | `float` | `2.0` | Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight — NEW knob; the additive literal was sim·2.0·scale and the tier previously had no weight knob at all (post-fusion additive under RRF, never fused). Default == old literal, so untouched configs are bit-identical. |
 | `sema_cold_weight` | `float` | `3.0` | current sim·3.0 multiplier |
-| `lex_anchor_weight` | `float` | `1.5` | idf coeff; cap = 2.0 × this (3.0) |
+| `lex_anchor_weight` | `float` | `0.75` | idf coeff; reduced under BM25-dominant RRF |
 | `harmonic_weight` | `float` | `1.0` | per-link weight; cap = 3.0 × this (3.0) |
 | `harmonic_batching_enabled` | `bool` | `false` | #431: execute oversized harmonic pools using temporary candidate storage. Off until paired measurements on a populated link bed pass. |
 | `entity_graph_weight` | `float` | `0.5` | per-row bonus; cap = 4.0 × this (2.0) |
@@ -871,9 +872,12 @@ which stay additive) lives in
 | `coact_link_boost` | `float` | `0.5` |  |
 | `doc_type_boost_mode` | `str` | `"additive"` | ── #121 doc-type boost mode (#264) ─────────────────────────────── Router-only. Controls how the README/CLAUDE/INDEX summary-doc lift (#121) is applied on the cross-shard merge. DEFAULT-INERT: "additive" reproduces the shipped fixed ×DOC_TYPE_BOOST (1.15) post-multiply on the IDF-corrected score, byte-for-byte. The 1.15× multiplier was calibrated on additive/BM25-scale per-shard margins; production per-shard Genomes now score in RRF (fusion_mode="rrf"), which compresses intra-shard margins to ~1.6% so the fixed multiplier becomes decisive on nearly every candidate pair (#264). Two honest RRF-native alternatives, both bench-gated behind this knob: "off"  — skip the boost entirely (the flip case resolves because the unboosted impl file already out-ranks the README). "rank" — apply the boost as a rank-domain tier input to the cross-shard Fuser (#264 candidate b) instead of a magnitude multiply; final merge sorts primarily by the rank-fused score so a summary doc can only reorder genuine rank near-ties, never leapfrog a doc that dominates the shard ranks. Scale-free under both fusion modes. Inert on blob/single-shard paths (no ShardRouter constructed). |
 | `authority_path_selectivity` | `bool` | `false` | #327: scale the +2.0 source-authority boost by how selective the matching query term is across source paths. Off = today's behaviour byte-for-byte, where a query naming the project boosts every gene in it equally (measured: "cymatix" matches 88% of dogfood paths). |
-| `rerank_enabled` | `bool` | `false` | Master switch; false = Stage 3 skipped entirely |
-| `rerank_depth` | `int` | `50` | Candidates fed through the cross-encoder before the pool is cut back to max_genes. Must be >= 1 (enforced in __post_init__) — rerank over zero candidates is a config error, not a silent no-op. |
-| `rerank_model` | `str` | `"cross-encoder/ms-marco-MiniLM-L-6-v2"` | HF cross-encoder model ID — shares the literal with IngestionConfig.rerank_model above |
+| `rerank_enabled` | `bool` | `true` | Master switch; true with model-free "coverage" rerank by default |
+| `rerank_depth` | `int` | `50` | Candidates fed through the reranker before the pool is cut back to max_genes. Must be >= 1 (enforced in __post_init__) — rerank over zero candidates is a config error, not a silent no-op. |
+| `rerank_model` | `str` | `"coverage"` | Model-free Rust/Python coverage rerank by default (no neural model loaded) |
+| `filing_scope_enabled` | `bool` | `false` | Opt-in profile-specific parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12). Keep false for multi-folder email/chat/code corpora. |
+| `long_query_fts5_min_terms` | `int` | `10` | Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries with >= N non-stopword terms fall back to FTS5 Porter stemming + OR matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp). |
+| `long_query_fts5_fallback` | `bool` | `true` |  |
 | `rerank_enabled_by_class` | `Dict[str, bool]` | `{}` | Per-query-class override, same resolution contract as rerank_combinator_by_class above (see resolve_class_flag in retrieval/rerank_combinators.py): an explicit class key wins, else "default", else None (fall back to the global rerank_enabled). Empty map (the default) is a no-op — every class uses the global flag. Validated at load: an unknown class key or non-bool value is a hard config error (fail loud at load, not silently at query time). |
 <!-- END GENERATED -->
 
@@ -1476,19 +1480,18 @@ trigger_only = false
 
 ## `[encoder_daemon]`
 
-**Purpose.** Fork 1 slice 1 (`docs/design/2026-08-05-fork1-slice1-contract.md`):
-an optional shared process (`cymatix_context.encoder_daemon`) that owns one
-BGE-M3 + SPLADE + SEMA load behind localhost HTTP, so the dense, SPLADE, and
-SEMA seams in `cymatix_context/backends/` can encode through it instead of
-each holding their own weights. `url` empty (the default, and not present in
-the shipped `cymatix.toml`) means "off": every seam runs in-process exactly
-as before, so byte-identical-when-off holds for free. Set `url` (or export
-`CYMATIX_ENCODER_URL`, which wins over the TOML value) to point at a running
-daemon, e.g. `"http://127.0.0.1:11440"` (the daemon's default port; 11439 is
-`[server] bench_port` — the two must not collide, see issue #376). Timeouts,
-the micro-batch window,
-and the circuit-breaker retry cooldown are env-tunable constants in
-`encoder_client.py` for this slice, not config surface.
+**Purpose.** Points the cross-encoder rerank seam (`[retrieval]
+rerank_enabled` with a neural `rerank_model`) at a separate server that
+speaks `GET /ready` and `POST /encode/rerank`, such as the Rust
+`native/rerank-daemon` (#602). `url` empty (the default, and not present in
+the shipped `cymatix.toml`) means "off": rerank scores in-process. Set `url`
+(or export `CYMATIX_ENCODER_URL`, which wins over the TOML value), e.g.
+`"http://127.0.0.1:11440"` (the port lanes reserve for it; 11439 is
+`[server] bench_port`, see issue #376). Timeouts and the circuit-breaker
+retry cooldown are env-tunable constants in `encoder_client.py`, not config
+surface. Until 0.13.1 the same url also routed dense, SPLADE and SEMA to the
+Python `cymatix_context.encoder_daemon`; that daemon and those routes were
+removed in #593 (last tree with them: tag `tombstone/encoders-v0.13.1`).
 
 **Keys.**
 
@@ -1507,7 +1510,8 @@ url = "http://127.0.0.1:11440"
 
 **Cross-refs.** `cymatix_context/config.py` (`EncoderDaemonConfig`),
 `cymatix_context/backends/encoder_client.py` (`active_url`, `configure`),
-`cymatix_context/encoder_daemon.py` (`create_encoder_app`, `main`).
+`cymatix_context/backends/rerank_backend.py` (`_remote_scores`),
+`native/rerank-daemon/`.
 
 ---
 

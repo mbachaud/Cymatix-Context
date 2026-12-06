@@ -213,6 +213,11 @@ class BudgetConfig:
     # unchanged, ~5% more characters per packet. BASELINES row
     # 2026-12-02-seat-floor-flip; false = legacy 6-seat FOCUSED cut.
     tier_seat_floor_enabled: bool = True
+    # Opt-in dynamic r@1..2 tight-packet pruning using zero-LLM know_fast
+    # coverage + rank-1/2 score separation (targets <1.0 invalid extra docs
+    # per query on judges that penalize extra context, e.g. ERB). Env
+    # CYMATIX_TIGHT_PACKET=1 also enables.
+    tight_packet_enabled: bool = False
     # Grain-size ladder: TIGHT / FOCUSED cuts in characters instead of
     # documents (keep ranked candidates while their content fits). 0 =
     # legacy 3 / 6 seats. 4500 / 9000 reproduce what the legacy cuts ship
@@ -889,10 +894,10 @@ class RetrievalConfig:
     #                      but REJECTED for serving: delivery inverts on all 6
     #                      serving cells (see the receipt doc above).
     blend_mode: str = "scale_relative"      # legacy (DEPRECATED-FOR-REMOVAL) | scale_relative (default) | off
-    fts5_weight: float = 3.0                # cap-only in additive: cap = 2.0 × this (6.0)
+    fts5_weight: float = 12.0               # BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12)
     splade_weight: float = 3.5              # leading coeff == tier cap
-    tag_exact_weight: float = 3.0           # current weight × match_count
-    tag_prefix_weight: float = 1.5          # current weight × match_count
+    tag_exact_weight: float = 1.0           # reduced under BM25-dominant RRF
+    tag_prefix_weight: float = 0.5          # reduced under BM25-dominant RRF
     # Issue #327 (2026-07-31 tagger A/B, docs/benchmarks/2026-07-31-tagger-
     # ab-tag-flood.md): Tier-1 scores a flat weight per matched tag with no
     # corpus-frequency discipline, so a tag on 25%+ of the corpus ('cymatix'
@@ -924,7 +929,7 @@ class RetrievalConfig:
     # Default == old literal, so untouched configs are bit-identical.
     sema_boost_weight: float = 2.0
     sema_cold_weight: float = 3.0           # current sim·3.0 multiplier
-    lex_anchor_weight: float = 1.5          # idf coeff; cap = 2.0 × this (3.0)
+    lex_anchor_weight: float = 0.75         # idf coeff; reduced under BM25-dominant RRF
     harmonic_weight: float = 1.0            # per-link weight; cap = 3.0 × this (3.0)
     # #431: execute oversized harmonic pools using temporary candidate
     # storage. Off until paired measurements on a populated link bed pass.
@@ -1002,12 +1007,21 @@ class RetrievalConfig:
     # (rerank_enabled False reproduces the pre-#341 pipeline byte-for-byte);
     # measured effect + cost live in
     # docs/benchmarks/2026-08-07-rerank-wiring-receipts.md.
-    rerank_enabled: bool = False            # Master switch; false = Stage 3 skipped entirely
-    # Candidates fed through the cross-encoder before the pool is cut back
+    rerank_enabled: bool = True             # Master switch; true with model-free "coverage" rerank by default
+    # Candidates fed through the reranker before the pool is cut back
     # to max_genes. Must be >= 1 (enforced in __post_init__) — rerank over
     # zero candidates is a config error, not a silent no-op.
     rerank_depth: int = 50
-    rerank_model: str = DEFAULT_RERANK_MODEL  # HF cross-encoder model ID — shares the literal with IngestionConfig.rerank_model above
+    rerank_model: str = "coverage"          # Model-free Rust/Python coverage rerank by default (no neural model loaded)
+    # Opt-in profile-specific parent-folder entity+period pre-filter for
+    # filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12).
+    # Keep false for multi-folder email/chat/code corpora.
+    filing_scope_enabled: bool = False
+    # Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries
+    # with >= N non-stopword terms fall back to FTS5 Porter stemming + OR
+    # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
+    long_query_fts5_min_terms: int = 10
+    long_query_fts5_fallback: bool = True
     # Per-query-class override, same resolution contract as
     # rerank_combinator_by_class above (see resolve_class_flag in
     # retrieval/rerank_combinators.py): an explicit class key wins, else
@@ -1385,13 +1399,17 @@ class HeadroomConfig:
 
 @dataclass
 class EncoderDaemonConfig:
-    """[encoder_daemon] — REMOVED (#593). Kept only so old configs still load.
+    """[encoder_daemon] — remote cross-encoder rerank server (#593 keeps this).
 
-    The shared encoder daemon and its client were removed; every encoder seam
-    runs in-process. ``url`` (and env ``CYMATIX_ENCODER_URL``) is still parsed
-    so an old ``cymatix.toml`` loads, and a non-empty value warns once that it
-    is ignored. Nothing reads it. The last tree with the daemon is the tag
-    ``tombstone/encoders-v0.13.1``.
+    ``url`` (env ``CYMATIX_ENCODER_URL`` wins) points the cross-encoder
+    rerank seam (``[retrieval] rerank_enabled``, ``backends/rerank_backend``)
+    at a server for ``POST /encode/rerank``, such as
+    ``native/rerank-daemon`` (#602). Empty (the default) scores rerank
+    in-process. The Python ``cymatix_context.encoder_daemon`` and the dense,
+    SPLADE and SEMA remote paths were removed (#593; last tree with them:
+    tag ``tombstone/encoders-v0.13.1``), so nothing else reads this url.
+    Timeouts and the retry cooldown are env-tunable constants in
+    ``backends/encoder_client.py``.
     """
 
     url: str = ""
@@ -1703,7 +1721,9 @@ _RETIRED_KNOBS = (
     ("ingestion.dense_embed_on_ingest", lambda c: bool(c.ingestion.dense_embed_on_ingest)),
     ("ingestion.splade_enabled", lambda c: bool(c.ingestion.splade_enabled)),
     ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
-    ("encoder_daemon.url", lambda c: bool((c.encoder_daemon.url or "").strip())),
+    # [encoder_daemon] url is NOT retired: it also points the cross-encoder
+    # rerank seam at native/rerank-daemon (#602). Its dense/SPLADE/SEMA
+    # routing goes away with those encoders, which are retired above.
     ("retrieval.cover_walk_enabled", lambda c: bool(c.retrieval.cover_walk_enabled)),
     ("retrieval.pki_enabled", lambda c: bool(c.retrieval.pki_enabled)),
     ("retrieval.fusion_mode", lambda c: c.retrieval.fusion_mode == "additive"),
@@ -1713,7 +1733,6 @@ _RETIRED_KNOBS = (
 # Retired knobs whose code path is already gone: the key still parses (so old
 # configs load) but nothing reads it, and the warning says so.
 _REMOVED_KNOBS = frozenset({
-    "encoder_daemon.url",                   # PR A
     "retrieval.dense_embedding_enabled",    # PR B
     "ingestion.dense_embed_on_ingest",      # PR B
 })
@@ -1841,8 +1860,9 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
                 os.environ["CYMATIX_SERVER_UPSTREAM_TIMEOUT"],
             )
 
-    # Encoder daemon URL (removed, #593): still read so a set value is reported
-    # by deprecated_knobs_set and warns that it is ignored. Nothing uses it.
+    # Rerank daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
+    # an empty/unset env var never disables a toml-configured url; only a
+    # non-empty value overrides.
     if os.environ.get("CYMATIX_ENCODER_URL"):
         cfg.encoder_daemon.url = os.environ["CYMATIX_ENCODER_URL"]
     _apply_ingestion_env_overrides(cfg.ingestion)
@@ -1941,6 +1961,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             # W2.4: delivered-seat floor. Default-inert (0).
             min_delivered_docs=int(b.get("min_delivered_docs", cfg.budget.min_delivered_docs)),
             tier_seat_floor_enabled=bool(b.get("tier_seat_floor_enabled", cfg.budget.tier_seat_floor_enabled)),
+            tight_packet_enabled=bool(b.get("tight_packet_enabled", cfg.budget.tight_packet_enabled)),
             tier_tight_chars=int(b.get("tier_tight_chars", cfg.budget.tier_tight_chars)),
             tier_focused_chars=int(b.get("tier_focused_chars", cfg.budget.tier_focused_chars)),
             classifier_cap_ref_chars=int(b.get("classifier_cap_ref_chars", cfg.budget.classifier_cap_ref_chars)),
@@ -1995,9 +2016,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             swap_db_roots=list(s.get("swap_db_roots", cfg.server.swap_db_roots)),
         )
 
-    # Encoder daemon (removed, #593) — still parsed so old configs load and a
-    # set url warns that it is ignored; parsed before _apply_env_overrides so
-    # CYMATIX_ENCODER_URL wins over a toml value, as before.
+    # [encoder_daemon] (rerank-only since #593) — parsed BEFORE
+    # _apply_env_overrides so CYMATIX_ENCODER_URL can win over a toml value.
     if "encoder_daemon" in raw:
         e = raw["encoder_daemon"]
         _warn_unknown("encoder_daemon", e, EncoderDaemonConfig)
@@ -2255,6 +2275,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             rerank_enabled=bool(r.get("rerank_enabled", cfg.retrieval.rerank_enabled)),
             rerank_depth=int(r.get("rerank_depth", cfg.retrieval.rerank_depth)),
             rerank_model=str(r.get("rerank_model", cfg.retrieval.rerank_model)),
+            filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
+            long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
+            long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
             rerank_enabled_by_class=dict(
                 r.get(
                     "rerank_enabled_by_class",

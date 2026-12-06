@@ -30,7 +30,6 @@ RETIRED = [
     ("ingestion", "dense_embed_on_ingest = true", "ingestion.dense_embed_on_ingest"),
     ("ingestion", "splade_enabled = true", "ingestion.splade_enabled"),
     ("ingestion", "sema_embed_on_ingest = true", "ingestion.sema_embed_on_ingest"),
-    ("encoder_daemon", 'url = "http://127.0.0.1:11440"', "encoder_daemon.url"),
     ("retrieval", "cover_walk_enabled = true", "retrieval.cover_walk_enabled"),
     ("retrieval", "pki_enabled = true", "retrieval.pki_enabled"),
     ("retrieval", 'fusion_mode = "additive"', "retrieval.fusion_mode"),
@@ -84,12 +83,25 @@ def test_each_retired_knob_warns_and_is_reported(tmp_path, caplog, section, line
     assert "#593" in msg
 
 
+def test_python_encoder_daemon_is_gone_but_rerank_client_stays():
+    """#593 PR A: the Python daemon is removed; the rerank client it shared
+    with native/rerank-daemon (#602) stays, rerank-only."""
+    import importlib.util
+
+    assert importlib.util.find_spec("cymatix_context.encoder_daemon") is None
+    from cymatix_context.backends import encoder_client
+
+    assert hasattr(encoder_client.EncoderClient, "encode_rerank")
+    for gone in ("encode_dense", "encode_splade", "encode_sema", "encode_bundle"):
+        assert not hasattr(encoder_client.EncoderClient, gone), gone
+    for gone in ("RemoteBGEM3Codec", "RemoteSemaCodec"):
+        assert not hasattr(encoder_client, gone), gone
+
+
 # Knobs whose code path has been removed (#593 step 2), with the modules that
 # went with them. Each removal PR adds its rows here.
 REMOVED = [
-    # (toml section, toml line, dotted key, modules that must be gone)  — PR A
-    ("encoder_daemon", 'url = "http://127.0.0.1:11440"', "encoder_daemon.url",
-     ("cymatix_context.encoder_daemon", "cymatix_context.backends.encoder_client")),
+    # (toml section, toml line, dotted key, modules that must be gone)
     # PR B — BGE-M3 dense retrieval + dense ingest + the ANN gate
     ("retrieval", "dense_embedding_enabled = true", "retrieval.dense_embedding_enabled",
      ("cymatix_context.backends.bgem3_codec",)),
@@ -157,13 +169,29 @@ def test_warns_once_per_key_per_process(tmp_path, caplog):
     assert len(_retired_records(caplog)) == 1
 
 
-def test_env_encoder_url_without_config_file_warns(tmp_path, monkeypatch, caplog):
-    monkeypatch.setenv("CYMATIX_ENCODER_URL", "http://127.0.0.1:11440")
+def _load_silently(path: str, caplog):
     with caplog.at_level(logging.WARNING, logger="cymatix_context.config"):
-        with pytest.warns(DeprecationWarning, match=r"encoder_daemon\.url"):
-            cfg = load_config(str(tmp_path / "missing.toml"))
-    assert deprecated_knobs_set(cfg) == ["encoder_daemon.url"]
-    assert len(_retired_records(caplog)) == 1
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            return load_config(path)
+
+
+def test_encoder_daemon_url_in_toml_is_supported(tmp_path, caplog):
+    """[encoder_daemon] url stays: it points the cross-encoder rerank seam at
+    native/rerank-daemon (#602), so it is not a retired knob."""
+    path = _write_toml(tmp_path, "encoder_daemon", 'url = "http://127.0.0.1:11438"')
+    cfg = _load_silently(str(path), caplog)
+    assert cfg.encoder_daemon.url == "http://127.0.0.1:11438"
+    assert deprecated_knobs_set(cfg) == []
+    assert _retired_records(caplog) == []
+
+
+def test_env_encoder_url_is_supported(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("CYMATIX_ENCODER_URL", "http://127.0.0.1:11438")
+    cfg = _load_silently(str(tmp_path / "missing.toml"), caplog)
+    assert cfg.encoder_daemon.url == "http://127.0.0.1:11438"
+    assert deprecated_knobs_set(cfg) == []
+    assert _retired_records(caplog) == []
 
 
 def test_config_dump_lists_deprecated_knobs():

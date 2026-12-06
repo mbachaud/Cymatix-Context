@@ -246,9 +246,10 @@ def test_budget_foveated_toml_override(tmp_path):
 
 
 # ── [encoder_daemon] section (Fork 1 slice 1) ─────────────────────────
-# The daemon was removed (#593). The key still parses (env > toml > default)
-# so old configs load and a set url warns that it is ignored; these tests pin
-# that parsing. Nothing reads the value any more.
+# url="" (default) means "off" — rerank scores in-process. A set url points
+# the cross-encoder rerank seam at a remote server (native/rerank-daemon);
+# the Python daemon and its dense/SPLADE/SEMA routes were removed (#593).
+# Mirrors the [server].upstream / CYMATIX_SERVER_UPSTREAM pattern above.
 
 
 def test_encoder_daemon_url_default_is_empty():
