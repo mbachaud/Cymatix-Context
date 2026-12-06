@@ -35,7 +35,7 @@ Usage
 
 Parallel modes (issue #92)
 --------------------------
-    --parallel              File-level mp.Pool + batched-SPLADE writer
+    --parallel              File-level mp.Pool + batched writer
                             (blob mode only).
     --workers N             Override worker count for --parallel
                             (0 = auto via cymatix_context.parallel.auto_workers).
@@ -46,7 +46,7 @@ Parallel modes (issue #92)
     --no-shard-sort         Disable largest-first shard ordering. Default
                             is enabled: pre-scan eligible bytes per shard
                             so the long pole dispatches first (issue #97).
-    --batch-size N          SPLADE batch size in the writer (default 64).
+    --batch-size N          Writer flush size (default 64).
     --rebuild               Delete the existing output before building.
                             Sharded mode and ``--parallel`` blob mode
                             otherwise resume into it (issue #150); the
@@ -635,7 +635,7 @@ class _CommitBatcher:
         return False
 
 
-# ── Batched-SPLADE writer (drains gene dicts -> genome) ──────────────────
+# ── Batched writer (drains gene dicts -> genome) ─────────────────────────
 
 
 def _drain_with_batched_splade(
@@ -647,8 +647,9 @@ def _drain_with_batched_splade(
     commit_batch: int | None = None,
 ) -> None:
     """Drain ``gene_dict_iter`` (yielding lists of gene dicts per file)
-    into ``genome``. SPLADE encoding is batched across ``batch_size`` genes
-    instead of per-gene. Stats are updated in place.
+    into ``genome`` in flushes of ``batch_size`` genes. Stats are updated in
+    place. (The name is historical: the batched SPLADE encode it once ran
+    was removed with SPLADE in #593.)
 
     Per-row failures during ``Gene(**gd)`` construction or
     ``genome.upsert_doc(...)`` are non-fatal but the first occurrence of
@@ -671,21 +672,7 @@ def _drain_with_batched_splade(
     context (2026-06-11 slack__eng-oncall incident). CPU-only boxes never
     trip: the VRAM probe returns ``None`` there.
     """
-    from cymatix_context.backends import splade_backend
     from cymatix_context.schemas import Gene
-
-    # SPLADE switch, honoured at drain time. Off unless ``CYMATIX_BFM_SPLADE=1``
-    # (``_splade_build_enabled``); when off this must skip the batched
-    # sparse encode entirely -- otherwise this drain loads the real SPLADE
-    # model into the ``splade_backend`` process globals even when the caller
-    # deliberately built a splade-dark genome (``build_profile`` passes the
-    # same flag to ``Genome(splade_enabled=...)`` at construction). Read at
-    # call time via the same ``_env_flag`` idiom so spawn workers inherit it
-    # through the process environment. When present, a genome that was itself
-    # built with SPLADE disabled (``_splade_enabled``) also forces the skip.
-    splade_on = _splade_build_enabled() and getattr(
-        genome, "_splade_enabled", True
-    )
 
     if crawl_detector is None:
         crawl_detector = CrawlDetector.from_env(log_fn=log.warning, name="ingest")
@@ -735,20 +722,9 @@ def _drain_with_batched_splade(
     def _flush(batch: list) -> None:
         if not batch:
             return
-        if splade_on:
-            sparses = splade_backend.encode_batch(
-                [g.content[:1000] for g, _ in batch]
-            )
-        else:
-            # SPLADE disabled: skip the batched sparse encode (do NOT touch
-            # ``splade_backend`` -- keeps its process-lifetime singletons
-            # unloaded) but still persist every gene so the lean/CI path
-            # builds a complete, splade-dark corpus. ``splade_sparse=None``
-            # is exactly a gene with no sparse expansion.
-            sparses = [None] * len(batch)
-        for (g, file_state), sp in zip(batch, sparses):
+        for g, file_state in batch:
             try:
-                genome.upsert_doc(g, apply_gate=True, splade_sparse=sp)
+                genome.upsert_doc(g, apply_gate=True)
                 stats["genes"] += 1
             except Exception as exc:
                 file_state["failed"] = True
@@ -863,7 +839,7 @@ def _parallel_ingest_to_genome(
     ordered: bool = True,
 ) -> None:
     """Chunk+tag files in parallel via ``mp.Pool``; drain into ``genome``
-    via the batched-SPLADE writer in the main process.
+    via the batched writer in the main process.
 
     Caller is responsible for opening / closing ``genome``.
 
@@ -1342,7 +1318,7 @@ def _env_flag(name: str, default: str = "1") -> bool:
     """Read a boolean env toggle. Truthy unless set to 0/false/no/off.
 
     Used for builder toggles such as ``CYMATIX_BFM_COVER_INDEX`` and,
-    with ``default="0"``, ``CYMATIX_BFM_SPLADE``. Read at call time (not import time) and
+    with ``default="0"``, ``CYMATIX_BFM_ENTITY_AUTOLINK``-style flags. Read at call time (not import time) and
     inherited by spawn workers via the process environment, so a test can
     ``monkeypatch.setenv`` in the parent and have the ProcessPoolExecutor
     children honour it — monkeypatching module attributes does NOT cross
@@ -1351,17 +1327,6 @@ def _env_flag(name: str, default: str = "1") -> bool:
     return os.environ.get(name, default).strip().lower() not in (
         "0", "false", "no", "off",
     )
-
-
-def _splade_build_enabled() -> bool:
-    """SPLADE sparse encode during a bench build: OFF unless ``CYMATIX_BFM_SPLADE=1``.
-
-    Shipped ``[ingestion] splade_enabled`` is false (since 2026-08-16) and the
-    board beds are SPLADE-dark, so a build that forgot the pin used to load
-    the SPLADE model, ingest ~7x slower (LoCoMo: ~10 vs ~74 genes/s) and
-    write a splade_terms table its reference bed lacks.
-    """
-    return _env_flag("CYMATIX_BFM_SPLADE", default="0")
 
 
 def _build_cover_index(db_path: str) -> dict:
@@ -1408,7 +1373,7 @@ def build_profile(
 ) -> dict:
     """Build the profile named ``name`` into a ``.db`` at ``db_path``.
 
-    When ``parallel=True`` use the mp.Pool + batched-SPLADE path (issue
+    When ``parallel=True`` use the mp.Pool + batched-writer path (issue
     #92). When False (default) preserve the original sequential
     :func:`ingest_tree` behaviour byte-for-byte.
 
@@ -1460,7 +1425,6 @@ def build_profile(
     genome = Genome(
         path=db_path,
         synonym_map={},
-        splade_enabled=_splade_build_enabled(),
         entity_graph=True,
         # 2026-08-30 ingest-decay receipt: off skips per-insert COVER-edge
         # formation (89.5% of writer wall time at 289k genes on
@@ -1944,8 +1908,8 @@ def _build_one_shard(
     """Build a single shard ``.db`` for ``root``. Returns the shard's
     fingerprint payload + stats -- caller writes rows into main.db.
 
-    Runs one SPLADE-owning shard process; chunk+tag may fan out to a
-    shard-local CPU-only file pool before batched SPLADE upsert. Used by
+    Runs one writer-owning shard process; chunk+tag may fan out to a
+    shard-local CPU-only file pool before the batched upsert. Used by
     both the serial sharded build (called from the parent process) and the
     parallel shard executor (called inside subprocesses via
     :func:`_shard_worker_entry`).
@@ -1990,7 +1954,7 @@ def _build_one_shard(
 
     shard = Genome(
         path=str(p), synonym_map={},
-        splade_enabled=_splade_build_enabled(), entity_graph=True,
+        entity_graph=True,
         entity_autolink=_env_flag("CYMATIX_BFM_ENTITY_AUTOLINK"),
         entity_autolink_hub_cutoff=_env_hub_cutoff(),
         # Lean beds: CYMATIX_BFM_PKI_WRITE=0 skips query-inert PKI rows.
@@ -2719,7 +2683,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--parallel", action="store_true",
-        help="Use mp.Pool + batched-SPLADE ingest (blob mode only). "
+        help="Use mp.Pool + batched-writer ingest (blob mode only). "
              "Default: sequential.",
     )
     parser.add_argument(
@@ -2729,7 +2693,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--batch-size", type=int, default=64,
-        help="SPLADE batch size in the writer (default: 64).",
+        help="Writer flush size (default: 64).",
     )
     parser.add_argument(
         "--chunksize", type=int, default=4,
@@ -2815,7 +2779,7 @@ def main() -> int:
 
     if args.no_entity_autolink:
         # Env (not module attribute) so mp spawn children inherit it —
-        # same idiom as CYMATIX_BFM_SPLADE.
+        # same idiom as the other CYMATIX_BFM_* flags.
         os.environ["CYMATIX_BFM_ENTITY_AUTOLINK"] = "0"
 
     profiles = parse_profile_arg(args.profile)

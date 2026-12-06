@@ -137,7 +137,6 @@ def _fresh_genome(bfm, db_path: Path):
     return bfm.Genome(
         path=str(db_path),
         synonym_map={},
-        splade_enabled=False,   # v0.9.x shipped default
         entity_graph=True,      # hardcoded in the builder; mirrored here
     )
 

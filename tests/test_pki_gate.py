@@ -139,19 +139,13 @@ def test_ladder_has_no_pki_arm_with_signal_validation():
     assert arm.expect_absent == ("pki",)
 
 
-def test_ladder_has_combined_no_splade_no_pki_arm():
-    """B3 card (issues #333/#334) runs SPLADE off / PKI off / BOTH."""
+def test_ladder_drops_the_splade_arms():
+    """B3 card (issues #333/#334) ran SPLADE off / PKI off / BOTH; the SPLADE
+    arms went with SPLADE (#593), leaving no_pki."""
     ladder = _load_ladder()
-    arm = next(
-        (a for a in ladder.ARMS if a.name == "no_splade_no_pki"), None
-    )
-    assert arm is not None, "B3 needs the combined splade+pki-off arm"
-    assert arm.knobs == {
-        "ingestion.splade_enabled": False,
-        "retrieval.pki_enabled": False,
-    }
-    assert arm.validation == ladder.VALIDATION_SIGNAL
-    assert arm.expect_absent == ("splade", "pki")
+    names = {a.name for a in ladder.ARMS}
+    assert "no_pki" in names
+    assert not names & {"no_splade", "no_splade_no_pki", "splade_on"}
 
 
 # ── hot-swap path stays in sync ────────────────────────────────────────

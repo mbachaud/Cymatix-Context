@@ -1,7 +1,8 @@
 """Issue #202: the documented ``[retrieval]`` tier weights must bind in
 ADDITIVE fusion mode (the default), not just under RRF.
 
-Before the fix, ``fts5_weight``, ``splade_weight``, ``tag_exact_weight``,
+Before the fix, ``fts5_weight``, ``splade_weight`` (SPLADE removed in #593),
+``tag_exact_weight``,
 ``tag_prefix_weight``, ``sema_cold_weight``, ``lex_anchor_weight``,
 ``harmonic_weight`` and ``entity_graph_weight`` were consumed ONLY via
 ``fuser.add_tier()`` — dead knobs under ``fusion_mode="additive"`` whose
@@ -35,7 +36,6 @@ from tests.test_additive_weight_plumbing import print_golden; print_golden()"
 """
 from __future__ import annotations
 
-import contextlib
 import math
 
 import pytest
@@ -105,37 +105,14 @@ def _gene(gid, content, domains, entities=(), embedding=None) -> Gene:
     )
 
 
-@contextlib.contextmanager
-def patched_splade():
-    """Replace the SPLADE model calls with fixed, deterministic hits.
-
-    ``encode`` (used at ingest AND for the query) returns an empty
-    sparse dict; ``query_splade`` returns two raw scores chosen so one
-    saturates the 20.0 normalization cap (gA) and one does not (gD).
-    """
-    from cymatix_context.backends import splade_backend
-
-    old_encode = splade_backend.encode
-    old_query = splade_backend.query_splade
-    splade_backend.encode = lambda text, **kw: {}
-    splade_backend.query_splade = (
-        lambda conn, sparse, limit=20, **kw: [("gA", 30.0), ("gD", 10.0)]
-    )
-    try:
-        yield
-    finally:
-        splade_backend.encode = old_encode
-        splade_backend.query_splade = old_query
-
-
 def build_corpus(g: Genome) -> None:
     """10 synthetic documents lighting up every additive tier.
 
-    gA — exact tag 'alpha' + prefix + FTS + SPLADE(sat) + warm ΣĒMA +
+    gA — exact tag 'alpha' + prefix + FTS + warm ΣĒMA +
          lex anchor + harmonic + entity_graph + authority
     gB — prefix tag 'alphabeta' + harmonic link to gA + entity_graph
     gC — exact tag 'epsilon' + FTS + lex anchor
-    gD — SPLADE-only candidate (no lexical hit)
+    gD — no lexical hit (was the SPLADE-only candidate before #593)
     gE/gF — cold ΣĒMA fills (sim 1.0 / cos vs query 0.7071...)
     gG — embedding below the 0.4 cold floor (control, never retrieved)
     gH/gI/gJ — inert filler (corpus size / IDF stability)
@@ -197,24 +174,21 @@ def make_genome(**weight_kwargs) -> Genome:
     g = Genome(
         path=":memory:",
         sema_codec=FakeSemaCodec(),
-        splade_enabled=True,
         entity_graph_retrieval_enabled=True,
         **weight_kwargs,
     )
-    with patched_splade():
-        build_corpus(g)
+    build_corpus(g)
     return g
 
 
 def run_query(g: Genome):
     """Run the canonical query; return (ranked_ids, scores, tier_contrib)."""
-    with patched_splade():
-        genes = g.query_genes(
-            domains=list(QUERY_DOMAINS),
-            entities=list(QUERY_ENTITIES),
-            max_genes=MAX_GENES,
-            read_only=True,
-        )
+    genes = g.query_genes(
+        domains=list(QUERY_DOMAINS),
+        entities=list(QUERY_ENTITIES),
+        max_genes=MAX_GENES,
+        read_only=True,
+    )
     ranked = [x.gene_id for x in genes]
     scores = dict(g.last_query_scores)
     contrib = {gid: dict(t) for gid, t in g.last_tier_contributions.items()}
@@ -237,10 +211,14 @@ def print_golden():  # pragma: no cover — regen helper, run by hand
 
 
 # ─── Golden numbers (captured on the PRE-FIX tree, commit 266e9aa) ───
+# Regenerated for #593 PR C (SPLADE removed): the 'splade' contributions and
+# the SPLADE-only gD are gone, and gA's sema_boost moved 1.2185 -> 1.3641
+# because the warm boost is scaled against the pre-boost top score, which no
+# longer includes SPLADE's 3.5. Every other number is unchanged.
 
-_GOLDEN_RANKED = ['gA', 'gC', 'gB', 'gE', 'gF', 'gD']
-_GOLDEN_SCORES = {'gA': 18.428866615370232, 'gC': 12.118210600885599, 'gB': 3.5, 'gD': 2.25, 'gE': 3.5, 'gF': 2.6213203072547913}
-_GOLDEN_CONTRIB = {'gA': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.71034323891445, 'splade': 3.5, 'sema_boost': 1.2185233764557821, 'lex_anchor': 3.0, 'authority': 2.0, 'harmonic': 1.0, 'entity_graph': 0.5}, 'gC': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.618210600885599, 'lex_anchor': 3.0, 'authority': 2.0}, 'gB': {'tag_prefix': 1.5, 'authority': 0.5, 'harmonic': 1.0, 'entity_graph': 0.5}, 'gD': {'splade': 1.75, 'authority': 0.5}, 'gE': {'sema_cold': 3.0, 'authority': 0.5}, 'gF': {'sema_cold': 2.1213203072547913, 'authority': 0.5}}
+_GOLDEN_RANKED = ['gA', 'gC', 'gB', 'gE', 'gF']
+_GOLDEN_SCORES = {'gA': 15.074475416879356, 'gC': 12.118210600885599, 'gB': 3.5, 'gE': 3.5, 'gF': 2.6213203072547913}
+_GOLDEN_CONTRIB = {'gA': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.71034323891445, 'sema_boost': 1.3641321779649052, 'lex_anchor': 3.0, 'authority': 2.0, 'harmonic': 1.0, 'entity_graph': 0.5}, 'gC': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.618210600885599, 'lex_anchor': 3.0, 'authority': 2.0}, 'gB': {'tag_prefix': 1.5, 'authority': 0.5, 'harmonic': 1.0, 'entity_graph': 0.5}, 'gE': {'sema_cold': 3.0, 'authority': 0.5}, 'gF': {'sema_cold': 2.1213203072547913, 'authority': 0.5}}
 
 
 # ─── 1. byte-identity with the pre-fix additive literals ─────────────
@@ -269,11 +247,11 @@ def test_additive_default_scores_byte_identical_to_prefix_golden():
 
 
 def test_every_plumbed_tier_fired_in_golden_corpus():
-    """Guard the fixture itself: all 9 knob-bound tiers must appear."""
+    """Guard the fixture itself: all 8 knob-bound tiers must appear."""
     _, _, contrib = capture()
     fired = {tier for tiers in contrib.values() for tier in tiers}
     expected = {
-        "tag_exact", "tag_prefix", "fts5", "splade",
+        "tag_exact", "tag_prefix", "fts5",
         "sema_boost", "sema_cold", "lex_anchor", "harmonic",
         "entity_graph",
     }
@@ -287,7 +265,6 @@ def test_explicit_default_weights_byte_identical():
         # additive-physics pin (#256): tests the legacy accumulator, removed v(N+2)
         fusion_mode="additive",
         fts5_weight=3.0,
-        splade_weight=3.5,
         tag_exact_weight=3.0,
         tag_prefix_weight=1.5,
         sema_boost_weight=2.0,
@@ -349,11 +326,6 @@ def test_fts5_weight_scales_cap(default_run):
         pytest.param(
             "tag_prefix", "tag_prefix_weight", 3.0, ("gB",), {}, {},
             id="tag_prefix",
-        ),
-        pytest.param(
-            # gA saturates the 20.0 normalization: min(30,20) * 7/20 == 7.0
-            "splade", "splade_weight", 7.0, ("gA", "gD"), {"gA": 7.0}, {},
-            id="splade",
         ),
         pytest.param(
             "sema_boost", "sema_boost_weight", 4.0, ("gA",), {}, {},
@@ -425,7 +397,6 @@ def test_zero_lex_anchor_weight_kills_tier():
         pytest.param("tag_exact", "tag_exact_weight", ("gA", "gC"), id="tag_exact"),
         pytest.param("tag_prefix", "tag_prefix_weight", ("gB",), id="tag_prefix"),
         pytest.param("fts5", "fts5_weight", ("gA", "gC"), id="fts5"),
-        pytest.param("splade", "splade_weight", ("gA", "gD"), id="splade"),
         pytest.param("sema_boost", "sema_boost_weight", ("gA",), id="sema_boost"),
         pytest.param("sema_cold", "sema_cold_weight", ("gE", "gF"), id="sema_cold"),
         pytest.param("harmonic", "harmonic_weight", ("gA", "gB"), id="harmonic"),
@@ -452,7 +423,6 @@ def test_retrieval_config_defaults_match_additive_literals():
     from cymatix_context.config import RetrievalConfig
     cfg = RetrievalConfig()
     assert cfg.fts5_weight == 12.0
-    assert cfg.splade_weight == 3.5
     assert cfg.tag_exact_weight == 1.0
     assert cfg.tag_prefix_weight == 0.5
     assert cfg.sema_boost_weight == 2.0    # new knob (#202)

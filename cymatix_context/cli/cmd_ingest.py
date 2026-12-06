@@ -124,7 +124,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--deterministic", action="store_true",
-        help="Deterministic-ingest profile: disable SEMA/SPLADE "
+        help="Deterministic-ingest profile: disable SEMA "
              "encodes at ingest so the store contains no float tensors. "
              "Embeddings are backfilled per host afterwards "
              "(scripts/backfill_sema.py) as per-host artifacts — they "
@@ -189,7 +189,6 @@ def _run_okf(args) -> int:
 
         config = load_config()
         config.ingestion.sema_embed_on_ingest = False
-        config.ingestion.splade_enabled = False
 
     try:
         sess = open_session(config=config)

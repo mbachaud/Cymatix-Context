@@ -1531,7 +1531,7 @@ class CymatixContextManager:
 
                 # If the gate demoted the document to heterochromatin, the content
                 # column is still populated — compress_to_heterochromatin()
-                # drops it and strips SPLADE/FTS indices. Run this post-insert
+                # drops it and strips FTS indices. Run this post-insert
                 # for consistency with the historical behavior.
                 if gene.chromatin == ChromatinState.HETEROCHROMATIN and gene.embedding is not None:
                     self.genome.compress_to_heterochromatin(gid)
@@ -4194,7 +4194,7 @@ class CymatixContextManager:
                 all_tags.update(e.lower() for e in g.promoter.entities)
                 if g.key_values:
                     all_tags.update(kv.lower() for kv in g.key_values)
-                # Content presence check (for FTS5/SPLADE-found documents)
+                # Content presence check (for FTS5-found documents)
                 all_content_lower += " " + (g.content[:2000] or "").lower()
             for term in query_terms:
                 t = term.lower()

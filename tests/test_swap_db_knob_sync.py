@@ -89,7 +89,6 @@ KNOBS = [
     ("retrieval", "rerank_model", "test/dummy-rerank-model", "_rerank_model"),
     # ── per-tier weights (#202: bind in BOTH fusion modes) ──
     ("retrieval", "fts5_weight", 9.0, "_fts5_weight"),
-    ("retrieval", "splade_weight", 9.5, "_splade_weight"),
     ("retrieval", "tag_exact_weight", 8.0, "_tag_exact_weight"),
     ("retrieval", "tag_prefix_weight", 4.5, "_tag_prefix_weight"),
     ("retrieval", "sema_boost_weight", 5.5, "_sema_boost_weight"),
@@ -98,10 +97,9 @@ KNOBS = [
     ("retrieval", "harmonic_weight", 3.25, "_harmonic_weight"),
     ("retrieval", "entity_graph_weight", 1.25, "_entity_graph_weight"),
     ("retrieval", "pki_weight", 0.0, "_pki_weight"),
-    # ── tag/SPLADE IDF discipline (#327 + 2026-08-03 ERB fix) ──
+    # ── tag IDF discipline (#327) ──
     ("retrieval", "tag_idf_enabled", True, "_tag_idf_enabled"),
     ("retrieval", "tag_df_cap", 0.33, "_tag_df_cap"),
-    ("retrieval", "splade_df_cap_fraction", 0.25, "_splade_df_cap_fraction"),
     # ── source-authority selectivity scaling (#327) ──
     (
         "retrieval",

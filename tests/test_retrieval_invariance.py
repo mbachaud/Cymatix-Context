@@ -28,7 +28,6 @@ Reused harness: tests/test_additive_weight_plumbing.py.
 """
 from __future__ import annotations
 
-import contextlib
 import inspect
 import math
 import time
@@ -200,26 +199,6 @@ class _MonotoneFuser(fusion_mod.Fuser):
         super().add_tier(tier_name, transformed, weight=weight)
 
 
-# ─── SPLADE seam patch (raw tier-score injection, both modes) ─────────
-
-
-@contextlib.contextmanager
-def _patched_splade(hits):
-    """Replace the SPLADE model calls with fixed hits (local variant of
-    the harness patched_splade — we need custom (gid, raw) pairs)."""
-    from cymatix_context.backends import splade_backend
-
-    old_encode = splade_backend.encode
-    old_query = splade_backend.query_splade
-    splade_backend.encode = lambda text, **kw: {}
-    splade_backend.query_splade = lambda conn, sparse, limit=20, **kw: list(hits)
-    try:
-        yield
-    finally:
-        splade_backend.encode = old_encode
-        splade_backend.query_splade = old_query
-
-
 # ═══ INVARIANTS (rrf mode) ════════════════════════════════════════════
 
 
@@ -384,76 +363,9 @@ def test_layer_defaults_agree():
     assert RetrievalConfig().rrf_k == 20
 
 
-def test_additive_mode_not_rescale_invariant():
-    # Pins that additive fusion is magnitude-coupled (gene_scores +=
-    # raw tier value, knowledge_store.py:2955-2957) so a non-affine
-    # strictly-monotone rescale of ONE tier's raw scores flips the final
-    # ordering — see docs/research/2026-07-08-scoring-invariance-audit.md;
-    # a fix PR must consciously flip this.
-    """Under fusion_mode="additive" the Fuser is built but never queried
-    (knowledge_store.py:2955-2957), so the _MonotoneFuser patch used in
-    the RRF invariance test is provably inert here — itself evidence the
-    additive path never enters rank space.  Instead we apply the monotone
-    transform at the SPLADE seam (raw (gid, score) pairs feeding both the
-    additive accumulator and the Fuser):
-
-        f(x) = sqrt(20*x)   — strictly increasing, non-affine
-
-    Corpus: flip_c is splade-heavy (raw 18 -> additive 3.15), flip_d is
-    splade-light + tag_prefix (raw 6 -> 1.05 + 1.5 = 2.55).  Compressing
-    the splade magnitudes shrinks flip_c's edge below flip_d's tag term:
-    transformed additive gives flip_c 3.320 vs flip_d 3.417 -> ORDER FLIPS.
-    The same seam transform under RRF leaves the ordering unchanged
-    (within-tier ranks are preserved), pinning the asymmetry.
-    """
-    raw_base = [("flip_c", 18.0), ("flip_d", 6.0)]
-
-    def f(x: float) -> float:
-        return math.sqrt(20.0 * x)
-
-    raw_tx = [(gid, f(s)) for gid, s in raw_base]
-    # Transform sanity: strictly monotone -> within-tier order preserved.
-    assert f(6.0) < f(18.0)
-    assert (
-        sorted((gid for gid, s in raw_base), key=dict(raw_base).get)
-        == sorted((gid for gid, s in raw_tx), key=dict(raw_tx).get)
-    )
-
-    def _mk(mode: str) -> Genome:
-        docs = [
-            _doc("flip_c", " ".join(_PAD), ["cyd1", "cyd2", "cyd3"]),
-            _doc("flip_d", " ".join(f"dor{j}w" for j in range(12)),
-                 ["dor1", "dor2", "dor3", "alphabeta"]),
-        ]
-        with _patched_splade([]):  # ingest-time encode patch only
-            return _new_store(docs, fusion_mode=mode, splade_enabled=True)
-
-    # ── additive: the rescale flips the ranking ──
-    g_add = _mk("additive")
-    try:
-        with _patched_splade(raw_base):
-            base_ranked, base_scores, _ = _run(g_add)
-        with _patched_splade(raw_tx):
-            tx_ranked, tx_scores, _ = _run(g_add)
-    finally:
-        g_add.close()
-
-    assert base_ranked == ["flip_c", "flip_d"]
-    assert base_scores["flip_c"] == pytest.approx(3.15)
-    assert base_scores["flip_d"] == pytest.approx(2.55)
-    assert tx_ranked == ["flip_d", "flip_c"]
-    assert tx_ranked != base_ranked  # the pinned non-invariance
-
-    # ── rrf: the SAME seam transform leaves the ordering unchanged ──
-    g_rrf = _mk("rrf")
-    try:
-        with _patched_splade(raw_base):
-            rrf_base_ranked, _, _ = _run(g_rrf)
-        with _patched_splade(raw_tx):
-            rrf_tx_ranked, _, _ = _run(g_rrf)
-    finally:
-        g_rrf.close()
-    assert rrf_tx_ranked == rrf_base_ranked == ["flip_d", "flip_c"]
+# test_additive_mode_not_rescale_invariant injected raw tier scores through
+# the SPLADE seam; it went with SPLADE (#593). The additive accumulator it
+# pinned is itself retired (fusion_mode = "additive", removed in #593 PR F).
 
 
 def test_abstain_floors_bypassed_under_rrf():
@@ -550,7 +462,7 @@ def test_sema_boost_damping_inert_under_rrf():
     sema_boost = contrib["gA"]["sema_boost"]
     # Generous over-bound on any doc's total fused score: sum of ALL
     # default tier weights (pki 1.0 + filename 4.0 + tag_exact 3.0 +
-    # tag_prefix 1.5 + fts5 3.0 + splade 3.5 + dense 1.0 + sema_cold 3.0 +
+    # tag_prefix 1.5 + fts5 3.0 + (retired splade 3.5 + dense 1.0) + sema_cold 3.0 +
     # lex_anchor 1.5 + harmonic 1.0 + entity_graph 0.5 + sr 1.5 ~ 24.5,
     # padded to 30) / (k + 1).
     max_possible_fused = 30.0 / 61.0

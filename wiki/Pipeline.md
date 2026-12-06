@@ -77,10 +77,10 @@
   tiebreaker — plus a `party_id` scoping gate. Detail per signal:
   [Retrieval Dimensions](Retrieval-Dimensions).
 - **Removed after 0.13.1:** BGE-M3 dense recall (`[retrieval]
-  dense_embedding_enabled`, off since 2026-08-15, removed in
-  [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
-- **Opt-in, off at shipped defaults:** SPLADE sparse expansion
-  (`[ingestion] splade_enabled`, off since 2026-08-16), and the Tier-0
+  dense_embedding_enabled`, off since 2026-08-15) and SPLADE sparse
+  expansion (`[ingestion] splade_enabled`, off since 2026-08-16), both
+  removed in [#593](https://github.com/mbachaud/Cymatix-Context/issues/593).
+- **Opt-in, off at shipped defaults:** the Tier-0
   path-key index (`[retrieval] pki_enabled`, off since 2026-08-17). Each flip
   is receipt-gated; the receipts are on
   [Benchmarks and Receipts](Benchmarks-and-Receipts).

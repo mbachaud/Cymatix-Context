@@ -63,18 +63,16 @@ _COMPONENT_GLOSSARY = {
     "ribosome": "Compressor: shortens retrieved chunks before they are delivered. Off by default.",
     "sema": "Semantic encoder (MiniLM): similarity boosts at ingest and query time.",
     "cpu_tagger": "Ingest-time tagger: assigns keywords and entities to each chunk, on CPU.",
-    "splade": "Sparse term-expansion encoder. Opt-in; off by default.",
     "entity_graph": "Entity index: links chunks that mention the same entity.",
     "headroom": "Headroom proxy integration: routes upstream requests through Headroom.",
 }
 
 
 def _switchboard_summary(settings: List[Dict[str, Any]]) -> str:
-    """One-line chip summary for the dashboard: 'rrf · splade:off · rerank:off · ...'."""
+    """One-line chip summary for the dashboard: 'rrf · rerank:off · decoder:... · ...'."""
     pick = {s["label"]: s["value"] for s in settings}
     chips = [
         pick.get("fusion_mode", "?"),
-        f"splade:{pick.get('splade_enabled', '?')}",
         f"rerank:{pick.get('rerank_enabled', '?')}",
         f"decoder:{pick.get('decoder_mode', '?')}",
     ]
@@ -944,8 +942,6 @@ class StateCollector:
                    "additive | rrf — how per-tier scores combine"),
             _entry("pki_enabled", retrieval.pki_enabled, "retrieval",
                    "Tier-0 path_key_index read gate"),
-            _entry("splade_enabled", ingestion.splade_enabled, "ingestion",
-                   "SPLADE sparse expansion at index time"),
             # Issue #341 Task 7: was ingestion.rerank_enabled (the dead
             # post-cap blend branch); the live knob is the [retrieval]
             # pre-cap cross-encoder seam landed in Tasks 5-6.

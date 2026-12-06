@@ -454,21 +454,14 @@ class IngestionConfig:
     # from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers.
     # Single-file ingests always stay in-process.
     ingest_workers: int = 0
-    # default aligned with shipped cymatix.toml (2026-06-12 default-honesty
-    # pass). NOTE #164 measured SPLADE at 0 pp recall@10 / 21.1% of disk on
-    # the 850K fixture, but the curve below ~50K genes is unresolved and the
-    # shipped toml (every bench this month) ran true — so toml wins here;
-    # the size-aware auto-disable knob below covers the enterprise cliff.
-    # Soft-fails to a no-op when torch/transformers are absent.
-    # 2026-08-16 default flip -> False: n=469 isolation receipts on the 829k
-    # blob measured query-side SPLADE over the full 147M-row expansion index
-    # as null-to-negative vs the lexical floor (pool -0.004, delivered
-    # -0.006, ~15% slower; both repeats identical), and the ingest-side A/B
-    # (nosplade bed) showed the expansion index contributes nothing
-    # passively — floors byte-identical across beds. Opt back in with
-    # [ingestion] splade_enabled = true. Receipts:
-    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-    splade_enabled: bool = False    # Phase 2: SPLADE sparse expansion at index time
+    # REMOVED (#593): SPLADE sparse expansion (ingest-time index and the
+    # query-time tier) is gone (default off since 2026-08-16; n=469 receipts
+    # measured it null-to-negative,
+    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still
+    # parsed so old configs load; true warns once that it is ignored. The
+    # SPLADE tuning knobs were deleted outright. Last tree with them: tag
+    # tombstone/encoders-v0.13.1.
+    splade_enabled: bool = False
     rerank_model: str = DEFAULT_RERANK_MODEL  # legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model. Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass)
     # colbert_enabled REMOVED (#219 slice 5, 2026-08-19): parsed since the
     # Phase-4 scaffold but ZERO readers ever shipped — a silent no-op knob.
@@ -532,37 +525,11 @@ class IngestionConfig:
     # sweep {4,16} + code-gating validation. Flipping the default is #231's
     # follow-up, not this PR's.
     symbol_graph: bool = False
-    # Issue #164 (size-aware SPLADE auto-toggle): SPLADE expansion's value
-    # follows a corpus-regime curve -- the v2 EnterpriseRAG-Onyx storage
-    # breakdown showed SPLADE at 21.1% of disk on the 850K-gene fixture
-    # while contributing 0 pp recall@10 vs SPLADE-off at the same scale
-    # (n=5 + 100q in-flight; see issue body). Below ~50K it's likely useful;
-    # above ~200K it's likely net-negative (disk + p95 + SQL fan-out).
-    # When BOTH thresholds are 0 (default) the toggle is disabled and the
-    # static ``splade_enabled`` value governs every upsert -- byte-identical
-    # to pre-#164 behaviour. Setting either threshold to a positive value
-    # opts the genome in:
-    #   - splade_auto_enable_below_genes > 0: force SPLADE ON when the
-    #     current gene_count is strictly below the threshold, even if
-    #     ``splade_enabled = false``. The "sparse-corpus rescue" arm.
-    #   - splade_auto_disable_above_genes > 0: force SPLADE OFF when the
-    #     current gene_count is strictly above the threshold, even if
-    #     ``splade_enabled = true``. The "enterprise-scale storage cliff"
-    #     arm.
-    # Both default 0 (opt-in) because the scale curve in #164 is not yet
-    # empirically resolved across the 10K-100K transition band; conservative
-    # defaults will land in a follow-up once the per-fixture sweep is wired
-    # to a head-to-head SPLADE-on/off ablation across that range.
-    splade_auto_enable_below_genes: int = 0
-    splade_auto_disable_above_genes: int = 0
     # Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior
     # hardwired literals byte-for-byte; air-gap / mirror deployments repoint the
     # model IDs at a local mirror, and recall-ceiling tuning raises the caps.
-    #   item 1 — model IDs (were hardwired in splade_backend/sema).
-    splade_model: str = "naver/splade-cocondenser-ensembledistil"
+    #   item 1 — model IDs (were hardwired in sema).
     sema_model: str = "all-MiniLM-L6-v2"
-    #   item 3 — silent recall ceiling (SPLADE was hardwired content[:1000]):
-    splade_content_cap: int = 1000   # chars SPLADE-encoded at ingest (storage/indexes.sync_splade_index)
     #   item 2 — citation shortener anchors (were literal 'sources'/'Projects' in
     #   context_manager): last occurrence of each, in list order, is the strip
     #   point. Add your ingest roots here for correct <GENE src=...> shortening.
@@ -895,7 +862,6 @@ class RetrievalConfig:
     #                      serving cells (see the receipt doc above).
     blend_mode: str = "scale_relative"      # legacy (DEPRECATED-FOR-REMOVAL) | scale_relative (default) | off
     fts5_weight: float = 12.0               # BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12)
-    splade_weight: float = 3.5              # leading coeff == tier cap
     tag_exact_weight: float = 1.0           # reduced under BM25-dominant RRF
     tag_prefix_weight: float = 0.5          # reduced under BM25-dominant RRF
     # Issue #327 (2026-07-31 tagger A/B, docs/benchmarks/2026-07-31-tagger-
@@ -915,14 +881,6 @@ class RetrievalConfig:
     # side "scale, don't drop" verdict — the tag is not query signal, it
     # is index noise above this coverage.
     tag_df_cap: float = 0.0
-    # 2026-08-03 ERB step-test fix: the tag_df_cap discipline applied to
-    # SPLADE query terms — drop terms whose posting-list df exceeds this
-    # fraction of the corpus before the postings join (one real query
-    # vector touched 5.06M posting rows at 829k genes; flood terms carry
-    # score mass but no discrimination). 0.0 = off. Needs the
-    # splade_term_df counters (auto-maintained on ingest; older beds are
-    # capless until backfilled).
-    splade_df_cap_fraction: float = 0.0
     # Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight — NEW knob; the
     # additive literal was sim·2.0·scale and the tier previously had no
     # weight knob at all (post-fusion additive under RRF, never fused).
@@ -1436,7 +1394,6 @@ class Hardware:
     # the cheaper-to-operate profile. "auto" inherits the global `device`
     # resolution. rerank_device is consumed when the pre-cap cross-encoder
     # rerank lands.
-    splade_device: str = "auto"
     sema_device: str = "auto"
     rerank_device: str = "auto"
     batch_sizes: Dict[str, int] = field(default_factory=dict)
@@ -1444,8 +1401,8 @@ class Hardware:
     # #219 slice 2: when true (default), heavy encoders (ΣĒMA MiniLM,
     # DeBERTa rerank/splice) are armed lazily and load on FIRST USE; when
     # false, restore the pre-slice eager warmup at manager init for
-    # operators who want first-query latency paid at boot. SPLADE /
-    # BGE-M3 / spaCy were already first-use-lazy and ignore this knob.
+    # operators who want first-query latency paid at boot. spaCy was
+    # already first-use-lazy and ignores this knob.
     lazy_encoders: bool = True
 
 
@@ -1735,6 +1692,7 @@ _RETIRED_KNOBS = (
 _REMOVED_KNOBS = frozenset({
     "retrieval.dense_embedding_enabled",    # PR B
     "ingestion.dense_embed_on_ingest",      # PR B
+    "ingestion.splade_enabled",             # PR C
 })
 
 _RETIRED_WARNED: set = set()
@@ -2103,6 +2061,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
                 i.get("build_sidecars_on_ingest", cfg.ingestion.build_sidecars_on_ingest)
             ),
             ingest_workers=int(i.get("ingest_workers", cfg.ingestion.ingest_workers)),
+            # Removed knob (#593): parsed so old configs load; warns, ignored.
             splade_enabled=i.get("splade_enabled", cfg.ingestion.splade_enabled),
             rerank_model=i.get("rerank_model", cfg.ingestion.rerank_model),
             entity_graph=i.get("entity_graph", cfg.ingestion.entity_graph),
@@ -2119,20 +2078,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
                 "sema_embed_on_ingest", cfg.ingestion.sema_embed_on_ingest
             ),
             symbol_graph=i.get("symbol_graph", cfg.ingestion.symbol_graph),
-            # Issue #164: size-aware SPLADE auto-toggle thresholds.
-            splade_auto_enable_below_genes=int(i.get(
-                "splade_auto_enable_below_genes",
-                cfg.ingestion.splade_auto_enable_below_genes,
-            )),
-            splade_auto_disable_above_genes=int(i.get(
-                "splade_auto_disable_above_genes",
-                cfg.ingestion.splade_auto_disable_above_genes,
-            )),
-            # Issue #207: de-hardcoded model IDs + SPLADE cap + citation anchors.
-            splade_model=i.get("splade_model", cfg.ingestion.splade_model),
+            # Issue #207: de-hardcoded model IDs + citation anchors.
             sema_model=i.get("sema_model", cfg.ingestion.sema_model),
-            splade_content_cap=int(i.get(
-                "splade_content_cap", cfg.ingestion.splade_content_cap)),
             citation_path_anchors=list(i.get(
                 "citation_path_anchors", cfg.ingestion.citation_path_anchors)),
             # Issue #207 item 5: deny-list extensibility.
@@ -2244,15 +2191,11 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             # receipt); see the field docstring above for the full record.
             blend_mode=str(r.get("blend_mode", cfg.retrieval.blend_mode)),
             fts5_weight=float(r.get("fts5_weight", cfg.retrieval.fts5_weight)),
-            splade_weight=float(r.get("splade_weight", cfg.retrieval.splade_weight)),
             tag_exact_weight=float(r.get("tag_exact_weight", cfg.retrieval.tag_exact_weight)),
             tag_prefix_weight=float(r.get("tag_prefix_weight", cfg.retrieval.tag_prefix_weight)),
             # Issue #327: tag-tier IDF discipline (see field docstring).
             tag_idf_enabled=bool(r.get("tag_idf_enabled", cfg.retrieval.tag_idf_enabled)),
             tag_df_cap=float(r.get("tag_df_cap", cfg.retrieval.tag_df_cap)),
-            splade_df_cap_fraction=float(
-                r.get("splade_df_cap_fraction",
-                      cfg.retrieval.splade_df_cap_fraction)),
             # Issue #202: warm ΣĒMA boost knob (new).
             sema_boost_weight=float(r.get("sema_boost_weight", cfg.retrieval.sema_boost_weight)),
             sema_cold_weight=float(r.get("sema_cold_weight", cfg.retrieval.sema_cold_weight)),
@@ -2553,7 +2496,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
 
     cfg.hardware = Hardware(
         device=str(hardware_device),
-        splade_device=str(hw.get("splade_device", "auto")),
         sema_device=str(hw.get("sema_device", "auto")),
         rerank_device=str(hw.get("rerank_device", "auto")),
         batch_sizes=bs,

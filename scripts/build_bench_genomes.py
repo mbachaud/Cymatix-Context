@@ -150,7 +150,7 @@ def build(db_path: str, roots: list) -> dict:
     log.info("Opening fresh genome at %s", db_path)
     genome = Genome(
         path=db_path, synonym_map={},
-        splade_enabled=True, entity_graph=True,
+        entity_graph=True,
     )
     tagger = CpuTagger()
     chunker = CodonChunker()

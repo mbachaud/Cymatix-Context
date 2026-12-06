@@ -107,6 +107,9 @@ REMOVED = [
      ("cymatix_context.backends.bgem3_codec",)),
     ("ingestion", "dense_embed_on_ingest = true", "ingestion.dense_embed_on_ingest",
      ("cymatix_context.backends.bgem3_codec",)),
+    # PR C — SPLADE sparse expansion (ingest-time index + query-time tier)
+    ("ingestion", "splade_enabled = true", "ingestion.splade_enabled",
+     ("cymatix_context.backends.splade_backend",)),
 ]
 
 
@@ -148,6 +151,44 @@ def test_removed_dense_tuning_keys_are_no_longer_config_fields():
     for cls, names in gone.items():
         present = names & {f.name for f in dc_fields(cls)}
         assert not present, f"{cls.__name__} still has {sorted(present)}"
+
+
+def test_removed_splade_tuning_keys_are_no_longer_config_fields():
+    """#593 PR C: the SPLADE tuning knobs are deleted outright; only the
+    retired ``splade_enabled`` switch still parses (and warns)."""
+    from dataclasses import fields as dc_fields
+
+    from cymatix_context.config import Hardware, IngestionConfig, RetrievalConfig
+
+    gone = {
+        IngestionConfig: {"splade_model", "splade_content_cap",
+                          "splade_auto_enable_below_genes",
+                          "splade_auto_disable_above_genes"},
+        RetrievalConfig: {"splade_weight", "splade_df_cap_fraction"},
+        Hardware: {"splade_device"},
+    }
+    for cls, names in gone.items():
+        present = names & {f.name for f in dc_fields(cls)}
+        assert not present, f"{cls.__name__} still has {sorted(present)}"
+
+
+def test_splade_on_does_not_create_or_write_the_index(tmp_path):
+    """#593 PR C: a store built with the retired switch on writes no
+    splade_terms rows (the table is no longer created on new stores)."""
+    from cymatix_context.knowledge_store import KnowledgeStore
+    from cymatix_context.storage import indexes
+
+    assert not hasattr(indexes, "sync_splade_index")
+    assert not hasattr(indexes, "resolve_splade_enabled")
+    store = KnowledgeStore(path=str(tmp_path / "g.db"))
+    try:
+        assert not hasattr(store, "_splade_enabled")
+        row = store.conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='splade_terms'"
+        ).fetchone()
+        assert row[0] == 0
+    finally:
+        store.close()
 
 
 def test_retired_knob_still_takes_effect(tmp_path):

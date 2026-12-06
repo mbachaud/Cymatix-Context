@@ -280,7 +280,7 @@ def _copy_indexes_from_shard(main_conn, shard: Genome, shard_name: str) -> int:
 
 
 def _run_monolithic(args, tagger, chunker) -> None:
-    genome = Genome(path=args.db, synonym_map={}, splade_enabled=True, entity_graph=True)
+    genome = Genome(path=args.db, synonym_map={}, entity_graph=True)
     stats = {"files": 0, "genes": 0, "skipped": 0, "errors": 0, "t0": time.perf_counter()}
     sources = [_parse_source_arg(s) for s in (args.sources or [])]
     for root, label, _category in sources:
@@ -320,7 +320,7 @@ def _run_sharded(args, tagger, chunker) -> None:
         log.info("=== Ingesting %s (%s) -> %s [%s] ===",
                  root, label, shard_db, category)
         shard = Genome(path=str(shard_db), synonym_map={},
-                       splade_enabled=True, entity_graph=True)
+                       entity_graph=True)
         s_stats = {"files": 0, "genes": 0, "skipped": 0, "errors": 0,
                    "t0": time.perf_counter()}
         try:

@@ -218,29 +218,6 @@ def test_record_model_load_accumulates(monkeypatch):
     assert telemetry_mod.model_load_ms()["dense"] == pytest.approx(2000.0)
 
 
-def test_splade_load_records_model_load(monkeypatch):
-    # The fakes below are monkeypatched onto the real module object, so the
-    # package must be importable even though no model is ever downloaded.
-    transformers = pytest.importorskip("transformers")
-    from cymatix_context.backends import splade_backend
-    from cymatix_context.telemetry import otel as otel_mod
-
-    monkeypatch.setattr(otel_mod, "_MODEL_LOAD_MS", {})
-    monkeypatch.setattr(splade_backend, "_model", None)
-    monkeypatch.setattr(splade_backend, "_tokenizer", None)
-    monkeypatch.setattr(splade_backend, "_device", None)
-    monkeypatch.setattr(transformers, "AutoTokenizer",
-                        types_simple_namespace_factory())
-    monkeypatch.setattr(transformers, "AutoModelForMaskedLM",
-                        types_simple_namespace_factory())
-
-    splade_backend._ensure_loaded()
-
-    assert "splade" in otel_mod.model_load_ms(), (
-        "_ensure_loaded must record the SPLADE load under 'splade'"
-    )
-
-
 def types_simple_namespace_factory():
     """Stand-in for AutoTokenizer/AutoModelForMaskedLM: from_pretrained
     returns an object whose .to(device) returns itself and .eval() no-ops."""

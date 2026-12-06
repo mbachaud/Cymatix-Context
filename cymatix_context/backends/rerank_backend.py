@@ -10,7 +10,7 @@ from typing import List, Optional, Tuple
 
 from ..hardware import resolve_layer_device, recommended_batch_size
 from . import encoder_client
-# record_model_load is imported INSIDE _get_scorer, exactly like splade_backend.py:138:
+# record_model_load is imported INSIDE _get_scorer:
 #   from cymatix_context.telemetry import record_model_load
 # (there is NO telemetry.otel_metrics module; a wrong module-level import here would make
 # every import of rerank_backend raise, and the store's fallback would silently eat it)
@@ -25,9 +25,8 @@ _scorer: Optional[Tuple[object, object, str]] = None   # (tokenizer, model, devi
 _scorer_model_name: Optional[str] = None
 
 # Encoder-daemon transport (#341 Task 9), as a single ``(url, client)`` tuple
-# so the rebind on a URL change is atomic — same lock-free module state as
-# splade_backend._remote_client (a benign race just rebuilds a cheap stdlib
-# client). ``None`` until the first remote encode; stays ``None`` forever when
+# so the rebind on a URL change is atomic — lock-free module state (a benign
+# race just rebuilds a cheap stdlib client). ``None`` until the first remote encode; stays ``None`` forever when
 # no daemon URL is configured.
 _remote_client = None
 
@@ -44,7 +43,7 @@ def _remote_scores(
 ) -> Optional[List[float]]:
     """Daemon-scored cross-encoder scores, or ``None`` meaning "run the local body".
 
-    Mirrors ``splade_backend._remote_sparse`` exactly: reached BEFORE
+    Reached BEFORE
     ``_get_scorer()`` / ``import torch`` in ``score_pairs``, so a daemon
     serving this process lets rerank run on a host with no transformers
     installed at all.
@@ -73,8 +72,7 @@ def _remote_scores(
     else:
         client = cached[1]
 
-    # Shared one-shot readiness gate: rerank joins dense/SPLADE/SEMA on the
-    # same process-wide gate (see encoder_client.ready_gate's docstring) so a
+    # Shared one-shot readiness gate: rerank uses the process-wide gate (see encoder_client.ready_gate's docstring) so a
     # cold daemon opens the circuit exactly once, not once per seam.
     if not encoder_client.ready_gate(client):
         return None

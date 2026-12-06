@@ -17,7 +17,7 @@
 | Package | Purpose |
 |---|---|
 | `adapters/` | Cache, data-access layer, external retriever protocol |
-| `backends/` | Compressor (legacy: ribosome), BGE-M3 codec, cross-encoder rerank, DeBERTa, NLI, SEMA codec, SPLADE |
+| `backends/` | Compressor (legacy: ribosome), cross-encoder rerank, DeBERTa, NLI, SEMA codec |
 | `cli/` | The `cymatix` CLI: query, packet, refresh-targets, ingest, document, neighbors, diag, config, status, mcp, compare, trace, serve |
 | `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
@@ -69,7 +69,7 @@ which keep their legacy spellings; the software meaning is on the left.
 | Full-text index over document content | `genes_fts` (FTS5 virtual table) + `genes_fts_vocab` |
 | Tag index — the exact/prefix lookup tier | `promoter_index` |
 | Compound path-and-key lookup (Tier 0, opt-in) | `path_key_index` |
-| Sparse expansion terms (opt-in) | `splade_terms`, `splade_term_df` |
+| Sparse expansion terms (old stores only; SPLADE removed after 0.13.1) | `splade_terms`, `splade_term_df` |
 | Spectral co-activation edges | `harmonic_links` |
 | Shared-entity edges | `entity_graph` |
 | Semantic relations between documents | `gene_relations` |

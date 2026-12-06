@@ -18,7 +18,7 @@
 
 | Dimension | Signal | Cost | Default state (v0.12.0) |
 |---|---|---|---|
-| **D1** Semantic content | FTS5 BM25 over document text; SPLADE sparse term expansion; SEMA 20-dim cosine as a cold fallthrough | A primary query cost — the lexical backbone the best-scoring arms lean on | **FTS5 on.** SPLADE **off** since 2026-08-16. SEMA cold tier **off** (`[context] cold_tier_enabled`) |
+| **D1** Semantic content | FTS5 BM25 over document text; SEMA 20-dim cosine as a cold fallthrough (SPLADE sparse term expansion was removed after 0.13.1) | A primary query cost — the lexical backbone the best-scoring arms lean on | **FTS5 on.** SPLADE off since 2026-08-16 and **removed** after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). SEMA cold tier **off** (`[context] cold_tier_enabled`) |
 | **D2** Tagging | Exact and prefix lookup against the ingest-time tag index, with query terms expanded through `[synonyms]` | ms-scale at 100k; a substantial per-query cost at 829k in the dated ledger | **on**; since 0.11.2 the prefix tier no longer errors on queries over 500 terms ([#483](https://github.com/mbachaud/Cymatix-Context/pull/483)) |
 | **D3** Source provenance | `source_id` deny-list gate at the storage boundary, plus a per-source authority weight in fusion | negligible | **on** — provenance fields auto-populate at ingest |
 | **D4** Working-set access rate | Sliding-window access-rate over a ring buffer of recent accesses, applied as a capped tiebreaker | negligible | **on** (tiebreaker only) |
@@ -113,7 +113,7 @@ of current shipped state**, and several defaults have moved since.
 | Layer | Ledger verdict (dated) | What happened since |
 |---|---|---|
 | FTS5 | KEEP-LOAD-BEARING | Still the default backbone |
-| SPLADE | REMOVE for ERB-class serving — four scales, recall never crosses zero | Shipped default-off 2026-08-16 |
+| SPLADE | REMOVE for ERB-class serving — four scales, recall never crosses zero | Shipped default-off 2026-08-16; removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | Path-key index | REMOVE-CANDIDATE — neutral-to-positive to remove at both 100k and 829k, zero delivery flips | Shipped default-off 2026-08-17 ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) |
 | Tags (D2) | **SPLIT** — the delivered-gold gain at 100k did **not** replicate at 829k; the storage half is unmeasured | Still on; a `no_lex_anchor` arm ([#355](https://github.com/mbachaud/Cymatix-Context/issues/355)) is owed before any storage action |
 | Cymatics | KEEP-CHEAP, now measured — indistinguishable from random binning | Still on, still labelled experimental |

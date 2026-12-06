@@ -132,8 +132,8 @@ dataclass), `RibosomeConfig.cost_class` for the surfaced cost-class
 ## `[hardware]`
 
 **Purpose.** Device picker and per-model batch-size policy for the
-DeBERTa rerank/splice heads, the SPLADE expander, and the BGE-M3 dense
-recall path. The Stage-2 hardware-detection initiative
+DeBERTa rerank/splice heads and the cross-encoder rerank (the SPLADE
+expander and the BGE-M3 dense recall path were removed in #593). The Stage-2 hardware-detection initiative
 (`docs/archive/specs/2026-05-04-hardware-detection-design.md`) replaced
 ad-hoc `cuda_if_available()` probes with a single auto-picker invoked
 from `hardware.init_from_config()` at server startup.
@@ -144,12 +144,11 @@ from `hardware.init_from_config()` at server startup.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `device` | `str` | `"auto"` |  |
-| `splade_device` | `str` | `"auto"` | 2026-08-04 per-layer device pins (CUDA A/B enablement): each encoder layer can be pinned independently — GPU for fast benchmarking, CPU for the cheaper-to-operate profile. "auto" inherits the global `device` resolution. rerank_device is consumed when the pre-cap cross-encoder rerank lands. |
-| `sema_device` | `str` | `"auto"` |  |
+| `sema_device` | `str` | `"auto"` | 2026-08-04 per-layer device pins (CUDA A/B enablement): each encoder layer can be pinned independently — GPU for fast benchmarking, CPU for the cheaper-to-operate profile. "auto" inherits the global `device` resolution. rerank_device is consumed when the pre-cap cross-encoder rerank lands. |
 | `rerank_device` | `str` | `"auto"` |  |
 | `batch_sizes` | `Dict[str, int]` | `{}` |  |
 | `low_vram_threshold_gb` | `float` | `4.0` |  |
-| `lazy_encoders` | `bool` | `true` | #219 slice 2: when true (default), heavy encoders (ΣĒMA MiniLM, DeBERTa rerank/splice) are armed lazily and load on FIRST USE; when false, restore the pre-slice eager warmup at manager init for operators who want first-query latency paid at boot. SPLADE / BGE-M3 / spaCy were already first-use-lazy and ignore this knob. |
+| `lazy_encoders` | `bool` | `true` | #219 slice 2: when true (default), heavy encoders (ΣĒMA MiniLM, DeBERTa rerank/splice) are armed lazily and load on FIRST USE; when false, restore the pre-slice eager warmup at manager init for operators who want first-query latency paid at boot. spaCy was already first-use-lazy and ignores this knob. |
 <!-- END GENERATED -->
 
 `batch_sizes`'s generated default of `{}` is the runtime-equivalent of
@@ -167,7 +166,7 @@ batch_sizes = "auto"             # equivalent to {}
 low_vram_threshold_gb = 4.0
 
 # Per-model override:
-# batch_sizes = { rerank = 16, splice = 32, splade = 8, nli = 8 }
+# batch_sizes = { rerank = 16, splice = 32, nli = 8 }
 ```
 
 **Migration notes.** Introduced 2026-05-04 by PR #17
@@ -614,9 +613,10 @@ route_upstream = false
 ## `[ingestion]`
 
 **Purpose.** Selects the encoder backend that turns raw content into
-documents during `POST /ingest`. The phased rollout (Phase 2 SPLADE,
-Phase 3 cross-encoder rerank, Phase 4 ColBERT, Phase 5 entity-graph)
-is governed by per-feature flags in this section.
+documents during `POST /ingest`. The phased rollout (Phase 3
+cross-encoder rerank, Phase 4 ColBERT, Phase 5 entity-graph; Phase 2
+SPLADE was removed in #593) is governed by per-feature flags in this
+section.
 
 **Keys.**
 
@@ -628,54 +628,39 @@ is governed by per-feature flags in this section.
 | `defer_indexes` | `bool` | `true` | Defer non-essential secondary SQLite indexes (storage/bulk.py) during bulk multi-file ingests and rebuild once at the end (~2.75x faster writer at depth). CYMATIX_DEFER_INDEXES=0 disables. |
 | `build_sidecars_on_ingest` | `bool` | `true` | Auto-build native Rust sidecars (<db>.tagidx + <db>.tantivy) after CLI/bulk ingest when cymatix_native is available. Gracefully no-ops without the native extension or on :memory: stores. CYMATIX_BUILD_SIDECARS=0 disables. |
 | `ingest_workers` | `int` | `0` | Default worker count for multi-file `cymatix ingest`: 0 = auto-size from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers. Single-file ingests always stay in-process. |
-| `splade_enabled` | `bool` | `false` | Phase 2: SPLADE sparse expansion at index time |
+| `splade_enabled` | `bool` | `false` | REMOVED (#593): SPLADE sparse expansion (ingest-time index and the query-time tier) is gone (default off since 2026-08-16; n=469 receipts measured it null-to-negative, docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still parsed so old configs load; true warns once that it is ignored. The SPLADE tuning knobs were deleted outright. Last tree with them: tag tombstone/encoders-v0.13.1. |
 | `rerank_model` | `str` | `"cross-encoder/ms-marco-MiniLM-L-6-v2"` | legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model. Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
 | `entity_graph` | `bool` | `true` | Phase 5: entity-based co-activation links (ingest-time edges). Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
 | `entity_autolink_hub_cutoff` | `int` | `200` | Posting-count hub cutoff for ingest-time entity auto-linking (the relation=5 COVER edges). > 0 drops entities with more than this many entity_graph postings from the probe set before the per-insert GROUP BY — bounds the O(hub-posting-list) sweep that made ingest O(N^2) on the enronqa_padded bed (89.5% of writer wall time, 148.9 ms/insert vs 7.4 ms without the two MIME hubs; benchmarks/dogfood/receipts/ ingest_decay_enronqa_2026-08-30.json). Default 200 since 2026-08-31 (#411 flip, PKI_NOISE_CUTOFF precedent) — both flip conditions receipted: retrieval null on the v2/v2c cutoff twins (gene-id sets identical, 0/500 delivered flips both arms) and the post-tagger-v2 re-probe (entity_hub_cutoff_reprobe_85k_taggerv2_2026-08-31.json: natural hubs persist — enron 16,048 postings — 0.22% of entities hold 30.1% of postings at 200; link call 4.15 -> 0.42 ms at 85k). 0 = disabled = legacy unbounded probe set. |
 | `dense_embed_on_ingest` | `bool` | `false` | REMOVED (#593): the inline BGE-M3 dense write at ingest is gone (default off since 2026-08-19, #371). Still parsed so old configs load; true warns once that it is ignored. Last tree with it: tag tombstone/encoders-v0.13.1. |
 | `sema_embed_on_ingest` | `bool` | `false` | Issue #227 knob: compute the 20D ΣĒMA embedding at ingest (writes gene.embedding; False = the MiniLM model is never materialized and the Tier-4 sema_boost block is gated off — TCM falls back to its tag-hash/ text path by design, #227). 2026-08-19 default flip -> False (#371): the consumer audit (PR #399) found the ONLY live retrieval-path consumer of gene.embedding at shipped defaults is the Tier-4 sema_boost re-rank (cymatics reads tags, cold tier is opt-in, freshness gate / packet know/PLR read no embeddings), and the deciding read-gate cell on the 829k bed at n=469, delivered basis (PR #400, benchmarks/dogfood/erb/receipts/sema_readgate_829k_n469.json) measured the flip as a wash: delivered 264/469 -> 265/469 (+1 needle), r@12 / fr@12 / median+mean rank byte-identical, 0 recall flips, 0 final-rank moves, abstain set byte-identical (16/469, all pre-existing). Riders: ~9.7 s cold start removed (the SEMA/MiniLM load was 97.7% of first-request latency, cold_start_postflip.json), ingest wall 835.9 s -> 761.5 s on the 1,181-file dogfood corpus, -0.48% bed bytes. Opt back in with [ingestion] sema_embed_on_ingest = true — new ingests then embed; docs ingested while the knob was off have NULL gene.embedding until scripts/backfill_sema.py (or re-ingest/ consolidate). |
 | `symbol_graph` | `bool` | `false` | WS2 (symbol graph): at ingest, index symbol definitions and emit referencing-chunk -> defining-chunk SYMBOL_REF edges (code only). Resolution is intra-file (high precision). Off = WS1-only chunking, at zero extraction cost (the flag gates the symbol parse itself, not just emission — WS2 review FIX-3). Default False — INTENTIONAL DARK-SHIP (2026-07-20). The ContextBench held-out re-run cleared the merge gate (packet +2.8pp line / +3.8pp sym; docs/benchmarks/2026-07-20-armc-contextbench-heldout.md), so this deviates deliberately from decision rule 2's "merge default-on": SIKE 2026-07-19 showed a prose-bed regression with the current code-query gating, so default-on waits on the symbol_expansion_cap sweep {4,16} + code-gating validation. Flipping the default is #231's follow-up, not this PR's. |
-| `splade_auto_enable_below_genes` | `int` | `0` | Issue #164 (size-aware SPLADE auto-toggle): SPLADE expansion's value follows a corpus-regime curve -- the v2 EnterpriseRAG-Onyx storage breakdown showed SPLADE at 21.1% of disk on the 850K-gene fixture while contributing 0 pp recall@10 vs SPLADE-off at the same scale (n=5 + 100q in-flight; see issue body). Below ~50K it's likely useful; above ~200K it's likely net-negative (disk + p95 + SQL fan-out). When BOTH thresholds are 0 (default) the toggle is disabled and the static ``splade_enabled`` value governs every upsert -- byte-identical to pre-#164 behaviour. Setting either threshold to a positive value opts the genome in: - splade_auto_enable_below_genes > 0: force SPLADE ON when the current gene_count is strictly below the threshold, even if ``splade_enabled = false``. The "sparse-corpus rescue" arm. - splade_auto_disable_above_genes > 0: force SPLADE OFF when the current gene_count is strictly above the threshold, even if ``splade_enabled = true``. The "enterprise-scale storage cliff" arm. Both default 0 (opt-in) because the scale curve in #164 is not yet empirically resolved across the 10K-100K transition band; conservative defaults will land in a follow-up once the per-fixture sweep is wired to a head-to-head SPLADE-on/off ablation across that range. |
-| `splade_auto_disable_above_genes` | `int` | `0` |  |
-| `splade_model` | `str` | `"naver/splade-cocondenser-ensembledistil"` | Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior hardwired literals byte-for-byte; air-gap / mirror deployments repoint the model IDs at a local mirror, and recall-ceiling tuning raises the caps. item 1 — model IDs (were hardwired in splade_backend/sema). |
-| `sema_model` | `str` | `"all-MiniLM-L6-v2"` |  |
-| `splade_content_cap` | `int` | `1000` | chars SPLADE-encoded at ingest (storage/indexes.sync_splade_index) |
+| `sema_model` | `str` | `"all-MiniLM-L6-v2"` | Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior hardwired literals byte-for-byte; air-gap / mirror deployments repoint the model IDs at a local mirror, and recall-ceiling tuning raises the caps. item 1 — model IDs (were hardwired in sema). |
 | `citation_path_anchors` | `List[str]` | `["sources", "Projects"]` | item 2 — citation shortener anchors (were literal 'sources'/'Projects' in context_manager): last occurrence of each, in list order, is the strip point. Add your ingest roots here for correct <GENE src=...> shortening. |
 | `deny_list_extra` | `List[str]` | `[]` | Issue #207 item 5: deny-list extensibility. The built-in structural deny list is the documented constant knowledge_store.DENY_PATTERNS (+ LOCALE_DENY_PATTERN for non-English locale/ demotion, gated by locale_demotion_enabled below). deny_list_extra entries are regex fragments ORed onto the built-in list at KnowledgeStore construction (same re.IGNORECASE, directory-boundary-anchored semantics — e.g. r"[\\/]internal_only[\\/]"). Empty by default: byte-identical to the prior hardwired behavior. |
 | `locale_demotion_enabled` | `bool` | `true` | Non-English software locale/ directories (locale/de/, locale/ja/, ...) are demoted to HETEROCHROMATIN at ingest by default (high-volume, low-signal for typical English-primary retrieval workloads). Flip to False for deployments that DO want non-English locale content ingested at full tier. Default True reproduces the prior always-on behavior. |
 <!-- END GENERATED -->
 
-`splade_auto_enable_below_genes` / `splade_auto_disable_above_genes`
-are the issue #164 size-aware SPLADE auto-toggle: both default `0`
-(disabled — the static `splade_enabled` value governs every upsert,
-byte-identical to pre-#164 behavior). `splade_model` / `sema_model` /
-`splade_content_cap` / `dense_passage_char_cap` are the issue #207
-de-hardcoding wave — defaults reproduce the prior hardwired literals
-byte-for-byte; air-gap / mirror deployments repoint the model IDs at a
-local mirror. `dense_passage_char_cap` in particular MUST stay
-identical across the three BGE-M3 encode paths that read it — inline
-ingest (`context_manager.ingest`), query-side store encode
-(`KnowledgeStore._encode_dense_v2_blob`), and offline backfill
-(`scripts/backfill_bgem3_v2.py`) — or the `embedding_dense_v2` vectors
-written by each path silently diverge for long passages.
+`sema_model` is the issue #207 de-hardcoding knob — its default
+reproduces the prior hardwired literal byte-for-byte; air-gap / mirror
+deployments repoint the model ID at a local mirror. The SPLADE knobs
+(#164 size-aware auto-toggle, `splade_model`, `splade_content_cap`) and
+the BGE-M3 `dense_passage_char_cap` were removed with those encoders
+(#593); `splade_enabled` and `dense_embed_on_ingest` still parse, and
+warn once when set true.
 
 **Example.**
 
 ```toml
 [ingestion]
 backend = "cpu"
-splade_enabled = true
 rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 rerank_enabled = false
 # colbert_enabled REMOVED (#219 slice 5): parsed but zero readers ever shipped
 entity_graph = true
 entity_autolink_hub_cutoff = 200
 sema_embed_on_ingest = false
-dense_embed_on_ingest = false
-splade_model = "naver/splade-cocondenser-ensembledistil"
 sema_model = "all-MiniLM-L6-v2"
-splade_content_cap = 1000
-dense_passage_char_cap = 2000
 ```
 
 **Cross-refs.** `cymatix_context/config.py`
@@ -852,12 +837,10 @@ which stay additive) lives in
 | `rerank_combinator_by_class` | `Dict[str, str]` | `{arithmetic = "eps_band", factual = "eps_band", procedural = "eps_band", multi_hop = "eps_band", default = "eps_band"}` | Issue #255 (classifier-gated combinator, 2026-07-12): per-query-class rerank combinator override map {classifier_class: combinator_name}. The stage-0 rule-based query classifier assigns each query a class (arithmetic / factual / procedural / multi_hop / default); a populated entry makes THAT class use its mapped combinator instead of the global rerank_combinator above. An empty map => every query uses the global combinator (byte-identical fallback). The design is per-class (not a global flip) because the winning combinator is CORPUS-DEPENDENT: the desk test found rerank additives are load-bearing on literal beds while eps_band/off win the semantic 10k ERB bed (docs/research/2026-07-10- rerank-combinator-desktest.md + the 2026-07-11 semantic-arm re-run). GRADUATED 2026-07-16 on the knob-graduation receipt (PR #293, docs/research/2026-07-16-knob-graduation-receipts.md / issues/255#issuecomment-5005983077): {multi_hop: eps_band, default: eps_band} vs the empty-map control replicated flat delivery (gold_delivered byte-identical) with the median gold rank halved on both semantic beds (10k 10→5, 50k 12→6); lift was confined to the mapped classes and unmapped rows (xl literal, 37/50 needles) came back byte-identical, so this is now the shipped default. Keys are validated against the classifier class set and values against VALID_COMBINATORS at load (RetrievalConfig.__post_init__); an unknown key or value is a hard config error (fail loud at load, not silently at query time). Classifier disabled => map ignored, global combinator used. Pass an explicit empty dict ({}) in TOML to restore the pre-graduation byte-identical global-combinator behavior. RE-GRADUATED 2026-08-28 to ALL FIVE classes (wave-1 ranking-under- width, docs/archive/superpowers/plans/2026-08-27-ranking-under-width-wave1.md): extending eps_band to arithmetic/factual/procedural was +3/−1 r@12 / +7/−2 delivered on the 829k v09x bed and stacks with rrf_k=20 (combo receipts ladder_v09x_w1c_*_2026-08-28.json). The band also PROTECTS paraphrastic gold: unbanded additives (w1_map_empty arm) dropped semantic r@12 0.32 → 0.16. Classifier_off still bypasses the map entirely (#255 coupling — attributed 235/235 by that same arm). |
 | `blend_mode` | `str` | `"scale_relative"` | legacy (DEPRECATED-FOR-REMOVAL) \| scale_relative (default) \| off |
 | `fts5_weight` | `float` | `12.0` | BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12) |
-| `splade_weight` | `float` | `3.5` | leading coeff == tier cap |
 | `tag_exact_weight` | `float` | `1.0` | reduced under BM25-dominant RRF |
 | `tag_prefix_weight` | `float` | `0.5` | reduced under BM25-dominant RRF |
 | `tag_idf_enabled` | `bool` | `false` | Issue #327 (2026-07-31 tagger A/B, docs/benchmarks/2026-07-31-tagger- ab-tag-flood.md): Tier-1 scores a flat weight per matched tag with no corpus-frequency discipline, so a tag on 25%+ of the corpus ('cymatix' on 1,596/6,276 genes) floods the pool and drowns gold. When true, each matched tag's contribution is scaled by selectivity log(N/df)/log(N) (df=1 → 1.0, ubiquitous → ~0.0) — scale, don't drop. Default off pending the A/B receipt; target set by the tagger-ablation Arm D (density-only relief reached recall@12 0.833 vs flat-tag 0.667). |
 | `tag_df_cap` | `float` | `0.0` | #327 second iteration (2026-07-31): IDF *scaling* measured NULL on both beds — under RRF the flood is tier MEMBERSHIP, not score magnitude (flood-tied genes stay tied when scaled uniformly). This cap EXCLUDES a tag from Tier-1 when its df exceeds this fraction of the corpus (0.0 = off). Tag-side drop is not covered by the query- side "scale, don't drop" verdict — the tag is not query signal, it is index noise above this coverage. |
-| `splade_df_cap_fraction` | `float` | `0.0` | 2026-08-03 ERB step-test fix: the tag_df_cap discipline applied to SPLADE query terms — drop terms whose posting-list df exceeds this fraction of the corpus before the postings join (one real query vector touched 5.06M posting rows at 829k genes; flood terms carry score mass but no discrimination). 0.0 = off. Needs the splade_term_df counters (auto-maintained on ingest; older beds are capless until backfilled). |
 | `sema_boost_weight` | `float` | `2.0` | Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight — NEW knob; the additive literal was sim·2.0·scale and the tier previously had no weight knob at all (post-fusion additive under RRF, never fused). Default == old literal, so untouched configs are bit-identical. |
 | `sema_cold_weight` | `float` | `3.0` | current sim·3.0 multiplier |
 | `lex_anchor_weight` | `float` | `0.75` | idf coeff; reduced under BM25-dominant RRF |
@@ -915,13 +898,11 @@ authoritative?" semantics survive unchanged. The split:
 | `tag_exact` | yes | `tag_exact_weight` |
 | `tag_prefix` | yes | `tag_prefix_weight` |
 | `fts5` | yes | `fts5_weight` |
-| `splade` | yes | `splade_weight` |
 | `sema_cold` | yes (only when fires) | `sema_cold_weight` |
 | `lex_anchor` (IDF) | yes | `lex_anchor_weight` |
 | `harmonic` | yes | `harmonic_weight` (additive cap = 3.0 × weight) |
 | `sr` (Successor Repr.) | yes | `sr_weight` (reused) |
 | `entity_graph` | yes | `entity_graph_weight` |
-| `dense` (Stage 2) | yes | `dense_weight` |
 | `sema_boost` (gate-only re-rank) | **no** — tiebreaker, applied AFTER RRF | `sema_boost_weight` (#202; additive/re-rank coefficient) |
 | `authority_*` (source/domain/recency) | **no** — flat boost on existing pool | n/a |
 | `party_attr` | **no** — flat additive AFTER RRF | n/a |
@@ -982,7 +963,6 @@ rerank_combinator_by_class = { arithmetic = "eps_band", factual = "eps_band", pr
 rerank_band_delta = 0.05
 rerank_tier_weight = 1.0
 fts5_weight = 3.0
-splade_weight = 3.5
 tag_exact_weight = 3.0
 tag_prefix_weight = 1.5
 sema_boost_weight = 2.0
@@ -1846,7 +1826,7 @@ device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in
 # cymatix_context/hardware.py. Override per model when tuning:
-#   batch_sizes = { rerank = 16, splice = 32, splade = 8, nli = 8 }
+#   batch_sizes = { rerank = 16, splice = 32, nli = 8 }
 batch_sizes = "auto"
 
 # Soft-warn threshold. Below this, /health returns a "low_vram" hint and
@@ -1963,7 +1943,6 @@ dashboard_path = "/dashboard"           # Appended to http://{host}:{port} for t
 
 [ingestion]
 backend = "cpu"                         # "ollama" (LLM, slow) | "cpu" (spaCy+regex, fast) | "hybrid"
-splade_enabled = true                   # Phase 2: SPLADE sparse expansion at index time
 rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 rerank_enabled = false                  # Phase 3: enable pretrained cross-encoder reranking
 entity_graph = true                     # Phase 5: entity-based co-activation links
@@ -2071,7 +2050,6 @@ dense_pool_size = 500
 fusion_mode = "rrf"                     # "rrf" | "additive" (legacy)
 rrf_k = 20                              # graduated 60 → 20 2026-08-28 (wave-1; Cormack default: 60)
 fts5_weight = 3.0                       # current FTS5 cap
-splade_weight = 3.5                     # current SPLADE cap
 tag_exact_weight = 3.0                  # Tier 1 weight × match_count
 tag_prefix_weight = 1.5                 # Tier 2 weight × match_count
 sema_cold_weight = 3.0                  # ΣĒMA cold-start sim multiplier
