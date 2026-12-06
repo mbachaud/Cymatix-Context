@@ -148,3 +148,114 @@ def prune_by_relative_margin(
         if (s1 - float(s)) <= keep_delta:
             kept.append(gid)
     return kept
+
+
+@dataclass(frozen=True)
+class AdaptiveNeuralPolicy:
+    """Rank-prior + raw-logit adaptive packet policy with dynamic ``base_max_docs ± delta`` cap.
+
+    Calibrated on 5-fold CV over ERB 947k (n=470) with BGE-reranker-v2-m3 FP16:
+    - Blends ``prior_w`` (default 0.30) Tantivy BM25 rank prior with ``1 - prior_w``
+      cross-encoder logit.
+    - Dynamically adjusts the per-query cap between ``[base_max_docs - dynamic_cap_delta,
+      base_max_docs + dynamic_cap_delta]`` (default ``2..4`` around ``3``):
+      * Sharp rank-1 winner (``top1_logit >= sharp_top1_logit`` and
+        ``top1_score - top2_score >= sharp_gap``) tightens cap to ``base_max_docs - delta`` (2).
+      * Tightly clustered high-relevance multi-hop cluster (``rank_3_logit >= cluster_min_logit``
+        and ``top1_score - rank_3_score <= cluster_max_spread``) widens cap to
+        ``base_max_docs + delta`` (4).
+    """
+    prior_w: float = 0.30
+    tau_abstain: float = 0.50         # top1 raw logit < tau_abstain -> abstain (0 docs)
+    tau_keep_abs: float = 2.80        # secondary docs must clear this raw logit
+    delta_gap: float = 0.85           # secondary docs must be within delta_gap of rank-1 fused score
+    base_max_docs: int = 3            # nominal cap
+    dynamic_cap_delta: int = 1        # +/- 1 dynamic cap -> [2, 4]
+    sharp_top1_logit: float = 4.20    # tighten to base - delta when top-1 is decisively strong
+    sharp_gap: float = 1.15           # ...and leads rank-2 by at least sharp_gap
+    cluster_min_logit: float = 3.20   # widen to base + delta when top-3 are all strongly relevant
+    cluster_max_spread: float = 0.80  # ...and clustered tightly within cluster_max_spread
+
+    @classmethod
+    def ultra_pure(cls) -> "AdaptiveNeuralPolicy":
+        """~0.35-0.45 invalid-extra docs, ~65% gold purity."""
+        return cls(
+            prior_w=0.30, tau_abstain=1.50, tau_keep_abs=4.00,
+            delta_gap=0.35, base_max_docs=2, dynamic_cap_delta=1,
+        )
+
+    @classmethod
+    def sweet_spot(cls) -> "AdaptiveNeuralPolicy":
+        """~0.65-0.75 invalid-extra docs, ~68-69% ERB delivered (86%+ of r@12)."""
+        return cls(
+            prior_w=0.30, tau_abstain=0.50, tau_keep_abs=2.80,
+            delta_gap=0.75, base_max_docs=3, dynamic_cap_delta=1,
+        )
+
+    @classmethod
+    def max_sub1(cls) -> "AdaptiveNeuralPolicy":
+        """~0.95-1.00 invalid-extra docs, ~71% ERB delivered (~90% of r@12)."""
+        return cls(
+            prior_w=0.30, tau_abstain=0.50, tau_keep_abs=2.60,
+            delta_gap=1.20, base_max_docs=3, dynamic_cap_delta=1,
+        )
+
+
+@dataclass
+class AdaptiveNeuralDecision:
+    selected_ids: List[str]
+    effective_cap: int
+    cap_mode: str                     # "abstain" | "tightened" | "base" | "widened"
+    top1_logit: float
+
+
+def select_adaptive_neural_packet(
+    candidate_ids: Sequence[str],
+    xenc_logits: Sequence[float],
+    *,
+    bm25_ranks: Optional[Sequence[int]] = None,
+    policy: AdaptiveNeuralPolicy = AdaptiveNeuralPolicy(),
+) -> AdaptiveNeuralDecision:
+    """Select 0..(base_max_docs + dynamic_cap_delta) docs using fused rank-prior + logit margin."""
+    n = min(len(candidate_ids), len(xenc_logits))
+    if n == 0:
+        return AdaptiveNeuralDecision([], 0, "abstain", -10.0)
+
+    ranks = list(bm25_ranks[:n]) if bm25_ranks is not None else list(range(1, n + 1))
+    scored: List[Tuple[float, float, str]] = []
+    for i in range(n):
+        bl = float(xenc_logits[i])
+        prior = 6.0 / (4.0 + max(1, int(ranks[i])))
+        sc = (1.0 - policy.prior_w) * bl + policy.prior_w * prior
+        scored.append((sc, bl, candidate_ids[i]))
+    scored.sort(key=lambda kv: -kv[0])
+
+    top_sc, top_bl, top_gid = scored[0]
+    if top_bl < policy.tau_abstain:
+        return AdaptiveNeuralDecision([], 0, "abstain", top_bl)
+
+    # Dynamic +/- delta cap around base_max_docs (default 3 -> 2..4)
+    min_cap = max(1, policy.base_max_docs - max(0, policy.dynamic_cap_delta))
+    max_cap = max(policy.base_max_docs, policy.base_max_docs + max(0, policy.dynamic_cap_delta))
+    eff_cap = policy.base_max_docs
+    cap_mode = "base"
+
+    if policy.dynamic_cap_delta > 0:
+        gap12 = (top_sc - scored[1][0]) if len(scored) >= 2 else 99.0
+        if top_bl >= policy.sharp_top1_logit and gap12 >= policy.sharp_gap:
+            eff_cap = min_cap
+            cap_mode = "tightened"
+        elif (
+            len(scored) >= 3
+            and scored[2][1] >= policy.cluster_min_logit
+            and (top_sc - scored[2][0]) <= policy.cluster_max_spread
+        ):
+            eff_cap = max_cap
+            cap_mode = "widened"
+
+    kept = [top_gid]
+    for sc, bl, gid in scored[1:eff_cap]:
+        if bl >= policy.tau_keep_abs and (top_sc - sc) <= policy.delta_gap:
+            kept.append(gid)
+
+    return AdaptiveNeuralDecision(kept, eff_cap, cap_mode, top_bl)

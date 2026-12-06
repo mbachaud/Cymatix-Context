@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -95,39 +95,57 @@ struct HealthResponse {
 }
 
 fn build_session(args: &Args) -> Result<(Session, String, bool)> {
-    let mut builder = Session::builder()?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(args.intra_threads)?;
+    let env_builder = if let Ok(dylib) = std::env::var("ORT_DYLIB_PATH") {
+        ort::init_from(&dylib)
+            .map_err(|e| anyhow::anyhow!("failed to load ORT_DYLIB_PATH={dylib}: {e}"))?
+    } else {
+        ort::init()
+    };
+    let env = env_builder
+        .build()
+        .map_err(|e| anyhow::anyhow!("ort env init failed: {e}"))?;
+    let mut builder = Session::builder(&env)
+        .map_err(|e| anyhow::anyhow!("session builder failed: {e}"))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| anyhow::anyhow!("opt level failed: {e}"))?
+        .with_intra_threads(args.intra_threads)
+        .map_err(|e| anyhow::anyhow!("intra threads failed: {e}"))?;
 
     #[allow(unused_mut)]
     let mut provider = "CPUExecutionProvider".to_string();
 
     #[cfg(feature = "tensorrt")]
     {
-        if let Ok(b) = builder.with_execution_providers([
-            ort::execution_providers::TensorRTExecutionProvider::default()
-                .with_fp16(true)
-                .build(),
-            ort::execution_providers::CUDAExecutionProvider::default().build(),
+        match builder.with_execution_providers([
+            ort::ep::TensorRT::default().with_fp16(true).build(),
+            ort::ep::CUDA::default().build(),
         ]) {
-            builder = b;
-            provider = "TensorRT-FP16".to_string();
+            Ok(b) => {
+                builder = b;
+                provider = "TensorRT-FP16".to_string();
+            }
+            Err(e) => {
+                builder = e.recover();
+            }
         }
     }
 
     #[cfg(all(feature = "cuda", not(feature = "tensorrt")))]
     {
-        if let Ok(b) = builder.with_execution_providers([
-            ort::execution_providers::CUDAExecutionProvider::default().build(),
-        ]) {
-            builder = b;
-            provider = "CUDAExecutionProvider".to_string();
+        match builder.with_execution_providers([ort::ep::CUDA::default().build()]) {
+            Ok(b) => {
+                builder = b;
+                provider = "CUDAExecutionProvider".to_string();
+            }
+            Err(e) => {
+                builder = e.recover();
+            }
         }
     }
 
     let session = builder
         .commit_from_file(&args.model)
-        .with_context(|| format!("failed to load ONNX model: {}", args.model.display()))?;
+        .map_err(|e| anyhow::anyhow!("failed to load ONNX model {}: {e}", args.model.display()))?;
 
     let has_token_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
     Ok((session, provider, has_token_type_ids))
@@ -232,18 +250,29 @@ async fn encode_rerank(
         }
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("ort run error: {e}")))?;
 
-        let (shape, data) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits: {e}")))?;
-
-        if shape.len() == 2 && shape[1] >= 1 {
-            let cols = shape[1] as usize;
-            let rows = shape[0] as usize;
-            for b in 0..rows {
-                all_scores.push(data[b * cols + (cols - 1)]);
+        if let Ok((shape, data)) = outputs[0].try_extract_tensor::<f32>() {
+            if shape.len() == 2 && shape[1] >= 1 {
+                let cols = shape[1] as usize;
+                let rows = shape[0] as usize;
+                for b in 0..rows {
+                    all_scores.push(data[b * cols + (cols - 1)]);
+                }
+            } else {
+                all_scores.extend_from_slice(data);
             }
         } else {
-            all_scores.extend_from_slice(data);
+            let (shape, data) = outputs[0]
+                .try_extract_tensor::<half::f16>()
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits (f32/f16): {e}")))?;
+            if shape.len() == 2 && shape[1] >= 1 {
+                let cols = shape[1] as usize;
+                let rows = shape[0] as usize;
+                for b in 0..rows {
+                    all_scores.push(data[b * cols + (cols - 1)].to_f32());
+                }
+            } else {
+                all_scores.extend(data.iter().map(|v| v.to_f32()));
+            }
         }
     }
 
