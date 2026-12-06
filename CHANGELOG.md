@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Changed defaults: BM25-dominant fusion and model-free coverage rerank
+  (#599, #602).** `[retrieval] fts5_weight = 12.0` (was 3.0),
+  `tag_exact_weight = 1.0` (was 3.0), `tag_prefix_weight = 0.5` (was 1.5),
+  `lex_anchor_weight = 0.75` (was 1.5); `rerank_enabled = true` with
+  `rerank_model = "coverage"` (the stage was off; the coverage entry below
+  predates this flip and still says "Default off"); `long_query_fts5_fallback
+  = true` with `long_query_fts5_min_terms = 10` (queries with 10 or more BM25
+  terms skip a fresh Tantivy sidecar for SQLite FTS5). BM25 terms are now
+  built from the raw query text (#602). New opt-ins, off by default:
+  `[retrieval] filing_scope_enabled`, `[budget] tight_packet_enabled`.
+  Rankings change on every store; set the old values to go back. The wiki
+  (Configuration, Pipeline) now documents these, and
+  `test_caller_model_class`'s pre-Stage-5 archive records the one archived
+  miss that delivers since #602 (idx 10, two JWT documents for "Sum all
+  jwt-related expenses calculated last month.").
+
 - **Deprecated: retired encoder paths and killed retrieval arms (#593).**
   Eight knobs turn on paths that are off by default, each switched off by a
   receipt, and are scheduled for removal in the next release:

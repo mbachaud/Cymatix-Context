@@ -6160,7 +6160,10 @@ class KnowledgeStore:
                 # top of the published order, so every head value still
                 # outranks the tail.
                 with self._last_query_scores_lock:
-                    _pub = dict(self.last_query_scores or {})
+                    # own_last: THIS thread's publication. The plain attribute
+                    # is whichever thread published last, so a concurrent
+                    # query's map would be permuted and published as ours.
+                    _pub = dict(own_last(self, "last_query_scores") or {})
                     _scored = [g for g in new_head if g in _pub]
                     for _gid, _val in zip(
                         _scored, sorted((_pub[g] for g in _scored), reverse=True)
