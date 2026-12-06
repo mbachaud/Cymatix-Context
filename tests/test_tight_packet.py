@@ -61,3 +61,31 @@ def test_tight_packet_config_default_is_opt_in():
     assert BudgetConfig().tight_packet_enabled is False
     cfg = load_config(None)
     assert cfg.budget.tight_packet_enabled is False
+
+
+def test_adaptive_neural_packet_dynamic_cap_2_to_4_and_abstain():
+    from cymatix_context.retrieval.tight_packet import (
+        AdaptiveNeuralPolicy,
+        select_adaptive_neural_packet,
+    )
+
+    pol = AdaptiveNeuralPolicy.sweet_spot()
+    # 1. Deep miss -> abstain (0 docs)
+    d_abs = select_adaptive_neural_packet(["g1", "g2"], [-1.2, -2.5], policy=pol)
+    assert d_abs.cap_mode == "abstain" and d_abs.selected_ids == []
+
+    # 2. Sharp single winner -> tightened cap (2) and ships r@1
+    d_sharp = select_adaptive_neural_packet(["g1", "g2", "g3", "g4"], [5.2, 2.0, 1.5, 1.0], policy=pol)
+    assert d_sharp.cap_mode == "tightened"
+    assert d_sharp.effective_cap == 2
+    assert d_sharp.selected_ids == ["g1"]
+
+    # 3. Tightly clustered high-relevance multi-hop -> widened cap (4) and ships 4 docs
+    d_wide = select_adaptive_neural_packet(
+        ["g1", "g2", "g3", "g4", "g5"],
+        [4.5, 4.4, 4.3, 4.2, 0.1],
+        policy=pol,
+    )
+    assert d_wide.cap_mode == "widened"
+    assert d_wide.effective_cap == 4
+    assert d_wide.selected_ids == ["g1", "g2", "g3", "g4"]
