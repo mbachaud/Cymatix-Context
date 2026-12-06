@@ -1088,12 +1088,11 @@ class CymatixContextManager:
     def __init__(self, config: CymatixConfig):
         self.config = config
 
-        # Encoder daemon (Fork 1 slice 1). Backends never import config, so
-        # the manager is the one fan-out point that hands them the configured
-        # URL; env CYMATIX_ENCODER_URL still wins over it inside the client.
-        # Empty (the default) means every encoder seam stays in-process,
-        # byte-identical to the pre-daemon path. The getattr is defensive for
-        # tests that build partial config objects.
+        # Remote rerank server ([encoder_daemon] url, e.g. native/rerank-daemon).
+        # Backends never import config, so the manager hands the configured
+        # URL to the client; env CYMATIX_ENCODER_URL still wins over it inside
+        # the client. Empty (the default) scores rerank in-process. The
+        # getattr is defensive for tests that build partial config objects.
         from .backends import encoder_client
         from .config import EncoderDaemonConfig as _EncoderDaemonConfig
         encoder_client.configure(
@@ -1151,19 +1150,9 @@ class CymatixContextManager:
         )
         try:
             from .backends.sema import LazySemaCodec, sema_available
-            # Fork 1 slice 1: with a daemon URL active the daemon owns MiniLM,
-            # so sentence-transformers need not be installed here; without one
-            # the availability probe gates construction exactly as before.
-            _encoder_url = encoder_client.active_url()
-            if self._sema_embed_on_ingest and (_encoder_url or sema_available()):
-                if _encoder_url:
-                    self._sema_codec = encoder_client.RemoteSemaCodec(
-                        model_name=self.config.ingestion.sema_model,
-                        url=_encoder_url,
-                    )
-                else:
-                    self._sema_codec = LazySemaCodec(
-                        model_name=self.config.ingestion.sema_model)  # #207 item 1
+            if self._sema_embed_on_ingest and sema_available():
+                self._sema_codec = LazySemaCodec(
+                    model_name=self.config.ingestion.sema_model)  # #207 item 1
                 if self._lazy_encoders:
                     log.info(
                         "ΣĒMA codec armed (lazy) — model loads on first semantic call"

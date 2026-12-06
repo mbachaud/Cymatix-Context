@@ -1,8 +1,9 @@
 # `cymatix-rerank-daemon` (Rust ONNX Runtime CUDA/FP16 Reranker)
 
-Drop-in Rust replacement for the `/encode/rerank` family in `cymatix_context/encoder_daemon.py`.
-Speaks the exact same HTTP JSON contract (`/health`, `/ready`, `POST /encode/rerank`) so
-`backends/rerank_backend.py` and `backends/encoder_client.py` work with zero Python changes.
+Rust server for cymatix's remote cross-encoder rerank seam. It speaks the HTTP JSON
+contract of the old Python encoder daemon's rerank routes (`/health`, `/ready`,
+`POST /encode/rerank`), which `backends/rerank_backend.py` and the rerank-only
+`backends/encoder_client.py` call. The Python daemon itself was removed in #593.
 
 ## Why Rust + ONNX Runtime (`ort`)
 
@@ -32,8 +33,14 @@ $env:ORT_DYLIB_PATH = "F:\Projects\cymatix-context\.venv\Lib\site-packages\onnxr
   --model .\models\bge-reranker-v2-m3-onnx\model.onnx `
   --tokenizer .\models\bge-reranker-v2-m3-onnx\tokenizer.json `
   --max-length 1024 `
-  --port 11438
+  --port 11440
 
-# 5. Point cymatix-context at it
-$env:CYMATIX_ENCODER_DAEMON_URL = "http://127.0.0.1:11438"
+# 5. Point cymatix-context at it (or set [encoder_daemon] url in cymatix.toml),
+#    and turn the rerank stage on with [retrieval] rerank_enabled = true
+$env:CYMATIX_ENCODER_URL = "http://127.0.0.1:11440"
 ```
+
+`11440` is the port lanes reserve for the encoder daemon; `11438` is the
+launcher UI. The rerank seam is the only thing that uses this URL. If the
+daemon is down or not ready, rerank scores in-process and retries after the
+cooldown (`CYMATIX_ENCODER_RETRY_COOLDOWN_S`, 30 s).

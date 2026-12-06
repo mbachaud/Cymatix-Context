@@ -1,10 +1,9 @@
 """Tests for cymatix_context.backends.encoder_client.
 
-Fork 1 slice 1, Task 1: URL resolution, stdlib-urllib transport, and a
-process-lifetime circuit breaker for the shared BGE-M3/SPLADE/SEMA encoder
-daemon. See docs/design/2026-08-05-fork1-slice1-contract.md for the binding
-API contract. The RemoteCodec classes that CONSUME this module are Task 3 —
-nothing here constructs a real codec or touches torch/transformers.
+URL resolution, stdlib-urllib transport, readiness probe and the
+process-lifetime circuit breaker for the remote cross-encoder rerank seam
+(native/rerank-daemon, #602). The Python daemon and its dense/SPLADE/SEMA
+routes were removed in #593; this client is rerank-only.
 
 Non-live: no real model, no real subprocess. Real sockets are allowed only
 via ephemeral-port stdlib http.server.HTTPServer fixtures in daemon threads.
@@ -26,21 +25,14 @@ import pytest
 
 # ── test isolation ──────────────────────────────────────────────────
 #
-# Every new test file touching the encoder seams clears the process-lifetime
-# singletons other suites populate (see tests/conftest.py::_stub_dense_codec
-# and seam notes §7c) so this file's assertions don't depend on run order,
-# and resets encoder_client's own module state so "off" tests stay
-# deterministic even on a dev machine that exports CYMATIX_ENCODER_URL.
+# Resets encoder_client's module state so "off" tests stay deterministic
+# even on a dev machine that exports CYMATIX_ENCODER_URL.
 
 
 @pytest.fixture(autouse=True)
 def _pristine_encoder_client(monkeypatch):
-    from cymatix_context.backends import bgem3_codec, splade_backend, encoder_client
+    from cymatix_context.backends import encoder_client
 
-    bgem3_codec._GLOBAL_CODECS.clear()
-    monkeypatch.setattr(splade_backend, "_model", None, raising=False)
-    monkeypatch.setattr(splade_backend, "_tokenizer", None, raising=False)
-    monkeypatch.setattr(splade_backend, "_device", None, raising=False)
     monkeypatch.delenv("CYMATIX_ENCODER_URL", raising=False)
     encoder_client.reset_for_test()
     yield
@@ -57,7 +49,7 @@ def _free_port() -> int:
 
 
 class _CannedHandler(BaseHTTPRequestHandler):
-    """Serves canned JSON for /encode/* + /encode/bundle and /ready.
+    """Serves canned JSON for /encode/rerank and /ready.
 
     Class attributes are test-controlled state: ``ready`` flips /ready
     between 200/503; ``received`` records (path, parsed-body) tuples for
@@ -67,14 +59,6 @@ class _CannedHandler(BaseHTTPRequestHandler):
     ready = True
     received: list = []
     responses = {
-        "/encode/dense": {"vectors": [[0.1, 0.2, 0.3]], "dim": 3, "model": "fake-dense"},
-        "/encode/splade": {"sparse": [{"foo": 0.5, "bar": 0.25}]},
-        "/encode/sema": {"vectors": [[0.1] * 20]},
-        "/encode/bundle": {
-            "dense": [[0.1, 0.2, 0.3]],
-            "splade": {"foo": 0.5},
-            "sema": [0.1] * 20,
-        },
         "/encode/rerank": {"scores": [0.9, 0.1]},
     }
 
@@ -187,6 +171,25 @@ def empty_object_server():
     srv.shutdown()
 
 
+# ── manager wiring: [encoder_daemon] url reaches the client ──────────
+
+
+def test_manager_hands_configured_url_to_the_rerank_client():
+    """The manager is the one place that passes cfg.encoder_daemon.url to the
+    client (backends never import config); without it a TOML-configured
+    rerank server is silently never used."""
+    from cymatix_context.backends import encoder_client
+    from cymatix_context.config import EncoderDaemonConfig
+    from tests.conftest import make_client, make_cymatix_config
+
+    cfg = make_cymatix_config(
+        encoder_daemon=EncoderDaemonConfig(url="http://127.0.0.1:11440"),
+    )
+    make_client(cfg)
+    assert encoder_client.configured_url() == "http://127.0.0.1:11440"
+    assert encoder_client.active_url() == "http://127.0.0.1:11440"
+
+
 # ── active_url() precedence ────────────────────────────────────────
 
 
@@ -282,12 +285,6 @@ def test_retry_cooldown_s_default_is_30():
     assert encoder_client.retry_cooldown_s() == 30.0
 
 
-def test_batch_window_ms_default_is_2():
-    """2026-08-05 dogfood A/B receipt: 8ms cost +4pp on the c=1 latency gate
-    with zero batching benefit at any concurrency; 2ms measured strictly
-    better on every axis (c=1 latency, c=2/c=4 qps)."""
-    from cymatix_context.backends import encoder_client
-    assert encoder_client.batch_window_ms() == 2.0
 
 
 def test_per_item_timeout_s_default_is_point25():
@@ -314,7 +311,6 @@ def test_batch_timeout_s_is_default_plus_n_times_per_item(monkeypatch):
         ("CYMATIX_ENCODER_TIMEOUT_S", "default_timeout_s", 10.0),
         ("CYMATIX_ENCODER_READY_TIMEOUT_S", "ready_timeout_s", 15.0),
         ("CYMATIX_ENCODER_RETRY_COOLDOWN_S", "retry_cooldown_s", 30.0),
-        ("CYMATIX_ENCODER_BATCH_WINDOW_MS", "batch_window_ms", 2.0),
         ("CYMATIX_ENCODER_PER_ITEM_TIMEOUT_S", "per_item_timeout_s", 0.25),
     ],
 )
@@ -419,34 +415,10 @@ def test_reset_for_test_closes_circuit():
 # ── EncoderClient transport: endpoint shape against a real socket ────
 
 
-def test_encode_dense_posts_texts_and_task_and_parses_vectors(daemon_server):
-    from cymatix_context.backends.encoder_client import EncoderClient
-    client = EncoderClient(f"http://127.0.0.1:{daemon_server}")
-    vectors = client.encode_dense(["hello world"], task="query")
-    assert vectors == [[0.1, 0.2, 0.3]]
-    path, body = _CannedHandler.received[-1]
-    assert path == "/encode/dense"
-    assert body == {"texts": ["hello world"], "task": "query"}
 
 
-def test_encode_splade_posts_texts_and_top_k_and_parses_sparse(daemon_server):
-    from cymatix_context.backends.encoder_client import EncoderClient
-    client = EncoderClient(f"http://127.0.0.1:{daemon_server}")
-    sparse = client.encode_splade(["hello world"], top_k=64)
-    assert sparse == [{"foo": 0.5, "bar": 0.25}]
-    path, body = _CannedHandler.received[-1]
-    assert path == "/encode/splade"
-    assert body == {"texts": ["hello world"], "top_k": 64}
 
 
-def test_encode_sema_posts_texts_and_parses_vectors(daemon_server):
-    from cymatix_context.backends.encoder_client import EncoderClient
-    client = EncoderClient(f"http://127.0.0.1:{daemon_server}")
-    vectors = client.encode_sema(["hello world"])
-    assert vectors == [[0.1] * 20]
-    path, body = _CannedHandler.received[-1]
-    assert path == "/encode/sema"
-    assert body == {"texts": ["hello world"]}
 
 
 def test_encode_rerank_posts_query_and_texts_and_parses_scores(daemon_server):
@@ -459,43 +431,15 @@ def test_encode_rerank_posts_query_and_texts_and_parses_scores(daemon_server):
     assert body == {"query": "hello world", "texts": ["a", "b"]}
 
 
-def test_encode_bundle_posts_text_task_top_k_and_parses_whole_dict(daemon_server):
-    from cymatix_context.backends.encoder_client import EncoderClient
-    client = EncoderClient(f"http://127.0.0.1:{daemon_server}")
-    bundle = client.encode_bundle("hello world", task="query", top_k=64)
-    assert bundle == {
-        "dense": [[0.1, 0.2, 0.3]],
-        "splade": {"foo": 0.5},
-        "sema": [0.1] * 20,
-    }
-    path, body = _CannedHandler.received[-1]
-    assert path == "/encode/bundle"
-    assert body == {"text": "hello world", "task": "query", "top_k": 64}
 
 
-def test_encode_bundle_default_task_and_top_k(daemon_server):
-    from cymatix_context.backends.encoder_client import EncoderClient
-    client = EncoderClient(f"http://127.0.0.1:{daemon_server}")
-    client.encode_bundle("hello world")
-    path, body = _CannedHandler.received[-1]
-    assert body == {"text": "hello world", "task": "query", "top_k": 128}
 
 
 # ── EncoderClient transport: error handling ───────────────────────────
 
 
-def test_encode_dense_raises_encoder_client_error_on_malformed_json(malformed_server):
-    from cymatix_context.backends.encoder_client import EncoderClient, EncoderClientError
-    client = EncoderClient(f"http://127.0.0.1:{malformed_server}")
-    with pytest.raises(EncoderClientError):
-        client.encode_dense(["hello"])
 
 
-def test_encode_dense_raises_encoder_client_error_on_missing_key(empty_object_server):
-    from cymatix_context.backends.encoder_client import EncoderClient, EncoderClientError
-    client = EncoderClient(f"http://127.0.0.1:{empty_object_server}")
-    with pytest.raises(EncoderClientError):
-        client.encode_dense(["hello"])
 
 
 def test_encode_rerank_raises_encoder_client_error_on_malformed_json(malformed_server):
@@ -512,12 +456,12 @@ def test_encode_rerank_raises_encoder_client_error_on_missing_key(empty_object_s
         client.encode_rerank("hello", ["a"])
 
 
-def test_encode_dense_raises_encoder_client_error_when_unreachable():
+def test_encode_rerank_raises_encoder_client_error_when_unreachable():
     from cymatix_context.backends.encoder_client import EncoderClient, EncoderClientError
     port = _free_port()  # nothing bound
     client = EncoderClient(f"http://127.0.0.1:{port}", timeout_s=0.4)
     with pytest.raises(EncoderClientError):
-        client.encode_dense(["hello"])
+        client.encode_rerank("hello", ["a"])
 
 
 # ── EncoderClient.is_ready / wait_ready ────────────────────────────────
@@ -585,32 +529,23 @@ def test_every_request_carries_explicit_timeout(monkeypatch):
         calls.append((req.full_url, timeout))
         if req.full_url.endswith("/ready"):
             return _Resp(json.dumps({"ready": True}).encode())
-        return _Resp(json.dumps({
-            "vectors": [[0.1]], "sparse": [{}], "dense": [], "splade": {}, "sema": [],
-            "scores": [0.1],
-        }).encode())
+        return _Resp(json.dumps({"scores": [0.1]}).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
 
     client = EncoderClient("http://127.0.0.1:1", timeout_s=3.0)
-    client.encode_dense(["a"])
-    client.encode_splade(["a"])
-    client.encode_sema(["a"])
-    client.encode_bundle("a")
     client.encode_rerank("q", ["a"])
     client.is_ready()
 
-    assert len(calls) == 6
+    assert len(calls) == 2
     assert all(t is not None for _, t in calls)
 
 
 # ── per-call timeout_s override (Finding 1: scaled batch timeouts) ────
 #
-# EncoderClient methods must accept an optional timeout_s override so
-# callers with a whole-batch POST (RemoteBGEM3Codec.encode_batch,
-# RemoteSemaCodec.encode_batch, splade_backend's encode_batch path) can
-# request a timeout scaled to len(texts) WITHOUT constructing a new
-# EncoderClient per call. Omitting the override must fall back to the
+# encode_rerank must accept an optional timeout_s override so
+# rerank_backend.score_pairs can request a timeout scaled to len(texts)
+# WITHOUT constructing a new EncoderClient per call. Omitting the override must fall back to the
 # client's own constructor-time timeout_s (the flat default for
 # single-item calls).
 
@@ -638,9 +573,6 @@ def _capturing_urlopen(monkeypatch, payload):
 @pytest.mark.parametrize(
     "method_name,args,kwargs,payload",
     [
-        ("encode_dense", (["a"],), {"task": "passage"}, {"vectors": [[0.1]]}),
-        ("encode_splade", (["a"],), {"top_k": 8}, {"sparse": [{}]}),
-        ("encode_sema", (["a"],), {}, {"vectors": [[0.1] * 20]}),
         ("encode_rerank", ("q", ["a"]), {}, {"scores": [0.1]}),
     ],
 )
@@ -657,9 +589,6 @@ def test_batch_methods_accept_timeout_s_override(monkeypatch, method_name, args,
 @pytest.mark.parametrize(
     "method_name,args,kwargs,payload",
     [
-        ("encode_dense", (["a"],), {"task": "passage"}, {"vectors": [[0.1]]}),
-        ("encode_splade", (["a"],), {"top_k": 8}, {"sparse": [{}]}),
-        ("encode_sema", (["a"],), {}, {"vectors": [[0.1] * 20]}),
         ("encode_rerank", ("q", ["a"]), {}, {"scores": [0.1]}),
     ],
 )

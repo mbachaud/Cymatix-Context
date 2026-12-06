@@ -593,7 +593,9 @@ From the 2026-08-09 receipt invalidations onward, the ledger enforces:
 - **Release receipts run shipped defaults by construction** — daemon off, workers
   2 — because they certify what an untouched install does. The standard bench
   profile (encoder daemon on, per-box worker counts) is for *comparative* work and
-  is a documented exception, not the release path.
+  is a documented exception, not the release path. (The Python encoder daemon
+  was removed after 0.13.1, #593; receipts that ran it reproduce from tag
+  `tombstone/encoders-v0.13.1`.)
 
 Receipts live in a private receipts archive kept by the maintainer. It stays
 private while its bed contents are audited; ask the maintainer for access. Since 0.11.1

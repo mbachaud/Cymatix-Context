@@ -6,7 +6,7 @@
 //! - ``POST /encode/rerank`` -> accepts ``{"query": str, "texts": [str, ...]}``
 //!                              returns ``{"scores": [f32, ...], "elapsed_ms": f64}``
 //!
-//! Point ``CYMATIX_ENCODER_DAEMON_URL=http://127.0.0.1:11438`` (or
+//! Point ``CYMATIX_ENCODER_URL=http://127.0.0.1:11440`` (or
 //! ``[encoder_daemon] url``) at this process; ``backends/rerank_backend.py``
 //! and ``backends/encoder_client.py`` use it with zero Python changes.
 
@@ -43,8 +43,9 @@ struct Args {
     #[arg(long, default_value = "127.0.0.1", env = "CYMATIX_RERANK_HOST")]
     host: String,
 
-    /// Bind port (defaults to encoder_daemon port 11438).
-    #[arg(long, default_value_t = 11438, env = "CYMATIX_RERANK_PORT")]
+    /// Bind port (defaults to the encoder-daemon port 11440, which lanes
+    /// reserve for it; 11438 is the launcher UI).
+    #[arg(long, default_value_t = 11440, env = "CYMATIX_RERANK_PORT")]
     port: u16,
 
     /// Max token length per (query, doc) pair. Use 512..2048 for long-context rerankers

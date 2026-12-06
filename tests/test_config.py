@@ -246,9 +246,10 @@ def test_budget_foveated_toml_override(tmp_path):
 
 
 # ── [encoder_daemon] section (Fork 1 slice 1) ─────────────────────────
-# url="" (default) means "off" — every encoder seam stays in-process,
-# byte-identical to pre-daemon behavior. Mirrors the [server].upstream /
-# CYMATIX_SERVER_UPSTREAM three-part pattern above.
+# url="" (default) means "off" — rerank scores in-process. A set url points
+# the cross-encoder rerank seam at a remote server (native/rerank-daemon);
+# the Python daemon and its dense/SPLADE/SEMA routes were removed (#593).
+# Mirrors the [server].upstream / CYMATIX_SERVER_UPSTREAM pattern above.
 
 
 def test_encoder_daemon_url_default_is_empty():

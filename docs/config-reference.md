@@ -1496,19 +1496,18 @@ trigger_only = false
 
 ## `[encoder_daemon]`
 
-**Purpose.** Fork 1 slice 1 (`docs/design/2026-08-05-fork1-slice1-contract.md`):
-an optional shared process (`cymatix_context.encoder_daemon`) that owns one
-BGE-M3 + SPLADE + SEMA load behind localhost HTTP, so the dense, SPLADE, and
-SEMA seams in `cymatix_context/backends/` can encode through it instead of
-each holding their own weights. `url` empty (the default, and not present in
-the shipped `cymatix.toml`) means "off": every seam runs in-process exactly
-as before, so byte-identical-when-off holds for free. Set `url` (or export
-`CYMATIX_ENCODER_URL`, which wins over the TOML value) to point at a running
-daemon, e.g. `"http://127.0.0.1:11440"` (the daemon's default port; 11439 is
-`[server] bench_port` — the two must not collide, see issue #376). Timeouts,
-the micro-batch window,
-and the circuit-breaker retry cooldown are env-tunable constants in
-`encoder_client.py` for this slice, not config surface.
+**Purpose.** Points the cross-encoder rerank seam (`[retrieval]
+rerank_enabled` with a neural `rerank_model`) at a separate server that
+speaks `GET /ready` and `POST /encode/rerank`, such as the Rust
+`native/rerank-daemon` (#602). `url` empty (the default, and not present in
+the shipped `cymatix.toml`) means "off": rerank scores in-process. Set `url`
+(or export `CYMATIX_ENCODER_URL`, which wins over the TOML value), e.g.
+`"http://127.0.0.1:11440"` (the port lanes reserve for it; 11439 is
+`[server] bench_port`, see issue #376). Timeouts and the circuit-breaker
+retry cooldown are env-tunable constants in `encoder_client.py`, not config
+surface. Until 0.13.1 the same url also routed dense, SPLADE and SEMA to the
+Python `cymatix_context.encoder_daemon`; that daemon and those routes were
+removed in #593 (last tree with them: tag `tombstone/encoders-v0.13.1`).
 
 **Keys.**
 
@@ -1527,7 +1526,8 @@ url = "http://127.0.0.1:11440"
 
 **Cross-refs.** `cymatix_context/config.py` (`EncoderDaemonConfig`),
 `cymatix_context/backends/encoder_client.py` (`active_url`, `configure`),
-`cymatix_context/encoder_daemon.py` (`create_encoder_app`, `main`).
+`cymatix_context/backends/rerank_backend.py` (`_remote_scores`),
+`native/rerank-daemon/`.
 
 ---
 

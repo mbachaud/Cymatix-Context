@@ -1505,17 +1505,17 @@ class HeadroomConfig:
 
 @dataclass
 class EncoderDaemonConfig:
-    """[encoder_daemon] — optional shared BGE-M3/SPLADE/SEMA process (Fork 1 slice 1).
+    """[encoder_daemon] — remote cross-encoder rerank server (#593 keeps this).
 
-    ``url`` empty (default) means "off": every encoder seam (dense, SPLADE,
-    SEMA) runs in-process exactly as before — the off-state is the dataclass
-    default, so byte-identical-when-off holds for free. Set ``url`` to point
-    ``cymatix_context.backends.encoder_client`` at a running
-    ``cymatix_context.encoder_daemon`` process (e.g.
-    "http://127.0.0.1:11440"); leave it empty, or leave
-    ``CYMATIX_ENCODER_URL`` unset, to keep current behavior untouched.
-    Timeouts / batch windows / retry cooldowns are env-tunable constants in
-    ``encoder_client.py``, not config surface, for this slice.
+    ``url`` (env ``CYMATIX_ENCODER_URL`` wins) points the cross-encoder
+    rerank seam (``[retrieval] rerank_enabled``, ``backends/rerank_backend``)
+    at a server for ``POST /encode/rerank``, such as
+    ``native/rerank-daemon`` (#602). Empty (the default) scores rerank
+    in-process. The Python ``cymatix_context.encoder_daemon`` and the dense,
+    SPLADE and SEMA remote paths were removed (#593; last tree with them:
+    tag ``tombstone/encoders-v0.13.1``), so nothing else reads this url.
+    Timeouts and the retry cooldown are env-tunable constants in
+    ``backends/encoder_client.py``.
     """
 
     url: str = ""
@@ -1828,12 +1828,18 @@ _RETIRED_KNOBS = (
     ("ingestion.dense_embed_on_ingest", lambda c: bool(c.ingestion.dense_embed_on_ingest)),
     ("ingestion.splade_enabled", lambda c: bool(c.ingestion.splade_enabled)),
     ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
-    ("encoder_daemon.url", lambda c: bool((c.encoder_daemon.url or "").strip())),
+    # [encoder_daemon] url is NOT retired: it also points the cross-encoder
+    # rerank seam at native/rerank-daemon (#602). Its dense/SPLADE/SEMA
+    # routing goes away with those encoders, which are retired above.
     ("retrieval.cover_walk_enabled", lambda c: bool(c.retrieval.cover_walk_enabled)),
     ("retrieval.pki_enabled", lambda c: bool(c.retrieval.pki_enabled)),
     ("retrieval.fusion_mode", lambda c: c.retrieval.fusion_mode == "additive"),
     ("retrieval.blend_mode", lambda c: c.retrieval.blend_mode == "legacy"),
 )
+
+# Retired knobs whose code path is already gone: the key still parses (so old
+# configs load) but nothing reads it, and the warning says so.
+_REMOVED_KNOBS: frozenset = frozenset()
 
 _RETIRED_WARNED: set = set()
 
@@ -1860,11 +1866,17 @@ def _warn_retired_knobs(cfg: CymatixConfig) -> CymatixConfig:
         if key in _RETIRED_WARNED:
             continue
         _RETIRED_WARNED.add(key)
-        msg = (
-            f"{key} is deprecated and will be removed in the next release "
-            f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
-            f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
-        )
+        if key in _REMOVED_KNOBS:
+            msg = (
+                f"{key} has been removed (issue {RETIRED_KNOBS_ISSUE}) and is "
+                f"ignored. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+            )
+        else:
+            msg = (
+                f"{key} is deprecated and will be removed in the next release "
+                f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
+                f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+            )
         log.warning(msg)
         warnings.warn(msg, DeprecationWarning, stacklevel=3)
     return cfg
@@ -1952,7 +1964,7 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
                 os.environ["CYMATIX_SERVER_UPSTREAM_TIMEOUT"],
             )
 
-    # Encoder daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
+    # Rerank daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
     # an empty/unset env var never disables a toml-configured url; only a
     # non-empty value overrides.
     if os.environ.get("CYMATIX_ENCODER_URL"):
@@ -2108,8 +2120,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             swap_db_roots=list(s.get("swap_db_roots", cfg.server.swap_db_roots)),
         )
 
-    # Encoder daemon (Fork 1 slice 1) — parsed BEFORE _apply_env_overrides so
-    # CYMATIX_ENCODER_URL can win over a toml value below.
+    # [encoder_daemon] (rerank-only since #593) — parsed BEFORE
+    # _apply_env_overrides so CYMATIX_ENCODER_URL can win over a toml value.
     if "encoder_daemon" in raw:
         e = raw["encoder_daemon"]
         _warn_unknown("encoder_daemon", e, EncoderDaemonConfig)
