@@ -129,7 +129,7 @@ fn build_session(args: &Args) -> Result<(Session, String, bool)> {
         .commit_from_file(&args.model)
         .with_context(|| format!("failed to load ONNX model: {}", args.model.display()))?;
 
-    let has_token_type_ids = session.inputs.iter().any(|i| i.name == "token_type_ids");
+    let has_token_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
     Ok((session, provider, has_token_type_ids))
 }
 
@@ -209,37 +209,41 @@ async fn encode_rerank(
         let mask_arr = Array2::from_shape_vec((batch, seq_len), attn_mask)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-        let sess = st.session.lock().await;
+        let mut sess = st.session.lock().await;
+        let ids_val = ort::value::TensorRef::from_array_view(&ids_arr)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let mask_val = ort::value::TensorRef::from_array_view(&mask_arr)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         let outputs = if st.has_token_type_ids {
             let type_arr = Array2::from_shape_vec((batch, seq_len), type_ids)
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            let type_val = ort::value::TensorRef::from_array_view(&type_arr)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
             sess.run(ort::inputs![
-                "input_ids" => ids_arr,
-                "attention_mask" => mask_arr,
-                "token_type_ids" => type_arr
-            ]
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?)
+                "input_ids" => ids_val,
+                "attention_mask" => mask_val,
+                "token_type_ids" => type_val
+            ])
         } else {
             sess.run(ort::inputs![
-                "input_ids" => ids_arr,
-                "attention_mask" => mask_arr
-            ]
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?)
+                "input_ids" => ids_val,
+                "attention_mask" => mask_val
+            ])
         }
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("ort run error: {e}")))?;
 
-        let logits = outputs[0]
+        let (shape, data) = outputs[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits: {e}")))?;
 
-        let shape = logits.shape();
         if shape.len() == 2 && shape[1] >= 1 {
-            let col = shape[1] - 1;
-            for b in 0..shape[0] {
-                all_scores.push(logits[[b, col]]);
+            let cols = shape[1] as usize;
+            let rows = shape[0] as usize;
+            for b in 0..rows {
+                all_scores.push(data[b * cols + (cols - 1)]);
             }
         } else {
-            all_scores.extend(logits.iter().copied());
+            all_scores.extend_from_slice(data);
         }
     }
 

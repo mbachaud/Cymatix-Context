@@ -13,22 +13,27 @@ Speaks the exact same HTTP JSON contract (`/health`, `/ready`, `POST /encode/rer
 
 ## Build & Run (Windows RTX 3080 Ti)
 
+Uses `ort`'s `load-dynamic` feature so it builds cleanly on **both** `x86_64-pc-windows-gnu` and `x86_64-pc-windows-msvc` without downloading static `ort-sys` binaries. Point `ORT_DYLIB_PATH` at `onnxruntime.dll` (CUDA GPU build from `onnxruntime-gpu` or Microsoft's ONNX Runtime GPU release zip).
+
 ```powershell
-# 1. Build with CUDA Execution Provider
+# 1. Build with CUDA Execution Provider (works on default gnu OR +stable-x86_64-pc-windows-msvc)
 cd native\rerank-daemon
 cargo build --release --features cuda
 
-# 2. Export a long-context reranker (recommended: bge-reranker-v2-m3 or ModernBERT) to ONNX
+# 2. Point ORT_DYLIB_PATH at your onnxruntime.dll (CUDA build for 3080 Ti, or .venv CPU dll for smoke test)
+$env:ORT_DYLIB_PATH = "F:\Projects\cymatix-context\.venv\Lib\site-packages\onnxruntime\capi\onnxruntime.dll"
+
+# 3. Export a long-context reranker (recommended: bge-reranker-v2-m3 or ModernBERT) to ONNX
 #    using optimum-cli:
 #    optimum-cli export onnx --model BAAI/bge-reranker-v2-m3 --task text-classification --fp16 .\models\bge-reranker-v2-m3-onnx
 
-# 3. Start the daemon
+# 4. Start the daemon
 .\target\release\cymatix-rerank-daemon.exe `
   --model .\models\bge-reranker-v2-m3-onnx\model.onnx `
   --tokenizer .\models\bge-reranker-v2-m3-onnx\tokenizer.json `
   --max-length 1024 `
   --port 11438
 
-# 4. Point cymatix-context at it
+# 5. Point cymatix-context at it
 $env:CYMATIX_ENCODER_DAEMON_URL = "http://127.0.0.1:11438"
 ```
