@@ -427,7 +427,12 @@ fn build_from_sqlite_with_schema(
         writer
             .commit()
             .map_err(|e| format!("commit tantivy index: {e}"))?;
-        drop(writer);
+        // Merges run on background threads that outlive drop(writer) and keep
+        // files in the directory open; on Windows the caller's atomic rename of
+        // the finished sidecar then fails with "Access is denied".
+        writer
+            .wait_merging_threads()
+            .map_err(|e| format!("wait for tantivy merges: {e}"))?;
     } else {
         let (schema, gene_id_field, body_field) = build_schema_v1(TOKENIZER_NAME);
         let index = Index::create_in_dir(dir_path, schema)
@@ -473,7 +478,10 @@ fn build_from_sqlite_with_schema(
         writer
             .commit()
             .map_err(|e| format!("commit tantivy index: {e}"))?;
-        drop(writer);
+        // See the v2 branch: wait for background merges before returning.
+        writer
+            .wait_merging_threads()
+            .map_err(|e| format!("wait for tantivy merges: {e}"))?;
     }
 
     Ok((count, t0.elapsed().as_secs_f64()))
