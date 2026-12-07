@@ -891,6 +891,9 @@ which stay additive) lives in
 | `rerank_enabled` | `bool` | `true` | Master switch; true with model-free "coverage" rerank by default |
 | `rerank_depth` | `int` | `50` | Candidates fed through the reranker before the pool is cut back to max_genes. Must be >= 1 (enforced in __post_init__) — rerank over zero candidates is a config error, not a silent no-op. |
 | `rerank_model` | `str` | `"coverage"` | Model-free Rust/Python coverage rerank by default (no neural model loaded) |
+| `rerank_cascade_depths` | `List[int]` | `[]` | EXPERIMENTAL opt-in cross-encoder depth cascade (retrieval/xenc_cascade.py). Empty list = off (the single-shot rerank_depth pass above, unchanged). e.g. [24, 50, 200]: score fused ranks 1-24, widen to 25-50 and then 51-200 only while the best score is below rerank_cascade_tau; the deepest depth replaces rerank_depth as the pool width. Ignored for rerank_model "coverage". |
+| `rerank_cascade_tau` | `float` | `3.6` | In the scorer's own units: raw logits from the Rust rerank daemon (3.6 = the #607 harness value for bge-reranker-v2-m3), sigmoid probabilities from the in-process rerank_backend. |
+| `rerank_pair_text` | `str` | `"summary"` | Pair text the cross-encoder scores: "summary" = summary [domains] (#341 form) or "query_window" = [source_id] + query-centred body snippet. |
 | `filing_scope_enabled` | `bool` | `false` | Opt-in profile-specific parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12). Keep false for multi-folder email/chat/code corpora. |
 | `long_query_fts5_min_terms` | `int` | `10` | Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries with >= N non-stopword terms fall back to FTS5 Porter stemming + OR matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp). |
 | `long_query_fts5_fallback` | `bool` | `true` |  |

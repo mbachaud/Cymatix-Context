@@ -1119,6 +1119,19 @@ class RetrievalConfig:
     # zero candidates is a config error, not a silent no-op.
     rerank_depth: int = 50
     rerank_model: str = "coverage"          # Model-free Rust/Python coverage rerank by default (no neural model loaded)
+    # EXPERIMENTAL opt-in cross-encoder depth cascade (retrieval/xenc_cascade.py).
+    # Empty list = off (the single-shot rerank_depth pass above, unchanged).
+    # e.g. [24, 50, 200]: score fused ranks 1-24, widen to 25-50 and then 51-200
+    # only while the best score is below rerank_cascade_tau; the deepest depth
+    # replaces rerank_depth as the pool width. Ignored for rerank_model "coverage".
+    rerank_cascade_depths: List[int] = field(default_factory=list)
+    # In the scorer's own units: raw logits from the Rust rerank daemon
+    # (3.6 = the #607 harness value for bge-reranker-v2-m3), sigmoid
+    # probabilities from the in-process rerank_backend.
+    rerank_cascade_tau: float = 3.6
+    # Pair text the cross-encoder scores: "summary" = summary [domains]
+    # (#341 form) or "query_window" = [source_id] + query-centred body snippet.
+    rerank_pair_text: str = "summary"
     # Opt-in profile-specific parent-folder entity+period pre-filter for
     # filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12).
     # Keep false for multi-folder email/chat/code corpora.
@@ -1229,6 +1242,18 @@ class RetrievalConfig:
         if self.rerank_depth < 1:
             raise ValueError(
                 f"[retrieval] rerank_depth must be >= 1, got {self.rerank_depth}"
+            )
+        _cd = list(self.rerank_cascade_depths or [])
+        if any(int(d) < 1 for d in _cd) or any(b <= a for a, b in zip(_cd, _cd[1:])):
+            raise ValueError(
+                "[retrieval] rerank_cascade_depths must be strictly increasing "
+                f"positive ints, got {self.rerank_cascade_depths!r}"
+            )
+        from .retrieval.xenc_cascade import PAIR_TEXT_MODES
+        if self.rerank_pair_text not in PAIR_TEXT_MODES:
+            raise ValueError(
+                f"[retrieval] rerank_pair_text must be one of {PAIR_TEXT_MODES}, "
+                f"got {self.rerank_pair_text!r}"
             )
 
         # blend_mode="legacy" deprecation (2026-07-13 council 3/3 CONCUR,
@@ -2398,6 +2423,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             rerank_enabled=bool(r.get("rerank_enabled", cfg.retrieval.rerank_enabled)),
             rerank_depth=int(r.get("rerank_depth", cfg.retrieval.rerank_depth)),
             rerank_model=str(r.get("rerank_model", cfg.retrieval.rerank_model)),
+            rerank_cascade_depths=[int(d) for d in r.get("rerank_cascade_depths", cfg.retrieval.rerank_cascade_depths)],
+            rerank_cascade_tau=float(r.get("rerank_cascade_tau", cfg.retrieval.rerank_cascade_tau)),
+            rerank_pair_text=str(r.get("rerank_pair_text", cfg.retrieval.rerank_pair_text)),
             filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
             long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
             long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
