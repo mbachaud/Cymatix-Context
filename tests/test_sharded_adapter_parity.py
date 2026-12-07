@@ -203,6 +203,9 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # per shard before the router's cross-shard merge. The adapter never
     # scores pairs itself.
     "_rerank_effective", "_score_rerank",
+    # Opt-in cross-encoder depth cascade on the same seam: also called on
+    # `self` inside each per-shard query_docs, never by the adapter.
+    "_rerank_pool_depth", "_cascade_active", "_score_cascade", "_rerank_pair_texts",
     # W2.2 eps_band_coverage (PR #428): distinct-query-term coverage over
     # the fused head. Same shape again — called on `self` inside each
     # per-shard KnowledgeStore.query_docs against that shard's `genes`
