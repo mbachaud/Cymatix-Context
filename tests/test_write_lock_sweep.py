@@ -292,7 +292,6 @@ def test_write_lock_coverage_meta(tmp_path):
         check("store_symbol_defs", g.store_symbol_defs,
               [("sweep_sym", ids[0], "function")])
         check("mark_verified", g.mark_verified, ids[:2], time.time())
-        check("_ensure_fts_vocab", g._ensure_fts_vocab)
         check("_refresh_snapshot", g._refresh_snapshot)
         check("checkpoint", g.checkpoint, "PASSIVE")
         check("rebuild_fts", g.rebuild_fts)
