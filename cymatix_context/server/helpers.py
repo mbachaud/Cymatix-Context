@@ -93,6 +93,12 @@ def build_admin_auth(config: CymatixConfig):
     """
 
     async def _require_admin_token(request: Request) -> None:
+        sec = getattr(getattr(request.app, "state", None), "security", None)
+        principal = getattr(request.state, "principal", None)
+        if principal is not None and sec is not None:
+            roles = getattr(principal, "roles", ()) or ()
+            if getattr(sec, "authz_plugins", None) or "admin" in roles or "org_admin" in roles:
+                return
         token = config.server.admin_token
         if not token:
             return
@@ -284,6 +290,7 @@ def _compute_know_or_miss_block(
     cymatix: "CymatixContextManager",
     window,  # ContextWindow
     query: str,
+    query_scope=None,
 ):
     """Run the Stage 6 know/miss discriminator for a finished /context turn.
 
@@ -479,7 +486,14 @@ def _compute_know_or_miss_block(
         )
         health_status = getattr(window.context_health, "status", "")
         if genes_expressed_n < 3 and health_status not in ("abstain", "denatured"):
-            cold_targets = cymatix._cold_tier_peek(query, k=3, min_cosine=0.4)
+            try:
+                cold_targets = cymatix._cold_tier_peek(
+                    query, k=3, min_cosine=0.4, query_scope=query_scope,
+                )
+            except TypeError:
+                if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                    raise
+                cold_targets = cymatix._cold_tier_peek(query, k=3, min_cosine=0.4)
             cymatix._last_cold_peek_targets = list(cold_targets)
     except Exception:
         log.debug("Stage-7 cold-tier peek failed", exc_info=True)
@@ -974,6 +988,7 @@ async def _stream_and_tee(
     cymatix: CymatixContextManager,
     user_query: str,
     background_tasks,
+    allow_learn: bool = True,
 ):
     """
     Stream chunks from upstream to client while accumulating the
@@ -1055,7 +1070,7 @@ async def _stream_and_tee(
 
     # Stream is complete -- fire background persistence
     full_response = "".join(accumulated)
-    if full_response and not _learn_disabled():
+    if full_response and allow_learn and not _learn_disabled():
         background_tasks.add_task(cymatix.learn, user_query, full_response)
 
     # Token accounting -- prefer authoritative usage if upstream provided it,
@@ -1091,6 +1106,7 @@ async def _forward_and_replicate(
     cymatix: CymatixContextManager,
     user_query: str,
     background_tasks,
+    allow_learn: bool = True,
 ):
     """Forward non-streaming request, then persist."""
     _t0 = time.monotonic()
@@ -1120,7 +1136,7 @@ async def _forward_and_replicate(
     content = ""
     if choices:
         content = choices[0].get("message", {}).get("content", "")
-        if content and not _learn_disabled():
+        if content and allow_learn and not _learn_disabled():
             background_tasks.add_task(cymatix.learn, user_query, content)
 
     # Token accounting -- exact if usage was provided, else estimated.

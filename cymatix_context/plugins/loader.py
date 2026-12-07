@@ -84,7 +84,10 @@ def _requires_core_problem(spec: Any) -> Optional[str]:
 
 _ENTRY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*):([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)$")
 _MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
-_CAPABILITIES = frozenset({"cli", "services", "routes", "panels", "menu", "status"})
+_CAPABILITIES = frozenset({
+    "cli", "services", "routes", "panels", "menu", "status",
+    "auth", "authz", "retrieval_scope", "audit", "ingest_policy", "server_routes", "classify_route",
+})
 _ALLOW_UNSIGNED_ENV = "CYMATIX_ALLOW_UNSIGNED_PLUGINS"
 
 

@@ -32,14 +32,28 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
         t = getattr(app.state, "packet_tracer", None)
         return t if t is not None and t.enabled else None
 
+    def _caller_org_constraint(request: Request) -> Optional[str]:
+        principal = getattr(request.state, "principal", None)
+        if principal is None or getattr(principal, "auth_method", "anonymous") == "anonymous":
+            return None
+        roles = set(getattr(principal, "roles", ()) or ())
+        if "org_admin" in roles or "admin" in roles:
+            return None
+        return getattr(principal, "org_id", None)
+
     @app.post("/trace/action", dependencies=_admin_auth)
     async def trace_action(body: ActionBody, request: Request):
         tracer = _tracer()
         if tracer is None:
             return JSONResponse({"error": "tracing disabled"}, status_code=404)
         from ..telemetry.trace import parse_traceparent
+        eff_sid = body.session_id
+        caller_org = _caller_org_constraint(request)
+        if caller_org and eff_sid and not eff_sid.startswith(f"{caller_org}:"):
+            principal = request.state.principal
+            eff_sid = f"{caller_org}:{principal.subject}:{eff_sid}"
         rec = tracer.emit_action(
-            body.session_id, body.tool_name, body.args, packet_id=body.packet_id,
+            eff_sid, body.tool_name, body.args, packet_id=body.packet_id,
             traceparent=parse_traceparent(request.headers.get("traceparent")),
         )
         if rec is None:
@@ -48,17 +62,27 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
 
     # Registered before the {packet_id} route so "recent" is not captured by it.
     @app.get("/trace/recent", dependencies=_admin_auth)
-    async def trace_recent(session_id: Optional[str] = None, limit: int = 20,
+    async def trace_recent(request: Request, session_id: Optional[str] = None, limit: int = 20,
                            event: Optional[str] = None):
         tracer = _tracer()
         if tracer is None:
             return []
-        return tracer.recent(session_id=session_id, limit=limit, event=event)
+        caller_org = _caller_org_constraint(request)
+        rows = tracer.recent(session_id=session_id, limit=limit, event=event)
+        if caller_org is not None:
+            prefix = f"{caller_org}:"
+            rows = [r for r in rows if str(r.get("session_id") or "").startswith(prefix)]
+        return rows
 
     @app.get("/trace/{packet_id}", dependencies=_admin_auth)
-    async def trace_get(packet_id: str):
+    async def trace_get(packet_id: str, request: Request):
         tracer = _tracer()
         rec = tracer.get(packet_id) if tracer is not None else None
         if rec is None:
             return JSONResponse({"error": "trace not found"}, status_code=404)
+        caller_org = _caller_org_constraint(request)
+        if caller_org is not None:
+            sid = str(rec.get("session_id") or "")
+            if not sid.startswith(f"{caller_org}:"):
+                return JSONResponse({"error": "trace not found"}, status_code=404)
         return rec

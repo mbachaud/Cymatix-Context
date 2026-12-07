@@ -17,6 +17,7 @@ from .helpers import (
     _normalize_identity_token,
     build_admin_auth,
 )
+from .security import _PayloadTooLarge
 
 log = logging.getLogger("cymatix.server")
 
@@ -45,6 +46,8 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
 
         try:
             data = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             return JSONResponse(
                 {"error": "Request body must be valid JSON"},
@@ -92,6 +95,51 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 status_code=400,
             )
 
+        principal = getattr(request.state, "principal", None)
+        is_authed = principal is not None and getattr(principal, "auth_method", "anonymous") != "anonymous"
+        sec_runtime = getattr(getattr(app, "state", None), "security", None)
+        if is_authed:
+            roles = set(getattr(principal, "roles", ()) or ())
+            if "org_admin" not in roles and "admin" not in roles:
+                # Verified non-global principal unconditionally controls attribution identity.
+                org_id = _normalize_identity_token(getattr(principal, "org_id", None))
+                party_id = _normalize_identity_token(getattr(principal, "party_id", None))
+                participant_id = getattr(principal, "participant_id", None)
+                agent_id = getattr(principal, "agent_id", None)
+                if not participant_handle and getattr(principal, "subject", None):
+                    participant_handle = _normalize_identity_token(principal.subject)
+            else:
+                if getattr(principal, "org_id", None) and not org_id:
+                    org_id = _normalize_identity_token(principal.org_id)
+                if getattr(principal, "party_id", None) and not party_id:
+                    party_id = _normalize_identity_token(principal.party_id)
+            if sec_runtime is not None and getattr(sec_runtime, "scope_plugins", None):
+                if not org_id:
+                    return JSONResponse(
+                        {"error": "Authenticated principal lacks org_id for scoped ingest"},
+                        status_code=403,
+                    )
+                local_federation = True
+                if not party_id and not participant_id:
+                    party_id = f"org:{org_id}"
+
+        if sec_runtime is not None and getattr(sec_runtime, "ingest_plugins", None):
+            decision = sec_runtime.evaluate_ingest_policy(
+                content, str(content_type or "text"), metadata if isinstance(metadata, dict) else None, principal,
+            )
+            if not decision.allowed:
+                request.state.audit_reason = decision.reason or "ingest_policy_denied"
+                return JSONResponse(
+                    {"error": decision.reason or "Ingest blocked by policy"},
+                    status_code=403,
+                )
+            if decision.content is not None:
+                content = decision.content
+            if decision.metadata_patch:
+                merged_meta = dict(metadata) if isinstance(metadata, dict) else {}
+                merged_meta.update(decision.metadata_patch)
+                metadata = merged_meta
+
         if local_federation and not participant_id:
             user_handle, default_device, default_org, agent_handle = (
                 _local_attribution_defaults()
@@ -136,15 +184,18 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 status_code=422,
             )
 
+        request.state.audit_resource_ids = tuple(gene_ids)
+
         # Attribution -- additive, never fails the ingest.
         attributed = 0
-        if participant_id or party_id:
+        if participant_id or party_id or org_id:
+            attr_party = party_id or (f"org:{org_id}" if org_id and not participant_id else None)
             for gid in gene_ids:
                 try:
                     result = registry.attribute_gene(
                         gene_id=gid,
                         participant_id=participant_id,
-                        party_id=party_id,
+                        party_id=attr_party,
                         org_id=org_id,
                         agent_id=agent_id,
                         authored_tz=authored_tz,
@@ -158,7 +209,7 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                     )
 
         response = {"gene_ids": gene_ids, "count": len(gene_ids)}
-        if participant_id or party_id:
+        if participant_id or party_id or org_id:
             response["attributed"] = attributed
         return response
 

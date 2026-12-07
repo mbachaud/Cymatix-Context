@@ -51,6 +51,7 @@ from .exceptions import PromoterMismatch
 from .hardware import SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .backends.sema_codec import decode_embedding, sema_vec_to_blob
+from .plugins.api import QueryScope
 from .retrieval.measurement import current_capture, current_retrieval, trace_retrieval
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,104 @@ log = logging.getLogger(__name__)
 #: Writer connection busy_timeout (ms). The cover-index background build
 #: temporarily raises it (storage.ddl._WRITER_BUILD_BUSY_MS).
 WRITER_BUSY_MS = 30000
+
+
+def filter_gene_ids_by_scope(
+    cur: Any,
+    gene_ids: Iterable[str],
+    query_scope: Optional[QueryScope],
+) -> set[str]:
+    """Return the subset of *gene_ids* permitted by *query_scope* (fail-closed)."""
+    ids = [gid for gid in dict.fromkeys(gene_ids) if gid]
+    if not ids:
+        return set()
+    if query_scope is None or query_scope.is_unrestricted:
+        return set(ids)
+    if query_scope.deny_all:
+        return set()
+
+    has_attr = True
+    try:
+        has_attr = bool(cur.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='gene_attribution'"
+        ).fetchone()[0])
+    except Exception:
+        has_attr = False
+
+    if not has_attr and not query_scope.allow_unattributed:
+        return set()
+
+    attr_map: Dict[str, Tuple[Optional[str], Optional[str], Optional[str]]] = {}
+    if has_attr:
+        for _ph, _batch in _iter_in_batches(ids):
+            rows = cur.execute(
+                f"SELECT gene_id, org_id, party_id, participant_id "
+                f"FROM gene_attribution WHERE gene_id IN ({_ph})",
+                _batch,
+            ).fetchall()
+            for r in rows:
+                attr_map[r["gene_id"]] = (r["org_id"], r["party_id"], r["participant_id"])
+
+    need_doc_meta = bool(query_scope.denied_source_kinds) or query_scope.allowed_acl_tags is not None
+    doc_meta_map: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
+    if need_doc_meta:
+        for _ph, _batch in _iter_in_batches(ids):
+            rows = cur.execute(
+                f"SELECT gene_id, source_kind, promoter FROM genes WHERE gene_id IN ({_ph})",
+                _batch,
+            ).fetchall()
+            for r in rows:
+                doc_meta_map[r["gene_id"]] = (r["source_kind"], r["promoter"])
+
+    denied_kinds = set(query_scope.denied_source_kinds or ())
+    allowed_acl = (
+        set(query_scope.allowed_acl_tags)
+        if query_scope.allowed_acl_tags is not None
+        else None
+    )
+
+    allowed: set[str] = set()
+    for gid in ids:
+        attr = attr_map.get(gid)
+        if attr is None:
+            if not query_scope.allow_unattributed:
+                continue
+        else:
+            org_id, party_id, participant_id = attr
+            if query_scope.org_id is not None and org_id != query_scope.org_id:
+                continue
+            if query_scope.party_id is not None and party_id != query_scope.party_id:
+                continue
+            if query_scope.participant_id is not None and participant_id != query_scope.participant_id:
+                continue
+
+        if need_doc_meta:
+            source_kind, raw_promoter = doc_meta_map.get(gid, (None, None))
+            if denied_kinds and source_kind in denied_kinds:
+                continue
+            if allowed_acl is not None:
+                doc_tags: set[str] = set()
+                if raw_promoter:
+                    try:
+                        parsed = json_loads(raw_promoter) if isinstance(raw_promoter, str) else raw_promoter
+                        if isinstance(parsed, dict):
+                            meta_dict = parsed.get("metadata")
+                            raw_acl = (
+                                meta_dict.get("acl_tags")
+                                if isinstance(meta_dict, dict)
+                                else None
+                            )
+                            if raw_acl is None:
+                                raw_acl = parsed.get("acl_tags")
+                            if isinstance(raw_acl, list):
+                                doc_tags = {str(t) for t in raw_acl if t is not None}
+                    except Exception:
+                        doc_tags = set()
+                if not (doc_tags & allowed_acl):
+                    continue
+
+        allowed.add(gid)
+    return allowed
 
 # W2.2-narrow (eps_band_coverage): how deep into the fused head the
 # distinct-term coverage map is computed. The bands that can move delivery
@@ -1920,6 +2019,8 @@ class KnowledgeStore:
         query_text: str,
         k: int = 3,
         min_cosine: float = 0.15,
+        *,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[Gene]:
         """Search heterochromatin-tier documents by ΣĒMA cosine similarity.
 
@@ -1992,7 +2093,16 @@ class KnowledgeStore:
             cache = self._cold_sema_cache
             sims = cache["matrix"] @ q  # (N,20) @ (20,) → (N,)
 
-            # Sort descending, filter by threshold, take top-k
+            if query_scope is not None and query_scope.deny_all:
+                return []
+
+            allowed_cold: Optional[set[str]] = None
+            if query_scope is not None and not query_scope.is_unrestricted:
+                allowed_cold = filter_gene_ids_by_scope(
+                    self.read_conn.cursor(), cache["gene_ids"], query_scope,
+                )
+
+            # Sort descending, filter by threshold and scope, take top-k
             top_idx = np.argsort(sims)[::-1]
             selected_ids: List[str] = []
             selected_sims: Dict[str, float] = {}
@@ -2001,6 +2111,8 @@ class KnowledgeStore:
                 if sim < min_cosine:
                     break  # Sorted descending — once below threshold, stop
                 gid = cache["gene_ids"][idx]
+                if allowed_cold is not None and gid not in allowed_cold:
+                    continue
                 selected_ids.append(gid)
                 selected_sims[gid] = sim
                 if len(selected_ids) >= k:
@@ -2023,7 +2135,7 @@ class KnowledgeStore:
             # Fetch full Document objects (content is preserved thanks to C.1)
             genes: List[Gene] = []
             for gid in selected_ids:
-                gene = self.get_doc(gid)
+                gene = self.get_doc(gid, query_scope=query_scope)
                 if gene is not None:
                     genes.append(gene)
 
@@ -3229,6 +3341,7 @@ class KnowledgeStore:
         measurement: Any,
         use_sr: Optional[bool],
         use_entity_graph: Optional[bool],
+        query_scope: Optional[QueryScope] = None,
     ) -> bool:
         """Whether this call may keep the tag tiers in Rust ("compact" mode).
 
@@ -3254,6 +3367,8 @@ class KnowledgeStore:
                 or self._bm25_prefilter_enabled or not self._fts_available):
             return False
         if party_id is not None:
+            return False
+        if query_scope is not None and not query_scope.is_unrestricted:
             return False
         sr_on = self._sr_enabled if use_sr is None else bool(use_sr)
         eg_on = (self._entity_graph_retrieval_enabled if use_entity_graph is None
@@ -4247,6 +4362,7 @@ class KnowledgeStore:
         rerank_combinator: Optional[str] = None,
         query_text: Optional[str] = None,
         rerank_override: Optional[bool] = None,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[Gene]:
         """
         Find documents matching the given tags signals.
@@ -4329,6 +4445,13 @@ class KnowledgeStore:
                 pass
 
         self._refresh_snapshot()  # See latest WAL state (external thinning, deletes)
+        if query_scope is not None and query_scope.deny_all:
+            with self._last_query_scores_lock:
+                self.last_query_scores = {}
+                self.last_tier_contributions = {}
+                self.last_ranked_ids = []
+                self.last_signal_timings = {}
+            return []
         cur = self.read_conn.cursor()  # Read path — avoids WAL lock contention
         limit = max_genes * 2
         # A4 / #205: Tier-3 FTS content-search fetch depth. Override (config
@@ -4392,6 +4515,7 @@ class KnowledgeStore:
         # target and the overlap pool are known.
         _compact = self._compact_tiers_possible(
             party_id, _measurement, use_sr, use_entity_graph,
+            query_scope=query_scope,
         )
         fuser = _Fuser(
             k=self._rrf_k,
@@ -5791,6 +5915,25 @@ class KnowledgeStore:
             except Exception:
                 log.warning("parent fingerprint aggregation failed", exc_info=True)
 
+        if query_scope is not None and not query_scope.is_unrestricted and gene_scores:
+            _allowed_scope_ids = filter_gene_ids_by_scope(
+                cur, gene_scores.keys(), query_scope,
+            )
+            gene_scores = {g: s for g, s in gene_scores.items() if g in _allowed_scope_ids}
+            tier_contrib = {g: c for g, c in tier_contrib.items() if g in _allowed_scope_ids}
+            rerank_additive = {g: v for g, v in rerank_additive.items() if g in _allowed_scope_ids}
+            rerank_by_class = {
+                cls: {g: v for g, v in members.items() if g in _allowed_scope_ids}
+                for cls, members in rerank_by_class.items()
+            }
+            if not gene_scores:
+                with self._last_query_scores_lock:
+                    self.last_query_scores = {}
+                    self.last_tier_contributions = {}
+                    self.last_ranked_ids = []
+                    self.last_signal_timings = dict(_sig_ms)
+                return []
+
         # Expose scores + per-tier breakdown for score-gated retrieval in
         # context_manager + the activation profiler bench. Both writes
         # need to be under the same lock — concurrent /context calls
@@ -6188,6 +6331,10 @@ class KnowledgeStore:
         # snapshot (#342 invariant: edge evidence accrues from the fused
         # order) and BEFORE the last_ranked_ids publication so the final
         # basis and the delivered slice both see rescues.
+        if _cover_mass and query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+            _allowed_cw = filter_gene_ids_by_scope(cur, _cover_mass.keys(), query_scope)
+            _cover_mass = {k: v for k, v in _cover_mass.items() if k in _allowed_cw}
+
         if _cover_mass and self._cover_walk_append_slots > 0 and ranked_ids:
             _cw_K = min(int(max_genes), len(ranked_ids))
             _cw_slots = min(self._cover_walk_append_slots, _cw_K)
@@ -6296,6 +6443,11 @@ class KnowledgeStore:
         # Co-activation pull-forward
         _coact_t0 = time.monotonic()
         expanded = self._expand_coactivated(genes, limit=limit)
+        if query_scope is not None and not query_scope.is_unrestricted and expanded:
+            _allowed_exp = filter_gene_ids_by_scope(
+                cur, (g.gene_id for g in expanded), query_scope,
+            )
+            expanded = [g for g in expanded if g.gene_id in _allowed_exp]
         _sig("coact_expand", _coact_t0)
 
         # Dedupe while preserving order
@@ -6441,14 +6593,15 @@ class KnowledgeStore:
         model is unavailable; the row is stored with a NULL v2 column and a
         WARN is logged.
         """
-        from .backends.bgem3_codec import vec_to_blob
+        if precomputed is None and not self._dense_embed_on_ingest:
+            return None
 
         dim = self._dense_embedding_dim
         try:
+            from .backends.bgem3_codec import vec_to_blob
+
             if precomputed is not None:
                 return vec_to_blob(precomputed, dim)
-            if not self._dense_embed_on_ingest:
-                return None
             text = (content or "").strip()
             if not text:
                 return None
@@ -6558,6 +6711,7 @@ class KnowledgeStore:
         k: int = 500,
         party_id: Optional[str] = None,
         read_only: bool = False,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[tuple[str, float]]:
         """Stage 2 first-class dense recall.
 
@@ -6573,6 +6727,8 @@ class KnowledgeStore:
         (spec §13 punts it to a later release).
         """
         del party_id, read_only  # reserved; spec §13 explicitly defers sharding
+        if query_scope is not None and query_scope.deny_all:
+            return []
         if not self._dense_embedding_enabled:
             return []
         try:
@@ -6605,6 +6761,21 @@ class KnowledgeStore:
         # internally, so cosine values are computed at full precision and only
         # the *stored* matrix is halved. ``query_vec`` is small (1024,).
         sims = matrix @ query_vec
+        if query_scope is not None and not query_scope.is_unrestricted:
+            allowed_dense = filter_gene_ids_by_scope(
+                self.read_conn.cursor(), ids, query_scope,
+            )
+            if not allowed_dense:
+                return []
+            order = np.argsort(-sims)
+            out_hits: List[tuple[str, float]] = []
+            for idx in order:
+                gid = ids[int(idx)]
+                if gid in allowed_dense:
+                    out_hits.append((gid, float(sims[int(idx)])))
+                    if len(out_hits) >= int(k):
+                        break
+            return out_hits
         n = sims.shape[0]
         k_eff = min(int(k), n)
         if k_eff <= 0:
@@ -6632,6 +6803,7 @@ class KnowledgeStore:
         pool_size: int | None = None,
         rerank_combinator: Optional[str] = None,
         rerank_override: Optional[bool] = None,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[Gene]:
         """Stage 2 retrieval: parallel lex + dense recall, union, threshold cut.
 
@@ -6690,6 +6862,7 @@ class KnowledgeStore:
             # dense-ANN path (dense-on default) honors the classifier gate too;
             # the combinator runs inside this internal query_docs call.
             rerank_combinator=rerank_combinator,
+            query_scope=query_scope,
             # Issue #341 — double-rerank suppression: deliberately NO
             # query_text and NO rerank_override here. This call only builds the
             # lex recall pool; reranking it would burn a cross-encoder pass on
@@ -6706,6 +6879,7 @@ class KnowledgeStore:
         _ann_dense_t0 = time.monotonic()
         dense_hits = self.query_docs_dense_recall(
             query, k=pool_size, party_id=party_id, read_only=read_only,
+            query_scope=query_scope,
         )
         _ann_dense_ms = (time.monotonic() - _ann_dense_t0) * 1000.0
 
@@ -7458,17 +7632,35 @@ class KnowledgeStore:
 
     # ── Get single document ─────────────────────────────────────────────
 
-    def get_doc(self, gene_id: str) -> Optional[Gene]:
+    def get_doc(
+        self,
+        gene_id: str,
+        *,
+        query_scope: Optional[QueryScope] = None,
+    ) -> Optional[Gene]:
         # read_conn, not the shared writer: /context calls this while another
         # request's touch_genes holds _write_lock mid-UPDATE on conn, and two
         # threads on one connection hard-deadlock on py3.14 sqlite3.
+        if query_scope is not None and not query_scope.is_unrestricted:
+            if gene_id not in filter_gene_ids_by_scope(
+                self.read_conn.cursor(), [gene_id], query_scope,
+            ):
+                return None
         row = self.read_conn.execute(
             "SELECT * FROM genes WHERE gene_id = ?", (gene_id,)
         ).fetchone()
         return self._row_to_gene(row) if row else None
 
-    def get_source_documents(self, source_ids: List[str], *, party_id: Optional[str] = None) -> List[Gene]:
+    def get_source_documents(
+        self,
+        source_ids: List[str],
+        *,
+        party_id: Optional[str] = None,
+        query_scope: Optional[QueryScope] = None,
+    ) -> List[Gene]:
         """Read complete documents from selected sources using the source index."""
+        if query_scope is not None and query_scope.deny_all:
+            return []
         sources = sorted({source for source in source_ids if source})
         documents = []
         party_filter = ""
@@ -7484,11 +7676,21 @@ class KnowledgeStore:
                 batch + party_params,
             ).fetchall()
             documents.extend(self._row_to_gene(row) for row in rows)
+        if query_scope is not None and not query_scope.is_unrestricted and documents:
+            allowed = filter_gene_ids_by_scope(
+                self.read_conn.cursor(), (d.gene_id for d in documents), query_scope,
+            )
+            documents = [d for d in documents if d.gene_id in allowed]
         return sorted(documents, key=lambda d: (d.source_id, d.promoter.sequence_index or 0, d.gene_id))
 
     # ── Citation lookup (polymorphic with ShardedGenomeAdapter) ─────────
 
-    def get_citation_rows(self, gene_ids: List[str]) -> Dict[str, Dict]:
+    def get_citation_rows(
+        self,
+        gene_ids: List[str],
+        *,
+        query_scope: Optional[QueryScope] = None,
+    ) -> Dict[str, Dict]:
         """Return source_id + parsed promoter tags for a batch of gene_ids.
 
         Used by /context and packet-builder citation construction. Mirrors
@@ -7501,11 +7703,19 @@ class KnowledgeStore:
         """
         if not gene_ids:
             return {}
-        ph = ",".join("?" * len(gene_ids))
+        scoped_ids = list(gene_ids)
+        if query_scope is not None and not query_scope.is_unrestricted:
+            allowed = filter_gene_ids_by_scope(
+                self.read_conn.cursor(), scoped_ids, query_scope,
+            )
+            scoped_ids = [gid for gid in scoped_ids if gid in allowed]
+            if not scoped_ids:
+                return {}
+        ph = ",".join("?" * len(scoped_ids))
         rows = self.read_conn.cursor().execute(
             f"SELECT gene_id, source_id, promoter FROM genes "
             f"WHERE gene_id IN ({ph})",
-            gene_ids,
+            scoped_ids,
         ).fetchall()
         out: Dict[str, Dict] = {}
         for r in rows:

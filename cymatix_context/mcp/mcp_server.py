@@ -219,6 +219,9 @@ _identity_headers: "contextvars.ContextVar[Dict[str, str]]" = contextvars.Contex
 _http_transport: "contextvars.ContextVar[bool]" = contextvars.ContextVar(
     "cymatix_mcp_http_transport", default=False
 )
+_forwarded_auth_header: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar(
+    "cymatix_mcp_forwarded_auth", default=None
+)
 
 
 def _apply_http_session_policy(body: Dict[str, Any], session_id: Optional[str]) -> None:
@@ -292,9 +295,16 @@ mcp = MCPServer("cymatix")
 
 def _request_headers(has_body: bool) -> Dict[str, str]:
     headers = {"Content-Type": "application/json"} if has_body else {}
-    # The server's optional [server] admin_token guards /ingest,
-    # /consolidate and /admin/*; without it those tools 401.
-    token = os.environ.get("CYMATIX_ADMIN_TOKEN", "").strip()
+    forwarded = _forwarded_auth_header.get()
+    if forwarded:
+        headers["Authorization"] = forwarded
+        return headers
+    # The server's optional [server] admin_token (or CYMATIX_API_TOKEN) guards
+    # protected routes; without it those tools 401 when auth is enabled.
+    token = (
+        os.environ.get("CYMATIX_API_TOKEN", "").strip()
+        or os.environ.get("CYMATIX_ADMIN_TOKEN", "").strip()
+    )
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -1479,23 +1489,26 @@ async def _send_status(send, status: int, body: bytes) -> None:
 class _IdentityASGI:
     """ASGI wrapper: optional bearer-token gate, and per-request identity."""
 
-    def __init__(self, inner: Any, token: Optional[str] = None) -> None:
+    def __init__(self, inner: Any, token: Optional[str] = None, forward_auth: bool = False) -> None:
         self.inner = inner
         self._token = token
+        self._forward_auth = forward_auth
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
 
     def _authorized(self, scope) -> bool:
-        if not self._token:
+        if not self._token and not self._forward_auth:
             return True
         for name, value in scope.get("headers", []):
             if bytes(name).lower() == b"authorization":
                 parts = bytes(value).decode("latin-1").split(None, 1)
                 if len(parts) == 2 and parts[0].lower() == "bearer":
-                    return hmac.compare_digest(
-                        parts[1].strip().encode("utf-8"), self._token.encode("utf-8")
-                    )
+                    if self._token:
+                        return hmac.compare_digest(
+                            parts[1].strip().encode("utf-8"), self._token.encode("utf-8")
+                        )
+                    return bool(parts[1].strip())
         return False
 
     async def __call__(self, scope, receive, send) -> None:
@@ -1507,9 +1520,17 @@ class _IdentityASGI:
             return
         token = _identity_headers.set(_parse_identity_headers(scope.get("headers", [])))
         flag = _http_transport.set(True)
+        fwd_token = None
+        if os.environ.get("CYMATIX_MCP_FORWARD_AUTH", "").strip().lower() in ("1", "true", "yes", "on"):
+            for name, value in scope.get("headers", []):
+                if bytes(name).lower() == b"authorization":
+                    fwd_token = _forwarded_auth_header.set(bytes(value).decode("latin-1"))
+                    break
         try:
             await self.inner(scope, receive, send)
         finally:
+            if fwd_token is not None:
+                _forwarded_auth_header.reset(fwd_token)
             _http_transport.reset(flag)
             _identity_headers.reset(token)
 
@@ -1518,16 +1539,24 @@ def build_http_app() -> Any:
     """Streamable-HTTP ASGI app for the current tool surface (stateless)."""
     from mcp.server.transport_security import TransportSecuritySettings
 
+    allowed_hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+    allowed_origins = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
+    extra_hosts = os.environ.get("CYMATIX_MCP_ALLOWED_HOSTS", "").strip()
+    if extra_hosts:
+        allowed_hosts.extend(h.strip() for h in extra_hosts.split(",") if h.strip())
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*"],
-        allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
     )
     inner = mcp.streamable_http_app(
         stateless_http=True, json_response=True, transport_security=security
     )
     token = os.environ.get("CYMATIX_MCP_HTTP_TOKEN", "").strip() or None
-    return _IdentityASGI(inner, token)
+    forward_auth = os.environ.get("CYMATIX_MCP_FORWARD_AUTH", "").strip().lower() in (
+        "1", "true", "yes", "on"
+    )
+    return _IdentityASGI(inner, token, forward_auth=forward_auth)
 
 
 def serve_http(
@@ -1537,10 +1566,21 @@ def serve_http(
     host: str = "127.0.0.1",
     upstream_url: Optional[str] = None,
 ) -> None:
-    """Serve the MCP tools over streamable HTTP, loopback only."""
+    """Serve the MCP tools over streamable HTTP (loopback by default)."""
     global CYMATIX_URL
-    if host != "127.0.0.1":
-        raise ValueError("non-loopback MCP HTTP binds are not supported")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        allow_non_loopback = os.environ.get("CYMATIX_MCP_ALLOW_NON_LOOPBACK", "").strip().lower() in (
+            "1", "true", "yes", "on"
+        )
+        http_token = os.environ.get("CYMATIX_MCP_HTTP_TOKEN", "").strip()
+        forward_auth = os.environ.get("CYMATIX_MCP_FORWARD_AUTH", "").strip().lower() in (
+            "1", "true", "yes", "on"
+        )
+        if not allow_non_loopback or (not http_token and not forward_auth):
+            raise ValueError(
+                "non-loopback MCP HTTP binds require CYMATIX_MCP_ALLOW_NON_LOOPBACK=1 "
+                "and CYMATIX_MCP_HTTP_TOKEN or CYMATIX_MCP_FORWARD_AUTH=1"
+            )
     import uvicorn
 
     logging.basicConfig(

@@ -417,15 +417,17 @@ class ShardedGenomeAdapter:
         """
         return self._router.main_conn
 
-    def get_doc(self, gene_id: str):
+    def get_doc(self, gene_id: str, *, query_scope: Any = None):
         """Fetch a document by id across shards (R3 canonical name).
 
         Uses ``fingerprint_index`` to locate the owning shard, then opens
         that shard and delegates. Returns ``None`` if the gene_id is not
         in any registered shard.
         """
+        if query_scope is not None and getattr(query_scope, "deny_all", False):
+            return None
         row = self._router.main_conn.execute(
-            "SELECT shard_name FROM fingerprint_index WHERE gene_id = ? LIMIT 1",
+            "SELECT shard_name FROM fingerprint_index WHERE gene_id = ? ORDER BY shard_name ASC LIMIT 1",
             (gene_id,),
         ).fetchone()
         if row is None:
@@ -435,13 +437,21 @@ class ShardedGenomeAdapter:
         except Exception:
             log.warning("get_doc: shard %s unavailable", row["shard_name"], exc_info=True)
             return None
-        return shard.get_doc(gene_id)
+        return shard.get_doc(gene_id, query_scope=query_scope)
 
     # Back-compat alias for callers still using the pre-R3 name.
     get_gene = get_doc
 
-    def get_source_documents(self, source_ids: List[str], *, party_id: Optional[str] = None) -> list:
+    def get_source_documents(
+        self,
+        source_ids: List[str],
+        *,
+        party_id: Optional[str] = None,
+        query_scope: Any = None,
+    ) -> list:
         """Resolve selected sources through the fingerprint index, then read owners."""
+        if query_scope is not None and getattr(query_scope, "deny_all", False):
+            return []
         sources = sorted({source for source in source_ids if source})
         owners = {}
         for start in range(0, len(sources), 400):
@@ -455,12 +465,14 @@ class ShardedGenomeAdapter:
         documents = {}
         for name, scoped in sorted(owners.items()):
             shard = self._router._open_shard(name)
-            for doc in shard.get_source_documents(sorted(scoped), party_id=party_id):
+            for doc in shard.get_source_documents(
+                sorted(scoped), party_id=party_id, query_scope=query_scope,
+            ):
                 if doc.source_id in scoped:
                     documents.setdefault(doc.gene_id, doc)
         return sorted(documents.values(), key=lambda d: (d.source_id, d.promoter.sequence_index or 0, d.gene_id))
 
-    def get_citation_rows(self, gene_ids: List[str]) -> dict:
+    def get_citation_rows(self, gene_ids: List[str], *, query_scope: Any = None) -> dict:
         """Resolve source_id + promoter tags for a batch of gene_ids.
 
         Polymorphic with ``Genome.get_citation_rows``. Reads from
@@ -484,6 +496,30 @@ class ShardedGenomeAdapter:
         """
         if not gene_ids:
             return {}
+        if query_scope is not None and not query_scope.is_unrestricted:
+            if getattr(query_scope, "deny_all", False):
+                return {}
+            ph = ",".join("?" * len(gene_ids))
+            fp_rows = self._router.main_conn.execute(
+                f"SELECT gene_id, shard_name FROM fingerprint_index WHERE gene_id IN ({ph}) "
+                f"ORDER BY shard_name ASC",
+                gene_ids,
+            ).fetchall()
+            by_shard: dict = {}
+            chosen: dict = {}
+            for r in fp_rows:
+                gid = r["gene_id"]
+                if gid not in chosen:
+                    chosen[gid] = r["shard_name"]
+                    by_shard.setdefault(r["shard_name"], []).append(gid)
+            scoped_out: dict = {}
+            for sn, gids in by_shard.items():
+                try:
+                    shard = self._router._open_shard(sn)
+                    scoped_out.update(shard.get_citation_rows(gids, query_scope=query_scope))
+                except Exception:
+                    continue
+            return scoped_out
         import json as _json
         ph = ",".join("?" * len(gene_ids))
         rows = self._router.main_conn.execute(

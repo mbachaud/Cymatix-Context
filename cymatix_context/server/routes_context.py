@@ -84,12 +84,22 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 _proxy_caller_model_class = CallerModelClass(str(_proxy_cmc_raw)).value
             except ValueError:
                 _proxy_caller_model_class = CALLER_MODEL_CLASS_DEFAULT
+        _proxy_principal = getattr(request.state, "principal", None)
+        _proxy_scope = getattr(request.state, "query_scope", None)
+        _proxy_party = (
+            getattr(_proxy_principal, "party_id", None)
+            if _proxy_principal is not None and getattr(_proxy_principal, "auth_method", "anonymous") != "anonymous"
+            else None
+        )
         context_window = await cymatix.build_context_async(
             user_query,
             downstream_model=downstream_model,
+            party_id=_proxy_party,
             prompt_tokens_hint=_prompt_tokens,
             caller_model_class=_proxy_caller_model_class,
+            query_scope=_proxy_scope,
         )
+        request.state.audit_resource_ids = tuple(context_window.expressed_gene_ids or ())
 
         # Delta-epsilon health signal
         health = context_window.context_health
@@ -130,13 +140,26 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                         msg["content"] = "/no_think " + msg["content"]
                     break
 
+        _proxy_sec = getattr(getattr(request.app, "state", None), "security", None)
+        _proxy_sec_active = bool(
+            _proxy_sec is not None
+            and (getattr(config.server, "require_auth", False) or getattr(_proxy_sec, "scope_plugins", None))
+        )
+        _allow_learn = not _proxy_sec_active
+
         if body.get("stream", False):
             return StreamingResponse(
-                _stream_and_tee(body, config, cymatix, user_query, background_tasks),
+                _stream_and_tee(
+                    body, config, cymatix, user_query, background_tasks,
+                    allow_learn=_allow_learn,
+                ),
                 media_type="text/event-stream",
             )
         else:
-            return await _forward_and_replicate(body, config, cymatix, user_query, background_tasks)
+            return await _forward_and_replicate(
+                body, config, cymatix, user_query, background_tasks,
+                allow_learn=_allow_learn,
+            )
 
     # -- Context endpoint (Continue HTTP context provider format) -------
 
@@ -239,13 +262,22 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         # CWoLa query-log bucketing, never for delivery elision or TCM drift —
         # otherwise concurrent agents on 127.0.0.1 without explicit session_ids
         # would elide each other's documents and share TCM state.
+        principal = getattr(request.state, "principal", None)
+        query_scope = getattr(request.state, "query_scope", None)
+        is_authed = principal is not None and getattr(principal, "auth_method", "anonymous") != "anonymous"
+
         explicit_session_id = data.get("session_id")
         if isinstance(explicit_session_id, str):
             explicit_session_id = explicit_session_id.strip() or None
         else:
             explicit_session_id = None
+        if explicit_session_id is not None and is_authed:
+            explicit_session_id = f"{principal.org_id or 'default'}:{principal.subject}:{explicit_session_id}"
         cwola_session_id = explicit_session_id
-        cwola_party_id = data.get("party_id")
+        if is_authed and getattr(principal, "party_id", None):
+            cwola_party_id = principal.party_id
+        else:
+            cwola_party_id = data.get("party_id")
         if cwola_session_id is None and config.session.synthetic_session_enabled:
             import hashlib as _hashlib
             client_ip = request.client.host if request.client else "unknown"
@@ -258,15 +290,17 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             cwola_party_id = config.session.default_party_id
 
         # clean=true: scope reset to caller's session_id when provided so one
-        # agent never wipes another concurrent agent's TCM state.
+        # agent never wipes another concurrent agent's TCM state. When
+        # authenticated without an explicit session_id, never wipe global state.
         if data.get("clean", False):
             try:
                 if explicit_session_id is not None:
                     try:
                         cymatix.reset_session_state(session_id=explicit_session_id)
                     except TypeError:
-                        cymatix.reset_session_state()
-                else:
+                        if not is_authed:
+                            cymatix.reset_session_state()
+                elif not is_authed:
                     cymatix.reset_session_state()
             except Exception:
                 log.debug("reset_session_state failed", exc_info=True)
@@ -295,6 +329,12 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 read_only=read_only,
                 budget_config=config.budget,
                 freshness_basis=config.context.freshness_basis,
+                query_scope=query_scope,
+            )
+            request.state.audit_resource_ids = tuple(
+                item.gene_id
+                for item in (*packet.verified, *packet.stale_risk, *packet.companions)
+                if getattr(item, "gene_id", None)
             )
             payload = packet.model_dump()
             payload["response_mode"] = "packet"
@@ -363,7 +403,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             decoder_override=_decoder_override,
             caller_model_class=caller_model_class,
             query_type=query_type,
+            query_scope=query_scope,
         )
+        request.state.audit_resource_ids = tuple(window.expressed_gene_ids or ())
 
         # Stage 5 section 3: echo caller_model_class on response.metadata
         if window.metadata is not None:
@@ -378,6 +420,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 cymatix=cymatix,
                 window=window,
                 query=str(query),
+                query_scope=query_scope,
             )
         except Exception:
             log.warning("Stage-6 know/miss decision failed", exc_info=True)
@@ -435,7 +478,12 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 # main.db's fingerprint_index (the genes table on main.db is
                 # empty under CYMATIX_USE_SHARDS=1, so the prior direct SQL
                 # silently returned zero rows — see issue #104).
-                row_map = cymatix.genome.get_citation_rows(gene_ids)
+                try:
+                    row_map = cymatix.genome.get_citation_rows(gene_ids, query_scope=query_scope)
+                except TypeError:
+                    if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                        raise
+                    row_map = cymatix.genome.get_citation_rows(gene_ids)
 
                 # Session registry citation enrichment
                 attribution_map: dict = {}
@@ -634,7 +682,12 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                     if codec is not None:
                         query_sema_vec = codec.encode(query)
                     if top_gene:
-                        gene = cymatix.genome.get_doc(top_gene)
+                        try:
+                            gene = cymatix.genome.get_doc(top_gene, query_scope=query_scope)
+                        except TypeError:
+                            if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                                raise
+                            gene = cymatix.genome.get_doc(top_gene)
                         if gene is not None and gene.embedding:
                             top_candidate_sema_vec = gene.embedding
                 except Exception:
@@ -715,16 +768,24 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             max_item_chars = int(raw_max) if raw_max is not None else None
         except (TypeError, ValueError):
             max_item_chars = None
+        _pkt_principal = getattr(request.state, "principal", None)
+        _pkt_authed = (
+            _pkt_principal is not None
+            and getattr(_pkt_principal, "auth_method", "anonymous") != "anonymous"
+        )
+        _pkt_sid = data.get("session_id")
+        _pkt_sid = _pkt_sid.strip() if isinstance(_pkt_sid, str) and _pkt_sid.strip() else None
+        if _pkt_sid is not None and _pkt_authed:
+            _pkt_sid = f"{getattr(_pkt_principal, 'org_id', None) or 'default'}:{_pkt_principal.subject}:{_pkt_sid}"
         if data.get("clean", False):
-            _pkt_sid = data.get("session_id")
-            _pkt_sid = _pkt_sid.strip() if isinstance(_pkt_sid, str) and _pkt_sid.strip() else None
             try:
                 if _pkt_sid is not None:
                     try:
                         cymatix.reset_session_state(session_id=_pkt_sid)
                     except TypeError:
-                        cymatix.reset_session_state()
-                else:
+                        if not _pkt_authed:
+                            cymatix.reset_session_state()
+                elif not _pkt_authed:
                     cymatix.reset_session_state()
             except Exception:
                 log.debug("reset_session_state failed", exc_info=True)
@@ -739,6 +800,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             max_genes = 8
         max_genes = max(1, min(max_genes, 32))
 
+        pkt_scope = getattr(request.state, "query_scope", None)
         packet = build_context_packet(
             str(query),
             task_type=str(task_type or "explain"),
@@ -750,8 +812,14 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             max_item_chars=max_item_chars,
             budget_config=config.budget,
             freshness_basis=config.context.freshness_basis,
+            query_scope=pkt_scope,
         )
         packet_dict = packet.model_dump()
+        request.state.audit_resource_ids = tuple(
+            item.gene_id
+            for item in (*packet.verified, *packet.stale_risk, *packet.companions)
+            if item.gene_id
+        )
 
         # Stage 6 (section 5): lift the know/miss block
         payload: dict = {}
@@ -767,7 +835,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         payload["packet_id"] = packet_id
         _emit_trace(
             request, packet_id=packet_id, traceparent=traceparent,
-            query=query, session_id=data.get("session_id"),
+            query=query, session_id=_pkt_sid,
             chunks_fn=lambda: _packet_chunks(packet),
             kmblock=packet.know or packet.miss, t0=t0,
         )
@@ -814,16 +882,24 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         query = data.get("query", "")
         task_type = data.get("task_type", "edit")
         max_genes = data.get("max_genes", 8)
+        _rp_principal = getattr(request.state, "principal", None)
+        _rp_authed = (
+            _rp_principal is not None
+            and getattr(_rp_principal, "auth_method", "anonymous") != "anonymous"
+        )
         if data.get("clean", False):
-            _pkt_sid = data.get("session_id")
-            _pkt_sid = _pkt_sid.strip() if isinstance(_pkt_sid, str) and _pkt_sid.strip() else None
+            _rp_sid = data.get("session_id")
+            _rp_sid = _rp_sid.strip() if isinstance(_rp_sid, str) and _rp_sid.strip() else None
+            if _rp_sid is not None and _rp_authed:
+                _rp_sid = f"{getattr(_rp_principal, 'org_id', None) or 'default'}:{_rp_principal.subject}:{_rp_sid}"
             try:
-                if _pkt_sid is not None:
+                if _rp_sid is not None:
                     try:
-                        cymatix.reset_session_state(session_id=_pkt_sid)
+                        cymatix.reset_session_state(session_id=_rp_sid)
                     except TypeError:
-                        cymatix.reset_session_state()
-                else:
+                        if not _rp_authed:
+                            cymatix.reset_session_state()
+                elif not _rp_authed:
                     cymatix.reset_session_state()
             except Exception:
                 log.debug("reset_session_state failed", exc_info=True)
@@ -838,6 +914,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             max_genes = 8
         max_genes = max(1, min(max_genes, 32))
 
+        rp_scope = getattr(request.state, "query_scope", None)
         targets = get_refresh_targets(
             str(query),
             task_type=str(task_type or "edit"),
@@ -845,6 +922,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             max_genes=max_genes,
             now_ts=t0,
             read_only=read_only,
+            query_scope=rp_scope,
         )
         return {
             "query": str(query),
@@ -883,7 +961,12 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         if session_context is not None and not isinstance(session_context, dict):
             session_context = None
 
-        if data.get("clean", False):
+        _fp_principal = getattr(request.state, "principal", None)
+        _fp_authed = (
+            _fp_principal is not None
+            and getattr(_fp_principal, "auth_method", "anonymous") != "anonymous"
+        )
+        if data.get("clean", False) and not _fp_authed:
             try:
                 cymatix.reset_session_state()
             except Exception:
@@ -921,9 +1004,15 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         else:
             eval_budget = max_results
 
-        party_id = data.get("party_id")
-        if party_id is None:
-            party_id = config.session.default_party_id
+        fp_principal = getattr(request.state, "principal", None)
+        fp_scope = getattr(request.state, "query_scope", None)
+        fp_authed = fp_principal is not None and getattr(fp_principal, "auth_method", "anonymous") != "anonymous"
+        if fp_authed and getattr(fp_principal, "party_id", None):
+            party_id = fp_principal.party_id
+        else:
+            party_id = data.get("party_id")
+            if party_id is None:
+                party_id = config.session.default_party_id
 
         # Semantic-wiring arm (PRD 2026-06-02): optional per-call query_type.
         # The bench injects the needle's ground-truth type so the arm can be
@@ -955,7 +1044,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 use_harmonic=use_harmonic,
                 use_sr=use_sr,
                 query_type=query_type,
+                query_scope=fp_scope,
             )
+            request.state.audit_resource_ids = tuple(g.gene_id for g in candidates)
             # Issue #350 (W1.6b): snapshot scores + tier contributions
             # atomically under the writer lock IMMEDIATELY after THIS
             # request's retrieval — the request-scoped capture the pipeline
