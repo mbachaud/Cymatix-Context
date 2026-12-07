@@ -77,12 +77,12 @@ def build_bm25_index(
     heap_mb: int = 512,
     gen: Optional[int] = None,
     busy_timeout_s: float = 60.0,
-    schema: str = "v1",
+    schema: str = "v2",
 ) -> Dict[str, Any]:
     """Build (or rebuild) the Tantivy BM25 sidecar ``<db>.tantivy``.
 
-    ``schema`` is ``"v1"`` (default) or ``"v2"`` (EXPERIMENTAL multi-field,
-    ``[retrieval] tantivy_schema``).
+    ``schema`` is ``"v2"`` (default, multi-field) or ``"v1"`` (legacy single
+    body field); see ``[retrieval] tantivy_schema``.
 
     Builds into a sibling temp directory, stamps ``.cymatix_gen`` for freshness
     tracking, releases cached Tantivy readers, and swaps the directory into
@@ -150,7 +150,7 @@ def build_all_sidecars(
     num_threads: int = 4,
     heap_mb: int = 512,
     busy_timeout_s: float = 60.0,
-    tantivy_schema: str = "v1",
+    tantivy_schema: str = "v2",
 ) -> Dict[str, Any]:
     """Build all enabled native sidecars for ``db_path``.
 

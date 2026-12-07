@@ -69,7 +69,9 @@ def test_build_wrapper_forwards_schema(monkeypatch):
 
 def test_config_defaults_and_validation():
     r = RetrievalConfig()
-    assert r.tantivy_schema == "v1"
+    # v2 by default since the 10-bed board (2026-12-07): delivered +160/-42 over 7,039 needles
+    assert r.tantivy_schema == "v2"
+    assert RetrievalConfig(tantivy_schema="v1").tantivy_schema == "v1"
     assert (r.tantivy_exact_boost, r.tantivy_stem_boost, r.tantivy_meta_boost) == (1.0, 0.35, 0.5)
     with pytest.raises(ValueError):
         RetrievalConfig(tantivy_schema="v3")
@@ -108,6 +110,17 @@ def test_build_bm25_index_passes_schema(tmp_path, monkeypatch):
     monkeypatch.setattr(native, "clear_bm25_pool", lambda *a: None)
     sidecars.build_bm25_index(str(db), schema="v2")
     assert seen["schema"] == "v2"
+    # a caller that names no schema (scripts, CLI helpers) gets the shipped default
+    sidecars.build_bm25_index(str(db))
+    assert seen["schema"] == "v2"
+    sidecars.build_bm25_index(str(db), schema="v1")
+    assert seen["schema"] == "v1"
+
+
+def test_build_all_sidecars_defaults_to_v2():
+    import inspect
+    assert inspect.signature(sidecars.build_all_sidecars).parameters["tantivy_schema"].default == "v2"
+    assert inspect.signature(sidecars.build_bm25_index).parameters["schema"].default == "v2"
 
 
 # ── native ──────────────────────────────────────────────────────────────

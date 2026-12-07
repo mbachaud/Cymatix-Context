@@ -1128,15 +1128,18 @@ class RetrievalConfig:
     # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
     long_query_fts5_min_terms: int = 10
     long_query_fts5_fallback: bool = True
-    # EXPERIMENTAL opt-in v2 Tantivy sidecar schema (native ABI 10). "v1" =
-    # one body field (default, unchanged). "v2" = body_exact (unicode61) +
-    # body_stem (split + English Porter) + meta (gene_id + source_id path
-    # parts). Read when a sidecar is BUILT (rebuild_sidecars / build_bm25_index);
-    # at query time the schema comes from the index itself. The three boosts
-    # weight the v2 fields at query time (0 drops a field) and are ignored by
-    # v1 sidecars. Defaults e=1.0 s=0.35 m=0.5 were picked on the lean ERB
-    # 947k bed (raw r@12 0.743 -> 0.764) — tuned on ERB, unconfirmed elsewhere.
-    tantivy_schema: str = "v1"
+    # Tantivy sidecar schema (native ABI 10). "v2" (default since 2026-12-07) =
+    # body_exact (unicode61) + body_stem (split + English Porter) + meta
+    # (gene_id + source_id path parts). "v1" = the legacy single body field.
+    # Read when a sidecar is BUILT (rebuild_sidecars / build_bm25_index); at
+    # query time the schema comes from the index itself, so an existing v1
+    # sidecar keeps serving v1 until it is rebuilt. The three boosts weight the
+    # v2 fields at query time (0 drops a field) and are ignored by v1 sidecars.
+    # Boosts e=1.0 s=0.35 m=0.5 were picked on the lean ERB 947k bed; the
+    # 10-bed board at those boosts (escape off) gave delivered +160/-42 over
+    # 7,039 needles, 9 beds up or flat, enronqa_padded -2 (BASELINES row
+    # 2026-12-07-tantivy-v2-board). ERB raw r@12 0.743 -> 0.764.
+    tantivy_schema: str = "v2"
     tantivy_exact_boost: float = 1.0
     tantivy_stem_boost: float = 0.35
     tantivy_meta_boost: float = 0.5

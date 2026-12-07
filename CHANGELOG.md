@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- **EXPERIMENTAL opt-in: v2 multi-field Tantivy sidecar (native ABI 10).**
-  `[retrieval] tantivy_schema = "v2"` (default `"v1"`, unchanged) builds the
-  `.tantivy` sidecar with three fields: `body_exact` (unicode61, as v1),
+- **Changed default: new Tantivy sidecars use the v2 multi-field schema
+  (native ABI 10).** `[retrieval] tantivy_schema = "v2"` (default; `"v1"` is
+  the legacy single field) builds the `.tantivy` sidecar with three fields: `body_exact` (unicode61, as v1),
   `body_stem` (split on punctuation and `_`, English Porter stem) and `meta`
   (gene_id + source_id path parts). `tantivy_exact_boost` /
   `tantivy_stem_boost` / `tantivy_meta_boost` (1.0 / 0.35 / 0.5) weight the
@@ -14,6 +14,17 @@
   tuned on those same needles. The native extension must be rebuilt
   (ABI 9 → 10). Ported from a prototype in issue #608's session, without its
   v1 stemmer, phrase boost and top-k term pruning, which measured worse.
+  On the 10-bed board (long-query escape off, v1 vs v2 sidecar on the same
+  bed copy) v2 delivered +160/−42 over 7,039 questions: 9 beds up or flat,
+  EnronQA padded .888 → .884 (+4/−6), lean ERB 947k .726 → .762; p50 flat or
+  lower everywhere (BASELINES `2026-12-07-tantivy-v2-board`). An existing
+  sidecar keeps its schema until it is rebuilt; set `tantivy_schema = "v1"`
+  and rebuild to go back.
+- **Fixed: Tantivy sidecar builds failed on Windows for larger stores.**
+  Background merge threads outlived the index writer and kept files open, so
+  the swap of the finished sidecar into place raised `WinError 5` (EnronQA
+  padded, 596,707 documents, failed every time). The build now waits for
+  merges before returning.
 
 - **Changed defaults: BM25-dominant fusion and model-free coverage rerank
   (#599, #602).** `[retrieval] fts5_weight = 12.0` (was 3.0),
