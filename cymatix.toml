@@ -343,7 +343,8 @@ entity_graph = true                     # Phase 5: entity-based co-activation li
 # sweep that made ingest O(N^2) on the enronqa_padded bed (89.5% of writer
 # wall time, 148.9 ms/insert vs 7.4 ms without the two MIME hubs;
 # benchmarks/dogfood/receipts/ingest_decay_enronqa_2026-08-30.json).
-# PKI_NOISE_CUTOFF = 200 (storage/indexes.py) is the precedent value.
+# PKI_NOISE_CUTOFF = 200 (storage/indexes.py, from the removed PKI tier) is
+# the precedent value.
 # Default 200 since 2026-08-31 (#411 flip) — condition receipts: retrieval
 # null on the v2/v2c cutoff twins (0/500 flips) + post-tagger-v2 hub
 # re-probe (natural hubs persist; 0.22% of entities hold 30.1% of
@@ -486,15 +487,11 @@ lex_anchor_weight = 0.75                # IDF anchor coeff (reduced under BM25-d
 harmonic_weight = 1.0                   # Tier 5 per-link weight; cap = 3.0 × this (3.0)
 harmonic_batching_enabled = false        # #431: execute oversized pools; requires populated-link gate
 entity_graph_weight = 0.5               # Tier 5b per-row bonus; cap = 4.0 × this (2.0)
-pki_weight = 1.0                        # path-key-index tier, RRF participant
-# 2026-08-17: flipped to false (#370). The 829k exact-shipped-default confirm
-# at full power (n=469, delivered basis) measured PKI on as -1 delivered
-# needle vs no_pki (263/469 vs 264/469) — null-to-hair-negative. Earlier
-# n=30 cells were delivered-identical at 250k/500k/829k-probe; the one
-# positive cell was +1 delivered needle at 100k. Set true to opt in.
-# Receipts: benchmarks/dogfood/erb/receipts/postflip_default_confirm_829k.json
-# + docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-pki_enabled = false                     # Tier-0 read gate; false skips path_key_index entirely (ablation)
+# The Tier-0 path_key_index (PKI) read gate (pki_enabled, pki_weight) and
+# the W2.1 COVER-edge walk (cover_walk_enabled and its tuning keys) were
+# removed in #593: PKI was off since 2026-08-17 (#370, -1 delivered needle
+# at n=469) and the walk was killed by receipt in PR #408 (its mass went
+# to hubs, not gold). Last tree with them: tag tombstone/encoders-v0.13.1.
 # Note: filename_anchor_weight (above) and sr_weight (above) are reused.
 
 # ── Sharded-retrieval fetch depth + co-activation budget (#222/#223) ──

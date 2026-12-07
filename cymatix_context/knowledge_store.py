@@ -281,38 +281,6 @@ _PATH_NOISE_TOKENS = frozenset({
 })
 
 
-def _kv_keys_from_list(kv_list) -> list:
-    """Extract lowercased key names from a key_values List[str] of 'key=value'.
-
-    Gene.key_values is stored as ["port=8080", "model=llava", ...] — each
-    entry is a 'key=value' string. This helper pulls out just the key side,
-    lowercased, deduped, skipping empties.
-
-    Works transparently on dict inputs too for forward-compat — if a future
-    document schema changes key_values to Dict[str, str], this still returns
-    the right keys.
-    """
-    if not kv_list:
-        return []
-    # dict path (future-proof)
-    if isinstance(kv_list, dict):
-        return [k.lower() for k in kv_list.keys() if k]
-    # list-of-strings path (current schema)
-    out = []
-    seen = set()
-    for entry in kv_list:
-        if not isinstance(entry, str):
-            continue
-        # Split on the FIRST '=' only — values can contain '='
-        if "=" not in entry:
-            continue
-        key = entry.split("=", 1)[0].strip().lower()
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        out.append(key)
-    return out
-
 
 def path_tokens(source_id: Optional[str]) -> set:
     """Extract retrieval-signal tokens from a file path.
@@ -832,12 +800,6 @@ class KnowledgeStore:
         # 89.5% of writer wall time). 0 = legacy behavior. Composition with
         # entity_autolink: off > cutoff > legacy.
         entity_autolink_hub_cutoff: int = 0,
-        # Lean bench beds: False skips path_key_index writes. The PKI read
-        # tier is off by default since #370 ([retrieval] pki_enabled), so
-        # the rows are query-inert at shipped defaults (~41 rows/gene on ERB
-        # 580-char chunks). True (default) = legacy writes. A bed built with
-        # False cannot serve pki_enabled=true.
-        pki_write: bool = True,
         # Lean bench beds (opt-in): a (kind, tag) already indexed for an
         # earlier chunk of the same source_id is not re-written to
         # promoter_index; the file's first chunk is the representative.
@@ -881,19 +843,6 @@ class KnowledgeStore:
         rrf_gate_enabled: bool = False,
         rrf_gate_top_m: int = 0,
         rrf_gate_min_score: float = 0.0,
-        # W2.1 (2026-08-28): COVER-edge walk over gene_relations relation=5.
-        # Default-inert (enabled=False == byte-identical retrieval). See
-        # RetrievalConfig for the full knob story; fanned to solo and
-        # per-shard Genomes via the shared kwargs builder (sharding.py).
-        cover_walk_enabled: bool = False,
-        cover_walk_seed_m: int = 12,
-        cover_walk_hops: int = 2,
-        cover_walk_gamma: float = 0.5,
-        cover_walk_degree_cap: int = 1000,
-        cover_walk_frontier_cap: int = 2000,
-        cover_walk_append_slots: int = 3,
-        cover_walk_append_min_mass: float = 0.0,
-        cover_walk_band_weight: float = 1.0,
         # Issue #255 (PR-2, 2026-07-10): post-fusion rerank combinator. Only
         # consulted under fusion_mode == "rrf" (the additive branch never
         # touches rerank_additive). Default "additive" reproduces the shipped
@@ -931,12 +880,6 @@ class KnowledgeStore:
         # cross-shard merge path).
         doc_type_boost_mode: str = "additive",
         authority_path_selectivity: bool = False,
-        pki_weight: float = 1.0,
-        # Tier-0 read gate. True is byte-identical to the pre-gate store;
-        # False skips the path_key_index read entirely (no SQL, no signal
-        # timing, no RRF tier) so the ablation ladder can measure the
-        # layer the 2026-08-06 ledger flagged as "no off-switch exists".
-        pki_enabled: bool = True,
         # ── Issue #341: query-time cross-encoder rerank (default-OFF) ──
         # Pre-cap rerank seam. With rerank_enabled=False (and no per-query
         # override) every retrieval path below is byte-identical to the
@@ -994,7 +937,6 @@ class KnowledgeStore:
         self._entity_graph_enabled = entity_graph
         self._entity_autolink_enabled = bool(entity_autolink)
         self._entity_autolink_hub_cutoff = int(entity_autolink_hub_cutoff)
-        self._pki_write = bool(pki_write)
         self._file_tags = bool(file_tags)
         self._ft_source: Optional[str] = None
         self._ft_seen: set = set()
@@ -1051,20 +993,6 @@ class KnowledgeStore:
             )
         self._rrf_gate_top_m: int = int(rrf_gate_top_m)
         self._rrf_gate_min_score: float = float(rrf_gate_min_score)
-        # W2.1: COVER-edge walk knobs (validated at config load; coerced
-        # here for direct construction). last_cover_walk_diag is the
-        # per-query observability contract — {} when the walk did not run,
-        # same never-stale semantics as last_rerank_diag.
-        self._cover_walk_enabled: bool = bool(cover_walk_enabled)
-        self._cover_walk_seed_m: int = int(cover_walk_seed_m)
-        self._cover_walk_hops: int = int(cover_walk_hops)
-        self._cover_walk_gamma: float = float(cover_walk_gamma)
-        self._cover_walk_degree_cap: int = int(cover_walk_degree_cap)
-        self._cover_walk_frontier_cap: int = int(cover_walk_frontier_cap)
-        self._cover_walk_append_slots: int = int(cover_walk_append_slots)
-        self._cover_walk_append_min_mass: float = float(cover_walk_append_min_mass)
-        self._cover_walk_band_weight: float = float(cover_walk_band_weight)
-        self.last_cover_walk_diag: Dict[str, Any] = {}
         # Issue #255 (PR-2): validate the rerank combinator now so a typo in
         # cymatix.toml fails fast at construction, mirroring the fusion_mode
         # guard above. Single source of truth: VALID_COMBINATORS
@@ -1098,8 +1026,6 @@ class KnowledgeStore:
         # large bed logs the skipped harmonic query once, not per retrieval.
         self._harmonic_limit_warned: bool = False
         self._entity_graph_weight: float = float(entity_graph_weight)
-        self._pki_weight: float = float(pki_weight)
-        self._pki_enabled: bool = bool(pki_enabled)
         # Issue #341: pre-cap cross-encoder rerank (see ctor params).
         self._rerank_enabled: bool = bool(rerank_enabled)
         self._rerank_depth: int = int(rerank_depth)
@@ -1953,7 +1879,6 @@ class KnowledgeStore:
                     rebuild_promoter_index,
                     sync_fts5,
                     sync_entity_graph,
-                    sync_path_key_index,
                     sync_filename_index,
                 )
                 _ft_seen = None
@@ -1985,8 +1910,6 @@ class KnowledgeStore:
                     **({"bulk": True, "bulk_prior_entities": bulk_prior_entities}
                        if bulk else {}),
                 )
-                if self._pki_write:
-                    sync_path_key_index(cur, gene_id, gene)
                 if bulk:
                     sync_filename_index(
                         cur, gene_id, gene.source_id, bulk=True,
@@ -2418,9 +2341,8 @@ class KnowledgeStore:
         Compact mode needs every consumer of the full candidate pool to be
         off, so that only shortlisted documents' scores are ever read: RRF
         with the BM25 shortlist, no tier that adds candidates or reads the
-        pool (PKI, ΣĒMA, SR, entity graph,
-        party attribution, harmonic batching, layered fingerprints), no
-        per-stage capture and no live tier telemetry. Anything else keeps
+        pool (SR, entity graph, party attribution, harmonic batching,
+        layered fingerprints), no per-stage capture and no live tier telemetry. Anything else keeps
         the materialized path. ``CYMATIX_COMPACT_TIERS=0`` turns it off.
         """
         if os.environ.get("CYMATIX_COMPACT_TIERS", "1").strip().lower() in (
@@ -2441,8 +2363,7 @@ class KnowledgeStore:
         sr_on = self._sr_enabled if use_sr is None else bool(use_sr)
         eg_on = (self._entity_graph_retrieval_enabled if use_entity_graph is None
                  else bool(use_entity_graph))
-        if (sr_on or eg_on or self._pki_enabled
-                or self._harmonic_batching_enabled):
+        if sr_on or eg_on or self._harmonic_batching_enabled:
             return False
         if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
             return False
@@ -3621,119 +3542,6 @@ class KnowledgeStore:
                 )
                 _party_params = [party_id]
 
-        # ── Tier 0: path-key compound index (IDF-weighted) ─────────
-        # Highest-confidence retrieval signal — a hit means the query
-        # mentions both a path-token (project/module) AND a kv_key that
-        # an indexed document was tagged with at ingest. This catches
-        # template queries like "what is the value of cymatix_port?" where
-        # FTS5/SPLADE both miss because the query lacks domain context.
-        #
-        # CRITICAL: bonus is INVERSELY proportional to the (path_token,
-        # kv_key) pair cardinality. Rare pairs like (cymatix, port) — only
-        # 2-3 documents share — each get a strong boost (~+5). Common pairs
-        # like (steamapps, url) — 3000+ documents share — get ~zero boost,
-        # so they don't drown the signal. This is the standard IDF
-        # idea applied to compound retrieval keys.
-        #
-        # Without IDF weighting, a query containing common terms like
-        # "url" or "value" would dump +8 on thousands of false-positive
-        # documents, regressing retrieval (empirically observed 12% -> 6%
-        # on the 2026-04-12 KV-harvest bench before this fix).
-        q_lower_tokens = [t.lower() for t in query_terms if t]
-        if q_lower_tokens and self._pki_enabled:
-            _pki_t0 = time.monotonic()
-            try:
-                # Group hits by (path_token, kv_key) to compute per-pair
-                # cardinality. SQLite GROUP BY + COUNT does this in one
-                # pass over the index.
-                pt_ph = ",".join("?" * len(q_lower_tokens))
-                kk_ph = ",".join("?" * len(q_lower_tokens))
-                pki_sql = (
-                    f"SELECT path_token, kv_key, gene_id FROM path_key_index "
-                    f"WHERE path_token IN ({pt_ph}) AND kv_key IN ({kk_ph})"
-                )
-                pki_params = list(q_lower_tokens) + list(q_lower_tokens)
-                if party_id is not None and _party_filter:
-                    pki_sql = (
-                        f"SELECT path_token, kv_key, gene_id FROM path_key_index "
-                        f"WHERE path_token IN ({pt_ph}) "
-                        f"AND kv_key IN ({kk_ph}) "
-                        f"AND gene_id IN (SELECT gene_id FROM "
-                        f"gene_attribution WHERE party_id = ?)"
-                    )
-                    pki_params = pki_params + [party_id]
-                pki_hits = cur.execute(pki_sql, pki_params).fetchall()
-
-                # Bucket: pair_count[(pt, kk)] = number of distinct documents
-                # gene_pairs[gene_id] = list of (pt, kk) pairs that hit
-                pair_count: Dict[tuple, int] = {}
-                gene_pairs: Dict[str, list] = {}
-                for r in pki_hits:
-                    pt = r["path_token"]
-                    kk = r["kv_key"]
-                    gid = r["gene_id"]
-                    pair_count[(pt, kk)] = pair_count.get((pt, kk), 0) + 1
-                    gene_pairs.setdefault(gid, []).append((pt, kk))
-
-                # Score each document by sum of inverse-cardinality boosts
-                # over all (pt, kk) pairs it matched on.
-                #
-                # Boost formula:
-                #   per-pair bonus = PKI_BASE / max(pair_card, PKI_FLOOR)
-                # where:
-                #   PKI_BASE  = 10.0  (so a unique pair lands at +10)
-                #   PKI_FLOOR =  2.0  (caps top-end at +5 for 2-document pairs)
-                # A pair with 100 documents contributes only +0.1 per document —
-                # essentially noise. A pair with 5 documents contributes +2.
-                # Canonical constants live in storage.indexes (issue
-                # #165) so the scorer and compact_path_key_index cannot
-                # drift on the noise cutoff.
-                from .storage.indexes import (
-                    PKI_BASE, PKI_FLOOR, PKI_NOISE_CUTOFF,
-                )
-                _pki_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
-                for gid, pairs in gene_pairs.items():
-                    bonus = 0.0
-                    for pair in pairs:
-                        card = pair_count[pair]
-                        if card > PKI_NOISE_CUTOFF:
-                            continue  # too common, skip
-                        bonus += PKI_BASE / max(card, PKI_FLOOR)
-                    if bonus > 0:
-                        # Cap total bonus to keep one runaway document from
-                        # saturating; 12.0 is roughly 3x the strongest
-                        # single signal.
-                        capped = min(bonus, 12.0)
-                        gene_scores[gid] = gene_scores.get(gid, 0) + capped
-                        tier_contrib.setdefault(gid, {})["pki"] = capped
-                        _pki_ranked.append((gid, capped))
-                # #209 phase 2 / roadmap §3b-1: PKI tier visibility —
-                # candidate count per query + noise-cutoff skips. Feeds
-                # the R@1 collision census (§4-E1). No-op when OTel off.
-                try:
-                    from .telemetry import (
-                        pki_candidates_histogram,
-                        pki_pairs_skipped_counter,
-                    )
-                    pki_candidates_histogram().record(len(gene_pairs))
-                    _n_skipped = sum(
-                        1 for _card in pair_count.values()
-                        if _card > PKI_NOISE_CUTOFF
-                    )
-                    if _n_skipped:
-                        pki_pairs_skipped_counter().add(_n_skipped)
-                except Exception:  # pragma: no cover
-                    pass
-                # Stage 3: feed PKI ranks into the Fuser regardless of
-                # fusion_mode — the Fuser is queried only when "rrf",
-                # so additive mode pays a tiny add_tier cost (~1µs per
-                # 100 documents) but stays byte-identical at the output.
-                fuser.add_tier("pki", _pki_ranked, weight=self._pki_weight)
-            except Exception as exc:
-                log.debug("path_key_index tier skipped: %s", exc)
-            finally:
-                _sig("pki", _pki_t0)
-
         # ── Tier 0.5: filename-anchor boost (flag-gated spike) ─────
         # Dewey bench 2026-04-14: filename alone drives retrieval lift;
         # project/module over-constrain once filename pins location.
@@ -4812,11 +4620,6 @@ class KnowledgeStore:
         # _fuse_limit == limit, i.e. byte-identical to the pre-#341 branch.
         _rerank_on = self._rerank_effective(rerank_override) and query_text is not None
         _fuse_limit = max(limit, self._rerank_depth) if _rerank_on else limit
-        # W2.1: COVER-walk state — defined for BOTH fusion branches so the
-        # append block below is a no-op under additive (the walk only ever
-        # runs on the RRF path).
-        _cover_mass: Dict[str, float] = {}
-        _cover_diag: Dict[str, Any] = {}
         _fusion_t0 = time.monotonic()
         if self._fusion_mode == "rrf":
             # The bm25_shortlist filter mutated gene_scores above; honor
@@ -4844,51 +4647,6 @@ class KnowledgeStore:
             # config load, so a non-None override is a VALID_COMBINATORS member
             # (combine_rerank still raises defensively on a direct mis-call).
             _effective_combinator = rerank_combinator or self._rerank_combinator
-            # ── W2.1: COVER-edge walk ─────────────────────────────────
-            # Mass spread from the pure-fused head over the ingest-built
-            # gene_relations COVER graph (retrieval/cover_walk.py; design +
-            # pre-flight receipts:
-            # docs/research/2026-08-28-wave2-semantic-ranking-graph-research.md).
-            # Two consumers, both confined per the wave-1 banding lesson:
-            # here, mass on ELIGIBLE candidates joins the rerank maps as a
-            # "cover_walk" class ONLY when this query's effective combinator
-            # is eps_band (never a free additive — the w1_map_empty arm
-            # measured unbanded additives dropping semantic r@12 0.32→0.16);
-            # after the #341 seam, the append-below-head block rescues
-            # out-of-window docs into the tail of the delivered top-k.
-            if self._cover_walk_enabled:
-                _cw_t0 = time.monotonic()
-                try:
-                    from .retrieval.cover_walk import cover_walk_mass
-                    _cw_seeds = [
-                        gid for gid, _cw_s in sorted(
-                            fused.items(), key=lambda x: (-x[1], x[0])
-                        )[: self._cover_walk_seed_m]
-                    ]
-                    _cover_mass, _cover_diag = cover_walk_mass(
-                        self, _cw_seeds,
-                        hops=self._cover_walk_hops,
-                        gamma=self._cover_walk_gamma,
-                        degree_cap=self._cover_walk_degree_cap,
-                        frontier_cap=self._cover_walk_frontier_cap,
-                    )
-                    _cw_band_n = 0
-                    if _effective_combinator == "eps_band" and _cover_mass:
-                        for _cw_gid in eligible_ids:
-                            _cw_m = _cover_mass.get(_cw_gid)
-                            if _cw_m:
-                                _cw_b = self._cover_walk_band_weight * _cw_m
-                                rr[_cw_gid] = rr.get(_cw_gid, 0.0) + _cw_b
-                                rr_by_class.setdefault("cover_walk", {})[_cw_gid] = _cw_b
-                                tier_contrib.setdefault(_cw_gid, {})["cover_walk"] = _cw_b
-                                _cw_band_n += 1
-                    _cover_diag["band_boosted"] = _cw_band_n
-                except Exception:
-                    log.warning(
-                        "cover walk failed; fused order untouched", exc_info=True,
-                    )
-                    _cover_mass, _cover_diag = {}, {}
-                _sig("cover_walk", _cw_t0)
             # ── W2.2-narrow: distinct-term coverage for the band tie-break ──
             # Computed ONLY when this query's combinator is eps_band_coverage
             # (default map ships eps_band, so this block is inert at shipped
@@ -5041,48 +4799,6 @@ class KnowledgeStore:
             # exit, so a direct merge here would be clobbered.
             _sig("xenc_rerank", _xenc_t0)
 
-        # ── W2.1: COVER-walk append-below-head ────────────────────────
-        # Rescue lane for docs the fused ranking cannot reach (static
-        # semantic gold sits at map rank 10^4..10^5 — no score adjustment
-        # lifts it; only injection into the delivered window can). The top
-        # append_slots walk candidates NOT already in the delivered window
-        # (ranked_ids[:max_genes]) fill the window's LAST slots; displaced
-        # docs slide below the insertion point — membership of the wider
-        # ranked list is preserved, so nothing vanishes from the receipts'
-        # final basis. Placed AFTER the #341 seam and the _evidence_ids
-        # snapshot (#342 invariant: edge evidence accrues from the fused
-        # order) and BEFORE the last_ranked_ids publication so the final
-        # basis and the delivered slice both see rescues.
-        if _cover_mass and self._cover_walk_append_slots > 0 and ranked_ids:
-            _cw_K = min(int(max_genes), len(ranked_ids))
-            _cw_slots = min(self._cover_walk_append_slots, _cw_K)
-            if _cw_slots > 0:
-                _cw_window = set(ranked_ids[:_cw_K])
-                _cw_floor = self._cover_walk_append_min_mass
-                _cw_rescues = [
-                    _gid for _gid, _m in sorted(
-                        _cover_mass.items(), key=lambda x: (-x[1], x[0])
-                    )
-                    if _m >= _cw_floor and _gid not in _cw_window
-                ][:_cw_slots]
-                if _cw_rescues:
-                    _cw_keep = ranked_ids[: _cw_K - len(_cw_rescues)]
-                    _cw_seen: set = set()
-                    _cw_new: List[str] = []
-                    for _gid in _cw_keep + _cw_rescues + ranked_ids[len(_cw_keep):]:
-                        if _gid not in _cw_seen:
-                            _cw_seen.add(_gid)
-                            _cw_new.append(_gid)
-                    _cover_diag["displaced"] = ranked_ids[
-                        _cw_K - len(_cw_rescues): _cw_K
-                    ]
-                    ranked_ids = _cw_new
-                    for _gid in _cw_rescues:
-                        tier_contrib.setdefault(_gid, {})["cover_walk"] = (
-                            _cover_mass[_gid]
-                        )
-                _cover_diag["rescues"] = _cw_rescues
-
         # Issue #341: publish the final order unconditionally — both fusion
         # modes, rerank on or off — so an A/B always compares two orderings
         # produced the same way and the metric basis can never go stale.
@@ -5095,10 +4811,6 @@ class KnowledgeStore:
         # absent, which is an unmeasurable, not a rank of zero.
         with self._last_query_scores_lock:
             self.last_ranked_ids = list(ranked_ids)
-            # W2.1: {} when the walk did not run — same never-stale
-            # contract as last_rerank_diag (the ladder clears + snapshots
-            # it per needle).
-            self.last_cover_walk_diag = dict(_cover_diag)
 
         # Walking tie-break (opt-in via CYMATIX_WALKING_TIEBREAK=1).
         # When adjacent top-k documents have bitwise-identical fused scores,

@@ -894,7 +894,7 @@ class LazyRibosome:
 # Metadata keys the ingest seam recognizes as caller-supplied tag lists.
 # Structured sources (OKF frontmatter, future adapters) pass these through
 # `ingest(metadata=...)` and they merge additively with tagger output — the
-# resulting rows in promoter_index / genes_fts / path_key_index are
+# resulting rows in promoter_index / genes_fts are
 # indistinguishable from tagger-produced tags.
 _CALLER_TAG_KEYS = ("domains", "entities", "key_values")
 
@@ -1871,9 +1871,8 @@ class CymatixContextManager:
                 context — typically ``{"active_project": "cymatix-context",
                 "active_files": ["cymatix_context/genome.py", ...]}``. The
                 path-tokens of these are appended to the entity list so
-                the path_key_index tier in ``query_genes`` can fire on
-                compound (project, key) pairs even when the user's natural
-                query doesn't restate the project name. This is the
+                the tag and lexical tiers can match the project even when
+                the user's natural query doesn't restate its name. This is the
                 "implicit THIS project" signal that real users have but
                 synthetic benches lack. None = no session context, which
                 preserves the previous behaviour exactly.

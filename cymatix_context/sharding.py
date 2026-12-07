@@ -618,16 +618,6 @@ def build_genome_kwargs(config) -> dict:
         rrf_gate_enabled=retrieval.rrf_gate_enabled,
         rrf_gate_top_m=retrieval.rrf_gate_top_m,
         rrf_gate_min_score=retrieval.rrf_gate_min_score,
-        # W2.1: COVER-edge walk. Default-inert.
-        cover_walk_enabled=retrieval.cover_walk_enabled,
-        cover_walk_seed_m=retrieval.cover_walk_seed_m,
-        cover_walk_hops=retrieval.cover_walk_hops,
-        cover_walk_gamma=retrieval.cover_walk_gamma,
-        cover_walk_degree_cap=retrieval.cover_walk_degree_cap,
-        cover_walk_frontier_cap=retrieval.cover_walk_frontier_cap,
-        cover_walk_append_slots=retrieval.cover_walk_append_slots,
-        cover_walk_append_min_mass=retrieval.cover_walk_append_min_mass,
-        cover_walk_band_weight=retrieval.cover_walk_band_weight,
         # Issue #255 (PR-2): post-fusion rerank combinator + knobs.
         rerank_combinator=retrieval.rerank_combinator,
         rerank_band_delta=retrieval.rerank_band_delta,
@@ -646,15 +636,11 @@ def build_genome_kwargs(config) -> dict:
         # Issue #327: tag-tier IDF discipline (flag-gated, default off).
         tag_idf_enabled=retrieval.tag_idf_enabled,
         tag_df_cap=retrieval.tag_df_cap,
-        # Issue #202: ΣĒMA boost knobs (additive-mode Tier 4A).
+        # Issue #202: per-tier weights.
         lex_anchor_weight=retrieval.lex_anchor_weight,
         harmonic_weight=retrieval.harmonic_weight,
         harmonic_batching_enabled=retrieval.harmonic_batching_enabled,
         entity_graph_weight=retrieval.entity_graph_weight,
-        pki_weight=retrieval.pki_weight,
-        # Tier-0 PKI read gate (PR #361): threaded here so boot AND
-        # /admin/swap-db inherit it via the shared builder.
-        pki_enabled=retrieval.pki_enabled,
         # Issues #222/#223: sharded per-shard fetch depth + co-activation
         # reserved budget (router-only; per-shard Genomes ignore them).
         shard_fetch_multiplier=retrieval.shard_fetch_multiplier,

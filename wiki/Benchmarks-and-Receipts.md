@@ -588,8 +588,8 @@ From the 2026-08-09 receipt invalidations onward, the ledger enforces:
   external-content, vacuum. Retrieval-signal impact is nil by design (a
   byte-identity receipt covers it, and PKI is read-gated off at shipped defaults),
   but **bed-bytes and storage numbers from †-rows are not comparable to post-ops
-  measurements**, and reproducing a PKI-on arm against the post-ops beds requires
-  `scripts/backfill_path_key_index.py` first.
+  measurements**, and a PKI-on arm can only be reproduced from tag
+  `tombstone/encoders-v0.13.1` (with its `scripts/backfill_path_key_index.py`).
 - **Release receipts run shipped defaults by construction** — daemon off, workers
   2 — because they certify what an untouched install does. The standard bench
   profile (encoder daemon on, per-box worker counts) is for *comparative* work and

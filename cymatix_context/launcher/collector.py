@@ -939,8 +939,6 @@ class StateCollector:
         settings: List[Dict[str, Any]] = [
             _entry("fusion_mode", retrieval.fusion_mode, "retrieval",
                    "additive | rrf — how per-tier scores combine"),
-            _entry("pki_enabled", retrieval.pki_enabled, "retrieval",
-                   "Tier-0 path_key_index read gate"),
             # Issue #341 Task 7: was ingestion.rerank_enabled (the dead
             # post-cap blend branch); the live knob is the [retrieval]
             # pre-cap cross-encoder seam landed in Tasks 5-6.

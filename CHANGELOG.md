@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- **Removed: the COVER-edge walk and the Tier-0 path-key index (PKI) (#593,
+  PR E).** The W2.1 COVER walk shipped inert and was killed by its own
+  receipt (PR #408: walk mass went to hubs, not gold). PKI has been off by
+  default since 2026-08-17 (#370: -1 delivered needle at n=469). Gone:
+  - `retrieval/cover_walk.py`, the walk's eps_band rerank class and
+    append-below-head block in `query_docs`, and `last_cover_walk_diag`
+  - the Tier-0 PKI read in `query_docs`, the ingest-time `path_key_index`
+    writes (`sync_path_key_index`, the store's `pki_write` argument and the
+    bed builder's `CYMATIX_BFM_PKI_WRITE`), and `scripts/backfill_path_key_index.py`
+  - the `cymatix_pki_candidates` and `cymatix_pki_pairs_skipped_total`
+    metrics, and the `pki_enabled` row on the launcher switchboard
+  - the `no_pki` / `pki_on` ablation-ladder arms and the ladder's per-needle
+    `cover_walk` record field
+
+  `[retrieval] cover_walk_enabled` and `pki_enabled` still parse (old configs
+  load) but are ignored and warn once. The tuning keys are deleted outright;
+  an old config that sets one gets the loader's "Unknown keys" warning:
+  `[retrieval] pki_weight`, `cover_walk_seed_m`, `cover_walk_hops`,
+  `cover_walk_gamma`, `cover_walk_degree_cap`, `cover_walk_frontier_cap`,
+  `cover_walk_append_slots`, `cover_walk_append_min_mass`,
+  `cover_walk_band_weight`.
+
+  Unchanged:
+  - **Old stores.** The `path_key_index` table stays readable and new stores
+    still create it (empty), so the schema is the one older builds expect.
+    `POST /admin/compact-pki` keeps working as the reclaim path; it no longer
+    refuses `drop=true`, since nothing reads the table (Runbook 10).
+  - **COVER edges.** Ingest still builds the relation=5 `gene_relations`
+    edges and the reverse-adjacency index; nothing reads them at query time.
+  - **Tier labels.** `pki` stays in the PLR, CWoLa, know-decision and
+    know-lane feature lists; it never fires now.
+  - **Compact tag tiers.** PKI no longer blocks the compact (Rust) tag-tier
+    mode. At shipped defaults it was already off; a store built directly
+    with the old constructor default (PKI on) can now take the compact path.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
 - **Removed: SEMA (MiniLM) ingest embeddings, the Tier-4 SEMA re-rank, and
   the cold tier (#593, PR D).** SEMA has been off by default since 2026-08-19
   (#371: the 829k read-gate cell was a wash, +1 delivered needle, PR

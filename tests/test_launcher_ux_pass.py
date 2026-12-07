@@ -159,7 +159,8 @@ def test_switchboard_marks_off_flags_inactive():
     by = {e["label"]: e for e in s["settings"]}
     assert by["fusion_mode"]["active"] is True          # enums always show
     assert by["expression_tokens"]["active"] is True    # numbers always show
-    assert by["pki_enabled"]["active"] is False         # default-off flag
+    assert "pki_enabled" not in by                      # removed, #593 PR E
+    assert StateCollector._is_active_value("off") is False  # off flags fold
     assert by["session_delivery_enabled"]["active"] is True
     for empty in ("", "—"):
         assert StateCollector._is_active_value(empty) is False

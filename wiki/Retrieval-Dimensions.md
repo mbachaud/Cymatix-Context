@@ -25,14 +25,15 @@
 | **D5** Lifecycle tier | Three-tier accessibility — hot / warm / cold (legacy: open / euchromatin / heterochromatin) — filtering which documents are even queried | negligible (a filter) | **on**; hot + warm queried, cold excluded unless opted in |
 | **D6** Cymatics | MD5-hashed 256-bin term spectrum: resonance overlap, flux integral, harmonic-bin boost | microseconds, LRU-cached | **on** — blended as a capped bonus, not used to re-sort |
 | **D7** Document attribution | `party_id` scoping gate over attributed documents; citation enrichment with the authoring party and handle | negligible | **on** where identity is known; authorship-class scoring is **not** live |
-| **D8** Co-activation graph | Harmonic spectral edges (Tier 5); shared-entity edges (Tier 5b); SR graph expansion; seeded edges; COVER-edge walk | harmonic small; the gated reads cost nothing while off | harmonic **on**, but skipped on candidate pools over SQLite's bind limit unless `harmonic_batching_enabled` (opt-in, 0.10.0, [#431](https://github.com/mbachaud/Cymatix-Context/issues/431)); entity-graph *retrieval* **off**; SR **off**; seeded edges **off**; COVER walk **off** (`cover_walk_enabled`) |
+| **D8** Co-activation graph | Harmonic spectral edges (Tier 5); shared-entity edges (Tier 5b); SR graph expansion; seeded edges | harmonic small; the gated reads cost nothing while off | harmonic **on**, but skipped on candidate pools over SQLite's bind limit unless `harmonic_batching_enabled` (opt-in, 0.10.0, [#431](https://github.com/mbachaud/Cymatix-Context/issues/431)); entity-graph *retrieval* **off**; SR **off**; seeded edges **off**. The COVER-edge walk was removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | **D9** Temporal context (TCM) | Per-session drift vector that lightly re-sorts already-retrieved candidates | negligible | **on** as a tiebreaker; theta-biased ray tracing **off** |
 
 Auxiliary tiers that fire but are not numbered dimensions:
 
 - **Path-key index (Tier 0)** — compound `(path_token, key)` lookup.
-  `[retrieval] pki_enabled` **off** since 2026-08-17
-  ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)).
+  Off since 2026-08-17
+  ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) and
+  removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
 - **Filename anchor** — a lexical boost on filename matches, on since
   2026-04-22.
 - **Lexical IDF anchor** — an inverse-document-frequency anchor over the tag
@@ -114,7 +115,7 @@ of current shipped state**, and several defaults have moved since.
 |---|---|---|
 | FTS5 | KEEP-LOAD-BEARING | Still the default backbone |
 | SPLADE | REMOVE for ERB-class serving — four scales, recall never crosses zero | Shipped default-off 2026-08-16; removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
-| Path-key index | REMOVE-CANDIDATE — neutral-to-positive to remove at both 100k and 829k, zero delivery flips | Shipped default-off 2026-08-17 ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) |
+| Path-key index | REMOVE-CANDIDATE — neutral-to-positive to remove at both 100k and 829k, zero delivery flips | Shipped default-off 2026-08-17 ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)); removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | Tags (D2) | **SPLIT** — the delivered-gold gain at 100k did **not** replicate at 829k; the storage half is unmeasured | Still on; a `no_lex_anchor` arm ([#355](https://github.com/mbachaud/Cymatix-Context/issues/355)) is owed before any storage action |
 | Cymatics | KEEP-CHEAP, now measured — indistinguishable from random binning | Still on, still labelled experimental |
 | Co-activation / harmonic | TRIM-CANDIDATE — a post-rank pull-forward, invisible to rank-based recall@12 by construction | Still on; the delivered-basis metric it needs is now armed. On pools over SQLite's bind limit the tier is skipped unless the opt-in `harmonic_batching_enabled` is set |

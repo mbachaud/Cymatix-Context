@@ -222,9 +222,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         # tier was removed with SEMA (#593).
 
         # session_context: optional dict carrying the caller's working
-        # context (active_project, active_files). Plumbed through to the
-        # path_key_index tier so PKI can fire on (project, key) pairs even
-        # when the user's natural query doesn't restate the project name.
+        # context (active_project, active_files). Its path tokens join the
+        # query's entity list, so the lexical tiers can match the project
+        # even when the user's natural query doesn't restate its name.
         session_context = data.get("session_context")
         if session_context is not None and not isinstance(session_context, dict):
             session_context = None  # ignore malformed input

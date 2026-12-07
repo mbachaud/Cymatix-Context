@@ -80,9 +80,9 @@
   dense_embedding_enabled`, off since 2026-08-15) and SPLADE sparse
   expansion (`[ingestion] splade_enabled`, off since 2026-08-16), both
   removed in [#593](https://github.com/mbachaud/Cymatix-Context/issues/593).
-- **Opt-in, off at shipped defaults:** the Tier-0
-  path-key index (`[retrieval] pki_enabled`, off since 2026-08-17). Each flip
-  is receipt-gated; the receipts are on
+- The Tier-0 path-key index (`[retrieval] pki_enabled`, off since
+  2026-08-17) was removed after 0.13.1 in [#593](https://github.com/mbachaud/Cymatix-Context/issues/593). Each flip
+  was receipt-gated; the receipts are on
   [Benchmarks and Receipts](Benchmarks-and-Receipts).
 - **Harmonic tier on large pools.** When a candidate pool would bind more
   parameters than SQLite allows, the harmonic co-activation tier is skipped

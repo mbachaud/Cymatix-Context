@@ -810,15 +810,7 @@ which stay additive) lives in
 | `rrf_gate_enabled` | `bool` | `false` | master switch; False == byte-identical legacy RRF |
 | `rrf_gate_top_m` | `int` | `0` | 0 = ungated; else a tier contributes RRF mass only for its top-M ranks |
 | `rrf_gate_min_score` | `float` | `0.0` | 0.0 = ungated; else a tier's entry contributes only when its raw arm score >= this. NOTE: raw scores are non-commensurate across arms (FTS negative-bm25 vs BGE cosine vs tag {0,3}), so a single global float is only honest when the operator knows the arm mix — prefer rrf_gate_top_m on a mixed-arm store (issue #260 v1; a per-arm dict floor is deferred). |
-| `cover_walk_enabled` | `bool` | `false` | W2.1 (2026-08-28): COVER-edge walk — query-time mass spread over the ingest-built gene_relations COVER graph (relation=5, entity-overlap kNN; 8.5M edges on the 947k v09x bed, previously zero query-time consumers). Grounding + pre-flight: docs/research/2026-08-28-wave2-semantic-ranking-graph-research.md (72% of static semantic gold within 2 hops of the head; 16/61 at one hop in a ~960-doc frontier). Ships INERT (enabled=False). When on, the walk runs on the RRF path only and enters ranking two ways, both confined per the wave-1 banding lesson: (a) a "cover_walk" rerank class applied ONLY when the query's effective combinator is eps_band (never a free additive), scaled by band_weight; (b) append-below-head: the top append_slots walk-rescued docs (mass >= append_min_mass, not already in the kept head) fill the LAST append_slots positions of the final top-k; displaced head docs slide below, they do not vanish. seed_m = walk seeds (top-M of the pure-fused order); degree_cap = hub guard (nodes above it are reachable but never expanded); frontier_cap bounds per-hop wavefront (SR precedent). Default flip is receipt-gated (w2_cover_walk arm). |
-| `cover_walk_seed_m` | `int` | `12` |  |
-| `cover_walk_hops` | `int` | `2` |  |
-| `cover_walk_gamma` | `float` | `0.5` |  |
-| `cover_walk_degree_cap` | `int` | `1000` |  |
-| `cover_walk_frontier_cap` | `int` | `2000` |  |
-| `cover_walk_append_slots` | `int` | `3` |  |
-| `cover_walk_append_min_mass` | `float` | `0.0` |  |
-| `cover_walk_band_weight` | `float` | `1.0` |  |
+| `cover_walk_enabled` | `bool` | `false` | W2.1 COVER-edge walk: REMOVED (#593 PR E). Killed by receipt in PR #408 (walk mass went to hubs, not gold). cover_walk_enabled is still parsed so old configs load; true warns once that it is ignored. The cover_walk_* tuning keys are deleted. Last tree with it: tag tombstone/encoders-v0.13.1. |
 | `rerank_combinator` | `str` | `"additive"` | one of VALID_COMBINATORS: additive \| fused_tier \| eps_band \| eps_band_coverage \| off |
 | `rerank_band_delta` | `float` | `0.05` | eps_band relative tie-band width δ (ratio of the leader's fused score). |
 | `rerank_tier_weight` | `float` | `1.0` | fused_tier uniform per-class rank post-multiplier (single weight — a per-class weight would re-introduce hand-picked exchange rates). |
@@ -833,8 +825,7 @@ which stay additive) lives in
 | `harmonic_weight` | `float` | `1.0` | per-link weight; cap = 3.0 × this (3.0) |
 | `harmonic_batching_enabled` | `bool` | `false` | #431: execute oversized harmonic pools using temporary candidate storage. Off until paired measurements on a populated link bed pass. |
 | `entity_graph_weight` | `float` | `0.5` | per-row bonus; cap = 4.0 × this (2.0) |
-| `pki_weight` | `float` | `1.0` | PKI tier, RRF participant |
-| `pki_enabled` | `bool` | `false` | Tier-0 read gate; False skips path_key_index entirely |
+| `pki_enabled` | `bool` | `false` | Tier-0 path_key_index (PKI) read gate: REMOVED (#593 PR E). Off by default since 2026-08-17 (#370: -1 delivered needle at n=469). pki_enabled is still parsed so old configs load; true warns once that it is ignored. pki_weight is deleted, and ingest no longer writes path_key_index rows (the table stays readable on old stores). Last tree with it: tag tombstone/encoders-v0.13.1. |
 | `shard_fetch_multiplier` | `float` | `2.0` | ── Sharded-retrieval fetch depth + co-activation budget (#222/#223) ── These bind ONLY on the sharded read path (ShardRouter); blob mode never constructs a router, so they are inert there. Threaded to the router via open_read_source -> ShardedGenomeAdapter -> ShardRouter. Defaults reproduce the dark-shipped env-knob behaviour byte-for-byte and keep the sharded merge identical to today. #222 per-shard fetch depth: the router fetches max_genes * multiplier candidates per shard before the cross-shard merge. multiplier=2.0 is the legacy flat 2× cut. scale_with_shards amplifies the multiplier by sqrt(n_shards) (clamped to 10×max_genes) so populous many-shard corpora oversample each shard deeply enough that a mid-shard gold survives to the merge. CYMATIX_SHARD_FETCH_FACTOR (int) overrides. |
 | `shard_fetch_scale_with_shards` | `bool` | `false` |  |
 | `coact_reserved_slots` | `int` | `0` | #223 co-activation reserved budget: reserve up to N of the final 2×max_genes output slots for newly graph-promoted (co-activated) docs so a link-discounted gold isn't truncated by lexical incumbents. 0 = legacy (no reservation). CYMATIX_SHARD_COACT_RESERVE (int) overrides. coact_link_boost is the discount a linked doc enters at (× its source doc's corrected score); 0.5 == the shipped constant. |
@@ -879,7 +870,7 @@ authoritative?" semantics survive unchanged. The split:
 
 | Tier | RRF participant? | Weight knob |
 |---|---|---|
-| `pki` (path-key compound) | yes | `pki_weight` (gate: `pki_enabled`) |
+| `pki` (path-key compound) | removed (#593) | — |
 | `filename_anchor` | yes | `filename_anchor_weight` (reused) |
 | `tag_exact` | yes | `tag_exact_weight` |
 | `tag_prefix` | yes | `tag_prefix_weight` |
@@ -953,14 +944,7 @@ tag_prefix_weight = 1.5
 lex_anchor_weight = 1.5
 harmonic_weight = 1.0
 entity_graph_weight = 0.5
-dense_weight = 1.0
-dense_additive_weight = 4.0            # additive-mode only; unused under rrf
-dense_additive_min_cosine = 0.15       # additive-mode only; unused under rrf
-# Semantic-wiring arm (env-gated CYMATIX_SEMANTIC_ARM=1)
-semantic_dense_additive_weight = 16.0
-semantic_broaden_routing = true
-pki_weight = 1.0
-pki_enabled = false                    # default off since 2026-08-17 (#370)
+# dense_*, semantic_*, sema_* and pki_* weights were removed in #593.
 ```
 
 **Migration notes.**
@@ -2035,13 +2019,9 @@ rrf_k = 20                              # graduated 60 → 20 2026-08-28 (wave-1
 fts5_weight = 3.0                       # current FTS5 cap
 tag_exact_weight = 3.0                  # Tier 1 weight × match_count
 tag_prefix_weight = 1.5                 # Tier 2 weight × match_count
-sema_cold_weight = 3.0                  # ΣĒMA cold-start sim multiplier
 lex_anchor_weight = 1.5                 # IDF anchor multiplier
 harmonic_weight = 1.0                   # Tier 5 per-link weight
 entity_graph_weight = 0.5               # Tier 5b entity boost
-dense_weight = 1.0                      # Stage 2 dense recall, RRF participant
-pki_weight = 1.0                        # path-key-index tier, RRF participant
-pki_enabled = false                     # Tier-0 read gate; default off since 2026-08-17 (#370, delivery-null at full power); true opts in
 # Note: filename_anchor_weight (above) and sr_weight (above) are reused.
 
 [plr]

@@ -127,6 +127,10 @@ REMOVED = [
      ("cymatix_context.backends.sema", "cymatix_context.backends.sema_codec")),
     ("context", "cold_tier_enabled = true", "context.cold_tier_enabled",
      ("cymatix_context.backends.sema",)),
+    # PR E — the COVER-edge walk and the Tier-0 path_key_index (PKI) read gate
+    ("retrieval", "cover_walk_enabled = true", "retrieval.cover_walk_enabled",
+     ("cymatix_context.retrieval.cover_walk",)),
+    ("retrieval", "pki_enabled = true", "retrieval.pki_enabled", ()),
 ]
 
 
@@ -279,6 +283,91 @@ def test_old_store_sema_vectors_still_decode(tmp_path):
         got = store.get_doc(gid)
         assert got is not None and got.embedding is not None
         assert [round(x, 6) for x in got.embedding] == [round(x, 6) for x in vec]
+    finally:
+        store.close()
+
+
+def test_removed_cover_walk_and_pki_tuning_keys_are_no_longer_config_fields():
+    """#593 PR E: the COVER-walk and PKI tuning knobs are deleted outright;
+    only the retired switches (cover_walk_enabled, pki_enabled) still parse
+    (and warn)."""
+    from dataclasses import fields as dc_fields
+
+    from cymatix_context.config import RetrievalConfig
+
+    gone = {"cover_walk_seed_m", "cover_walk_hops", "cover_walk_gamma",
+            "cover_walk_degree_cap", "cover_walk_frontier_cap",
+            "cover_walk_append_slots", "cover_walk_append_min_mass",
+            "cover_walk_band_weight", "pki_weight"}
+    present = gone & {f.name for f in dc_fields(RetrievalConfig)}
+    assert not present, f"RetrievalConfig still has {sorted(present)}"
+
+
+def test_store_has_no_cover_walk_or_pki_path(tmp_path):
+    """#593 PR E: the store takes no COVER-walk or PKI knobs, and ingest
+    writes no path_key_index rows."""
+    import inspect
+
+    from cymatix_context import telemetry
+    from cymatix_context.knowledge_store import KnowledgeStore
+    from cymatix_context.schemas import Gene, PromoterTags
+    from cymatix_context.storage import indexes
+    from cymatix_context.telemetry import otel
+
+    params = inspect.signature(KnowledgeStore.__init__).parameters
+    for gone in ("cover_walk_enabled", "cover_walk_seed_m", "cover_walk_band_weight",
+                 "pki_weight", "pki_enabled", "pki_write"):
+        assert gone not in params, gone
+    assert not hasattr(indexes, "sync_path_key_index")
+    for gone in ("pki_candidates_histogram", "pki_pairs_skipped_counter"):
+        assert not hasattr(otel, gone), gone
+        assert not hasattr(telemetry, gone), gone
+
+    store = KnowledgeStore(path=str(tmp_path / "g.db"))
+    try:
+        assert not hasattr(store, "last_cover_walk_diag")
+        store.upsert_doc(Gene(
+            gene_id="g-pki", content="def splice(): pass",
+            complement="splice", codons=[],
+            promoter=PromoterTags(domains=["splice"],
+                                  metadata={"path": "cymatix_context/splice.py"}),
+        ))
+        n = store.conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='path_key_index'"
+        ).fetchone()[0]
+        if n:
+            assert store.conn.execute(
+                "SELECT COUNT(*) FROM path_key_index").fetchone()[0] == 0
+    finally:
+        store.close()
+
+
+def test_old_store_path_key_index_rows_are_ignored(tmp_path):
+    """#593 PR E: a pre-removal store that still holds path_key_index rows
+    opens and queries unchanged; the rows feed no tier."""
+    from cymatix_context.knowledge_store import KnowledgeStore
+    from cymatix_context.schemas import Gene, PromoterTags
+
+    store = KnowledgeStore(path=str(tmp_path / "g.db"))
+    try:
+        gid = store.upsert_doc(Gene(
+            gene_id="g-old-pki", content="the splice step compresses each candidate",
+            complement="splice", codons=[], promoter=PromoterTags(domains=["splice"]),
+        ))
+        store.conn.execute(
+            "CREATE TABLE IF NOT EXISTS path_key_index ("
+            "path_token TEXT NOT NULL, kv_key TEXT NOT NULL, gene_id TEXT NOT NULL, "
+            "PRIMARY KEY (path_token, kv_key, gene_id))"
+        )
+        store.conn.execute(
+            "INSERT INTO path_key_index VALUES ('splice', 'splice', ?)", (gid,)
+        )
+        store.conn.commit()
+        got = store.query_docs(domains=["splice"], entities=[], max_genes=5)
+        assert [g.gene_id for g in got] == [gid]
+        assert "pki" not in store.last_signal_timings
+        for contrib in store.last_tier_contributions.values():
+            assert "pki" not in contrib
     finally:
         store.close()
 

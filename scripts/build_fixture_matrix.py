@@ -1432,8 +1432,6 @@ def build_profile(
         # digests are unchanged. Default on = byte-identical to prior builds.
         entity_autolink=_env_flag("CYMATIX_BFM_ENTITY_AUTOLINK"),
         entity_autolink_hub_cutoff=_env_hub_cutoff(),
-        # Lean beds: CYMATIX_BFM_PKI_WRITE=0 skips query-inert PKI rows.
-        pki_write=_env_flag("CYMATIX_BFM_PKI_WRITE"),
         # Lean beds (opt-in): CYMATIX_BFM_FILE_TAGS=1 dedups tags per file.
         file_tags=_env_flag("CYMATIX_BFM_FILE_TAGS", "0"),
     )
@@ -1467,8 +1465,6 @@ def build_profile(
     if _env_chunk_chars() != DEFAULT_CHUNK_CHARS:
         # Bed identity: a non-default grain size makes a different bed.
         stats["chunk_chars"] = _env_chunk_chars()
-    if not _env_flag("CYMATIX_BFM_PKI_WRITE"):
-        stats["pki_write"] = False
     if _env_flag("CYMATIX_BFM_FILE_TAGS", "0"):
         stats["file_tags"] = True
     if os.environ.get("CYMATIX_LEAN_INDEXES", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -1957,8 +1953,6 @@ def _build_one_shard(
         entity_graph=True,
         entity_autolink=_env_flag("CYMATIX_BFM_ENTITY_AUTOLINK"),
         entity_autolink_hub_cutoff=_env_hub_cutoff(),
-        # Lean beds: CYMATIX_BFM_PKI_WRITE=0 skips query-inert PKI rows.
-        pki_write=_env_flag("CYMATIX_BFM_PKI_WRITE"),
         file_tags=_env_flag("CYMATIX_BFM_FILE_TAGS", "0"),
     )
     s_stats = {

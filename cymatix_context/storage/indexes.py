@@ -267,15 +267,15 @@ def sync_entity_graph(
 # path_key_index
 # ---------------------------------------------------------------------------
 
-# Tier-0 scoring constants (issue #165: canonical home — the retrieval
-# scorer in knowledge_store.py and the compactor below MUST agree on the
-# noise cutoff, otherwise compaction could prune rows the scorer still
-# credits).
+# The Tier-0 path_key_index (PKI) read tier and its ingest-time writes
+# were removed in #593 PR E (last tree with them: tag
+# tombstone/encoders-v0.13.1). Old stores keep the table; nothing reads
+# or writes it. compact_path_key_index below is the reclaim path for
+# those historical rows.
 #
-#   per-pair bonus = PKI_BASE / max(pair_cardinality, PKI_FLOOR)
-#   pairs with cardinality > PKI_NOISE_CUTOFF are hard-skipped (no score)
-PKI_BASE = 10.0
-PKI_FLOOR = 2.0
+# The noise cutoff the removed scorer used (pairs shared by more than
+# this many documents scored nothing). Kept as the prune threshold and
+# as the precedent value other hub cutoffs cite.
 PKI_NOISE_CUTOFF = 200
 
 
@@ -284,7 +284,6 @@ def compact_path_key_index(
     noise_cutoff: int = PKI_NOISE_CUTOFF,
     dry_run: bool = False,
     drop: bool = False,
-    pki_enabled: bool = True,
 ) -> Dict:
     """Issue #165 Option-B compaction for ``path_key_index``.
 
@@ -315,39 +314,21 @@ def compact_path_key_index(
     cutoff — re-run compaction periodically on bulk-ingest corpora.
 
     **Drop mode (issue #370).** With ``drop=True`` the table (and its
-    indexes) is dropped entirely instead of compacted — the reclaim path
-    for stores that run with ``[retrieval] pki_enabled = false``, where
-    the Tier-0 scorer never reads the index and the bytes are pure dead
-    weight (8.56 GB / 18.5% of the 829k blob bed). Scorer-neutrality is
-    structural: a pki-off store issues no SQL against this table.
+    indexes) is dropped entirely instead of compacted. Since #593 PR E
+    nothing reads or writes the table, so this is the full reclaim for a
+    pre-removal store (8.56 GB / 18.5% of the 829k blob bed).
 
-    Guards and caveats:
+    Caveats:
 
-    - The caller MUST pass the store's effective ``pki_enabled`` flag.
-      ``drop=True`` with ``pki_enabled=True`` raises ``ValueError`` —
-      dropping a table the scorer still reads is never allowed.
     - The drop only moves pages to the SQLite freelist; run ``VACUUM``
       (``/admin/vacuum``) afterwards or no bytes are reclaimed on disk.
-    - The DDL bootstrap (``storage.ddl._create_path_key_index``)
-      recreates an EMPTY table on the next store open, and upserts
-      repopulate it for newly-ingested genes — the drop reclaims the
-      historical rows, it is not a write gate. Re-run between ingest
-      waves, or rebuild the full index with
-      ``scripts/backfill_path_key_index.py --apply`` if ``pki_enabled``
-      is ever flipped back on.
+    - The DDL bootstrap (``storage.ddl._create_path_key_index``) still
+      creates an EMPTY table on the next store open, so the schema stays
+      the one older builds expect. It stays empty.
 
     Returns a report dict; with ``dry_run=True`` nothing is modified.
     """
     cur = conn.cursor()
-
-    if drop and pki_enabled:
-        raise ValueError(
-            "refusing to drop path_key_index: this store runs with "
-            "[retrieval] pki_enabled = true, so the Tier-0 scorer still "
-            "reads the table. Set pki_enabled = false in cymatix.toml "
-            "(and restart) before dropping, or run the prune-only "
-            "compaction (drop=false) instead. (issue #370)"
-        )
 
     def _exists(kind: str, name: str) -> bool:
         return cur.execute(
@@ -378,12 +359,10 @@ def compact_path_key_index(
         report["dropped"] = True
         report["hint"] = (
             "pages moved to the SQLite freelist — run VACUUM "
-            "(/admin/vacuum) to reclaim them on disk; rebuild with "
-            "scripts/backfill_path_key_index.py --apply if "
-            "[retrieval] pki_enabled is re-enabled"
+            "(/admin/vacuum) to reclaim them on disk"
         )
         log.info(
-            "path_key_index dropped (#370 reclaim, pki-off store): "
+            "path_key_index dropped (#370 reclaim): "
             "%d rows released to the freelist — VACUUM to shrink the file",
             rows_before,
         )
@@ -480,45 +459,6 @@ def compact_path_key_index(
     )
     return report
 
-
-def sync_path_key_index(
-    cur: sqlite3.Cursor,
-    gene_id: str,
-    gene: Gene,
-) -> None:
-    """Populate the compound (path_token, kv_key) -> gene_id index.
-
-    Issue #370: on a pki-off store the operator may have dropped the
-    table entirely (``compact_path_key_index(drop=True)``). A missing
-    table degrades to a no-op — same optional-table treatment as
-    ``delete_gene`` — instead of aborting the whole upsert transaction.
-    The DDL bootstrap recreates the (empty) table on the next store open.
-    """
-    # Import module-level helpers from the parent package.  These are
-    # standalone functions that were always module-level in knowledge_store.py.
-    from ..knowledge_store import path_tokens, _kv_keys_from_list
-
-    try:
-        cur.execute("DELETE FROM path_key_index WHERE gene_id = ?", (gene_id,))
-        if gene.source_id and gene.key_values:
-            p_tokens = path_tokens(gene.source_id)
-            kv_keys = _kv_keys_from_list(gene.key_values)
-            if p_tokens and kv_keys:
-                for pt in p_tokens:
-                    for kk in kv_keys:
-                        cur.execute(
-                            "INSERT OR IGNORE INTO path_key_index "
-                            "(path_token, kv_key, gene_id) VALUES (?, ?, ?)",
-                            (pt, kk, gene_id),
-                        )
-    except sqlite3.OperationalError as exc:
-        if "no such table" in str(exc).lower():
-            log.debug(
-                "path_key_index sync skipped for gene %s "
-                "(table dropped, #370): %s", gene_id, exc,
-            )
-            return
-        raise
 
 
 # ---------------------------------------------------------------------------

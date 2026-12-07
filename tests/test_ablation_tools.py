@@ -184,17 +184,17 @@ def test_baseline_arm_is_always_valid():
 
 
 def test_signal_arm_valid_when_signal_present_at_baseline_and_gone_in_arm():
-    baseline = {"signal_keys": ["fts5", "pki"]}
+    baseline = {"signal_keys": ["fts5", "hebbian"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, detail = ladder.validate_arm(_arm("no_pki"), observed, baseline)
+    valid, detail = ladder.validate_arm(_arm("no_seeded_edges"), observed, baseline)
     assert valid is True
-    assert "pki" in detail
+    assert "hebbian" in detail
 
 
 def test_signal_arm_invalid_when_ablation_did_not_take():
-    baseline = {"signal_keys": ["fts5", "pki"]}
-    observed = {"signal_keys": ["fts5", "pki"]}
-    valid, detail = ladder.validate_arm(_arm("no_pki"), observed, baseline)
+    baseline = {"signal_keys": ["fts5", "hebbian"]}
+    observed = {"signal_keys": ["fts5", "hebbian"]}
+    valid, detail = ladder.validate_arm(_arm("no_seeded_edges"), observed, baseline)
     assert valid is False
     assert "did not take" in detail
 
@@ -204,37 +204,38 @@ def test_signal_arm_invalid_when_layer_never_fired_at_baseline():
     # and reporting the arm as a clean null would be a lie.
     baseline = {"signal_keys": ["fts5"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, detail = ladder.validate_arm(_arm("no_pki"), observed, baseline)
+    valid, detail = ladder.validate_arm(_arm("no_seeded_edges"), observed, baseline)
     assert valid is False
     assert "unfalsifiable" in detail
 
 
 def _two_signal_arm() -> ladder.Arm:
     # The shipped two-signal arms (no_dense, then no_splade_no_pki) went with
-    # their encoders (#593); the validator logic is still exercised here.
+    # their encoders, and the PKI arms with the PKI tier (#593); the validator
+    # logic is still exercised here.
     return ladder.Arm(
         name="two_signal",
-        knobs={"retrieval.pki_enabled": False, "retrieval.sr_enabled": False},
+        knobs={"retrieval.seeded_edges_enabled": False, "retrieval.sr_enabled": False},
         gate="test-only",
         validation=ladder.VALIDATION_SIGNAL,
-        expect_absent=("sema_boost", "pki"),
+        expect_absent=("xenc_rerank", "hebbian"),
     )
 
 
 def test_two_signal_arm_requires_only_one_of_its_signals_at_baseline():
     # Either signal firing at baseline makes the combined arm falsifiable.
-    baseline = {"signal_keys": ["sema_boost"]}
+    baseline = {"signal_keys": ["xenc_rerank"]}
     observed = {"signal_keys": ["fts5"]}
     valid, _ = ladder.validate_arm(_two_signal_arm(), observed, baseline)
     assert valid is True
 
 
 def test_two_signal_arm_invalid_if_either_signal_survives():
-    baseline = {"signal_keys": ["sema_boost", "pki"]}
-    observed = {"signal_keys": ["pki"]}
+    baseline = {"signal_keys": ["xenc_rerank", "hebbian"]}
+    observed = {"signal_keys": ["hebbian"]}
     valid, detail = ladder.validate_arm(_two_signal_arm(), observed, baseline)
     assert valid is False
-    assert "pki" in detail
+    assert "hebbian" in detail
 
 
 def test_tier_contrib_arm_reads_tier_keys_not_signal_keys():

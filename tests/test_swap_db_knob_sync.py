@@ -94,7 +94,6 @@ KNOBS = [
     ("retrieval", "lex_anchor_weight", 2.75, "_lex_anchor_weight"),
     ("retrieval", "harmonic_weight", 3.25, "_harmonic_weight"),
     ("retrieval", "entity_graph_weight", 1.25, "_entity_graph_weight"),
-    ("retrieval", "pki_weight", 0.0, "_pki_weight"),
     # ── tag IDF discipline (#327) ──
     ("retrieval", "tag_idf_enabled", True, "_tag_idf_enabled"),
     ("retrieval", "tag_df_cap", 0.33, "_tag_df_cap"),
@@ -201,10 +200,6 @@ def test_shared_builder_covers_every_config_driven_ctor_knob():
         # stores must keep the default (True), so it is deliberately not
         # threaded through cymatix.toml.
         "entity_autolink",
-        # Lean bench-bed writes (2026-10-16, PR #514): bed builders skip
-        # query-inert PKI rows; config-driven stores keep the default (True)
-        # so pki_enabled=true still has rows to read.
-        "pki_write",
         # #552: env-gated Tier-2/3 SQL overlap (CYMATIX_TIER_SQL_OVERLAP),
         # not a cymatix.toml config knob.
         "tier_sql_overlap",

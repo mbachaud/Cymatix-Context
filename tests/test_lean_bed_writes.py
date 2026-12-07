@@ -1,14 +1,14 @@
 """Lean bench-bed writes: skip storage that is query-inert at shipped defaults.
 
-* ``KnowledgeStore(pki_write=False)`` skips path_key_index rows (the PKI
-  read tier is off by default since #370, yet every insert wrote ~41 rows
-  per gene on ERB 580-char chunks).
+* path_key_index rows are no longer written at all (#593 PR E removed the
+  PKI read tier; every insert used to write ~41 rows per gene on ERB
+  580-char chunks).
 * ``CYMATIX_LEAN_INDEXES=1`` skips two indexes that are left-prefixes of
   another index on the same table, so every lookup they serve is still
   index-served: idx_promoter_value (prefix of idx_promoter_cover) and
   idx_entity_graph_entity (prefix of the entity_graph primary key).
 
-Both default to the legacy behaviour.
+The index switch defaults to the legacy behaviour.
 """
 
 import sqlite3
@@ -47,17 +47,9 @@ def _indexes(db):
         con.close()
 
 
-def test_pki_written_by_default(tmp_path):
+def test_no_pki_rows_written(tmp_path):
     db = str(tmp_path / "a.db")
     ks = KnowledgeStore(path=db, synonym_map={})
-    ks.upsert_gene(_gene())
-    ks.close()
-    assert _rows(db, "path_key_index") > 0
-
-
-def test_pki_write_false_skips_rows(tmp_path):
-    db = str(tmp_path / "b.db")
-    ks = KnowledgeStore(path=db, synonym_map={}, pki_write=False)
     ks.upsert_gene(_gene())
     ks.close()
     assert _rows(db, "path_key_index") == 0
@@ -93,11 +85,3 @@ def test_lean_indexes_lookups_stay_index_served(tmp_path, monkeypatch):
     finally:
         con.close()
 
-
-@pytest.mark.parametrize("val,expected", [(None, True), ("1", True), ("0", False)])
-def test_builder_pki_write_env(monkeypatch, val, expected):
-    if val is None:
-        monkeypatch.delenv("CYMATIX_BFM_PKI_WRITE", raising=False)
-    else:
-        monkeypatch.setenv("CYMATIX_BFM_PKI_WRITE", val)
-    assert bfm._env_flag("CYMATIX_BFM_PKI_WRITE") is expected

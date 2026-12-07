@@ -11,7 +11,7 @@ Usage:
     app = FastAPI()
     setup_telemetry(app, service_name="cymatix-context")
     h = meter.create_histogram("cymatix_tier_contribution", unit="score")
-    h.record(5.3, attributes={"tier": "pki", "shape": "project_key"})
+    h.record(5.3, attributes={"tier": "fts5"})
 
 Configuration (precedence: env var > [telemetry] in cymatix.toml > default):
     Every knob below has a matching key in the ``[telemetry]`` cymatix.toml
@@ -1085,36 +1085,6 @@ def session_elided_counter():
             description="Documents elided by the session working-set register.",
         )
     return _instruments["session_elided"]
-
-
-def pki_candidates_histogram():
-    """Histogram of documents hit by >=1 path_key_index pair per query.
-
-    #209 phase 2 / roadmap §3b-1: input to the R@1 AND-route program's
-    collision census.
-    """
-    if "pki_candidates" not in _instruments:
-        _instruments["pki_candidates"] = meter.create_histogram(
-            "cymatix_pki_candidates",
-            unit="genes",
-            description="Documents hit by >=1 path_key_index pair per query.",
-        )
-    return _instruments["pki_candidates"]
-
-
-def pki_pairs_skipped_counter():
-    """Counter of PKI pairs skipped by the noise cutoff.
-
-    #209 phase 2: unique (path_token, kv_key) pairs with cardinality >
-    PKI_NOISE_CUTOFF per query. High values = the index doing inventory,
-    not pruning (the #165 lesson).
-    """
-    if "pki_pairs_skipped" not in _instruments:
-        _instruments["pki_pairs_skipped"] = meter.create_counter(
-            "cymatix_pki_pairs_skipped_total",
-            description="path_key_index pairs skipped by the noise cutoff.",
-        )
-    return _instruments["pki_pairs_skipped"]
 
 
 def fingerprint_filtered_counter():

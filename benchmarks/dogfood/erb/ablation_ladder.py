@@ -19,8 +19,8 @@ no such branch are DROPPED, with the evidence recorded in the receipt under
 ``dropped_arms`` (and repeated below).
 
 KEPT
-  (no_splade / splade_on / no_splade_no_pki went with SPLADE, and no_sema /
-  no_cold_tier with SEMA, #593.)
+  (no_splade / splade_on / no_splade_no_pki went with SPLADE, no_sema /
+  no_cold_tier with SEMA, and no_pki / pki_on with the PKI tier, #593.)
 
   no_cymatics    [cymatics] enabled
                  config.py:390 -> context_manager.py:1216 (self._use_cymatics)
@@ -170,7 +170,7 @@ Measurement caveats (on the record)
 Usage::
 
     python benchmarks/dogfood/erb/ablation_ladder.py --stamp 20260805-1200
-    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_pki
+    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_sr
     python benchmarks/dogfood/erb/ablation_ladder.py --per-query   # paired basis
     python benchmarks/dogfood/erb/ablation_ladder.py --arms rerank_on  # #341
 
@@ -251,14 +251,6 @@ ARMS: Tuple[Arm, ...] = (
         validation=VALIDATION_CONTROL,
     ),
     Arm(
-        name="no_pki",
-        knobs={"retrieval.pki_enabled": False},
-        gate=("knowledge_store.py `if q_lower_tokens and self._pki_enabled:` "
-              "(Tier 0 path-key compound index)"),
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("pki",),
-    ),
-    Arm(
         name="no_sr",
         knobs={"retrieval.sr_enabled": False},
         gate="knowledge_store.py:3162 `sr_enabled = self._sr_enabled if use_sr is None`",
@@ -308,21 +300,6 @@ ARMS: Tuple[Arm, ...] = (
               "and scored:` (ANN) / :3692 (lex) — pre-gate cross-encoder (#341)"),
         validation=VALIDATION_SIGNAL,
         expect_absent=("xenc_rerank",),
-    ),
-    # Encoder-isolation enable trio (bench/encoder-isolation-ab). The INVERSE
-    # of the no_* ladder: run against the all-off base config
-    # (configs/enc_all_off.toml — dense/splade/pki all false, everything else
-    # shipped) so each arm measures ONE layer's marginal contribution over the
-    # lexical floor, complementing the abundant all-on data. Against the
-    # shipped all-on config each arm is an identity transform and drops via
-    # ``arm_is_identity``, exactly like the rerank pair above.
-    Arm(
-        name="pki_on",
-        knobs={"retrieval.pki_enabled": True},
-        gate=("knowledge_store.py `if q_lower_tokens and self._pki_enabled:` "
-              "(Tier 0 path-key compound index)"),
-        validation=VALIDATION_SIGNAL_PRESENT,
-        expect_present=("pki",),
     ),
     Arm(
         name="no_classifier",
@@ -965,9 +942,6 @@ def _clear_rank_publication(genome: Any) -> None:
         genome.last_ranked_ids = []
     if hasattr(genome, "last_rerank_diag"):
         genome.last_rerank_diag = {}
-    # W2.1: same staleness discipline for the cover-walk diagnostics.
-    if hasattr(genome, "last_cover_walk_diag"):
-        genome.last_cover_walk_diag = {}
 
 
 def _read_rank_publication(genome: Any) -> Tuple[List[str], Dict[str, Any]]:
@@ -976,15 +950,6 @@ def _read_rank_publication(genome: Any) -> Tuple[List[str], Dict[str, Any]]:
     diag = dict(getattr(genome, "last_rerank_diag", None) or {})
     return ranked, diag
 
-
-def _read_cover_walk_diag(genome: Any) -> Optional[Dict[str, Any]]:
-    """W2.1: snapshot ``last_cover_walk_diag`` — ``None`` when the walk did
-    not run this needle (knob off, additive fusion, or a pre-publication
-    failure), a dict (mode / frontier / band_boosted / rescues / displaced)
-    when it did. Additive receipt field: absent on pre-W2.1 receipts, never
-    renames existing keys."""
-    d = getattr(genome, "last_cover_walk_diag", None)
-    return dict(d) if d else None
 
 
 def build_ladder_tracer(trace_dir: Any, level: str = "metadata") -> Any:
@@ -1227,7 +1192,6 @@ def run_arm(
                     final_ranks.append(err_final["final_rank_of_first_gold"])
                     error_record.update(err_final)
                     error_record.update(rank_dump_fields({}, err_ranked, rank_dump))
-                    error_record["cover_walk"] = _read_cover_walk_diag(manager.genome)
                     # #341 splice-interaction receipt: still None on the usual
                     # failure (splice never reached), but a build_context that
                     # raises AFTER splice (e.g. assemble) leaves the entry
@@ -1289,8 +1253,6 @@ def run_arm(
                 # instead of inheriting a prior needle's stale count.
                 record["splice_n_candidates"] = _resolve_splice_n_candidates(
                     ring_mark, name)
-                # W2.1: cover-walk per-needle diag (None = walk did not run).
-                record["cover_walk"] = _read_cover_walk_diag(manager.genome)
                 if per_query:
                     record["stage_provenance"] = stage_capture.report()
                 records.append(record)
