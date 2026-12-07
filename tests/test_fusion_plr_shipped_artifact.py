@@ -53,8 +53,10 @@ def test_shipped_artifact_reproduces_v1_classifier_outputs():
         feats = dict(zip(names, row["x"]))
         cos = feats.pop("cos_q_c")
         out = fuser.query_confidence(feats, None, cos)
-        assert out["prob_B"] == row["prob_B"]
-        assert out["logit"] == row["logit"]
+        # Bit-exact where the golden was written (Windows, sklearn 1.8.0);
+        # exp() may differ in the last bit on other platforms.
+        assert out["prob_B"] == pytest.approx(row["prob_B"], rel=1e-14, abs=0)
+        assert out["logit"] == pytest.approx(row["logit"], rel=1e-12, abs=1e-15)
 
 
 def test_shipped_artifact_pickles_no_classes():

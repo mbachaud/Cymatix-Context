@@ -159,14 +159,23 @@ def test_load_rejects_malformed_model(tmp_path: Path):
 
 
 def test_portable_model_matches_sklearn_predict_proba():
-    """gbdt_to_portable + PortableGBDT reproduce the installed sklearn's
-    predict_proba exactly, and reject non-finite input as sklearn does (which
-    query_confidence turns into the neutral 0.5)."""
+    """gbdt_to_portable + PortableGBDT reproduce the installed sklearn's raw
+    score exactly and its predict_proba to within float rounding, and reject
+    non-finite input as sklearn does (which query_confidence turns into the
+    neutral 0.5).
+
+    The raw score is bit-exact. The probability goes through exp(), whose last
+    bit differs between scipy's expit and numpy/libm on some platforms (CI
+    Linux showed 1.4e-17 on 4 of 600 values), so it is compared at rtol 1e-14.
+    """
     clf = _toy_classifier()
     port = fusion_plr.PortableGBDT(fusion_plr.gbdt_to_portable(clf))
     rng = np.random.default_rng(1)
     X = rng.normal(loc=0.75, scale=1.0, size=(300, len(FEAT_NAMES)))
-    np.testing.assert_array_equal(port.predict_proba(X), clf.predict_proba(X))
+    np.testing.assert_array_equal(port.decision_function(X), clf.decision_function(X))
+    np.testing.assert_allclose(
+        port.predict_proba(X), clf.predict_proba(X), rtol=1e-14, atol=0,
+    )
 
     X[0, 3] = np.nan
     with pytest.raises(ValueError):
