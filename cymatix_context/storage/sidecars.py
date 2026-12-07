@@ -77,8 +77,12 @@ def build_bm25_index(
     heap_mb: int = 512,
     gen: Optional[int] = None,
     busy_timeout_s: float = 60.0,
+    schema: str = "v1",
 ) -> Dict[str, Any]:
     """Build (or rebuild) the Tantivy BM25 sidecar ``<db>.tantivy``.
+
+    ``schema`` is ``"v1"`` (default) or ``"v2"`` (EXPERIMENTAL multi-field,
+    ``[retrieval] tantivy_schema``).
 
     Builds into a sibling temp directory, stamps ``.cymatix_gen`` for freshness
     tracking, releases cached Tantivy readers, and swaps the directory into
@@ -104,7 +108,7 @@ def build_bm25_index(
 
     try:
         res = native.bm25_build_from_sqlite(
-            db_path, tmp_dir, num_threads=num_threads, heap_mb=heap_mb
+            db_path, tmp_dir, num_threads=num_threads, heap_mb=heap_mb, schema=schema
         )
         if res is None:
             raise RuntimeError("native.bm25_build_from_sqlite returned None")
@@ -134,6 +138,7 @@ def build_bm25_index(
         "n_docs": int(n_docs),
         "seconds": round(time.perf_counter() - t0, 2),
         "path": out_dir,
+        "schema": schema,
     }
 
 
@@ -145,6 +150,7 @@ def build_all_sidecars(
     num_threads: int = 4,
     heap_mb: int = 512,
     busy_timeout_s: float = 60.0,
+    tantivy_schema: str = "v1",
 ) -> Dict[str, Any]:
     """Build all enabled native sidecars for ``db_path``.
 
@@ -183,6 +189,7 @@ def build_all_sidecars(
                 heap_mb=heap_mb,
                 gen=shared_gen,
                 busy_timeout_s=busy_timeout_s,
+                schema=tantivy_schema,
             )
             report["tantivy"] = tantivy_res
         except Exception as exc:  # noqa: BLE001

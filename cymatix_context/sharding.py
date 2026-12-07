@@ -704,6 +704,11 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         filing_scope_enabled=retrieval.filing_scope_enabled,
         long_query_fts5_min_terms=retrieval.long_query_fts5_min_terms,
         long_query_fts5_fallback=retrieval.long_query_fts5_fallback,
+        tantivy_boosts=(
+            float(retrieval.tantivy_exact_boost),
+            float(retrieval.tantivy_stem_boost),
+            float(retrieval.tantivy_meta_boost),
+        ),
         fts5_weight=retrieval.fts5_weight,
         splade_weight=retrieval.splade_weight,
         tag_exact_weight=retrieval.tag_exact_weight,

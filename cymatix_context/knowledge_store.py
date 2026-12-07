@@ -1139,6 +1139,8 @@ class KnowledgeStore:
         filing_scope_enabled: bool = False,
         long_query_fts5_min_terms: int = 10,
         long_query_fts5_fallback: bool = True,
+        # (exact, stem, meta) field boosts for v2 Tantivy sidecars; v1 ignores them.
+        tantivy_boosts: Tuple[float, float, float] = (1.0, 0.35, 0.5),
         # DI seam: a (query, texts) -> scores callable. None (the default)
         # lazy-imports backends.rerank_backend.score_pairs on first use, so
         # torch/transformers never enter the import graph of a store that
@@ -1356,6 +1358,7 @@ class KnowledgeStore:
         self._filing_scope_enabled: bool = bool(filing_scope_enabled)
         self._long_query_fts5_min_terms: int = int(long_query_fts5_min_terms)
         self._long_query_fts5_fallback: bool = bool(long_query_fts5_fallback)
+        self._tantivy_boosts: Tuple[float, float, float] = tuple(float(b) for b in tantivy_boosts)
         self._rerank_scorer: Optional[Callable[[str, List[str]], List[float]]] = (
             rerank_scorer
         )
@@ -3660,6 +3663,11 @@ class KnowledgeStore:
         finally:
             cur.close()
 
+    def _tantivy_boost_kwargs(self) -> Dict[str, float]:
+        """``bm25_search`` field boosts from ``[retrieval] tantivy_*_boost``."""
+        e, s, m = getattr(self, "_tantivy_boosts", (1.0, 0.35, 0.5))
+        return {"exact_boost": e, "stem_boost": s, "meta_boost": m}
+
     def _bm25_candidate_set(self, query_terms: list[str], size: int) -> set[str] | None:
         """Return FTS5 BM25 top-N gene_ids, or None if FTS unavailable/empty. Soft-fails to None."""
         if not self._fts_available:
@@ -3671,7 +3679,7 @@ class KnowledgeStore:
         if _nt is not None:
             _tdir = self._tantivy_dir_if_fresh(_nt[0])
             if _tdir is not None:
-                hits = _native.bm25_search(_tdir, bm25_terms, size)
+                hits = _native.bm25_search(_tdir, bm25_terms, size, **self._tantivy_boost_kwargs())
                 if hits:
                     return {gid for gid, _ in hits}
                 if hits is not None:
@@ -4782,7 +4790,7 @@ class KnowledgeStore:
                 _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
                 if _filing_scope_ids is not None:
                     _fetch_n = max(_fetch_n, 2000)
-                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n)
+                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n, **self._tantivy_boost_kwargs())
                 if hits is not None:
                     if _filing_scope_ids is not None:
                         _scoped_hits = [(g, s) for g, s in hits if g in _filing_scope_ids]

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **EXPERIMENTAL opt-in: v2 multi-field Tantivy sidecar (native ABI 10).**
+  `[retrieval] tantivy_schema = "v2"` (default `"v1"`, unchanged) builds the
+  `.tantivy` sidecar with three fields: `body_exact` (unicode61, as v1),
+  `body_stem` (split on punctuation and `_`, English Porter stem) and `meta`
+  (gene_id + source_id path parts). `tantivy_exact_boost` /
+  `tantivy_stem_boost` / `tantivy_meta_boost` (1.0 / 0.35 / 0.5) weight the
+  fields at query time; v1 sidecars ignore them. The schema is read at build
+  time (`rebuild_sidecars`); searches detect it from the index. Raw Tantivy on
+  the lean ERB 947k bed: r@12 0.743 → 0.764, p50 61 → 37 ms, with the boosts
+  tuned on those same needles. The native extension must be rebuilt
+  (ABI 9 → 10). Ported from a prototype in issue #608's session, without its
+  v1 stemmer, phrase boost and top-k term pruning, which measured worse.
+
 - **Changed defaults: BM25-dominant fusion and model-free coverage rerank
   (#599, #602).** `[retrieval] fts5_weight = 12.0` (was 3.0),
   `tag_exact_weight = 1.0` (was 3.0), `tag_prefix_weight = 0.5` (was 1.5),

@@ -1923,6 +1923,7 @@ class CymatixContextManager:
             db_path,
             build_tagidx=build_tagidx,
             build_tantivy=build_tantivy,
+            tantivy_schema=self.config.retrieval.tantivy_schema,
         )
 
     async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:

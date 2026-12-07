@@ -2,15 +2,24 @@
 //!
 //! SQLite remains the single source of truth. This module builds and queries a
 //! read-optimized Tantivy index stored beside `<genome>.db` (e.g.
-//! `<genome>.db.tantivy/`) so Tier-3 BM25 + `bm25_shortlist` run in ~0.4-5 ms
+//! `<genome>.db.tantivy/`) so Tier-3 BM25 + `bm25_shortlist` run in ~0.4-50 ms
 //! at 1M+ chunks instead of 1.5-2.0 s in single-threaded SQLite FTS5.
 //!
-//! Parity with SQLite `genes_fts(gene_id, content, complement)`:
-//! - Indexes all three columns (`gene_id`, `content`, `complement`).
-//! - Uses a `unicode61`-style tokenizer (`c.is_alphanumeric() || c == '_'`) +
-//!   lowercase so code identifiers like `is_monotonic_increasing` stay intact.
-//! - Uses `PhraseQuery` for multi-token terms (e.g. `"us-east-1"`), matching
-//!   SQLite FTS5 quoted-term semantics.
+//! Schema v1 (default): one `body` field = `gene_id` + `content` + `complement`
+//! with a `unicode61`-style tokenizer (`c.is_alphanumeric() || c == '_'`) +
+//! lowercase, matching SQLite `genes_fts`; multi-token terms (`"us-east-1"`)
+//! become `PhraseQuery` clauses, matching FTS5 quoted-term semantics.
+//!
+//! Schema v2 (EXPERIMENTAL opt-in, `schema = "v2"` at build time; the schema is
+//! read back from the index at search time):
+//! - `body_exact`: `content` (+ `complement` unless it is a prefix of content)
+//!   with the same `unicode61` tokenizer as v1.
+//! - `body_stem`: the same text, split on punctuation and `_`, lowercased,
+//!   English Porter stemmed.
+//! - `meta`: `gene_id` + `source_id`, split on `/ \ _ - .` and lowercased.
+//!
+//! `search` weights the v2 fields with `Boosts { exact, stem, meta }` (a boost
+//! of 0 drops that field's clauses); v1 indexes ignore the boosts.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -19,15 +28,19 @@ use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags};
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, Occur, PhraseQuery, Query, TermQuery};
+use tantivy::query::{BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery};
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value as TantivyValue,
     STORED, STRING,
 };
-use tantivy::tokenizer::{LowerCaser, TextAnalyzer, Token, TokenStream, Tokenizer};
+use tantivy::tokenizer::{
+    Language, LowerCaser, SimpleTokenizer, Stemmer, TextAnalyzer, Token, TokenStream, Tokenizer,
+};
 use tantivy::{doc, Index, IndexReader, ReloadPolicy, TantivyDocument, Term};
 
 const TOKENIZER_NAME: &str = "cymatix_unicode61";
+const TOKENIZER_SPLIT_LOWER: &str = "cymatix_split_lower";
+const TOKENIZER_SPLIT_PORTER_EN: &str = "cymatix_split_porter_en";
 
 /// Tokenizer matching SQLite FTS5's default `unicode61`: contiguous runs of
 /// `char::is_alphanumeric() || c == '_'`.
@@ -94,7 +107,13 @@ struct CachedIndex {
     index: Index,
     reader: IndexReader,
     gene_id_field: Field,
-    body_field: Field,
+    // v1 single-field
+    body_field: Option<Field>,
+    body_tokenizer: String,
+    // v2 multi-field
+    body_exact_field: Option<Field>,
+    body_stem_field: Option<Field>,
+    meta_field: Option<Field>,
 }
 
 static BM25_POOL: Mutex<Option<HashMap<String, Arc<CachedIndex>>>> = Mutex::new(None);
@@ -113,22 +132,95 @@ fn norm_dir_key(dir: &str) -> String {
     }
 }
 
-fn build_schema() -> (Schema, Field, Field) {
+/// Query-time field weights for v2 indexes (ignored by v1 indexes).
+#[derive(Clone, Copy, Debug)]
+pub struct Boosts {
+    pub exact: f32,
+    pub stem: f32,
+    pub meta: f32,
+}
+
+impl Default for Boosts {
+    fn default() -> Self {
+        // e=1.0 s=0.35 m=0.5: the 2026-12-06 lean ERB 947k sweep (tuned on ERB).
+        Boosts { exact: 1.0, stem: 0.35, meta: 0.5 }
+    }
+}
+
+/// Sidecar schema chosen at build time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaVersion {
+    V1,
+    V2,
+}
+
+impl SchemaVersion {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "v1" | "1" | "" => Ok(SchemaVersion::V1),
+            "v2" | "2" => Ok(SchemaVersion::V2),
+            other => Err(format!("unknown tantivy schema {other:?} (expected v1 or v2)")),
+        }
+    }
+}
+
+fn build_schema_v1(tokenizer_name: &str) -> (Schema, Field, Field) {
     let mut builder = Schema::builder();
     let gene_id = builder.add_text_field("gene_id", STRING | STORED);
     let text_indexing = TextFieldIndexing::default()
-        .set_tokenizer(TOKENIZER_NAME)
+        .set_tokenizer(tokenizer_name)
         .set_index_option(IndexRecordOption::WithFreqsAndPositions);
     let text_opts = TextOptions::default().set_indexing_options(text_indexing);
     let body = builder.add_text_field("body", text_opts);
     (builder.build(), gene_id, body)
 }
 
-fn register_tokenizer(index: &Index) {
-    let analyzer = TextAnalyzer::builder(Unicode61Tokenizer)
+fn build_schema_v2() -> (Schema, Field, Field, Field, Field) {
+    let mut builder = Schema::builder();
+    let gene_id = builder.add_text_field("gene_id", STRING | STORED);
+
+    let exact_opts = TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(TOKENIZER_NAME)
+            .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+    );
+    let body_exact = builder.add_text_field("body_exact", exact_opts);
+
+    let stem_opts = TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(TOKENIZER_SPLIT_PORTER_EN)
+            .set_index_option(IndexRecordOption::WithFreqs),
+    );
+    let body_stem = builder.add_text_field("body_stem", stem_opts);
+
+    let meta_opts = TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(TOKENIZER_SPLIT_LOWER)
+            .set_index_option(IndexRecordOption::WithFreqs),
+    );
+    let meta = builder.add_text_field("meta", meta_opts);
+
+    (builder.build(), gene_id, body_exact, body_stem, meta)
+}
+
+fn register_tokenizers(index: &Index) {
+    let u61 = TextAnalyzer::builder(Unicode61Tokenizer)
         .filter(LowerCaser)
         .build();
-    index.tokenizers().register(TOKENIZER_NAME, analyzer);
+    index.tokenizers().register(TOKENIZER_NAME, u61);
+
+    let split_lower = TextAnalyzer::builder(SimpleTokenizer::default())
+        .filter(LowerCaser)
+        .build();
+    index.tokenizers().register(TOKENIZER_SPLIT_LOWER, split_lower);
+
+    let split_porter = TextAnalyzer::builder(SimpleTokenizer::default())
+        .filter(LowerCaser)
+        .filter(Stemmer::new(Language::English))
+        .build();
+    index
+        .tokenizers()
+        .register(TOKENIZER_SPLIT_PORTER_EN, split_porter);
 }
 
 fn open_cached(index_dir: &str) -> Result<Arc<CachedIndex>, String> {
@@ -147,14 +239,33 @@ fn open_cached(index_dir: &str) -> Result<Arc<CachedIndex>, String> {
         return Err(format!("tantivy index dir not found: {index_dir}"));
     }
     let index = Index::open_in_dir(path).map_err(|e| format!("open tantivy index: {e}"))?;
-    register_tokenizer(&index);
+    register_tokenizers(&index);
     let schema = index.schema();
     let gene_id_field = schema
         .get_field("gene_id")
         .map_err(|e| format!("missing gene_id field: {e}"))?;
-    let body_field = schema
-        .get_field("body")
-        .map_err(|e| format!("missing body field: {e}"))?;
+
+    let body_field = schema.get_field("body").ok();
+    let body_exact_field = schema.get_field("body_exact").ok();
+    let body_stem_field = schema.get_field("body_stem").ok();
+    let meta_field = schema.get_field("meta").ok();
+
+    if body_field.is_none() && body_exact_field.is_none() {
+        return Err("missing body or body_exact field in tantivy schema".to_string());
+    }
+
+    let body_tokenizer = if let Some(bf) = body_field {
+        match schema.get_field_entry(bf).field_type() {
+            tantivy::schema::FieldType::Str(opts) => opts
+                .get_indexing_options()
+                .map(|o| o.tokenizer().to_string())
+                .unwrap_or_else(|| TOKENIZER_NAME.to_string()),
+            _ => TOKENIZER_NAME.to_string(),
+        }
+    } else {
+        TOKENIZER_NAME.to_string()
+    };
+
     let reader = index
         .reader_builder()
         .reload_policy(ReloadPolicy::Manual)
@@ -166,6 +277,10 @@ fn open_cached(index_dir: &str) -> Result<Arc<CachedIndex>, String> {
         reader,
         gene_id_field,
         body_field,
+        body_tokenizer,
+        body_exact_field,
+        body_stem_field,
+        meta_field,
     });
     let mut g = BM25_POOL.lock().unwrap_or_else(|e| e.into_inner());
     let map = g.get_or_insert_with(HashMap::new);
@@ -191,13 +306,40 @@ pub fn clear_pool(index_dir: Option<&str>) {
     }
 }
 
-/// Build a fresh Tantivy BM25 index from SQLite `genes(gene_id, content, complement)`.
+fn table_has_column(conn: &Connection, table: &str, col: &str) -> bool {
+    let sql = format!("PRAGMA table_info({table})");
+    if let Ok(mut stmt) = conn.prepare(&sql) {
+        if let Ok(mut rows) = stmt.query([]) {
+            while let Ok(Some(r)) = rows.next() {
+                if let Ok(name) = r.get::<_, String>(1) {
+                    if name == col {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Build a fresh Tantivy BM25 index from SQLite `genes`.
 /// Streams rows directly in Rust with multi-threaded Tantivy indexing.
 pub fn build_from_sqlite(
     db_path: &str,
     index_dir: &str,
     num_threads: usize,
     heap_mb: usize,
+    schema: SchemaVersion,
+) -> Result<(usize, f64), String> {
+    build_from_sqlite_with_schema(db_path, index_dir, num_threads, heap_mb, schema == SchemaVersion::V2)
+}
+
+fn build_from_sqlite_with_schema(
+    db_path: &str,
+    index_dir: &str,
+    num_threads: usize,
+    heap_mb: usize,
+    v2: bool,
 ) -> Result<(usize, f64), String> {
     let t0 = Instant::now();
     clear_pool(Some(index_dir));
@@ -209,118 +351,284 @@ pub fn build_from_sqlite(
     }
     std::fs::create_dir_all(dir_path).map_err(|e| format!("create tantivy dir: {e}"))?;
 
-    let (schema, gene_id_field, body_field) = build_schema();
-    let index = Index::create_in_dir(dir_path, schema)
-        .map_err(|e| format!("create tantivy index: {e}"))?;
-    register_tokenizer(&index);
-
-    let threads = num_threads.clamp(1, 16);
-    let mem_bytes = heap_mb.clamp(64, 4096) * 1024 * 1024;
-    let mut writer = index
-        .writer_with_num_threads(threads, mem_bytes)
-        .map_err(|e| format!("create tantivy writer: {e}"))?;
-
     let conn = Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("open sqlite {db_path}: {e}"))?;
 
-    let mut stmt = conn
-        .prepare("SELECT gene_id, COALESCE(content, ''), COALESCE(complement, '') FROM genes")
-        .map_err(|e| format!("prepare genes scan: {e}"))?;
-    let mut rows = stmt
-        .query([])
-        .map_err(|e| format!("query genes scan: {e}"))?;
+    let has_source_id = table_has_column(&conn, "genes", "source_id");
+    let sql_v2 = if has_source_id {
+        "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), COALESCE(source_id, '') FROM genes"
+    } else {
+        "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), '' FROM genes"
+    };
+    let sql_v1 = "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, '') FROM genes";
 
+    let threads = num_threads.clamp(1, 16);
+    let mem_bytes = heap_mb.clamp(64, 4096) * 1024 * 1024;
     let mut count = 0usize;
-    let mut combined = String::with_capacity(4096);
-    while let Some(r) = rows
-        .next()
-        .map_err(|e| format!("step genes scan: {e}"))?
-    {
-        let gid: String = r.get(0).map_err(|e| format!("read gene_id: {e}"))?;
-        let content: String = r.get(1).map_err(|e| format!("read content: {e}"))?;
-        let complement: String = r.get(2).map_err(|e| format!("read complement: {e}"))?;
-        combined.clear();
-        combined.push_str(&gid);
-        if !content.is_empty() {
-            combined.push('\n');
-            combined.push_str(&content);
-        }
-        if !complement.is_empty() {
-            combined.push('\n');
-            combined.push_str(&complement);
+
+    if v2 {
+        let (schema, gene_id_field, body_exact_field, body_stem_field, meta_field) =
+            build_schema_v2();
+        let index = Index::create_in_dir(dir_path, schema)
+            .map_err(|e| format!("create tantivy v2 index: {e}"))?;
+        register_tokenizers(&index);
+        let mut writer = index
+            .writer_with_num_threads(threads, mem_bytes)
+            .map_err(|e| format!("create tantivy writer: {e}"))?;
+
+        let mut stmt = conn
+            .prepare(sql_v2)
+            .map_err(|e| format!("prepare genes scan: {e}"))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| format!("query genes scan: {e}"))?;
+
+        let mut body_buf = String::with_capacity(4096);
+        let mut meta_buf = String::with_capacity(256);
+        while let Some(r) = rows
+            .next()
+            .map_err(|e| format!("step genes scan: {e}"))?
+        {
+            let gid: String = r.get(0).map_err(|e| format!("read gene_id: {e}"))?;
+            let content: String = r.get(1).map_err(|e| format!("read content: {e}"))?;
+            let complement: String = r.get(2).map_err(|e| format!("read complement: {e}"))?;
+            let source_id: String = r.get(3).map_err(|e| format!("read source_id: {e}"))?;
+
+            // Avoid doubling length when complement is a verbatim prefix/copy of content.
+            body_buf.clear();
+            body_buf.push_str(&content);
+            if !complement.is_empty() && !content.starts_with(complement.as_str()) {
+                if !body_buf.is_empty() {
+                    body_buf.push('\n');
+                }
+                body_buf.push_str(&complement);
+            }
+
+            meta_buf.clear();
+            meta_buf.push_str(&gid);
+            if !source_id.is_empty() {
+                meta_buf.push(' ');
+                meta_buf.push_str(&source_id);
+            }
+
+            writer
+                .add_document(doc!(
+                    gene_id_field => gid,
+                    body_exact_field => body_buf.as_str(),
+                    body_stem_field => body_buf.as_str(),
+                    meta_field => meta_buf.as_str(),
+                ))
+                .map_err(|e| format!("add_document: {e}"))?;
+            count += 1;
         }
         writer
-            .add_document(doc!(
-                gene_id_field => gid,
-                body_field => combined.as_str(),
-            ))
-            .map_err(|e| format!("add_document: {e}"))?;
-        count += 1;
-    }
+            .commit()
+            .map_err(|e| format!("commit tantivy index: {e}"))?;
+        drop(writer);
+    } else {
+        let (schema, gene_id_field, body_field) = build_schema_v1(TOKENIZER_NAME);
+        let index = Index::create_in_dir(dir_path, schema)
+            .map_err(|e| format!("create tantivy index: {e}"))?;
+        register_tokenizers(&index);
+        let mut writer = index
+            .writer_with_num_threads(threads, mem_bytes)
+            .map_err(|e| format!("create tantivy writer: {e}"))?;
 
-    writer
-        .commit()
-        .map_err(|e| format!("commit tantivy index: {e}"))?;
-    drop(writer);
+        let mut stmt = conn
+            .prepare(sql_v1)
+            .map_err(|e| format!("prepare genes scan: {e}"))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| format!("query genes scan: {e}"))?;
+
+        let mut combined = String::with_capacity(4096);
+        while let Some(r) = rows
+            .next()
+            .map_err(|e| format!("step genes scan: {e}"))?
+        {
+            let gid: String = r.get(0).map_err(|e| format!("read gene_id: {e}"))?;
+            let content: String = r.get(1).map_err(|e| format!("read content: {e}"))?;
+            let complement: String = r.get(2).map_err(|e| format!("read complement: {e}"))?;
+            combined.clear();
+            combined.push_str(&gid);
+            if !content.is_empty() {
+                combined.push('\n');
+                combined.push_str(&content);
+            }
+            if !complement.is_empty() {
+                combined.push('\n');
+                combined.push_str(&complement);
+            }
+            writer
+                .add_document(doc!(
+                    gene_id_field => gid,
+                    body_field => combined.as_str(),
+                ))
+                .map_err(|e| format!("add_document: {e}"))?;
+            count += 1;
+        }
+        writer
+            .commit()
+            .map_err(|e| format!("commit tantivy index: {e}"))?;
+        drop(writer);
+    }
 
     Ok((count, t0.elapsed().as_secs_f64()))
 }
 
+fn tokenize_with(analyzer: &mut TextAnalyzer, raw: &str) -> Vec<String> {
+    let mut toks = Vec::new();
+    let mut stream = analyzer.token_stream(raw);
+    while stream.advance() {
+        let tok = stream.token().text.as_str();
+        if !tok.is_empty() {
+            toks.push(tok.to_string());
+        }
+    }
+    toks
+}
+
+fn maybe_boost(q: Box<dyn Query>, boost: f32) -> Box<dyn Query> {
+    if (boost - 1.0).abs() < 1e-6 {
+        q
+    } else {
+        Box::new(BoostQuery::new(q, boost))
+    }
+}
+
 /// Query the Tantivy BM25 index with OR-joined terms using Block-Max WAND.
-/// Multi-token terms (e.g. `"us-east-1"`) become exact `PhraseQuery` clauses
-/// matching SQLite FTS5 quoted-term semantics.
-/// Returns `[(gene_id, -bm25_score), ...]` (negative rank convention matching
-/// SQLite FTS5 `ORDER BY rank`, lower = better).
+/// Automatically dispatches to v2 multi-field search (`body_exact` + `body_stem` + `meta`)
+/// when opened on a v2 index, or v1 single-field search on legacy indexes.
 pub fn search(
     index_dir: &str,
     terms: &[String],
     limit: usize,
+    boosts: Boosts,
 ) -> Result<Vec<(String, f64)>, String> {
     if terms.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
     let ci = open_cached(index_dir)?;
-    let mut analyzer = ci
-        .index
-        .tokenizers()
-        .get(TOKENIZER_NAME)
-        .ok_or_else(|| "missing tokenizer".to_string())?;
+    let searcher = ci.reader.searcher();
 
-    let mut seen_clauses: HashSet<Vec<String>> = HashSet::with_capacity(terms.len());
-    let mut subqueries: Vec<(Occur, Box<dyn Query>)> = Vec::with_capacity(terms.len());
-    for raw in terms {
-        let mut toks: Vec<String> = Vec::new();
-        let mut stream = analyzer.token_stream(raw);
-        while stream.advance() {
-            let tok = stream.token().text.as_str();
-            if !tok.is_empty() {
-                toks.push(tok.to_string());
+    let mut subqueries: Vec<(Occur, Box<dyn Query>)> = Vec::with_capacity(terms.len() * 3);
+
+    if let Some(exact_field) = ci.body_exact_field {
+        // ── v2 multi-field search ──────────────────────────────────
+        let exact_boost = boosts.exact;
+        let stem_boost = boosts.stem;
+        let meta_boost = boosts.meta;
+
+        let mut exact_an = ci
+            .index
+            .tokenizers()
+            .get(TOKENIZER_NAME)
+            .ok_or_else(|| "missing exact tokenizer".to_string())?;
+        let active_terms: Vec<&String> = terms.iter().collect();
+
+        // 1. body_exact clauses
+        if exact_boost > 0.0 {
+            let mut seen: HashSet<Vec<String>> = HashSet::with_capacity(active_terms.len());
+            for raw in &active_terms {
+                let toks = tokenize_with(&mut exact_an, raw);
+                if toks.is_empty() || !seen.insert(toks.clone()) {
+                    continue;
+                }
+                if toks.len() == 1 {
+                    let term = Term::from_field_text(exact_field, &toks[0]);
+                    let q: Box<dyn Query> =
+                        Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs));
+                    subqueries.push((Occur::Should, maybe_boost(q, exact_boost)));
+                } else {
+                    let pts: Vec<Term> = toks
+                        .iter()
+                        .map(|t| Term::from_field_text(exact_field, t))
+                        .collect();
+                    let q: Box<dyn Query> = Box::new(PhraseQuery::new(pts));
+                    subqueries.push((Occur::Should, maybe_boost(q, exact_boost)));
+                }
             }
         }
-        if toks.is_empty() || !seen_clauses.insert(toks.clone()) {
-            continue;
+
+        // 2. body_stem clauses (split on _ + English Porter stem)
+        if stem_boost > 0.0 {
+            if let Some(stem_field) = ci.body_stem_field {
+                let mut stem_an = ci
+                    .index
+                    .tokenizers()
+                    .get(TOKENIZER_SPLIT_PORTER_EN)
+                    .ok_or_else(|| "missing stem tokenizer".to_string())?;
+                let mut seen: HashSet<String> = HashSet::with_capacity(active_terms.len() * 2);
+                for raw in &active_terms {
+                    for tok in tokenize_with(&mut stem_an, raw) {
+                        if seen.insert(tok.clone()) {
+                            let term = Term::from_field_text(stem_field, &tok);
+                            let q: Box<dyn Query> =
+                                Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs));
+                            subqueries.push((Occur::Should, maybe_boost(q, stem_boost)));
+                        }
+                    }
+                }
+            }
         }
-        if toks.len() == 1 {
-            let term = Term::from_field_text(ci.body_field, &toks[0]);
-            let q = TermQuery::new(term, IndexRecordOption::WithFreqs);
-            subqueries.push((Occur::Should, Box::new(q)));
-        } else {
-            let phrase_terms: Vec<Term> = toks
-                .iter()
-                .map(|t| Term::from_field_text(ci.body_field, t))
-                .collect();
-            subqueries.push((Occur::Should, Box::new(PhraseQuery::new(phrase_terms))));
+
+        // 3. meta clauses (gene_id + source_id path/folder/filename)
+        if meta_boost > 0.0 {
+            if let Some(meta_field) = ci.meta_field {
+                let mut meta_an = ci
+                    .index
+                    .tokenizers()
+                    .get(TOKENIZER_SPLIT_LOWER)
+                    .ok_or_else(|| "missing meta tokenizer".to_string())?;
+                let mut seen: HashSet<String> = HashSet::with_capacity(active_terms.len() * 2);
+                for raw in &active_terms {
+                    for tok in tokenize_with(&mut meta_an, raw) {
+                        if seen.insert(tok.clone()) {
+                            let term = Term::from_field_text(meta_field, &tok);
+                            let q: Box<dyn Query> =
+                                Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs));
+                            subqueries.push((Occur::Should, maybe_boost(q, meta_boost)));
+                        }
+                    }
+                }
+            }
+        }
+    } else if let Some(body_field) = ci.body_field {
+        // ── v1 single-field search (backwards-compatible) ──────────
+        let mut analyzer = ci
+            .index
+            .tokenizers()
+            .get(&ci.body_tokenizer)
+            .ok_or_else(|| format!("missing tokenizer {}", ci.body_tokenizer))?;
+
+        let mut seen_clauses: HashSet<Vec<String>> = HashSet::with_capacity(terms.len());
+        for raw in terms {
+            let toks = tokenize_with(&mut analyzer, raw);
+            if toks.is_empty() || !seen_clauses.insert(toks.clone()) {
+                continue;
+            }
+            if toks.len() == 1 {
+                let term = Term::from_field_text(body_field, &toks[0]);
+                let q = TermQuery::new(term, IndexRecordOption::WithFreqs);
+                subqueries.push((Occur::Should, Box::new(q)));
+            } else {
+                let phrase_terms: Vec<Term> = toks
+                    .iter()
+                    .map(|t| Term::from_field_text(body_field, t))
+                    .collect();
+                subqueries.push((Occur::Should, Box::new(PhraseQuery::new(phrase_terms))));
+            }
         }
     }
+
     if subqueries.is_empty() {
         return Ok(Vec::new());
     }
 
     let query = BooleanQuery::new(subqueries);
-    let searcher = ci.reader.searcher();
     let top_docs = searcher
         .search(&query, &TopDocs::with_limit(limit))
         .map_err(|e| format!("tantivy search: {e}"))?;
@@ -363,44 +671,98 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let (n, _elapsed) = build_from_sqlite(
+        let (n, _elapsed) = build_from_sqlite_with_schema(
             db.to_str().unwrap(),
             idx_dir.to_str().unwrap(),
             2,
             64,
+            false,
         )
         .unwrap();
         assert_eq!(n, 3);
 
-        // Underscore identifier stays intact (does not match generic 'increasing' alone).
         let hits_code = search(
             idx_dir.to_str().unwrap(),
             &["is_monotonic_increasing".into()],
             5,
+            Boosts::default(),
         )
         .unwrap();
         assert_eq!(hits_code.len(), 1);
         assert_eq!(hits_code[0].0, "g3");
         assert!(hits_code[0].1 < 0.0);
 
-        // Complement column is indexed and searchable.
         let hits_comp = search(
             idx_dir.to_str().unwrap(),
             &["facilities".into(), "plants".into()],
             5,
+            Boosts::default(),
         )
         .unwrap();
         assert_eq!(hits_comp[0].0, "g2");
 
-        // Multi-token hyphenated term matches as exact PhraseQuery.
         let hits_phrase = search(
             idx_dir.to_str().unwrap(),
             &["us-east-1".into()],
             5,
+            Boosts::default(),
         )
         .unwrap();
         assert_eq!(hits_phrase.len(), 1);
         assert_eq!(hits_phrase[0].0, "g1");
+
+        clear_pool(Some(idx_dir.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn build_and_search_v2_multifield_sidecar() {
+        let base = std::env::temp_dir().join(format!("cymatix_bm25_v2_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let db = base.join("test.db");
+        let idx_dir = base.join("test.db.tantivy");
+
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT, source_id TEXT); \
+             INSERT INTO genes VALUES \
+               ('g1', 'Capital expenditure totaled 42 million dollars.', '', 'filings/3M_2018_10K/page_04.txt'), \
+               ('g2', 'Capital expenditure totaled 19 million dollars.', '', 'filings/ACME_2020_10K/page_02.txt'), \
+               ('g3', 'Helper validates monotonic sorting order.', '', 'pandas/core/indexes/base.py');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let (n, _elapsed) = build_from_sqlite_with_schema(
+            db.to_str().unwrap(),
+            idx_dir.to_str().unwrap(),
+            2,
+            64,
+            true,
+        )
+        .unwrap();
+        assert_eq!(n, 3);
+
+        // Meta field routes 3M + 2018 directly to g1 even though content lacks '3M' or '2018'.
+        let hits = search(
+            idx_dir.to_str().unwrap(),
+            &["3m".into(), "2018".into(), "capital".into(), "expenditure".into()],
+            5,
+            Boosts::default(),
+        )
+        .unwrap();
+        assert_eq!(hits[0].0, "g1");
+
+        // Stemmed field matches 'validating' -> 'validates' in g3.
+        let hits_stem = search(
+            idx_dir.to_str().unwrap(),
+            &["validating".into(), "sorted".into()],
+            5,
+            Boosts::default(),
+        )
+        .unwrap();
+        assert_eq!(hits_stem[0].0, "g3");
 
         clear_pool(Some(idx_dir.to_str().unwrap()));
         let _ = std::fs::remove_dir_all(&base);

@@ -1128,6 +1128,18 @@ class RetrievalConfig:
     # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
     long_query_fts5_min_terms: int = 10
     long_query_fts5_fallback: bool = True
+    # EXPERIMENTAL opt-in v2 Tantivy sidecar schema (native ABI 10). "v1" =
+    # one body field (default, unchanged). "v2" = body_exact (unicode61) +
+    # body_stem (split + English Porter) + meta (gene_id + source_id path
+    # parts). Read when a sidecar is BUILT (rebuild_sidecars / build_bm25_index);
+    # at query time the schema comes from the index itself. The three boosts
+    # weight the v2 fields at query time (0 drops a field) and are ignored by
+    # v1 sidecars. Defaults e=1.0 s=0.35 m=0.5 were picked on the lean ERB
+    # 947k bed (raw r@12 0.743 -> 0.764) — tuned on ERB, unconfirmed elsewhere.
+    tantivy_schema: str = "v1"
+    tantivy_exact_boost: float = 1.0
+    tantivy_stem_boost: float = 0.35
+    tantivy_meta_boost: float = 0.5
     # Per-query-class override, same resolution contract as
     # rerank_combinator_by_class above (see resolve_class_flag in
     # retrieval/rerank_combinators.py): an explicit class key wins, else
@@ -1230,6 +1242,13 @@ class RetrievalConfig:
             raise ValueError(
                 f"[retrieval] rerank_depth must be >= 1, got {self.rerank_depth}"
             )
+        if self.tantivy_schema not in ("v1", "v2"):
+            raise ValueError(
+                f"[retrieval] tantivy_schema must be \"v1\" or \"v2\", got {self.tantivy_schema!r}"
+            )
+        for _name in ("tantivy_exact_boost", "tantivy_stem_boost", "tantivy_meta_boost"):
+            if float(getattr(self, _name)) < 0.0:
+                raise ValueError(f"[retrieval] {_name} must be >= 0, got {getattr(self, _name)}")
 
         # blend_mode="legacy" deprecation (2026-07-13 council 3/3 CONCUR,
         # follow-up to PR #282's default flip legacy -> scale_relative on
@@ -2401,6 +2420,10 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
             long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
             long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
+            tantivy_schema=str(r.get("tantivy_schema", cfg.retrieval.tantivy_schema)),
+            tantivy_exact_boost=float(r.get("tantivy_exact_boost", cfg.retrieval.tantivy_exact_boost)),
+            tantivy_stem_boost=float(r.get("tantivy_stem_boost", cfg.retrieval.tantivy_stem_boost)),
+            tantivy_meta_boost=float(r.get("tantivy_meta_boost", cfg.retrieval.tantivy_meta_boost)),
             rerank_enabled_by_class=dict(
                 r.get(
                     "rerank_enabled_by_class",

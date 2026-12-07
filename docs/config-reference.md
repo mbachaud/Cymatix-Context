@@ -894,6 +894,10 @@ which stay additive) lives in
 | `filing_scope_enabled` | `bool` | `false` | Opt-in profile-specific parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12). Keep false for multi-folder email/chat/code corpora. |
 | `long_query_fts5_min_terms` | `int` | `10` | Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries with >= N non-stopword terms fall back to FTS5 Porter stemming + OR matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp). |
 | `long_query_fts5_fallback` | `bool` | `true` |  |
+| `tantivy_schema` | `str` | `"v1"` | EXPERIMENTAL opt-in v2 Tantivy sidecar schema (native ABI 10). "v1" = one body field (default, unchanged). "v2" = body_exact (unicode61) + body_stem (split + English Porter) + meta (gene_id + source_id path parts). Read when a sidecar is BUILT (rebuild_sidecars / build_bm25_index); at query time the schema comes from the index itself. The three boosts weight the v2 fields at query time (0 drops a field) and are ignored by v1 sidecars. Defaults e=1.0 s=0.35 m=0.5 were picked on the lean ERB 947k bed (raw r@12 0.743 -> 0.764) — tuned on ERB, unconfirmed elsewhere. |
+| `tantivy_exact_boost` | `float` | `1.0` |  |
+| `tantivy_stem_boost` | `float` | `0.35` |  |
+| `tantivy_meta_boost` | `float` | `0.5` |  |
 | `rerank_enabled_by_class` | `Dict[str, bool]` | `{}` | Per-query-class override, same resolution contract as rerank_combinator_by_class above (see resolve_class_flag in retrieval/rerank_combinators.py): an explicit class key wins, else "default", else None (fall back to the global rerank_enabled). Empty map (the default) is a no-op — every class uses the global flag. Validated at load: an unknown class key or non-bool value is a hard config error (fail loud at load, not silently at query time). |
 <!-- END GENERATED -->
 
