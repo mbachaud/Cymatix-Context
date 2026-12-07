@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- **Removed: additive fusion and the legacy blend (#593, PR F).** RRF has
+  been the default since 2026-07-06 (SIKE Run-2: +12pp gold-document
+  delivery over additive), and `scale_relative` the default blend since
+  2026-07-13. This is the last #593 removal. Gone:
+  - the store's `fusion_mode` argument and its additive ranking branch;
+    `query_docs` always fuses by RRF
+  - the `"legacy"` mode of `scoring/blend.py` (`VALID_BLEND_MODES` is now
+    `scale_relative` / `off`)
+  - the cross-shard global-IDF lexical splice (#182,
+    `CYMATIX_SHARD_GLOBAL_IDF`): it only ran on additive per-shard scores.
+    `KnowledgeStore.rescore_lexical_global_idf` and the router's
+    `_compute_global_idf_map` go with it; the variable now warns once and the
+    scalar per-shard IDF correction runs (owner decision)
+  - `benchmarks/diag_rrf_tier_breadth.py`,
+    `benchmarks/diag_global_idf_counterfactual.py` and
+    `scripts/receipt_264_265_shard_rank_merge.py` (additive-only), the
+    `fusion=additive` ladder arm, and the additive default arms of the
+    `bench_chain` sweeps
+
+  `[retrieval] fusion_mode = "additive"` and `blend_mode = "legacy"` still
+  parse (old configs load), warn once, and serve RRF with the
+  `scale_relative` blend. Any other `fusion_mode` value but `"rrf"` now fails
+  at config load (it used to fail at store construction). Every #593 knob is
+  now in `_REMOVED_KNOBS`; none still takes effect.
+
+  Unchanged:
+  - **The additive score-scale label.** The sharded adapter still declares
+    `_fusion_mode = "additive"` for the BM25-scale scores the router
+    publishes, and `pipeline/tier_logic.py` still applies its absolute floors
+    to them. That is a score scale, not the removed fusion mode.
+  - **`rerank_combinator = "additive"`** is a combinator name and stays.
+  - **`genes_fts_vocab`** is still created on new stores (a zero-storage view).
+  - The launcher switchboard shows `fusion_mode` as `rrf` whatever the config
+    says, since that is what runs.
+
+  Receipt docs: `docs/benchmarks/BASELINES.md` and the 2026-08-14 encoder
+  isolation curve now point at tag `tombstone/encoders-v0.13.1` for the
+  retired arms.
+
 - **Removed: the COVER-edge walk and the Tier-0 path-key index (PKI) (#593,
   PR E).** The W2.1 COVER walk shipped inert and was killed by its own
   receipt (PR #408: walk mass went to hubs, not gold). PKI has been off by

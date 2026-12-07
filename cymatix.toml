@@ -454,16 +454,12 @@ entity_graph_retrieval_enabled = false
 # gene_scores += tier_score accumulator with rank-level RRF (Cormack 2009).
 # v(N+1) flip (2026-07-06, J-space roadmap council): default is now "rrf".
 # SIKE Run-2 measured rrf > additive +12pp gold_delivered on xl (0.74 vs
-# 0.62; docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md) — the
-# additive path mis-scales dense vs the FTS bm25 cap. Set "additive" to
-# restore pre-Stage-3 byte-identical behavior until v(N+2) removes it.
-# Issue #202: the per-tier weights below bind in BOTH fusion modes —
-# under "additive" they are the tier coefficients/caps themselves
-# (defaults == the old inline literals); under "rrf" they are rank
-# post-multipliers.
-# Deprecation timeline: v(N) shipped additive default; v(N+1) (this
-# release) flips to rrf default; v(N+2) removes the additive code path.
-fusion_mode = "rrf"                     # "rrf" | "additive" (legacy)
+# 0.62; docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md).
+# Issue #202: the per-tier weights below are rank post-multipliers.
+# The additive accumulator was removed in #593 (last tree with it: tag
+# tombstone/encoders-v0.13.1); "additive" still parses, warns once and
+# runs rrf. The "legacy" blend_mode went the same way.
+fusion_mode = "rrf"                     # "rrf" (the only mode)
 # rrf_k GRADUATED 60 → 20 (2026-08-28, wave-1 ranking-under-width): with the
 # all-classes eps_band map below, delivered_gold 0.555 → 0.630 and r@12
 # 0.651 → 0.681 at 829k-scale n=470, paired +18/−4, zero question-type

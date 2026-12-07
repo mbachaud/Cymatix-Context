@@ -1084,12 +1084,15 @@ class CymatixContextManager:
             getattr(config, "encoder_daemon", _EncoderDaemonConfig()).url
         )
 
-        # Blend-layer mode (Issue #255 / audit §4 item 5). "legacy" is
-        # byte-identical to the shipped additive blend. Validated first so a
-        # typo in cymatix.toml fails fast — before any genome construction —
-        # mirroring the store's rerank_combinator guard.
+        # Blend-layer mode (Issue #255 / audit item 5). Validated first so a
+        # typo in cymatix.toml fails fast, before any genome construction,
+        # mirroring the store's rerank_combinator guard. "legacy" was
+        # removed in #593 PR F: config load warns once and it runs as the
+        # default, scale_relative.
         from .scoring.blend import VALID_BLEND_MODES as _VALID_BLEND_MODES
         self._blend_mode = config.retrieval.blend_mode
+        if self._blend_mode == "legacy":
+            self._blend_mode = "scale_relative"
         if self._blend_mode not in _VALID_BLEND_MODES:
             raise ValueError(
                 "[retrieval] blend_mode must be one of "

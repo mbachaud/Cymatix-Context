@@ -675,15 +675,17 @@ class RetrievalConfig:
     # measured rrf > additive +12pp gold_delivered on xl (0.74 vs 0.62;
     # docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md) — the
     # additive path mis-scales dense (×16 semantic arm) against the FTS
-    # bm25 cap (6.0). Set "additive" to restore the legacy
-    # ``gene_scores += tier_score`` accumulator until v(N+2) removes it.
-    # Issue #202: the per-tier weights below bind in BOTH fusion modes.
-    # Under "additive" they are the tier coefficients/caps themselves
-    # (defaults == the old inline literals); under "rrf" they are rank
-    # post-multipliers. Under "rrf" the abstain gates run ratio-only
+    # bm25 cap (6.0).
+    # Issue #202: the per-tier weights below are rank post-multipliers.
+    # The abstain gates run ratio-only
     # (pipeline/tier_logic.py skip_absolute_floors) because the absolute
     # floors were calibrated on additive scores.
-    fusion_mode: str = "rrf"                # "rrf" | "additive" (legacy)
+    # Additive fusion was REMOVED in #593 PR F (RRF has been the default
+    # since 2026-07-06; SIKE Run-2: +12pp gold_delivered). fusion_mode is
+    # still parsed so old configs load: "additive" warns once and is
+    # ignored, any other value but "rrf" fails at load. Last tree with
+    # additive fusion: tag tombstone/encoders-v0.13.1.
+    fusion_mode: str = "rrf"
     # rrf_k GRADUATED 60 → 20 (2026-08-28, wave-1 ranking-under-width,
     # docs/archive/superpowers/plans/2026-08-27-ranking-under-width-wave1.md): with
     # the all-classes eps_band map below, delivered_gold 0.555 → 0.630 and
@@ -820,7 +822,9 @@ class RetrievalConfig:
     #                      floor (docs/research/2026-07-10-rerank-combinator-desktest.md §5)
     #                      but REJECTED for serving: delivery inverts on all 6
     #                      serving cells (see the receipt doc above).
-    blend_mode: str = "scale_relative"      # legacy (DEPRECATED-FOR-REMOVAL) | scale_relative (default) | off
+    # "legacy" was REMOVED in #593 PR F: still parsed, warns once, and runs
+    # scale_relative.
+    blend_mode: str = "scale_relative"      # scale_relative (default) | off
     fts5_weight: float = 12.0               # BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12)
     tag_exact_weight: float = 1.0           # reduced under BM25-dominant RRF
     tag_prefix_weight: float = 0.5          # reduced under BM25-dominant RRF
@@ -996,21 +1000,11 @@ class RetrievalConfig:
                 f"[retrieval] rerank_depth must be >= 1, got {self.rerank_depth}"
             )
 
-        # blend_mode="legacy" deprecation (2026-07-13 council 3/3 CONCUR,
-        # follow-up to PR #282's default flip legacy -> scale_relative on
-        # the serving-profile receipt,
-        # docs/research/2026-07-12-blend-serving-receipt.md). scale_relative
-        # is the shipped default, so the only way to land on "legacy" here
-        # is an explicit [retrieval] blend_mode = "legacy" in TOML or a
-        # direct kwarg. Warn ONCE at this config-load seam — this runs once
-        # per RetrievalConfig construction, not per query. Removal
-        # conditions: cymatix_context/scoring/blend.py module docstring.
-        if self.blend_mode == "legacy":
-            log.warning(
-                "blend_mode='legacy' is deprecated (strictly dominated in "
-                "desk/overnight/serving receipts, 2026-07-12 serving-profile "
-                "A/B) and scheduled for removal; use 'scale_relative' "
-                "(default) or 'off' (lexical-only profiles)."
+        # #593 PR F: "additive" is a removed value (warns once at load and
+        # is ignored); anything else but "rrf" is a config error.
+        if self.fusion_mode not in ("rrf", "additive"):
+            raise ValueError(
+                f"[retrieval] fusion_mode must be 'rrf', got {self.fusion_mode!r}"
             )
 
 
@@ -1610,6 +1604,8 @@ _REMOVED_KNOBS = frozenset({
     "context.cold_tier_enabled",            # PR D (searched by SEMA vector)
     "retrieval.cover_walk_enabled",         # PR E
     "retrieval.pki_enabled",                # PR E
+    "retrieval.fusion_mode",                # PR F ("additive")
+    "retrieval.blend_mode",                 # PR F ("legacy")
 })
 
 _RETIRED_WARNED: set = set()

@@ -121,14 +121,6 @@ def test_scope_off_when_shortlist_disabled(tmp_path, monkeypatch):
     assert res["authority_ids"] == [res["pool"]]
 
 
-def test_scope_off_under_additive_fusion(tmp_path, monkeypatch):
-    store = _make_store(tmp_path, fusion_mode="additive")
-    try:
-        res = _run(store, monkeypatch, scoped=True)
-    finally:
-        store.close()
-    assert res["authority_ids"] == [res["pool"]]
-
 
 def test_scope_off_with_layered_fingerprints(tmp_path, monkeypatch):
     monkeypatch.setenv("CYMATIX_LAYERED_FINGERPRINTS", "1")

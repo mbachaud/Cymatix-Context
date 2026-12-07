@@ -104,7 +104,7 @@ path.
 | Page | What's on it |
 |---|---|
 | [Pipeline](Pipeline) | The seven stages, what's optional, what's algorithmic vs model |
-| [Retrieval Dimensions](Retrieval-Dimensions) | The dimension table, RRF vs additive fusion, the cymatics honesty note |
+| [Retrieval Dimensions](Retrieval-Dimensions) | The dimension table, RRF fusion, the cymatics honesty note |
 | [Agent Contract](Agent-Contract) | know/miss shape, the prompt fragment, freshness downgrades, packet semantics |
 | [Architecture Map](Architecture-Map) | Package layout, knowledge-store shape, session registry, storage notes |
 | [Lexicon](Lexicon) | Biology-to-software vocabulary mapping and what stays legacy on the wire |

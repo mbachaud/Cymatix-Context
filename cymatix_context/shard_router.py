@@ -336,11 +336,10 @@ def _compute_shard_idf_correction(
 def _global_idf_enabled() -> bool:
     """True iff CYMATIX_SHARD_GLOBAL_IDF is set to a truthy value.
 
-    Truthy (case-insensitive): '1', 'true', 'yes', 'on'. Anything else
-    (including unset) is False. Gates the per-doc global-IDF lexical
-    re-score in :meth:`ShardRouter.query_genes` (#182). OFF by default —
-    when off, the router uses the legacy per-shard scalar ``m_shard``
-    correction and behaviour is byte-identical to the pre-#182 build.
+    The per-doc global-IDF lexical splice (#182) this flag turned on was
+    removed in #593 PR F: it only ran when the per-shard stores scored
+    additively, and additive fusion is gone. The flag is now a no-op that
+    warns once (:func:`_warn_global_idf_removed`).
     """
     v = os.environ.get("CYMATIX_SHARD_GLOBAL_IDF")
     if v is None:
@@ -348,94 +347,21 @@ def _global_idf_enabled() -> bool:
     return v.strip().lower() in ("1", "true", "yes", "on")
 
 
-# #265: process-once suppression notice. The global-IDF splice is undefined on
-# the additive/BM25 magnitude scale when the per-shard stores score in RRF, so
-# the router falls back to the scalar m_shard path even though the flag is set.
-# Warn once (not per query) so a mis-set flag is visible without log spam.
-_GLOBAL_IDF_RRF_WARNED = False
+_GLOBAL_IDF_WARNED = False
 
 
-def _warn_global_idf_rrf_suppressed() -> None:
-    """Log once that CYMATIX_SHARD_GLOBAL_IDF is inert under per-shard RRF (#265)."""
-    global _GLOBAL_IDF_RRF_WARNED
-    if _GLOBAL_IDF_RRF_WARNED:
+def _warn_global_idf_removed() -> None:
+    """Log once that CYMATIX_SHARD_GLOBAL_IDF no longer does anything."""
+    global _GLOBAL_IDF_WARNED
+    if _GLOBAL_IDF_WARNED:
         return
-    _GLOBAL_IDF_RRF_WARNED = True
+    _GLOBAL_IDF_WARNED = True
     log.warning(
-        "CYMATIX_SHARD_GLOBAL_IDF is set but the per-shard Genomes score in "
-        "RRF; the global-IDF lexical splice (raw - old_local_lex + "
-        "new_global_lex) is undefined on the BM25 magnitude scale under RRF "
-        "(#265) and is suppressed. The scalar m_shard IDF correction runs "
-        "instead. Pin fusion_mode='additive' to use the splice."
+        "CYMATIX_SHARD_GLOBAL_IDF is set but the global-IDF lexical splice "
+        "was removed in #593 (it needed additive per-shard scoring); the "
+        "scalar m_shard IDF correction runs. The last tree with the splice "
+        "is tag tombstone/encoders-v0.13.1."
     )
-
-
-def _compute_global_idf_map(
-    query_terms: List[str],
-    shard_n: Dict[str, int],
-    shard_dfs: Dict[str, Dict[str, int]],
-) -> Dict[str, float]:
-    """Per-term TRUE GLOBAL IDF from aggregated cross-shard N and df.
-
-    Uses the RAW (unsmoothed) Robertson-Sparck-Jones IDF that SQLite
-    FTS5's ``bm25()`` uses internally — NOT the ``+1.0``-smoothed variant
-    that :func:`_compute_shard_idf_correction` uses for its scalar
-    multiplier::
-
-        global_idf(t) = ln((ΣN - Σdf(t) + 0.5) / (Σdf(t) + 0.5))
-
-    This is deliberately different from the scalar path. The scalar
-    ``m_shard`` only ever forms a RATIO of two IDFs, so the constant
-    ``+1.0`` smoothing cancels and keeps the multiplier strictly positive
-    and well-conditioned. The per-doc lexical re-score, by contrast, must
-    reproduce ``bm25()``'s ABSOLUTE scale so its output can be SPLICED
-    (``raw − old_local_lex + new_global_lex``) against the genome's
-    ``-rank`` lexical sub-score. The genome's ``-rank`` is exactly the raw
-    (unsmoothed) FTS5 BM25 sum; using the smoothed always-positive IDF here
-    would put the global lexical term on a different (always-larger,
-    never-negative) scale, and the splice would corrupt ranking — the
-    CYMATIX_SHARD_GLOBAL_IDF recall regression (0.347 → 0.168) traced to
-    exactly this scale mismatch (#182).
-
-    Returns ``{}`` when there's no corpus.
-    """
-    if not query_terms or not shard_n:
-        return {}
-    total_n = sum(shard_n.values())
-    if total_n <= 0:
-        return {}
-    global_df: Dict[str, int] = {t: 0 for t in query_terms}
-    for _shard_name, dfs in shard_dfs.items():
-        for t, df in dfs.items():
-            if t in global_df:
-                global_df[t] += int(df)
-    out: Dict[str, float] = {}
-    for t in query_terms:
-        df_g = global_df[t]
-        # RAW FTS5 IDF, with FTS5's exact negative-IDF clamp. SQLite's
-        # fts5 bm25() computes idf = ln((N - n + 0.5) / (n + 0.5)) and then
-        # forces ``if (idf <= 0.0) idf = 1e-6;`` — a term in > half the
-        # corpus does NOT subtract from the score, it contributes ~nothing.
-        # We reproduce that clamp here so the injected global IDF is
-        # bit-exact with bm25(). Without the clamp a globally-ubiquitous
-        # query term would inject a large NEGATIVE lexical sub-score that
-        # the engine never produced, re-corrupting the splice in the
-        # opposite direction from the original #182 bug.
-        idf = math.log((total_n - df_g + 0.5) / (df_g + 0.5))
-        out[t] = idf if idf > 0.0 else FTS5_IDF_FLOOR
-    return out
-
-
-# Lexical score cap — mirrors KnowledgeStore.query_docs Tier-3, which
-# adds ``min(-rank, 6.0)`` into the fused score. The global-IDF rescore
-# replaces that same capped lexical sub-score per doc.
-FTS5_LEXICAL_CAP = 6.0
-
-# SQLite FTS5's bm25() clamps a non-positive IDF to this tiny floor
-# (``if (idf <= 0.0) idf = 1e-6;`` in fts5_aux.c). Reproduced in the
-# global-IDF rescore so a globally-ubiquitous term contributes ~0 (never a
-# large negative) — matching the engine exactly. See _compute_global_idf_map.
-FTS5_IDF_FLOOR = 1e-6
 
 
 # ── Per-shard fetch-depth scaling (#222) ─────────────────────────────
@@ -779,22 +705,6 @@ class ShardRouter:
         if v is not None:
             return max(0, v)
         return max(0, int(self._coact_reserved_slots))
-
-    def _per_shard_fusion_mode(self) -> str:
-        """Effective ``fusion_mode`` of every per-shard Genome.
-
-        The router forwards ``genome_kwargs`` verbatim to each lazily-opened
-        shard ``Genome`` (see ``_open_shard``), so a single lookup answers
-        "what score-scale do the per-shard ``last_query_scores`` live on?".
-        Absent an explicit kwarg the per-shard Genome falls back to
-        ``KnowledgeStore``'s own default, which is ``"rrf"`` — so production
-        sharded serving runs the shards in RRF unless the operator pins
-        ``fusion_mode="additive"``. This is the honest signal the #264
-        doc-type boost and #265 global-IDF splice both gate on: their
-        additive-scale arithmetic is only well-defined when this is
-        ``"additive"``.
-        """
-        return str(self._genome_kwargs.get("fusion_mode", "rrf"))
 
     # ── Shard lifecycle ─────────────────────────────────────────────
 
@@ -1148,101 +1058,20 @@ class ShardRouter:
                 idf_terms, shard_n, shard_dfs,
             )
 
-        # ── Per-doc GLOBAL-IDF lexical re-score (#182, flag-gated) ──
-        # The scalar ``m_shard`` rescales every doc in a shard equally, so
-        # it cannot change the WITHIN-shard order of two docs — that order
-        # is set by each shard's corpus-LOCAL BM25 IDF. A gold whose
-        # distinguishing term is globally-rare-but-locally-common is buried
-        # under a same-shard incumbent, and no scalar can rescue it.
-        #
-        # When CYMATIX_SHARD_GLOBAL_IDF is truthy AND ≥2 shards participated,
-        # we recompute each candidate's BM25 LEXICAL sub-score per-doc with
-        # TRUE GLOBAL IDF (from the aggregated global N / df already probed
-        # for the scalar path) and SPLICE it back into that doc's fused
-        # raw score, replacing only the lexical portion. The dense/tier
-        # parts of raw are left untouched. When the flag is off, this whole
-        # block is skipped and the legacy scalar path runs unchanged
-        # (behaviour-preserving).
-        #
-        # #265 SCALE GUARD (capability guard, not a knob): the splice
-        # ``corrected = raw − old_local_lex + new_global_lex`` mixes lexical
-        # sub-scores on the FTS5 bm25() magnitude scale (0–6, FTS5_LEXICAL_CAP)
-        # into ``raw``. That is only scale-coherent when ``raw`` is itself on
-        # the additive/BM25 magnitude scale. Production per-shard Genomes now
-        # score in RRF (``raw`` ≈ Σ 1/(k+rank) ≈ 0.0x), where subtracting a
-        # BM25-scale ``old_lex`` and adding a BM25-scale ``new_lex`` swamps the
-        # ~100× smaller RRF ``raw`` — the dense/tier signal in ``raw`` is
-        # obliterated and the result lives on a nonsensical mixed scale. The
-        # global-IDF splice is therefore UNDEFINED under per-shard RRF, so we
-        # hard-gate it to additive-mode shards. When the flag is truthy but the
-        # shards run RRF the router silently keeps the scalar ``m_shard`` path
-        # (honest no-op) and logs once. Define rrf-native global-IDF semantics
-        # (global IDF as a rank input to the per-shard fusion) to lift this.
-        _flag_on = _global_idf_enabled()
-        _per_shard_additive = self._per_shard_fusion_mode() == "additive"
-        if _flag_on and not _per_shard_additive and len(shard_ranked) > 1:
-            _warn_global_idf_rrf_suppressed()
-        use_global_idf = (
-            _flag_on
-            and _per_shard_additive
-            and len(shard_ranked) > 1
-            and bool(idf_terms)
-        )
-        # {shard_name: {gene_id: new_global_lexical_score}} — populated only
-        # under the flag. Empty dict ⇒ scalar path (flag off / 1 shard).
-        global_lex: Dict[str, Dict[str, float]] = {}
-        if use_global_idf:
-            global_idf_map = _compute_global_idf_map(
-                idf_terms, shard_n, shard_dfs,
-            )
-            if global_idf_map:
-                for shard_name, pairs in shard_ranked.items():
-                    cand_ids = [gid for gid, _raw in pairs]
-                    if not cand_ids:
-                        continue
-                    try:
-                        shard = self._shards.get(shard_name)
-                        if shard is None:
-                            continue
-                        global_lex[shard_name] = shard.rescore_lexical_global_idf(
-                            cand_ids, idf_terms, global_idf_map,
-                        )
-                    except Exception:
-                        log.warning(
-                            "shard %s global-idf rescore failed; "
-                            "falling back to scalar for this shard",
-                            shard_name, exc_info=True,
-                        )
-                        global_lex[shard_name] = {}
-            else:
-                # No global signal — nothing to rescore; fall back to scalar.
-                use_global_idf = False
+        # The per-doc global-IDF lexical splice (#182) was removed in #593
+        # PR F: it was only defined on additive per-shard scores. The flag
+        # now only warns once.
+        if _global_idf_enabled() and len(shard_ranked) > 1:
+            _warn_global_idf_removed()
 
         # Apply correction. A doc that appears in multiple shards (rare —
         # would require content-hash collision across shards) keeps its
         # highest corrected score so cross-shard duplication can't penalize.
-        #
-        # Under the global-IDF flag, ``m_shard`` is REPLACED by the per-doc
-        # lexical splice: corrected = (raw − old_local_lexical) +
-        # min(new_global_lexical, cap). When the flag is off (or a shard's
-        # rescore produced no entry for a doc), we use the legacy scalar
-        # ``raw * m_shard`` for that doc.
         corrected: Dict[str, float] = {}
         for shard_name, pairs in shard_ranked.items():
             m = float(multipliers.get(shard_name, 1.0))
-            shard_lex = global_lex.get(shard_name, {}) if use_global_idf else {}
             for gid, raw in pairs:
-                if use_global_idf and gid in shard_lex:
-                    # Per-doc global-IDF splice. The old local lexical
-                    # sub-score is the per-doc ``fts5`` tier contribution
-                    # the genome recorded (already capped at the cap), and
-                    # the new lexical sub-score is the global-IDF BM25
-                    # value capped to the same ceiling.
-                    old_lex = float(merged_tier.get(gid, {}).get("fts5", 0.0))
-                    new_lex = min(float(shard_lex[gid]), FTS5_LEXICAL_CAP)
-                    adj = raw - old_lex + new_lex
-                else:
-                    adj = raw * m
+                adj = raw * m
                 if gid not in corrected or adj > corrected[gid]:
                     corrected[gid] = adj
 
@@ -1352,19 +1181,6 @@ class ShardRouter:
                     "corrected": float(corrected.get(gid, 0.0)),
                     "rrf": rrf_all.get(gid),
                 }
-                # #182: ONLY when the global-IDF flag is active do we add
-                # the ``global_lex`` field (the per-doc global-IDF BM25
-                # lexical sub-score that REPLACED ``raw * m_shard``). On
-                # the scalar (flag-off) path the breakdown shape stays
-                # byte-identical to the pre-#182 build, so the
-                # ``corrected == raw * m_shard * doc_type_boost`` identity
-                # the #181 diag harness asserts still holds exactly.
-                if use_global_idf:
-                    gl = global_lex.get(shard_name, {})
-                    row["global_lex"] = (
-                        min(float(gl[gid]), FTS5_LEXICAL_CAP)
-                        if gid in gl else None
-                    )
                 breakdown[gid] = row
             self.last_score_breakdown = breakdown
             self.last_shard_multipliers = {

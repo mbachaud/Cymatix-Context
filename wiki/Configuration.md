@@ -108,7 +108,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[context]` | The fingerprint profile and what decides freshness. | `cold_tier_enabled = false` *(removed after 0.13.1 with SEMA, #593: still parses, ignored, warns once when true; `cold_tier_min_hot_genes`, `cold_tier_k` and `cold_tier_min_cosine` are gone)*, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (or `"w1"`), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
-| `[retrieval]` | The big one: every recall tier, the fuser, the rerank layer. | `fusion_mode = "rrf"`, `rrf_k = 20` *(0.9.1; was 60)*, `rerank_combinator_by_class` = all five classes → `eps_band` *(0.9.1; was `{multi_hop, default}`)*, `cover_walk_enabled = false` *(0.9.1, W2.1 — shipped inert, killed by its receipt, [#408](https://github.com/mbachaud/Cymatix-Context/pull/408); removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `dense_embedding_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once)*, `pki_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `rerank_enabled = false`, `filename_anchor_enabled = true`, `bm25_shortlist_enabled = true`, `sr_enabled = false`, `seeded_edges_enabled = false`, `harmonic_batching_enabled = false` *(0.10.0, opt-in)*, `blend_mode = "scale_relative"` |
+| `[retrieval]` | The big one: every recall tier, the fuser, the rerank layer. | `fusion_mode = "rrf"` *(the only mode; `"additive"` removed after 0.13.1, #593: still parses, ignored, warns once)*, `rrf_k = 20` *(0.9.1; was 60)*, `rerank_combinator_by_class` = all five classes → `eps_band` *(0.9.1; was `{multi_hop, default}`)*, `cover_walk_enabled = false` *(0.9.1, W2.1 — shipped inert, killed by its receipt, [#408](https://github.com/mbachaud/Cymatix-Context/pull/408); removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `dense_embedding_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once)*, `pki_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `rerank_enabled = false`, `filename_anchor_enabled = true`, `bm25_shortlist_enabled = true`, `sr_enabled = false`, `seeded_edges_enabled = false`, `harmonic_batching_enabled = false` *(0.10.0, opt-in)*, `blend_mode = "scale_relative"` *(or `"off"`; `"legacy"` removed after 0.13.1, #593: still parses, runs `scale_relative`, warns once)* |
 | `[plr]` | The PLR query-confidence head that decorates `/context/packet`. | `enabled = true`, `model_path = "training/models/stacked_plr.joblib"`, `expected_sha256 = ""` (empty trusts the trainer's `.sha256` sidecar), `high_risk_threshold = 0.5` |
 | `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `calibrated_at` / `calibrated_on_n` written by `scripts/calibrate_know_confidence.py`, `stale_after_days = 30`. Opt-in since 0.11.1/0.11.2: `model = "legacy"` (or `"lanes"`), `lanes_intercept`, `lanes_betas`, `lanes_platt_a = 1.0`, `lanes_platt_b = 0.0`, `lanes_ce_model = ""`, `neutral` / `fitted_inputs` (unset) |
 | `[sync]` | In-process delta sync of tracked folders (0.11.0). | `enabled = false`, `roots = []`, `include` (same extension set as `cymatix ingest`), `exclude` (`.git`, `node_modules`, `.venv`, …), `interval_s = 30`, `max_delete_fraction = 0.2`, `max_files_per_pass = 200`, `max_file_bytes = 2000000` |
@@ -191,6 +191,17 @@ stores keep the table and open unchanged; `/admin/compact-pki?drop=true`
 followed by `/admin/vacuum` reclaims it. The relation=5 COVER edges are still
 built at ingest (the launcher's graph panel counts them); nothing reads them
 at query time. `tombstone/encoders-v0.13.1` is the last tree with both.
+
+**Additive fusion and the legacy blend are gone after 0.13.1** ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
+`[retrieval] fusion_mode = "additive"` and `blend_mode = "legacy"` still
+parse so old configs load, but they warn once, show in `/admin/config-dump`
+`deprecated_knobs_set`, and serve RRF with the `scale_relative` blend. Any
+other `fusion_mode` value but `"rrf"` now fails at load. The cross-shard
+global-IDF lexical splice (`CYMATIX_SHARD_GLOBAL_IDF`, #182) went too: it
+only ran on additive per-shard scores, so the variable now just warns once
+and the scalar per-shard IDF correction runs. This is the last of the
+#593 removals; `tombstone/encoders-v0.13.1` is the last tree with all of
+them.
 
 **One consequence worth internalizing.** The dense-off default carries a disclosed p50
 latency regression — dense's ANN gate was load-bearing as a candidate-list cap
@@ -650,9 +661,8 @@ CYMATIX_OTEL_ENABLED=1 CYMATIX_OTEL_ENDPOINT=localhost:4317 cymatix-server
 - **Read per `cymatix ingest` run:** `[ingestion] ingest_workers`,
   `defer_indexes`, `build_sidecars_on_ingest`.
 - **Read per request:** `[budget] foveated_alpha` / `foveated_c_min` /
-  `foveated_base_chars` and `[retrieval] fusion_mode`
-  (`[retrieval] ann_threshold_mode` was too, until it was removed after
-  0.13.1, #593).
+  `foveated_base_chars` (`[retrieval] fusion_mode` and `ann_threshold_mode`
+  were too, until they were removed after 0.13.1, #593).
 - **`POST /admin/refresh`** invalidates the retrieval-layer caches and the
   `[know]` calibration table. That route is one of the ones `admin_token`
   gates.

@@ -505,8 +505,9 @@ receipt.
 
 - **Fusion.** Reciprocal Rank Fusion has been the default ranker since
   2026-07-06 — **+12pp gold-document delivery** over the legacy additive
-  accumulator on the hardest internal bed (**0.74 vs 0.62**). Mechanism and the
-  `"additive"` deprecation status: [Retrieval Dimensions](Retrieval-Dimensions).
+  accumulator on the hardest internal bed (**0.74 vs 0.62**). Mechanism: [Retrieval
+  Dimensions](Retrieval-Dimensions). The additive accumulator was removed after
+  0.13.1 (#593).
 - **Cross-encoder rerank** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341))
   ships default-off deliberately: it pays only on populations with near-cutoff
   rerank headroom, and costs ~270–560 ms/query on a GPU daemon at 829k documents

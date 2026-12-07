@@ -207,10 +207,9 @@ def test_store_enabled_resolves_configured_gate():
 def test_store_query_byte_identical_when_gate_disabled():
     """Full query path: a disabled gate (even with an aggressive top_m set)
     yields the exact same fused score map as a fully-default store."""
-    g_default = _new_store(_invariance_corpus(), fusion_mode="rrf")
+    g_default = _new_store(_invariance_corpus())
     g_disabled = _new_store(
         _invariance_corpus(),
-        fusion_mode="rrf",
         rrf_gate_enabled=False,
         rrf_gate_top_m=1,
         rrf_gate_min_score=0.5,
@@ -227,10 +226,9 @@ def test_store_query_byte_identical_when_gate_disabled():
 def test_store_query_enabled_gate_is_load_bearing():
     """Guards the byte-identity test against being vacuous: an ENABLED
     aggressive gate must actually change the fused scores on the same corpus."""
-    g_default = _new_store(_invariance_corpus(), fusion_mode="rrf")
+    g_default = _new_store(_invariance_corpus())
     g_gated = _new_store(
         _invariance_corpus(),
-        fusion_mode="rrf",
         rrf_gate_enabled=True,
         rrf_gate_top_m=1,
     )
@@ -258,10 +256,10 @@ def test_gate_composes_with_278_per_query_combinator_override():
     kw = dict(domains=["alpha"], entities=[], max_genes=12, read_only=True,
               rerank_combinator="off")  # #278 per-query override -> pure fused
     g_gated = _new_store(
-        _invariance_corpus(), fusion_mode="rrf",
+        _invariance_corpus(),
         rrf_gate_enabled=True, rrf_gate_top_m=1,
     )
-    g_plain = _new_store(_invariance_corpus(), fusion_mode="rrf")
+    g_plain = _new_store(_invariance_corpus())
     try:
         gated = g_gated.query_genes(**kw)          # runs without error
         plain = g_plain.query_genes(**kw)

@@ -1,7 +1,6 @@
 """Issue #341: pre-cap cross-encoder rerank seam in ``knowledge_store``.
 
-``query_docs`` — after the RRF/additive fusion branch (so the legacy
-``fusion_mode="additive"`` profile is covered too), the cross-encoder
+``query_docs`` — after the RRF fusion, the cross-encoder
 re-scores the head of the ranking. Fires only when the caller supplies
 ``query_text``. (The ANN seam, ``query_docs_ann``, was removed with BGE-M3
 dense retrieval in #593.)
@@ -90,7 +89,6 @@ def lex_store_with_pool():
     """Store that exercises the ``query_docs`` fusion seam."""
     store = Genome(
         path=":memory:",
-        fusion_mode="rrf",
     )
     _build_pool(store)
     yield store
@@ -113,21 +111,6 @@ def test_last_ranked_ids_published_on_the_lex_path(lex_store_with_pool):
     assert on_order != off_order
     assert "xenc_rerank" in g.last_signal_timings
 
-
-def test_last_ranked_ids_published_under_additive_fusion():
-    store = Genome(path=":memory:", fusion_mode="additive")
-    try:
-        _build_pool(store)
-        store.query_docs(["topic"], [], max_genes=12)
-        assert store.last_ranked_ids                  # additive branch too
-
-        store._rerank_enabled = True
-        store._rerank_scorer = _scorer_favoring(_MARKER)
-        out = store.query_docs(["topic"], [], max_genes=12, query_text="query text")
-        assert _MARKER in out[0].content
-        assert store.last_ranked_ids[0] == _gid(_MARKER_IDX)
-    finally:
-        store.close()
 
 
 # ═══ 5. query_docs seam (dense off) ══════════════════════════════════════
@@ -284,7 +267,6 @@ def _seeded_manager_cls_gated(
         genome=GenomeConfig(path=":memory:", cold_start_threshold=5),
         classifier=ClassifierConfig(enabled=classifier_enabled),
         retrieval=RetrievalConfig(
-            fusion_mode="rrf",
             rerank_enabled_by_class=rerank_map,
             rerank_enabled=rerank_enabled,
         ),

@@ -23,7 +23,7 @@
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
 | `okf/` | Open Knowledge Format (OKF v0.1) bundle reader, canonical digest, ingest adapter |
 | `pipeline/` | Tier logic and pipeline-stage helpers |
-| `retrieval/` | Expand, freshness gate, RRF/additive fusion, post-fusion rerank combinators, PLR, intent router, SR, seeded edges, query classifier, tie-break |
+| `retrieval/` | Expand, freshness gate, RRF fusion, post-fusion rerank combinators, PLR, intent router, SR, seeded edges, query classifier, tie-break |
 | `scoring/` | Cymatics, know-calibration, know-decision, know lanes model, ray-trace, TCM, blending |
 | `server/` | FastAPI app factory plus route modules (context, ingest, registry, admin, sync, trace) |
 | `storage/` | DDL, indexes, co-activation graph |

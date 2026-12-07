@@ -1043,11 +1043,10 @@ def _create_fts5(cur: sqlite3.Cursor, conn: sqlite3.Connection) -> bool:
                 )
 
         # fts5vocab "instance" shadow over genes_fts — one row per
-        # (term, doc, col, offset) occurrence. Used by
-        # KnowledgeStore.rescore_lexical_global_idf (#182) to read per-doc
-        # term frequency + doc length for the cross-shard global-IDF
-        # BM25 re-score. Zero storage (a view over the FTS index); created
-        # here so the read-time rescore never has to write. Idempotent.
+        # (term, doc, col, offset) occurrence. Built for the cross-shard
+        # global-IDF BM25 re-score (#182), which was removed in #593 PR F;
+        # kept so new stores keep the same schema. Zero storage (a view
+        # over the FTS index). Idempotent.
         try:
             cur.execute(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS genes_fts_vocab "

@@ -67,9 +67,7 @@ def _arms(axes: set[str]) -> list[dict]:
         for d in (50, 200, 1000):
             out.append({"name": f"fts_depth={d}", "axis": "depth",
                         "overrides": {"retrieval.fts5_candidate_depth": d}})
-    if "fusion" in axes:
-        out.append({"name": "fusion=additive", "axis": "fusion",
-                    "overrides": {"retrieval.fusion_mode": "additive"}})
+    # The "fusion" axis (fusion=additive) went with additive fusion (#593).
     if "tagidf" in axes:
         # #327: tag-tier IDF discipline. Target set by the tagger-ablation
         # arms (docs/benchmarks/2026-07-31-tagger-ab-tag-flood.md): density

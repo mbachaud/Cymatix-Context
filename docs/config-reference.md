@@ -769,14 +769,10 @@ enabled = true
 **Purpose.** The big one. Configures every recall and rerank tier in
 `Genome.query_genes()` and the new Stage-2 / Stage-3 / Stage-4 paths
 (dense recall, RRF fusion, margin-over-random ANN threshold). Since
-issue #202 the per-tier weights bind in **both** fusion modes: under
-`"additive"` (the legacy pre-Stage-3 path) each weight is the tier's
-coefficient/cap itself (defaults equal the old inline literals, so
-untouched configs keep byte-identical rankings); under `"rrf"` (the
-default since 2026-07-06) each weight is a post-multiplier applied to
-`1 / (k + rank)`. The defaults preserve the implicit weights baked into
-the legacy additive accumulator so `fusion_mode = "rrf"` is a clean
-rank-fusion swap, not a re-tuning.
+issue #202 each per-tier weight is a post-multiplier applied to
+`1 / (k + rank)` under RRF, the default since 2026-07-06 and the only
+fusion since the legacy additive accumulator was removed after 0.13.1
+(#593; `fusion_mode = "additive"` still parses, warns once and runs RRF).
 
 The full Stage-3 tier inventory (which tiers participate in RRF and
 which stay additive) lives in
@@ -805,7 +801,7 @@ which stay additive) lives in
 | `fts5_candidate_depth` | `int` | `0` | A4 / #205 candidate-pool-depth knob (2026-07-06). Overrides the Tier-3 FTS5 content-search fetch depth (legacy default: max_genes*4 = 48 at the shipped max_genes=12). 0 = auto (legacy behavior). Widens ONLY the raw candidate pool fed into tier scoring — the returned pool (max_genes*2) and the delivery cap (max_genes) are unchanged, so a deeper pool cannot trivially inflate gold_delivered. Lets the SIKE bedsweep isolate FTS pool starvation (A4) from rank squeeze (B2) on the xl bed. |
 | `entity_graph_retrieval_enabled` | `bool` | `false` | Tier 5b: entity graph co-occurrence boost (Step 3C, 2026-05-08). Documents sharing entity nodes with query terms get a score boost proportional to entity overlap. Dark ship — flip to true for A/B. |
 | `dense_embedding_enabled` | `bool` | `false` | REMOVED (#593): BGE-M3 dense retrieval and the ANN gate are gone (default off since 2026-08-15; four-scale isolation receipts measured dense displacing gold at every scale, docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still parsed so old configs load; true warns once that it is ignored. The dense/ANN tuning knobs were deleted outright. Last tree with them: tag tombstone/encoders-v0.13.1. |
-| `fusion_mode` | `str` | `"rrf"` | "rrf" \| "additive" (legacy) |
+| `fusion_mode` | `str` | `"rrf"` | Stage 3 (2026-05-08): Reciprocal Rank Fusion accumulator. Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md. v(N+1) flip (2026-07-06, J-space roadmap council): default is now "rrf" — each tier writes both raw scores AND ranks the tier output through the Fuser; the final sort uses fused scores. SIKE Run-2 measured rrf > additive +12pp gold_delivered on xl (0.74 vs 0.62; docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md) — the additive path mis-scales dense (×16 semantic arm) against the FTS bm25 cap (6.0). Issue #202: the per-tier weights below are rank post-multipliers. The abstain gates run ratio-only (pipeline/tier_logic.py skip_absolute_floors) because the absolute floors were calibrated on additive scores. Additive fusion was REMOVED in #593 PR F (RRF has been the default since 2026-07-06; SIKE Run-2: +12pp gold_delivered). fusion_mode is still parsed so old configs load: "additive" warns once and is ignored, any other value but "rrf" fails at load. Last tree with additive fusion: tag tombstone/encoders-v0.13.1. |
 | `rrf_k` | `int` | `20` | rrf_k GRADUATED 60 → 20 (2026-08-28, wave-1 ranking-under-width, docs/archive/superpowers/plans/2026-08-27-ranking-under-width-wave1.md): with the all-classes eps_band map below, delivered_gold 0.555 → 0.630 and r@12 0.651 → 0.681 on the 829k-scale v09x bed (n=470, paired +18/−4, zero question-type regressions; receipts benchmarks/dogfood/erb/ receipts/ladder_v09x_w1c_*_2026-08-28.json). Sharper head: gold wins by tier-head spikes, noise by multi-tier-mid presence (k=240 mirror lost symmetrically). 60 restores the Cormack 2009 default. |
 | `rrf_gate_enabled` | `bool` | `false` | master switch; False == byte-identical legacy RRF |
 | `rrf_gate_top_m` | `int` | `0` | 0 = ungated; else a tier contributes RRF mass only for its top-M ranks |
@@ -815,7 +811,7 @@ which stay additive) lives in
 | `rerank_band_delta` | `float` | `0.05` | eps_band relative tie-band width δ (ratio of the leader's fused score). |
 | `rerank_tier_weight` | `float` | `1.0` | fused_tier uniform per-class rank post-multiplier (single weight — a per-class weight would re-introduce hand-picked exchange rates). |
 | `rerank_combinator_by_class` | `Dict[str, str]` | `{arithmetic = "eps_band", factual = "eps_band", procedural = "eps_band", multi_hop = "eps_band", default = "eps_band"}` | Issue #255 (classifier-gated combinator, 2026-07-12): per-query-class rerank combinator override map {classifier_class: combinator_name}. The stage-0 rule-based query classifier assigns each query a class (arithmetic / factual / procedural / multi_hop / default); a populated entry makes THAT class use its mapped combinator instead of the global rerank_combinator above. An empty map => every query uses the global combinator (byte-identical fallback). The design is per-class (not a global flip) because the winning combinator is CORPUS-DEPENDENT: the desk test found rerank additives are load-bearing on literal beds while eps_band/off win the semantic 10k ERB bed (docs/research/2026-07-10- rerank-combinator-desktest.md + the 2026-07-11 semantic-arm re-run). GRADUATED 2026-07-16 on the knob-graduation receipt (PR #293, docs/research/2026-07-16-knob-graduation-receipts.md / issues/255#issuecomment-5005983077): {multi_hop: eps_band, default: eps_band} vs the empty-map control replicated flat delivery (gold_delivered byte-identical) with the median gold rank halved on both semantic beds (10k 10→5, 50k 12→6); lift was confined to the mapped classes and unmapped rows (xl literal, 37/50 needles) came back byte-identical, so this is now the shipped default. Keys are validated against the classifier class set and values against VALID_COMBINATORS at load (RetrievalConfig.__post_init__); an unknown key or value is a hard config error (fail loud at load, not silently at query time). Classifier disabled => map ignored, global combinator used. Pass an explicit empty dict ({}) in TOML to restore the pre-graduation byte-identical global-combinator behavior. RE-GRADUATED 2026-08-28 to ALL FIVE classes (wave-1 ranking-under- width, docs/archive/superpowers/plans/2026-08-27-ranking-under-width-wave1.md): extending eps_band to arithmetic/factual/procedural was +3/−1 r@12 / +7/−2 delivered on the 829k v09x bed and stacks with rrf_k=20 (combo receipts ladder_v09x_w1c_*_2026-08-28.json). The band also PROTECTS paraphrastic gold: unbanded additives (w1_map_empty arm) dropped semantic r@12 0.32 → 0.16. Classifier_off still bypasses the map entirely (#255 coupling — attributed 235/235 by that same arm). |
-| `blend_mode` | `str` | `"scale_relative"` | legacy (DEPRECATED-FOR-REMOVAL) \| scale_relative (default) \| off |
+| `blend_mode` | `str` | `"scale_relative"` | scale_relative (default) \| off |
 | `fts5_weight` | `float` | `12.0` | BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12) |
 | `tag_exact_weight` | `float` | `1.0` | reduced under BM25-dominant RRF |
 | `tag_prefix_weight` | `float` | `0.5` | reduced under BM25-dominant RRF |
@@ -929,7 +925,7 @@ ann_threshold_mode = "absolute"
 ann_threshold_sigma_multiplier = 3.0
 dense_pool_floor_genes = 8             # issue #214 graceful-degradation floor
 dense_pool_size = 500
-# Stage 3 RRF fusion (default "rrf" since 2026-07-06; "additive" = legacy)
+# Stage 3 RRF fusion (the only mode; "additive" was removed in #593)
 fusion_mode = "rrf"
 rrf_k = 20                            # graduated 60 → 20 2026-08-28 (wave-1 ranking-under-width)
 # issue #255 post-fusion rerank combinator — default inert (byte-identical)
@@ -949,11 +945,10 @@ entity_graph_weight = 0.5
 
 **Migration notes.**
 
-- `fusion_mode` default flipped `"additive"` → `"rrf"` on 2026-07-06
-  (this is `v(N+1)` of the `docs/specs/2026-05-08-stage-3-rrf-fusion.md`
-  §7 deprecation timeline; `v(N+2)` removes the additive code path).
-  Set `fusion_mode = "additive"` explicitly to restore the legacy
-  accumulator until then.
+- `fusion_mode` default flipped `"additive"` → `"rrf"` on 2026-07-06,
+  and the additive code path was removed after 0.13.1 (#593). An old
+  `fusion_mode = "additive"` loads, warns once and runs RRF; last tree
+  with it: tag `tombstone/encoders-v0.13.1`.
 - Under `"rrf"` the abstain/TIGHT/FOCUSED gates run **ratio-only**
   (`pipeline/tier_logic.py` `skip_absolute_floors`) — the Stage-3 spec
   §9 transitional bypass — because the global hard-coded floors
@@ -991,7 +986,7 @@ confidence in the retrieval.
 
 The current artifact is a **query-quality head**, not the per-(q, g)
 ranker originally described in the spec. Document ranking stays on the
-fuser (additive or RRF, see `[retrieval] fusion_mode`); this signal
+RRF fuser; this signal
 only feeds the packet / router. See `cymatix_context/fusion_plr.py`
 docstring and `docs/archive/FUTURE/STATISTICAL_FUSION.md` §C3 addendum
 for the scope trade-off.
@@ -1703,9 +1698,6 @@ process:
   `query_genes_ann` invocation; the runtime then either reads the
   legacy `ann_similarity_threshold` (absolute mode) or queries the
   `genome_calibration` table (margin-over-random mode).
-- `[retrieval] fusion_mode` — checked per `query_genes` invocation
-  (`fusion_mode == "rrf"` selects the `Fuser` branch; otherwise the
-  legacy additive accumulator).
 
 **Hot-reloaded via `/admin/refresh`.** The retrieval-layer cache
 invalidation surface:
@@ -2009,12 +2001,9 @@ dense_pool_size = 500
 # Stage 3 (2026-05-08): Reciprocal Rank Fusion. Spec
 # docs/specs/2026-05-08-stage-3-rrf-fusion.md replaces the additive
 # gene_scores += tier_score accumulator with rank-level RRF (Cormack 2009).
-# Default "rrf" since 2026-07-06 (v(N+1)). "additive" restores the legacy
-# pre-Stage-3 byte-identical path. Per-tier weights below are RRF
-# post-multipliers (preserve current implicit weights).
-# Deprecation timeline: v(N) shipped additive default; v(N+1) flips to rrf
-# default (this release); v(N+2) removes the additive code path.
-fusion_mode = "rrf"                     # "rrf" | "additive" (legacy)
+# Default "rrf" since 2026-07-06; the additive path was removed in #593.
+# Per-tier weights below are RRF post-multipliers.
+fusion_mode = "rrf"                     # "rrf" (the only mode)
 rrf_k = 20                              # graduated 60 → 20 2026-08-28 (wave-1; Cormack default: 60)
 fts5_weight = 3.0                       # current FTS5 cap
 tag_exact_weight = 3.0                  # Tier 1 weight × match_count

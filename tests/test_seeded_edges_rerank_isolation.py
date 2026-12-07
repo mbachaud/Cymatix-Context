@@ -55,7 +55,6 @@ def _make_gene(content: str, gid: str) -> Gene:
 def _build_store(rerank_on: bool) -> Genome:
     store = Genome(
         path=":memory:",
-        fusion_mode="rrf",
         seeded_edges_enabled=True,
         rerank_enabled=rerank_on,
         rerank_depth=POOL,

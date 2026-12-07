@@ -88,7 +88,6 @@ def _gene(i: int, content: str) -> Gene:
 def _store(rerank_on: bool) -> Genome:
     store = Genome(
         path=":memory:",
-        fusion_mode="rrf",
         rerank_enabled=rerank_on,
         rerank_depth=POOL,
         rerank_model="coverage",

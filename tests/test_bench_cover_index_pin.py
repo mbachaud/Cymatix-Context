@@ -25,7 +25,6 @@ PINNED = [
     "benchmarks/cb_dpacket_clamp_rescore.py",
     "benchmarks/compaction_recall/arms.py",
     "benchmarks/coderag_diag.py",
-    "benchmarks/diag_rrf_tier_breadth.py",
     "benchmarks/dogfood/ablate_cymatics.py",
     "benchmarks/dogfood/erb/know_abstain_replay.py",
     "benchmarks/dogfood/erb/neutralize_ab.py",

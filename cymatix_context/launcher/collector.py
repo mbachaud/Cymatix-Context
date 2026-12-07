@@ -937,8 +937,10 @@ class StateCollector:
         ribosome = cfg.ribosome
 
         settings: List[Dict[str, Any]] = [
-            _entry("fusion_mode", retrieval.fusion_mode, "retrieval",
-                   "additive | rrf — how per-tier scores combine"),
+            # #593 PR F: RRF is the only fusion. An old config's "additive"
+            # is ignored, so show what actually runs.
+            _entry("fusion_mode", "rrf", "retrieval",
+                   "rrf — how per-tier scores combine (the only mode)"),
             # Issue #341 Task 7: was ingestion.rerank_enabled (the dead
             # post-cap blend branch); the live knob is the [retrieval]
             # pre-cap cross-encoder seam landed in Tasks 5-6.

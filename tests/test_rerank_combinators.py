@@ -107,7 +107,7 @@ def test_additive_default_knob_still_inverts_like_master():
     test_defect1_authority_bonus_dominates_rrf_ordering pins; re-running it
     here proves the refactor is byte-identical on the default path.
     """
-    g = _new_store(_defect1_corpus(), fusion_mode="rrf")  # default = "additive"
+    g = _new_store(_defect1_corpus())  # default = "additive"
     try:
         ranked, scores, contrib = _run(g)
     finally:
@@ -249,14 +249,14 @@ def test_off_ignores_rerank_entirely():
 def test_unknown_combinator_raises_at_construction():
     with pytest.raises(ValueError, match="rerank_combinator"):
         KnowledgeStore(
-            path=":memory:", fusion_mode="rrf", rerank_combinator="bogus"
+            path=":memory:", rerank_combinator="bogus"
         )
 
 
 def test_valid_combinators_all_construct():
     for name in VALID_COMBINATORS:
         ks = KnowledgeStore(
-            path=":memory:", fusion_mode="rrf", rerank_combinator=name
+            path=":memory:", rerank_combinator=name
         )
         try:
             assert ks._rerank_combinator == name
@@ -305,7 +305,6 @@ def test_config_threads_toml_to_store_attrs(tmp_path):
 
     store = open_read_source(
         genome_path=":memory:",
-        fusion_mode=cfg.retrieval.fusion_mode,
         rerank_combinator=cfg.retrieval.rerank_combinator,
         rerank_band_delta=cfg.retrieval.rerank_band_delta,
         rerank_tier_weight=cfg.retrieval.rerank_tier_weight,
@@ -326,7 +325,7 @@ def test_debug_hooks_populated_and_final_equals_fused_plus_rerank():
     expose the eligible-restricted pre-combination maps and satisfy
     ``final == fused + rerank`` per gene.
     """
-    g = _new_store(_defect1_corpus(), fusion_mode="rrf")
+    g = _new_store(_defect1_corpus())
     try:
         g.query_genes(
             domains=["alpha"], entities=[], max_genes=12, read_only=True
@@ -345,20 +344,6 @@ def test_debug_hooks_populated_and_final_equals_fused_plus_rerank():
     for gid in final:
         assert final[gid] == fused.get(gid, 0.0) + rr.get(gid, 0.0)
 
-
-def test_debug_hooks_empty_under_additive_fusion_mode():
-    """The additive-fusion branch never populates the RRF debug hooks, so a
-    directly-constructed additive store leaves them at their init value.
-    """
-    g = _new_store(_invariance_corpus(), fusion_mode="additive")
-    try:
-        g.query_genes(
-            domains=["alpha"], entities=[], max_genes=12, read_only=True
-        )
-        assert g.last_fused_scores == {}
-        assert g.last_rerank_additive == {}
-    finally:
-        g.close()
 
 
 # ═══ 8. Issue #341 — [retrieval] rerank_* config knobs ═══════════════

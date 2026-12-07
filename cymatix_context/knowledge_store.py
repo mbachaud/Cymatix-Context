@@ -819,16 +819,6 @@ class KnowledgeStore:
         bm25_prefilter_size: int = 200,
         fts5_candidate_depth: int = 0,
         entity_graph_retrieval_enabled: bool = False,
-        # Stage 3 (2026-05-08): Reciprocal Rank Fusion (spec
-        # docs/specs/2026-05-08-stage-3-rrf-fusion.md). Default "rrf"
-        # matches RetrievalConfig.fusion_mode (#256 harmonized the layer
-        # defaults; the config default flipped in #247 with SIKE Run-2
-        # receipts). Pass "additive" explicitly for the legacy
-        # pre-Stage-3 accumulator (scheduled for removal in v(N+2)).
-        # Issue #202: the per-tier weights bind in BOTH fusion modes --
-        # under "additive" they are the tier coefficients/caps themselves,
-        # under "rrf" they are rank post-multipliers.
-        fusion_mode: str = "rrf",
         # rrf_k harmonized with RetrievalConfig.rrf_k (60 → 20, 2026-08-28
         # wave-1 graduation — see config.py for the receipt trail); the
         # layer-defaults guard in tests/test_retrieval_invariance.py pins
@@ -843,9 +833,8 @@ class KnowledgeStore:
         rrf_gate_enabled: bool = False,
         rrf_gate_top_m: int = 0,
         rrf_gate_min_score: float = 0.0,
-        # Issue #255 (PR-2, 2026-07-10): post-fusion rerank combinator. Only
-        # consulted under fusion_mode == "rrf" (the additive branch never
-        # touches rerank_additive). Default "additive" reproduces the shipped
+        # Issue #255 (PR-2, 2026-07-10): post-fusion rerank combinator.
+        # Default "additive" (a combinator name, not the removed fusion mode) reproduces the shipped
         # fused + rerank_additive finalization byte-for-byte; the alternatives
         # (fused_tier / eps_band / off) are bench-gated. See
         # docs/research/2026-07-09-scoring-combinator-exploration.md.
@@ -963,26 +952,17 @@ class KnowledgeStore:
         self._fts5_candidate_depth = int(fts5_candidate_depth) if fts5_candidate_depth else 0
         # #327: scale the source-authority boost by matching-term selectivity.
         self._authority_path_selectivity = bool(authority_path_selectivity)
-        # ── Stage 3 (2026-05-08): RRF fusion mode + per-tier weights ──
-        # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md.
-        # When "additive", query_genes() uses the legacy gene_scores +=
-        # tier_score accumulator. When "rrf", each tier ALSO ranks its
-        # output through the Fuser and the final sort uses fused scores.
-        # Issue #202: the per-tier weights bind in BOTH modes -- additive
-        # consumes them as tier coefficients/caps (defaults == the old
-        # inline literals -> bit-identical when untouched); RRF consumes
-        # them as rank post-multipliers.
-        # Validate now so a typo in cymatix.toml fails fast at construction
-        # instead of producing surprising rankings at query time.
-        if fusion_mode not in ("additive", "rrf"):
-            raise ValueError(
-                f"fusion_mode must be 'additive' or 'rrf', got {fusion_mode!r}"
-            )
-        self._fusion_mode: str = fusion_mode
+        # Stage 3 (2026-05-08): every recall tier ranks its output through
+        # the Fuser and the final sort uses fused scores (spec
+        # docs/specs/2026-05-08-stage-3-rrf-fusion.md). The additive
+        # accumulator mode was removed in #593 PR F. _fusion_mode stays as
+        # the score-scale label downstream gates read (pipeline/tier_logic.py);
+        # the sharded adapter labels its BM25-scale merge "additive".
+        self._fusion_mode: str = "rrf"
         self._rrf_k: int = int(rrf_k)
         # Issue #260: rank/confidence-gated RRF. Validate now so a bad
         # rrf_gate_top_m in cymatix.toml fails fast at construction, mirroring the
-        # fusion_mode / rerank_combinator guards. gate_min_score accepts any
+        # rerank_combinator guard. gate_min_score accepts any
         # float (a negative floor is legitimate for negated-bm25 arms), so it is
         # only coerced. enabled=False keeps the store byte-identical regardless
         # of the two thresholds — see _rrf_gate_params().
@@ -994,8 +974,7 @@ class KnowledgeStore:
         self._rrf_gate_top_m: int = int(rrf_gate_top_m)
         self._rrf_gate_min_score: float = float(rrf_gate_min_score)
         # Issue #255 (PR-2): validate the rerank combinator now so a typo in
-        # cymatix.toml fails fast at construction, mirroring the fusion_mode
-        # guard above. Single source of truth: VALID_COMBINATORS
+        # cymatix.toml fails fast at construction. Single source of truth: VALID_COMBINATORS
         # (retrieval/rerank_combinators.py) — was a duplicated literal tuple
         # until the W2.2 eps_band_coverage addition exposed the drift.
         from .retrieval.rerank_combinators import VALID_COMBINATORS as _VALID_COMB
@@ -1117,8 +1096,7 @@ class KnowledgeStore:
         # Issue #255 (PR-2) debug hooks: the eligible-restricted pre-combination
         # maps from the last RRF query, set under _last_query_scores_lock. Lets
         # the ab_rerank_combinator desk-test recover the exact fused-vs-final
-        # inversion signature without re-deriving anything. Empty under
-        # fusion_mode == "additive" (that branch never populates them).
+        # inversion signature without re-deriving anything.
         self.last_fused_scores: Dict[str, float] = {}
         self.last_rerank_additive: Dict[str, float] = {}
         # Per-tier score breakdown for the last query: {gene_id: {tier_name: score}}.
@@ -2353,7 +2331,7 @@ class KnowledgeStore:
             _native._mod, "tag_exact_and_lex_scan_h"
         ):
             return False
-        if self._fusion_mode != "rrf" or measurement is not None:
+        if measurement is not None:
             return False
         if (not getattr(self, "_bm25_shortlist_enabled", False)
                 or self._bm25_prefilter_enabled or not self._fts_available):
@@ -2390,8 +2368,6 @@ class KnowledgeStore:
         if os.environ.get("CYMATIX_SHORTLIST_SCOPE", "1").strip().lower() in (
             "0", "false", "off", "no",
         ):
-            return None
-        if self._fusion_mode != "rrf":
             return None
         if (not getattr(self, "_bm25_shortlist_enabled", False)
                 or self._bm25_prefilter_enabled or not self._fts_available):
@@ -2526,241 +2502,6 @@ class KnowledgeStore:
         finally:
             cur.close()
         return result
-
-    def _ensure_fts_vocab(self) -> None:
-        """Best-effort create of the ``genes_fts_vocab`` shadow table.
-
-        Created at DB init (storage.ddl) for new stores; this covers
-        LEGACY shard .db files that predate the #182 change. Uses the
-        WRITABLE connection (the read connection is read-only and a
-        ``CREATE VIRTUAL TABLE`` against it raises). Idempotent and
-        soft-failing — on any error the rescore probe falls back to the
-        scalar path.
-        """
-        if not self._fts_available:
-            return
-        try:
-            # W2.3 Phase A: DDL + commit on the shared writer — lock it.
-            with self._write_lock:
-                self.conn.execute(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS genes_fts_vocab "
-                    "USING fts5vocab(genes_fts, instance)"
-                )
-                self.conn.commit()
-        except Exception:
-            # Read-only-DB or fts5vocab-unavailable build — non-fatal.
-            log.debug(
-                "global-idf rescore: could not ensure genes_fts_vocab",
-                exc_info=True,
-            )
-
-    def rescore_lexical_global_idf(
-        self,
-        candidate_ids: list[str],
-        query_terms: list[str],
-        global_idf_map: Dict[str, float],
-        *,
-        k1: float = 1.2,
-        b: float = 0.75,
-    ) -> Dict[str, float]:
-        """Recompute each candidate's BM25 LEXICAL score with injected global IDF.
-
-        Cross-shard global-IDF re-score (CYMATIX_SHARD_GLOBAL_IDF, #182).
-
-        SQLite FTS5's built-in ``bm25()`` (the ``rank`` column used in
-        :meth:`query_docs`'s Tier-3 FTS5 block) computes IDF over THIS
-        shard's corpus only. On sharded retrieval that corpus-LOCAL IDF
-        sets the *within-shard* order of two docs, and a per-shard scalar
-        (``m_shard``) cannot reorder docs inside one shard. This method
-        recomputes the Okapi-BM25 lexical score per candidate doc using:
-
-            * per-doc term frequency ``tf(t,d)`` and doc length ``dl(d)``
-              read from the ``fts5vocab(..., instance)`` shadow table of
-              this shard's ``genes_fts`` (the SAME content this shard's
-              ``bm25()`` scored), and
-            * the INJECTED ``global_idf_map`` (computed by the router from
-              the aggregated global N and global df over all shards) in
-              place of the local IDF.
-
-        Formula (BIT-EXACT with SQLite FTS5's ``bm25()``, k1=1.2, b=0.75)::
-
-            dl(d)    = total instance rows for d over ALL FTS columns
-            avgdl    = (Σ_d dl(d)) / N_local
-            tf(t,d)  = total occurrences of t in d over ALL FTS columns
-            score(d) = Σ_t  idf_global(t) ·
-                            tf(t,d)·(k1+1) /
-                            (tf(t,d) + k1·(1 - b + b·dl(d)/avgdl))
-
-        where ``idf_global(t)`` is the RAW (unsmoothed) FTS5 IDF
-        ``ln((N - n + 0.5) / (n + 0.5))`` injected via ``global_idf_map``
-        with FTS5's non-positive clamp already applied. dl/tf/avgdl are
-        counted over EVERY indexed column (gene_id, content, complement),
-        because FTS5's bm25() treats the row as one bag-of-tokens spanning
-        all columns with unit weights — the same columns the bare
-        ``genes_fts MATCH ?`` in :meth:`query_docs` searches. Empirically
-        verified bit-exact (|Δ| ≈ 1e-15) against ``SELECT bm25(genes_fts)``
-        on real shards; see ``benchmarks/diag_global_idf_counterfactual.py``.
-
-        The returned magnitude is on the SAME signed "bigger = better"
-        scale as the ``-rank`` value the genome feeds into
-        ``last_query_scores`` (the genome caps it at 6.0; the router
-        applies the cap when it splices this back into the fused score, so
-        this raw value is uncapped).
-
-        Returns:
-            ``{gene_id: global_idf_bm25_lexical_score}`` for every
-            candidate that appears in this shard's FTS index. Candidates
-            with no scored-term match get 0.0. Returns ``{}`` if FTS is
-            unavailable or no usable terms/candidates were supplied.
-        """
-        if not self._fts_available or not candidate_ids or not query_terms:
-            return {}
-        # Score only terms long enough to be FTS-relevant AND that have a
-        # global IDF (router only injects IDF for the terms it probed).
-        scored_terms = [
-            t.lower() for t in query_terms
-            if t and len(t) > 2 and t.lower() in global_idf_map
-        ]
-        if not scored_terms:
-            return {}
-
-        cand_set = set(candidate_ids)
-        # The fts5vocab "instance" shadow table (``genes_fts_vocab``) is
-        # created at DB init alongside ``genes_fts`` (storage.ddl). It is a
-        # zero-storage view: "instance" yields one row per
-        # (term, doc, col, offset) occurrence — counting rows per
-        # (doc, term) gives per-doc term frequency, and counting all
-        # rows per doc gives that doc's length in tokens.
-        self._ensure_fts_vocab()
-        cur = self.read_conn.cursor()
-        try:
-            # Probe that the vocab table is queryable; if a legacy DB
-            # predates it and we couldn't create it (read-only), soft-fail
-            # to the scalar path.
-            try:
-                cur.execute("SELECT term FROM genes_fts_vocab LIMIT 1")
-            except Exception:
-                log.warning(
-                    "global-idf rescore: genes_fts_vocab unavailable; "
-                    "falling back to scalar path",
-                    exc_info=True,
-                )
-                return {}
-
-            # Map this shard's FTS rowid -> gene_id for the candidate set.
-            # fts5vocab reports the integer 'doc' (= rowid), so we resolve
-            # candidate gene_ids to rowids and back.
-            id_ph = ",".join("?" * len(cand_set))
-            rowid_rows = cur.execute(
-                f"SELECT rowid, gene_id FROM genes_fts "
-                f"WHERE gene_id IN ({id_ph})",
-                tuple(cand_set),
-            ).fetchall()
-            rowid_to_gid: Dict[int, str] = {
-                int(r["rowid"]): r["gene_id"] for r in rowid_rows
-            }
-            if not rowid_to_gid:
-                return {gid: 0.0 for gid in candidate_ids}
-            cand_rowids = set(rowid_to_gid)
-
-            # Doc length per candidate doc = count of instance rows for
-            # that doc across ALL FTS columns. SQLite FTS5's bm25()
-            # measures D (doc length) as the total token count over every
-            # indexed column (here: gene_id, content, complement), with a
-            # single corpus-wide avgdl = (Σ all-column tokens) / N. Counting
-            # only ``col='content'`` understates both D and avgdl and breaks
-            # bit-exact parity with the engine's bm25() — see the parity
-            # probe in benchmarks/diag_global_idf_counterfactual.py.
-            n_local = self.fts_doc_count() or 0
-            avgdl = 0.0
-            try:
-                tot = cur.execute(
-                    "SELECT COUNT(*) FROM genes_fts_vocab"
-                ).fetchone()
-                total_tokens = int(tot[0]) if tot else 0
-                if n_local > 0:
-                    avgdl = total_tokens / float(n_local)
-            except Exception:
-                avgdl = 0.0
-            if avgdl <= 0.0:
-                avgdl = 1.0  # degenerate corpus; avoid divide-by-zero
-
-            # Per-candidate doc length (ALL columns — matches FTS5's D).
-            doc_len: Dict[int, int] = {rid: 0 for rid in cand_rowids}
-            try:
-                dl_rows = cur.execute(
-                    "SELECT doc, COUNT(*) AS dl FROM genes_fts_vocab "
-                    "GROUP BY doc"
-                ).fetchall()
-                for r in dl_rows:
-                    rid = int(r["doc"])
-                    if rid in doc_len:
-                        doc_len[rid] = int(r["dl"])
-            except Exception:
-                log.warning(
-                    "global-idf rescore: doc-length probe failed",
-                    exc_info=True,
-                )
-                return {}
-
-            # Per (term, candidate-doc) term frequency: count instance rows
-            # across ALL columns (FTS5's tf is the total occurrence count
-            # over every indexed column). One small query per scored term
-            # (bounded by the query length).
-            #
-            # NOTE on the injected ``g_idf`` scale: the router computes it
-            # with SQLite FTS5's RAW Robertson-Sparck-Jones IDF
-            # ``ln((N - n + 0.5) / (n + 0.5))`` AND FTS5's own non-positive
-            # clamp (``idf <= 0 -> 1e-6``), so a globally-ubiquitous term
-            # contributes ~nothing rather than a large negative — exactly
-            # what the engine's bm25() does. We do NOT re-gate on
-            # ``g_idf > 0`` here: the value already carries the engine's
-            # clamp, and the OLD code's combination of the SMOOTHED
-            # always-positive IDF + a local ``g_idf > 0`` gate is precisely
-            # what put the lexical sub-score on the wrong scale and drove
-            # the #182 recall regression (0.347 -> 0.168).
-            scores: Dict[str, float] = {
-                rowid_to_gid[rid]: 0.0 for rid in cand_rowids
-            }
-            for term in scored_terms:
-                if term not in global_idf_map:
-                    continue
-                g_idf = float(global_idf_map[term])
-                escaped_doc_ph = ",".join("?" * len(cand_rowids))
-                try:
-                    tf_rows = cur.execute(
-                        f"SELECT doc, COUNT(*) AS tf FROM genes_fts_vocab "
-                        f"WHERE term = ? "
-                        f"AND doc IN ({escaped_doc_ph}) "
-                        f"GROUP BY doc",
-                        (term, *cand_rowids),
-                    ).fetchall()
-                except Exception:
-                    continue
-                for r in tf_rows:
-                    rid = int(r["doc"])
-                    tf = float(r["tf"])
-                    if tf <= 0.0 or rid not in rowid_to_gid:
-                        continue
-                    dl = float(doc_len.get(rid, 0)) or 1.0
-                    denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
-                    if denom <= 0.0:
-                        continue
-                    contrib = g_idf * (tf * (k1 + 1.0)) / denom
-                    scores[rowid_to_gid[rid]] += contrib
-
-            # Candidates absent from the FTS index keep an implicit 0.0.
-            for gid in candidate_ids:
-                scores.setdefault(gid, 0.0)
-            return scores
-        except Exception:
-            log.warning(
-                "global-idf rescore failed; router falls back to scalar path",
-                exc_info=True,
-            )
-            return {}
-        finally:
-            cur.close()
 
     def _bm25_candidate_set(self, query_terms: list[str], size: int) -> set[str] | None:
         """Return FTS5 BM25 top-N gene_ids, or None if FTS unavailable/empty. Soft-fails to None."""
@@ -3367,7 +3108,7 @@ class KnowledgeStore:
 
         ``rerank_combinator`` (issue #255, classifier-gated combinator): a
         per-query override selecting the post-fusion rerank combinator for THIS
-        call only (fusion_mode=="rrf"). ``None`` (default) falls back to the
+        call only. ``None`` (default) falls back to the
         store's configured global ``self._rerank_combinator``, so the default
         path is byte-identical. context_manager derives it from the stage-0
         query classifier's class via the ``[retrieval] rerank_combinator_by_class``
@@ -3465,14 +3206,12 @@ class KnowledgeStore:
 
         # ── Stage 3: Reciprocal Rank Fusion accumulator ────────────
         # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md.
-        # In "rrf" mode, every recall/discovery tier ALSO calls
-        # fuser.add_tier(...) with its (gid, raw_score) ranked list and
-        # the operator-tunable post-multiplier weight. The final sort
-        # branches on _fusion_mode at line ~2489.
-        #
-        # In "additive" mode, the Fuser is built but never queried —
-        # the existing gene_scores accumulator runs unchanged so the
-        # output is byte-identical to pre-Stage-3 ranking.
+        # Every recall/discovery tier calls fuser.add_tier(...) with its
+        # (gid, raw_score) ranked list and the operator-tunable
+        # post-multiplier weight; the final sort uses the fused scores.
+        # gene_scores still accumulates every tier: it is the eligible
+        # candidate set (the bm25 shortlist filters it) and feeds the
+        # per-tier diagnostics.
         #
         # Re-rank/tiebreaker tiers (sema_boost, authority, party_attr,
         # access_rate) stay ADDITIVE on top of the fused score. Per
@@ -3503,8 +3242,8 @@ class KnowledgeStore:
         # confidence boost), authority_*, party_attr, access_rate —
         # capture the "is this document authoritative?" signal. Per spec
         # §3 these stay ADDITIVE on top of the fused score, NOT
-        # rank-fused. We dual-write them to gene_scores (additive mode
-        # path) and to rerank_additive (RRF mode path) so the sort can
+        # rank-fused. We dual-write them to gene_scores (the candidate
+        # accumulator) and to rerank_additive so the sort can
         # trivially compose fused + rerank without re-deriving anything.
         rerank_additive: Dict[str, float] = {}
         # Issue #255 (PR-2): per-class breakdown of the same additives, keyed
@@ -4602,17 +4341,15 @@ class KnowledgeStore:
                    if _shortlist_status == "not_applied" else {}),
             )
 
-        # ── Stage 3: branch on fusion_mode for the final ranking ──
+        # -- Stage 3: final ranking --
         # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md §5.
-        # additive (default for one release): unchanged sort on the
-        #   accumulated gene_scores.
-        # rrf: take fused scores from the Fuser, add re-rank-class
+        # Take fused scores from the Fuser, add re-rank-class
         #   additives (sema_boost, authority, party_attr, access_rate)
         #   on top, restrict to documents that survived the bm25 shortlist
         #   filter (= present in gene_scores), then sort.
         #
         # Issue #341: when the pre-cap cross-encoder rerank is effective for
-        # this call, BOTH branches emit a wider ranking (max(limit,
+        # this call, the fusion emits a wider ranking (max(limit,
         # rerank_depth)) so the cross-encoder can see candidates the cut would
         # otherwise have dropped. The widened list is cut back to ``limit``
         # immediately after the seam below — including on the fallback path —
@@ -4621,111 +4358,106 @@ class KnowledgeStore:
         _rerank_on = self._rerank_effective(rerank_override) and query_text is not None
         _fuse_limit = max(limit, self._rerank_depth) if _rerank_on else limit
         _fusion_t0 = time.monotonic()
-        if self._fusion_mode == "rrf":
-            # The bm25_shortlist filter mutated gene_scores above; honor
-            # that filter under RRF too — only documents still in
-            # gene_scores are eligible. Documents dense-recall surfaced but
-            # bm25_shortlist dropped should not resurface in the fused
-            # output.
-            eligible_ids = set(gene_scores.keys())
-            # Restrict all three combinator inputs to the eligible set BEFORE
-            # combining (issue #255, PR-2). scores_for_ids avoids materializing
-            # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
-            fused = fuser.scores_for_ids(eligible_ids)
-            rr = {gid: rerank_additive.get(gid, 0.0) for gid in eligible_ids}
-            rr_by_class = {
-                cls: {g: v for g, v in members.items() if g in eligible_ids}
-                for cls, members in rerank_by_class.items()
-            }
-            # Combine fused + rerank via the selected operator. Default
-            # "additive" reproduces the shipped fused + rerank_additive block
-            # byte-for-byte; fused_tier / eps_band / off are bench-gated.
-            # Issue #255 (classifier-gated combinator): a per-query override
-            # (from the stage-0 query classifier, threaded through
-            # context_manager) selects the combinator for THIS call; None falls
-            # back to the store's configured global. The map is validated at
-            # config load, so a non-None override is a VALID_COMBINATORS member
-            # (combine_rerank still raises defensively on a direct mis-call).
-            _effective_combinator = rerank_combinator or self._rerank_combinator
-            # ── W2.2-narrow: distinct-term coverage for the band tie-break ──
-            # Computed ONLY when this query's combinator is eps_band_coverage
-            # (default map ships eps_band, so this block is inert at shipped
-            # defaults). Coverage = number of DISTINCT expanded query terms
-            # present in the candidate's content, over the top-D fused head —
-            # the bands that can affect delivery live there. Evidence:
-            # semantic_above_gold_947k_2026-08-31.json (gold out-covers the
-            # interloper majority on 16/21 rank-reachable semantic misses).
-            _coverage_map: Optional[Dict[str, float]] = None
-            if _effective_combinator == "eps_band_coverage":
-                _cov_t0 = time.monotonic()
-                try:
-                    _cov_head = [
-                        gid for gid, _cv_s in sorted(
-                            fused.items(), key=lambda x: (-x[1], x[0])
-                        )[:COVERAGE_TIEBREAK_DEPTH]
-                    ]
-                    _coverage_map = self._coverage_for(_cov_head, query_terms)
-                except Exception:
-                    log.warning(
-                        "coverage tie-break failed; falling back to eps_band "
-                        "order", exc_info=True,
-                    )
-                    _coverage_map = None
-                _sig("coverage_tiebreak", _cov_t0)
-            _sig("fusion_prep", _fusion_t0)
-            _combine_t0 = time.monotonic()
-            from .retrieval.rerank_combinators import combine_rerank
-            final_scores, ranked_ids = combine_rerank(
-                _effective_combinator,
-                fused,
-                rr,
-                rr_by_class,
-                self._rrf_k,
-                self._rerank_tier_weight,
-                self._rerank_band_delta,
-                _fuse_limit,
-                coverage=_coverage_map,
-            )
-            _sig("rerank_combine", _combine_t0)
-            # last_query_scores semantics under RRF: the combined final
-            # score, NOT the raw additive accumulator. This is what
-            # context_manager reads for ratio gates. Also stash the
-            # eligible-restricted pre-combination maps (issue #255 PR-2 debug
-            # hooks) under the same lock so the desk-test can recover the
-            # exact fused-vs-final inversion signature.
-            with self._last_query_scores_lock:
-                self.last_query_scores = dict(final_scores)
-                self.last_fused_scores = dict(fused)
-                self.last_rerank_additive = dict(rr)
-            # RRF-distribution telemetry (spec §6). Attribute-less by
-            # design: a per-gene_id label would mint one Prometheus series
-            # set per document (unbounded on large genomes), and the
-            # distribution panel aggregates across documents anyway.
-            # No-op instrument when OTel is off.
-            _rrf_tel_t0 = time.monotonic()
+        # The bm25_shortlist filter mutated gene_scores above; honor
+        # that filter under RRF too — only documents still in
+        # gene_scores are eligible. Documents dense-recall surfaced but
+        # bm25_shortlist dropped should not resurface in the fused
+        # output.
+        eligible_ids = set(gene_scores.keys())
+        # Restrict all three combinator inputs to the eligible set BEFORE
+        # combining (issue #255, PR-2). scores_for_ids avoids materializing
+        # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
+        fused = fuser.scores_for_ids(eligible_ids)
+        rr = {gid: rerank_additive.get(gid, 0.0) for gid in eligible_ids}
+        rr_by_class = {
+            cls: {g: v for g, v in members.items() if g in eligible_ids}
+            for cls, members in rerank_by_class.items()
+        }
+        # Combine fused + rerank via the selected operator. Default
+        # "additive" reproduces the shipped fused + rerank_additive block
+        # byte-for-byte; fused_tier / eps_band / off are bench-gated.
+        # Issue #255 (classifier-gated combinator): a per-query override
+        # (from the stage-0 query classifier, threaded through
+        # context_manager) selects the combinator for THIS call; None falls
+        # back to the store's configured global. The map is validated at
+        # config load, so a non-None override is a VALID_COMBINATORS member
+        # (combine_rerank still raises defensively on a direct mis-call).
+        _effective_combinator = rerank_combinator or self._rerank_combinator
+        # ── W2.2-narrow: distinct-term coverage for the band tie-break ──
+        # Computed ONLY when this query's combinator is eps_band_coverage
+        # (default map ships eps_band, so this block is inert at shipped
+        # defaults). Coverage = number of DISTINCT expanded query terms
+        # present in the candidate's content, over the top-D fused head —
+        # the bands that can affect delivery live there. Evidence:
+        # semantic_above_gold_947k_2026-08-31.json (gold out-covers the
+        # interloper majority on 16/21 rank-reachable semantic misses).
+        _coverage_map: Optional[Dict[str, float]] = None
+        if _effective_combinator == "eps_band_coverage":
+            _cov_t0 = time.monotonic()
             try:
-                from .telemetry import rrf_fused_score_histogram
-                hist = rrf_fused_score_histogram()
-                for score in final_scores.values():
-                    hist.record(float(score))
+                _cov_head = [
+                    gid for gid, _cv_s in sorted(
+                        fused.items(), key=lambda x: (-x[1], x[0])
+                    )[:COVERAGE_TIEBREAK_DEPTH]
+                ]
+                _coverage_map = self._coverage_for(_cov_head, query_terms)
             except Exception:
-                pass
-            _sig("rrf_telemetry", _rrf_tel_t0)
-        else:
-            # Additive mode — pre-Stage-3 behavior, byte-identical.
-            ranked_ids = sorted(gene_scores, key=gene_scores.get, reverse=True)[:_fuse_limit]
+                log.warning(
+                    "coverage tie-break failed; falling back to eps_band "
+                    "order", exc_info=True,
+                )
+                _coverage_map = None
+            _sig("coverage_tiebreak", _cov_t0)
+        _sig("fusion_prep", _fusion_t0)
+        _combine_t0 = time.monotonic()
+        from .retrieval.rerank_combinators import combine_rerank
+        final_scores, ranked_ids = combine_rerank(
+            _effective_combinator,
+            fused,
+            rr,
+            rr_by_class,
+            self._rrf_k,
+            self._rerank_tier_weight,
+            self._rerank_band_delta,
+            _fuse_limit,
+            coverage=_coverage_map,
+        )
+        _sig("rerank_combine", _combine_t0)
+        # last_query_scores semantics under RRF: the combined final
+        # score, NOT the raw additive accumulator. This is what
+        # context_manager reads for ratio gates. Also stash the
+        # eligible-restricted pre-combination maps (issue #255 PR-2 debug
+        # hooks) under the same lock so the desk-test can recover the
+        # exact fused-vs-final inversion signature.
+        with self._last_query_scores_lock:
+            self.last_query_scores = dict(final_scores)
+            self.last_fused_scores = dict(fused)
+            self.last_rerank_additive = dict(rr)
+        # RRF-distribution telemetry (spec §6). Attribute-less by
+        # design: a per-gene_id label would mint one Prometheus series
+        # set per document (unbounded on large genomes), and the
+        # distribution panel aggregates across documents anyway.
+        # No-op instrument when OTel is off.
+        _rrf_tel_t0 = time.monotonic()
+        try:
+            from .telemetry import rrf_fused_score_histogram
+            hist = rrf_fused_score_histogram()
+            for score in final_scores.values():
+                hist.record(float(score))
+        except Exception:
+            pass
+        _sig("rrf_telemetry", _rrf_tel_t0)
 
         if _measurement is not None:
             _measurement.record(
                 "final_scoring",
-                final_scores if self._fusion_mode == "rrf" else gene_scores,
+                final_scores,
                 fusion_mode=self._fusion_mode,
                 scope="eligible_scoring_map_before_rerank_and_return_expansion",
             )
 
         # ── Issue #341: pre-cap cross-encoder rerank ─────────────────────
-        # Placed AFTER the fusion branch so the legacy additive profile is
-        # covered by the same seam. Reorders the head of the (possibly
+        # Placed AFTER the fusion. Reorders the head of the (possibly
         # widened) ranking, then cuts back to ``limit`` — the cut is what
         # keeps ON and OFF the same length. On any scorer failure
         # (_score_rerank -> None) the untouched widened order is cut back to

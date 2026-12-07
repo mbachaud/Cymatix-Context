@@ -258,8 +258,8 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   auto-creates on first use.
 - **Fusion mode.** The default is `"rrf"` (since 2026-07-06; +12pp
   gold-document delivery over additive on the hardest internal bed, 0.74 vs
-  0.62). `"additive"` remains as the legacy accumulator and is scheduled for
-  condition-gated removal. Under RRF the abstain gates run ratio-only —
+  0.62). The legacy additive accumulator was removed after 0.13.1 (#593);
+  `"additive"` still parses, warns once and runs RRF. Under RRF the abstain gates run ratio-only —
   the absolute floors were calibrated for additive.
 - **Sharded corpora.** The sharded adapter trails the unsharded engine by
   ~31pp recall@10 on the xl bed (dense recall and co-activation are not yet at

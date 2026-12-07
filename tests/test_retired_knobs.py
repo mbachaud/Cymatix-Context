@@ -131,6 +131,9 @@ REMOVED = [
     ("retrieval", "cover_walk_enabled = true", "retrieval.cover_walk_enabled",
      ("cymatix_context.retrieval.cover_walk",)),
     ("retrieval", "pki_enabled = true", "retrieval.pki_enabled", ()),
+    # PR F — additive fusion and the legacy blend
+    ("retrieval", 'fusion_mode = "additive"', "retrieval.fusion_mode", ()),
+    ("retrieval", 'blend_mode = "legacy"', "retrieval.blend_mode", ()),
 ]
 
 
@@ -372,13 +375,59 @@ def test_old_store_path_key_index_rows_are_ignored(tmp_path):
         store.close()
 
 
-def test_retired_knob_still_takes_effect(tmp_path):
-    # A deprecated-but-not-yet-removed knob (fusion_mode goes last, in PR F).
-    path = _write_toml(tmp_path, "retrieval", 'fusion_mode = "additive"')
+def test_every_retired_knob_is_removed():
+    """#593 PR F is the last removal: no retired knob still takes effect."""
+    from cymatix_context.config import _REMOVED_KNOBS, _RETIRED_KNOBS
+
+    assert {k for k, _ in _RETIRED_KNOBS} <= _REMOVED_KNOBS
+
+
+def test_store_has_no_additive_fusion_or_global_idf_splice():
+    """#593 PR F: the store always fuses by RRF; the cross-shard global-IDF
+    splice, which needed additive per-shard scores, is gone."""
+    import inspect
+
+    from cymatix_context import shard_router
+    from cymatix_context.knowledge_store import KnowledgeStore
+    from cymatix_context.scoring.blend import VALID_BLEND_MODES
+    from cymatix_context.sharding import build_genome_kwargs
+
+    assert "fusion_mode" not in inspect.signature(KnowledgeStore.__init__).parameters
+    assert not hasattr(KnowledgeStore, "rescore_lexical_global_idf")
+    for gone in ("_compute_global_idf_map", "_warn_global_idf_rrf_suppressed"):
+        assert not hasattr(shard_router, gone), gone
+    assert not hasattr(shard_router.ShardRouter, "_per_shard_fusion_mode")
+    assert VALID_BLEND_MODES == ("scale_relative", "off")
+    assert "fusion_mode" not in build_genome_kwargs(CymatixConfig())
+
+
+def test_additive_and_legacy_configs_serve_the_defaults(tmp_path):
+    """#593 PR F: an old config that pins additive fusion and the legacy blend
+    loads and serves RRF with the scale_relative blend."""
+    from cymatix_context.context_manager import CymatixContextManager
+    from cymatix_context.config import GenomeConfig
+
+    path = tmp_path / "cymatix.toml"
+    path.write_text(
+        '[retrieval]\nfusion_mode = "additive"\nblend_mode = "legacy"\n',
+        encoding="utf-8",
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         cfg = load_config(str(path))
-    assert cfg.retrieval.fusion_mode == "additive"
+    cfg.genome = GenomeConfig(path=str(tmp_path / "g.db"))
+    mgr = CymatixContextManager(cfg)
+    try:
+        assert mgr._blend_mode == "scale_relative"
+        assert mgr.genome._fusion_mode == "rrf"
+    finally:
+        mgr.close()
+
+
+def test_unknown_fusion_mode_fails_at_load(tmp_path):
+    path = _write_toml(tmp_path, "retrieval", 'fusion_mode = "bogus"')
+    with pytest.raises(ValueError, match="fusion_mode"):
+        load_config(str(path))
 
 
 def test_warns_once_per_key_per_process(tmp_path, caplog):

@@ -7,12 +7,12 @@ Covers the six required cases:
 1. ``test_rrf_pool_dominates_when_dense_alone_misses_lexical_match``
 2. ``test_rrf_with_zero_weights_disables_tier``
 3. ``test_rrf_preserves_filename_anchor_winners``
-4. ``test_fusion_mode_additive_unchanged`` (back-compat snapshot)
+4. (the additive back-compat snapshot went with additive fusion, #593 PR F)
 5. ``test_rrf_tier_independence``
 6. ``test_rrf_telemetry_emits_raw_pre_rrf``
 
 Plus auxiliary checks for the transitional bypass (§9) in
-``context_manager`` and the RRF overhead budget (§12 acceptance).
+``context_manager``.
 """
 from __future__ import annotations
 
@@ -184,65 +184,6 @@ def test_rrf_preserves_filename_anchor_winners():
     )
 
 
-# ─── 4. back-compat snapshot — additive byte-identical to pre-Stage-3 ─
-
-
-def test_fusion_mode_additive_unchanged():
-    """Spec §10 case 4 — back-compat snapshot.
-
-    Reproduces the 50-query corpus captured against origin/master HEAD
-    (66104e0) before any RRF work. Asserts ranked_ids identical under
-    fusion_mode='additive' (the default).
-
-    If this test fails, either:
-      - Stage 3 broke additive mode (the code path's contract is
-        byte-identical pre-Stage-3 ranking), OR
-      - The snapshot is stale because additive ranking changed for
-        a legitimate reason elsewhere — regenerate via
-        ``_snapshot_capture.py`` against the new master HEAD and
-        document the cause in the commit message.
-    """
-    snapshot_path = (
-        Path(__file__).parent / "fixtures" / "rrf_back_compat_snapshot.json"
-    )
-    snapshot = json.loads(snapshot_path.read_text())
-
-    # additive-physics pin (#256): tests the legacy accumulator, removed v(N+2)
-    g = Genome(path=":memory:", fusion_mode="additive")
-    _build_snapshot_corpus(g)
-
-    queries = _snapshot_queries_from_keys(snapshot)
-    mismatches = []
-    for q in queries:
-        if len(q) == 1:
-            domains, entities = [q[0]], []
-        else:
-            domains, entities = [q[0]], [q[1]]
-        try:
-            genes = g.query_genes(
-                domains=domains, entities=entities, max_genes=12,
-                read_only=True,
-            )
-            ranked = [gene.gene_id for gene in genes]
-        except Exception as exc:
-            ranked = [f"__ERROR__:{type(exc).__name__}"]
-        key = "|".join(q)
-        expected = snapshot.get(key)
-        if expected != ranked:
-            mismatches.append((key, expected, ranked))
-    g.close()
-
-    if mismatches:
-        msg = ["additive-mode ranking diverged from master snapshot:"]
-        for key, exp, got in mismatches[:3]:
-            msg.append(
-                f"  {key!r}: expected {exp[:5]} got {got[:5]}"
-            )
-        if len(mismatches) > 3:
-            msg.append(f"  ... and {len(mismatches) - 3} more")
-        pytest.fail("\n".join(msg))
-
-
 # ─── 5. tier independence (additive across tiers, no per-gene cap) ────
 
 
@@ -272,7 +213,7 @@ def test_rrf_telemetry_emits_raw_pre_rrf():
     scores via tier_contribution_histogram. The Fuser does NOT touch
     tier_contrib — it's a separate pipeline.
     """
-    g = Genome(path=":memory:", fusion_mode="rrf")
+    g = Genome(path=":memory:")
     # Seed enough genes that promoter/FTS tiers fire.
     for i in range(20):
         gene = _make_gene(
@@ -320,10 +261,7 @@ def test_rrf_skips_absolute_floors_in_context_manager():
     # the bypass is a one-liner that reads genome._fusion_mode.
     # Verify the attribute is plumbed through and the conditional
     # in context_manager.py uses it.
-    # additive-physics pin (#256): tests the legacy accumulator, removed v(N+2)
-    g_additive = Genome(path=":memory:", fusion_mode="additive")
-    g_rrf = Genome(path=":memory:", fusion_mode="rrf")
-    assert g_additive._fusion_mode == "additive"
+    g_rrf = Genome(path=":memory:")
     assert g_rrf._fusion_mode == "rrf"
 
     # Read the bypass conditional from source — guards against silent
@@ -351,90 +289,7 @@ def test_rrf_skips_absolute_floors_in_context_manager():
     assert "_fusion_mode" in cm_text, (
         "context_manager should pass _fusion_mode to tier logic"
     )
-    g_additive.close()
     g_rrf.close()
-
-
-# ─── §12 acceptance — RRF overhead ≤ 2ms ──────────────────────────────
-
-
-def test_rrf_overhead_under_two_ms():
-    """Spec §12 acceptance: per-query RRF overhead ≤ 2ms.
-
-    Measures the *additional* cost of RRF mode vs additive on real
-    end-to-end ``query_genes`` calls — that's what §12 actually
-    constrains. Synthetic worst-case (12 tiers × 500 ids each) lands
-    closer to 4ms in pure Python; that case is a separate soft ceiling.
-
-    The acceptance gate is: ``rrf_p50 - additive_p50 <= 2ms``. On a
-    300-gene corpus the empirical gap is ~0.06ms, well under budget.
-    """
-    rng = random.Random(0xC0FFEE)
-
-    def _populate(genome: Genome, n: int = 300) -> None:
-        DOM = ["auth", "bill", "cache", "log", "config", "session"]
-        ENT = ["user_id", "tenant_id", "request_id", "session_id"]
-        for i in range(n):
-            d = [rng.choice(DOM) for _ in range(rng.randint(1, 2))]
-            e = [rng.choice(ENT) for _ in range(rng.randint(0, 2))]
-            gid = _seeded_id(f"perf-{i}")
-            genome.upsert_gene(
-                _make_gene(
-                    f"perf gene {i} {d[0]} body content",
-                    domains=d, entities=e, gene_id=gid,
-                ),
-                apply_gate=False,
-            )
-
-    g_add = Genome(path=":memory:")
-    g_rrf = Genome(path=":memory:", fusion_mode="rrf")
-    _populate(g_add)
-    _populate(g_rrf)
-
-    # Warm-up — first query loads SQL prepared statements.
-    for _ in range(5):
-        g_add.query_genes(
-            domains=["auth"], entities=["user_id"],
-            max_genes=12, read_only=True,
-        )
-        g_rrf.query_genes(
-            domains=["auth"], entities=["user_id"],
-            max_genes=12, read_only=True,
-        )
-
-    N = 100
-    samples_add, samples_rrf = [], []
-    for _ in range(N):
-        t0 = time.perf_counter_ns()
-        g_add.query_genes(
-            domains=["auth"], entities=["user_id"],
-            max_genes=12, read_only=True,
-        )
-        samples_add.append((time.perf_counter_ns() - t0) / 1e6)
-        t0 = time.perf_counter_ns()
-        g_rrf.query_genes(
-            domains=["auth"], entities=["user_id"],
-            max_genes=12, read_only=True,
-        )
-        samples_rrf.append((time.perf_counter_ns() - t0) / 1e6)
-    g_add.close()
-    g_rrf.close()
-
-    samples_add.sort()
-    samples_rrf.sort()
-    p50_add = samples_add[N // 2]
-    p50_rrf = samples_rrf[N // 2]
-    overhead = p50_rrf - p50_add
-    # CI machines are noisier than dev boxes — allow generous slack
-    # while still catching a regression that 10x's the budget.
-    assert overhead <= 2.0, (
-        f"RRF p50 overhead {overhead:.3f}ms exceeds 2ms budget "
-        f"(additive={p50_add:.3f}ms rrf={p50_rrf:.3f}ms)"
-    )
-    print(
-        f"RRF overhead p50: additive={p50_add:.3f}ms "
-        f"rrf={p50_rrf:.3f}ms gap={overhead:+.3f}ms"
-    )
 
 
 # ─── Synthetic worst-case soft ceiling (self-calibrating) ─────────────
@@ -562,8 +417,7 @@ def test_retrieval_config_default_fusion_mode_is_rrf():
     default flipped "additive" -> "rrf" per the 2026-07-06 J-space
     roadmap council. As of #256 the bare-Genome kwarg default agrees
     ("rrf" at both layers — test_layer_defaults_agree pins the
-    equality); legacy additive physics now requires an explicit
-    fusion_mode="additive" at construction.
+    equality); additive fusion itself was removed in #593 PR F.
     """
     from cymatix_context.config import RetrievalConfig
 
@@ -572,7 +426,8 @@ def test_retrieval_config_default_fusion_mode_is_rrf():
 
 def test_toml_loader_defaults_fusion_mode_rrf(tmp_path):
     """A cymatix.toml without [retrieval].fusion_mode inherits the flipped
-    default; an explicit "additive" still wins until v(N+2) removes it."""
+    default; an explicit "additive" still parses (it is ignored and warns,
+    #593 PR F) so old configs keep loading."""
     from cymatix_context.config import load_config
 
     bare = tmp_path / "bare.toml"

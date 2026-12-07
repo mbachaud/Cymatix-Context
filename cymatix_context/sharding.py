@@ -612,7 +612,6 @@ def build_genome_kwargs(config) -> dict:
         fts5_candidate_depth=retrieval.fts5_candidate_depth,
         entity_graph_retrieval_enabled=retrieval.entity_graph_retrieval_enabled,
         # Stage 3 (2026-05-08): RRF fusion + per-tier weights.
-        fusion_mode=retrieval.fusion_mode,
         rrf_k=retrieval.rrf_k,
         # Issue #260: rank/confidence-gated RRF. Default-inert.
         rrf_gate_enabled=retrieval.rrf_gate_enabled,

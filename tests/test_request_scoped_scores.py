@@ -85,8 +85,19 @@ def _run_publication_blend(monkeypatch, genome, refiner, query_scores=None):
     return apply_candidate_refiners(
         "query", _make_genes(["a", "b", "c"]), 3, genome=genome,
         use_cymatics=refiner == "cymatics", use_harmonic_bin=refiner == "harmonic",
-        use_tcm=False, blend_mode="legacy", query_scores=query_scores,
+        use_tcm=False, blend_mode="scale_relative", query_scores=query_scores,
     )
+
+
+def _blended(refiner, base=None):
+    """The scale_relative blend of {a: 10, b: 5, c: 1} under a 0.25 bonus
+    (the legacy additive blend these tests used was removed in #593)."""
+    from cymatix_context.scoring import blend
+
+    cap = blend._CYMATICS_ABS if refiner == "cymatics" else blend._HARMONIC_ABS
+    m = blend._scale_relative_multiplier(0.25, cap)
+    base = base or {"a": 10.0, "b": 5.0, "c": 1.0}
+    return {k: v * m for k, v in base.items()}
 
 
 @pytest.mark.parametrize("refiner", ["cymatics", "harmonic"])
@@ -96,18 +107,18 @@ class TestPublishedScoreMapIsolation:
         genome = SimpleNamespace(last_query_scores={"foreign": 999.0})
         candidates, _ = _run_publication_blend(monkeypatch, genome, refiner, request)
         assert [g.gene_id for g in candidates] == ["a", "b", "c"]
-        assert request == {"a": 10.25, "b": 5.25, "c": 1.25}
+        assert request == _blended(refiner)
         assert genome.last_query_scores == request
         assert genome.last_query_scores is not request
         request["a"] = -100.0
-        assert genome.last_query_scores["a"] == 10.25
+        assert genome.last_query_scores["a"] == _blended(refiner)["a"]
 
     def test_blend_direct_caller_does_not_mutate_live_map(self, monkeypatch, refiner):
         published = {"a": 10.0, "b": 5.0, "c": 1.0}
         genome = SimpleNamespace(last_query_scores=published)
         _run_publication_blend(monkeypatch, genome, refiner)
         assert published == {"a": 10.0, "b": 5.0, "c": 1.0}
-        assert genome.last_query_scores == {"a": 10.25, "b": 5.25, "c": 1.25}
+        assert genome.last_query_scores == _blended(refiner)
 
     @pytest.mark.parametrize("request_scoped", [False, True])
     def test_blend_snapshots_and_publishes_under_lock(self, monkeypatch, refiner, request_scoped):
@@ -130,7 +141,7 @@ class TestPublishedScoreMapIsolation:
         genome = ObservedGenome()
         request = dict(genome._scores) if request_scoped else None
         _run_publication_blend(monkeypatch, genome, refiner, request)
-        assert genome._scores == {"a": 10.25, "b": 5.25, "c": 1.25}
+        assert genome._scores == _blended(refiner)
         assert ("write", True) in genome.accesses
         assert all(held for _, held in genome.accesses), genome.accesses
         if not request_scoped:

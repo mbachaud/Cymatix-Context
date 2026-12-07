@@ -99,9 +99,8 @@
 - **Fusion.** Candidates are ranked by Reciprocal Rank Fusion, the default
   since 2026-07-06 — measured **+12pp gold-document delivery** over the legacy
   additive accumulator on the hardest internal bed (**0.74 vs 0.62**).
-  `fusion_mode = "additive"` restores the pre-Stage-3 accumulator and is
-  scheduled for condition-gated removal (v(N+2) at earliest, not a calendar
-  date).
+  The additive accumulator was removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)):
+  `fusion_mode = "additive"` still parses, warns once and runs RRF.
 - **Wave-1 ranking default (0.9.1,
   [#407](https://github.com/mbachaud/Cymatix-Context/pull/407)):** `[retrieval]
   rrf_k` moves **60 → 20**, tightening the rank-position discount so

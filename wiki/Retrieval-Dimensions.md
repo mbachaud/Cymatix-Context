@@ -52,12 +52,11 @@ Auxiliary tiers that fire but are not numbered dimensions:
   additive accumulator on the hardest internal bed — **0.74 vs 0.62**. The
   additive path mis-scales dense against the FTS5 BM25 cap, which is what the
   rank-level fusion removes.
-- **`fusion_mode = "additive"`** restores the pre-Stage-3 accumulator
-  byte-identically. It is DEPRECATED-FOR-REMOVAL on a *condition* gate, not a
-  calendar — v(N+2) at the earliest.
-- The per-tier weights in `[retrieval]` bind in **both** modes: under
-  `"additive"` they are the tier coefficients and caps themselves; under
-  `"rrf"` they are rank post-multipliers.
+- **The additive accumulator is gone after 0.13.1** ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
+  `fusion_mode = "additive"` still parses so old configs load, but it is
+  ignored and warns once; tag `tombstone/encoders-v0.13.1` is the last tree
+  with it.
+- The per-tier weights in `[retrieval]` are rank post-multipliers.
 - Under RRF the abstain gates run **ratio-only** — the absolute score floors
   were calibrated against additive fusion and do not transfer.
 

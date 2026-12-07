@@ -206,7 +206,7 @@ def test_query_docs_order_invariant_under_monotone_tier_rescale(monkeypatch):
     because DEFECT-1 otherwise mixes additive-scale bonuses into
     final_scores, which are NOT covered by the rank-fusion symmetry.
     """
-    g = _new_store(_invariance_corpus(), fusion_mode="rrf")
+    g = _new_store(_invariance_corpus())
     try:
         base_ranked, base_scores, base_contrib = _run(g)
 
@@ -252,7 +252,7 @@ def test_corpus_scale_preserves_relative_order():
     Under those conditions every tier's internal ranking of the original
     hits is unchanged, hence so is the fused order.
     """
-    g = _new_store(_invariance_corpus(), fusion_mode="rrf")
+    g = _new_store(_invariance_corpus())
     try:
         base_ranked, _, _ = _run(g)
         base_ids = set(base_ranked)
@@ -297,7 +297,7 @@ def test_defect1_authority_bonus_dominates_rrf_ordering():
              source_id="notes/alpha_setup.md"),
     ] + _fillers(4, start=200)
 
-    g = _new_store(docs, fusion_mode="rrf")
+    g = _new_store(docs)
     try:
         ranked, scores, contrib = _run(g)
     finally:
@@ -333,12 +333,11 @@ def test_layer_defaults_agree():
     # now share one fusion default. This is the permanent single-source
     # guard — assert EQUALITY with the config layer, not a literal, so
     # any future default move must touch both layers in the same PR.
+    # #593 PR F: the store takes no fusion_mode any more (RRF only).
     config_default = RetrievalConfig().fusion_mode
-
-    sig_default = inspect.signature(
+    assert "fusion_mode" not in inspect.signature(
         KnowledgeStore.__init__
-    ).parameters["fusion_mode"].default
-    assert sig_default == config_default
+    ).parameters
 
     ks = KnowledgeStore(path=":memory:")
     try:
