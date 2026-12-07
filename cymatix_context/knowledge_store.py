@@ -1138,7 +1138,7 @@ class KnowledgeStore:
         rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
         filing_scope_enabled: bool = False,
         long_query_fts5_min_terms: int = 10,
-        long_query_fts5_fallback: bool = True,
+        long_query_fts5_fallback: bool = False,
         # DI seam: a (query, texts) -> scores callable. None (the default)
         # lazy-imports backends.rerank_backend.score_pairs on first use, so
         # torch/transformers never enter the import graph of a store that
