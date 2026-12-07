@@ -482,8 +482,6 @@ rerank_combinator_by_class = { arithmetic = "eps_band", factual = "eps_band", pr
 fts5_weight = 12.0                      # BM25-dominant RRF default (Probe 3b 10-bed receipt)
 tag_exact_weight = 1.0                  # Tier 1 weight (reduced under BM25-dominant RRF)
 tag_prefix_weight = 0.5                 # Tier 2 weight (reduced under BM25-dominant RRF)
-sema_boost_weight = 2.0                 # ΣĒMA warm boost (Tier 4 Mode A) — new knob (#202)
-sema_cold_weight = 3.0                  # ΣĒMA cold-start sim multiplier
 lex_anchor_weight = 0.75                # IDF anchor coeff (reduced under BM25-dominant RRF)
 harmonic_weight = 1.0                   # Tier 5 per-link weight; cap = 3.0 × this (3.0)
 harmonic_batching_enabled = false        # #431: execute oversized pools; requires populated-link gate

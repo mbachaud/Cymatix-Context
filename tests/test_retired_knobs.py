@@ -70,6 +70,16 @@ def test_shipped_toml_is_silent(caplog):
     assert _retired_records(caplog) == []
 
 
+def test_shipped_toml_sets_no_removed_keys(caplog):
+    """A key deleted outright (#593) must also leave the shipped cymatix.toml,
+    or every load logs "Unknown keys"."""
+    with caplog.at_level(logging.WARNING, logger="cymatix_context.config"):
+        load_config(str(REPO_ROOT / "cymatix.toml"))
+    unknown = [r.getMessage() for r in caplog.records
+               if r.getMessage().startswith("Unknown keys")]
+    assert unknown == []
+
+
 @pytest.mark.parametrize("section,line,key", RETIRED, ids=[r[2] for r in RETIRED])
 def test_each_retired_knob_warns_and_is_reported(tmp_path, caplog, section, line, key):
     path = _write_toml(tmp_path, section, line)
