@@ -78,7 +78,7 @@ block, lines 39–113.
 | Extra | What it enables | Install when |
 |---|---|---|
 | `accel` ([`pyproject.toml:43`](../pyproject.toml)) | `orjson` fast-path for JSON encode/decode on the `/context` and `/ingest` paths. | Optional perf boost — small but always-on. |
-| `embeddings` ([`pyproject.toml:44`](../pyproject.toml)) | `numpy` + `sentence-transformers`. Powers the SEMA codec (MiniLM 20-dim sparse projection used for cold-tier retrieval). On 0.13.1 and earlier it also powered BGE-M3 dense recall, removed after 0.13.1 (#593). | Semantic retrieval enabled — required for Tier 7 (`ΣĒMA cosine`). |
+| `embeddings` ([`pyproject.toml:44`](../pyproject.toml)) | `numpy` + `sentence-transformers`. On 0.13.1 and earlier it powered the SEMA codec (MiniLM 20-dim projection, cold-tier retrieval) and BGE-M3 dense recall; both were removed after 0.13.1 (#593). After that it only pulls `torch` + `transformers` for the in-process cross-encoder rerank (the `nli` extra does that more directly). | You run the cross-encoder rerank in-process (`[retrieval] rerank_enabled` with a neural `rerank_model`, no `[encoder_daemon] url`). |
 | `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. After 0.13.1 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
 | `mcp` ([`pyproject.toml:49`](../pyproject.toml)) | `mcp>=2,<3` Python SDK for the MCP shim. Required for `python -m cymatix_context.mcp_server`. | You are integrating with Claude Code, Codex, Gemini CLI, Antigravity, or another MCP host. |
 | `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. If you have `embeddings` already, sentence-transformers transitively pulls torch — you only need this extra for the standalone deberta-only path. |
@@ -96,7 +96,7 @@ A few notes on the matrix that have bitten operators:
 
 - `[all]` does **not** include `[launcher-tray]`. If you `pip install "cymatix-context[all]"` then run `start-cymatix-tray.bat`, the tray icon will not appear and the launcher falls back to the native window or browser. Add `,launcher-tray` explicitly if you want the tray.
 - `[all]` does **not** include `[scorerift]`. ScoreRift is a separate companion package and stays opt-in.
-- `[embeddings]` transitively pulls `torch`. If you do not need semantic retrieval, you do not need torch — skip this extra and accept that Tier 7 (ΣĒMA cosine) will be a no-op.
+- `[embeddings]` transitively pulls `torch`. After 0.13.1 no retrieval tier needs it (SEMA was removed, #593); skip it unless you run the in-process cross-encoder rerank.
 - `[codec]` pulls `headroom-ai` which itself has nontrivial dependencies. Only install if you want the Headroom proxy lifecycle.
 
 ## Install workflows

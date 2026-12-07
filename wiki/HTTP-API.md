@@ -62,7 +62,7 @@
 | `POST /admin/reload` / `POST /admin/shutdown` | Reload config / stop the process |
 | `GET /admin/components` | Per-component load state — `idle (not loaded)` vs loaded, which is how you confirm `[hardware] lazy_encoders` is doing its job |
 | `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`) and `genome` (`path`, `total_genes`). What a benchmark or `cymatix compare` receipt cites (0.11.0) |
-| `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, cold tier) |
+| `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, demoted out of default retrieval) |
 | `POST /sync/rescan` | Run one delta-sync pass now and return its report. Body `{"allow_mass_delete": true}` confirms a bulk delete the mass-delete guard held back. `{"enabled": false}` when `[sync]` is off (0.11.0) |
 
 - Every route in this group is behind the admin dependency: with
@@ -99,7 +99,7 @@
 | `GET /stats` | Corpus metrics — see the key list below. Cheap synchronous read; safe to poll |
 | `GET /genes/{gene_id}` | Single document detail |
 | `GET /documents/{gene_id}` | **Canonical alias of the route above.** Same handler, same response, its own OpenAPI operation id. Added by [#419](https://github.com/mbachaud/Cymatix-Context/pull/419) after the 0.9.1 tag — not on a 0.9.1 wheel |
-| `GET /debug/neighbors` | Top-k SEMA neighbors for a query |
+| `GET /debug/neighbors` | Kept for compatibility: always `{neighbors: [], count: 0}` after 0.13.1 (it was a SEMA vector search; SEMA was removed, [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression |
 | `GET /debug/resonance` | Tier activation profile |
 | `GET /debug/pipeline/recent` | Recent pipeline traces |

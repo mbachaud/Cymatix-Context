@@ -127,18 +127,13 @@ def signal_count(a: dict, b: dict) -> int:
 
 
 def build_sema_lookup(genome: Genome) -> tuple[dict, object]:
-    """Return (gid → matrix-row-index, numpy matrix or None).
-    Forces the _sema_cache build which normally happens on first query."""
-    try:
-        genome._build_sema_cache()
-    except Exception:
-        log.warning("ΣĒMA cache failed to build; all weights will be 0.7", exc_info=True)
-        return {}, None
-    cache = getattr(genome, "_sema_cache", None)
-    if not cache or cache.get("matrix") is None:
-        return {}, None
-    gids = cache["gene_ids"]
-    return {g: i for i, g in enumerate(gids)}, cache["matrix"]
+    """Return (gid → matrix-row-index, numpy matrix or None): always empty.
+
+    This read the store's SEMA vector cache, which was removed with SEMA in
+    #593, so every pair gets the no-vector weight (0.7), as it already did
+    on any store without SEMA vectors."""
+    del genome
+    return {}, None
 
 
 def sema_cos(matrix, ia: int, ib: int) -> float:

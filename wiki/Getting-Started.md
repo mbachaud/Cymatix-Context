@@ -43,7 +43,7 @@ install two or three extras, not `[all]`.
 |---|---|---|
 | *(core)* | HTTP server, `/context`, `/context/packet`, FTS5 retrieval | Always — it is the base wheel |
 | `cpu` | The spaCy NER ingest tagger | You set `[ingestion] tagger_impl = "spacy"`. On 0.13.1 and earlier spaCy is the only tagger, so it is needed for any ingest; after 0.13.1 the default rules tagger needs no extra |
-| `embeddings` | `numpy` + `sentence-transformers`: the SEMA codec (and, on 0.13.1 and earlier, the BGE-M3 dense recall path, removed after 0.13.1) | You opt in to SEMA or cold-tier retrieval (both default-off) |
+| `embeddings` | `numpy` + `sentence-transformers`. On 0.13.1 and earlier: the SEMA codec and the BGE-M3 dense recall path, both removed after 0.13.1 (#593). After 0.13.1 it only matters as a way to pull in `torch` + `transformers` for the in-process cross-encoder rerank (`nli` does that more directly) | You enable `[retrieval] rerank_enabled` with a neural `rerank_model` and no `[encoder_daemon] url` |
 | `mcp` | `python -m cymatix_context.mcp_server` | Claude Code, Codex, Gemini CLI, Antigravity, or any MCP host |
 | `ast` | Tree-sitter chunking for Python / Rust / JS / TS | You ingest source code, not just prose |
 | `nli` | Standalone `torch` + `transformers` for the DeBERTa backend | You flipped the compressor backend to `"deberta"` |
@@ -62,13 +62,10 @@ Two things that have bitten operators:
 - `[all]` does **not** include `launcher-tray` (LGPL), `scorerift`
   (separate package), or `trace-export`. Add `,launcher-tray` explicitly if
   you want the tray.
-- `[embeddings]` transitively pulls `torch`. Per `docs/SETUP.md`: if you do
-  not need semantic retrieval you do not need torch — skip the extra and
-  accept that the ΣĒMA-cosine tier becomes a no-op. Note the
-  documented lean install set is still `[embeddings,cpu]`, because
-  `docs/TROUBLESHOOTING.md` records the proxy as requiring `embeddings` for
-  the SEMA cache; drop it only if you are running CLI-only and can test the
-  result.
+- `[embeddings]` transitively pulls `torch`. After 0.13.1 nothing on the
+  default retrieval path needs it: SEMA, the last retrieval feature that
+  used it, was removed (#593). Skip it unless you run the in-process
+  cross-encoder rerank.
 
 Full matrix with the exact `pyproject.toml` line numbers:
 [`docs/SETUP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/SETUP.md).

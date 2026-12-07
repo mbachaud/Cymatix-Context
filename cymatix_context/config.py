@@ -488,27 +488,13 @@ class IngestionConfig:
     # true warns once that it is ignored. Last tree with it: tag
     # tombstone/encoders-v0.13.1.
     dense_embed_on_ingest: bool = False
-    # Issue #227 knob: compute the 20D ΣĒMA embedding at ingest (writes
-    # gene.embedding; False = the MiniLM model is never materialized and the
-    # Tier-4 sema_boost block is gated off — TCM falls back to its tag-hash/
-    # text path by design, #227).
-    # 2026-08-19 default flip -> False (#371): the consumer audit (PR #399)
-    # found the ONLY live retrieval-path consumer of gene.embedding at
-    # shipped defaults is the Tier-4 sema_boost re-rank (cymatics reads tags,
-    # cold tier is opt-in, freshness gate / packet know/PLR read no
-    # embeddings), and the deciding read-gate cell on the 829k bed at n=469,
-    # delivered basis (PR #400,
-    # benchmarks/dogfood/erb/receipts/sema_readgate_829k_n469.json) measured
-    # the flip as a wash: delivered 264/469 -> 265/469 (+1 needle), r@12 /
-    # fr@12 / median+mean rank byte-identical, 0 recall flips, 0 final-rank
-    # moves, abstain set byte-identical (16/469, all pre-existing). Riders:
-    # ~9.7 s cold start removed (the SEMA/MiniLM load was 97.7% of
-    # first-request latency, cold_start_postflip.json), ingest wall
-    # 835.9 s -> 761.5 s on the 1,181-file dogfood corpus, -0.48% bed bytes.
-    # Opt back in with [ingestion] sema_embed_on_ingest = true — new ingests
-    # then embed; docs ingested while the knob was off have NULL
-    # gene.embedding until scripts/backfill_sema.py (or re-ingest/
-    # consolidate).
+    # REMOVED (#593): the 20D SEMA (MiniLM) embedding at ingest and its
+    # Tier-4 sema_boost / sema_cold re-rank are gone (default off since
+    # 2026-08-19, #371: the 829k read-gate cell was a wash, +1 delivered
+    # needle, PR #399/#400). Still parsed so old configs load; true warns
+    # once that it is ignored. Stored genes.embedding vectors in old stores
+    # still read back onto Gene.embedding (TCM uses them); nothing writes
+    # new ones. Last tree with it: tag tombstone/encoders-v0.13.1.
     sema_embed_on_ingest: bool = False
     # WS2 (symbol graph): at ingest, index symbol definitions and emit
     # referencing-chunk -> defining-chunk SYMBOL_REF edges (code only).
@@ -528,8 +514,7 @@ class IngestionConfig:
     # Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior
     # hardwired literals byte-for-byte; air-gap / mirror deployments repoint the
     # model IDs at a local mirror, and recall-ceiling tuning raises the caps.
-    #   item 1 — model IDs (were hardwired in sema).
-    sema_model: str = "all-MiniLM-L6-v2"
+    # (Item 1, the SEMA model ID, went with SEMA in #593.)
     #   item 2 — citation shortener anchors (were literal 'sources'/'Projects' in
     #   context_manager): last occurrence of each, in list order, is the strip
     #   point. Add your ingest roots here for correct <GENE src=...> shortening.
@@ -555,17 +540,13 @@ class IngestionConfig:
 
 @dataclass
 class ContextConfig:
-    """Retrieval-time behavior for context_manager.
-
-    Cold-tier knobs were added 2026-04-10 (C.2 of B->C). Cold-tier is the
-    opt-in retrieval path that consults heterochromatin documents via SEMA
-    cosine similarity, returning their preserved content (only possible
-    after C.1 made compress_to_heterochromatin non-destructive).
-    """
-    cold_tier_enabled: bool = False         # Master opt-in for cold-tier fallthrough
-    cold_tier_min_hot_genes: int = 0        # Fall through when hot returns <= this many documents (0 = only on empty)
-    cold_tier_k: int = 3                    # Max cold-tier documents to retrieve per query
-    cold_tier_min_cosine: float = 0.15      # SEMA cosine floor (sparse 20-dim — see Genome.query_cold_tier)
+    """Retrieval-time behavior for context_manager."""
+    # REMOVED (#593, with SEMA): the opt-in cold tier searched heterochromatin
+    # documents by SEMA vector, so it went with the SEMA codec. Still parsed
+    # so old configs load; true warns once that it is ignored. The
+    # cold_tier_min_hot_genes / _k / _min_cosine tuning keys are deleted.
+    # Last tree with it: tag tombstone/encoders-v0.13.1.
+    cold_tier_enabled: bool = False
     fingerprint_mode_profile: str = "balanced"  # "fast" | "balanced" | "quality"
     # Issue #482: what decides an item's freshness. "clock" = age since last verification (legacy; a static store goes stale ~15 days after ingest). "source" = ask the source: unchanged on disk = verified, changed = needs refresh, not on this disk = unknown (not stale).
     freshness_basis: str = "clock"
@@ -881,12 +862,6 @@ class RetrievalConfig:
     # side "scale, don't drop" verdict — the tag is not query signal, it
     # is index noise above this coverage.
     tag_df_cap: float = 0.0
-    # Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight — NEW knob; the
-    # additive literal was sim·2.0·scale and the tier previously had no
-    # weight knob at all (post-fusion additive under RRF, never fused).
-    # Default == old literal, so untouched configs are bit-identical.
-    sema_boost_weight: float = 2.0
-    sema_cold_weight: float = 3.0           # current sim·3.0 multiplier
     lex_anchor_weight: float = 0.75         # idf coeff; reduced under BM25-dominant RRF
     harmonic_weight: float = 1.0            # per-link weight; cap = 3.0 × this (3.0)
     # #431: execute oversized harmonic pools using temporary candidate
@@ -1393,13 +1368,12 @@ class Hardware:
     # layer can be pinned independently — GPU for fast benchmarking, CPU for
     # the cheaper-to-operate profile. "auto" inherits the global `device`
     # resolution. rerank_device is consumed when the pre-cap cross-encoder
-    # rerank lands.
-    sema_device: str = "auto"
+    # rerank lands. (sema_device went with SEMA in #593.)
     rerank_device: str = "auto"
     batch_sizes: Dict[str, int] = field(default_factory=dict)
     low_vram_threshold_gb: float = 4.0
-    # #219 slice 2: when true (default), heavy encoders (ΣĒMA MiniLM,
-    # DeBERTa rerank/splice) are armed lazily and load on FIRST USE; when
+    # #219 slice 2: when true (default), heavy encoders (DeBERTa
+    # rerank/splice) are armed lazily and load on FIRST USE; when
     # false, restore the pre-slice eager warmup at manager init for
     # operators who want first-query latency paid at boot. spaCy was
     # already first-use-lazy and ignores this knob.
@@ -1678,6 +1652,7 @@ _RETIRED_KNOBS = (
     ("ingestion.dense_embed_on_ingest", lambda c: bool(c.ingestion.dense_embed_on_ingest)),
     ("ingestion.splade_enabled", lambda c: bool(c.ingestion.splade_enabled)),
     ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
+    ("context.cold_tier_enabled", lambda c: bool(c.context.cold_tier_enabled)),
     # [encoder_daemon] url is NOT retired: it also points the cross-encoder
     # rerank seam at native/rerank-daemon (#602). Its dense/SPLADE/SEMA
     # routing goes away with those encoders, which are retired above.
@@ -1693,6 +1668,8 @@ _REMOVED_KNOBS = frozenset({
     "retrieval.dense_embedding_enabled",    # PR B
     "ingestion.dense_embed_on_ingest",      # PR B
     "ingestion.splade_enabled",             # PR C
+    "ingestion.sema_embed_on_ingest",       # PR D
+    "context.cold_tier_enabled",            # PR D (searched by SEMA vector)
 })
 
 _RETIRED_WARNED: set = set()
@@ -2078,8 +2055,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
                 "sema_embed_on_ingest", cfg.ingestion.sema_embed_on_ingest
             ),
             symbol_graph=i.get("symbol_graph", cfg.ingestion.symbol_graph),
-            # Issue #207: de-hardcoded model IDs + citation anchors.
-            sema_model=i.get("sema_model", cfg.ingestion.sema_model),
+            # Issue #207: de-hardcoded citation anchors.
             citation_path_anchors=list(i.get(
                 "citation_path_anchors", cfg.ingestion.citation_path_anchors)),
             # Issue #207 item 5: deny-list extensibility.
@@ -2102,9 +2078,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
         cfg.context = ContextConfig(
             freshness_basis=basis,
             cold_tier_enabled=bool(c.get("cold_tier_enabled", cfg.context.cold_tier_enabled)),
-            cold_tier_min_hot_genes=int(c.get("cold_tier_min_hot_genes", cfg.context.cold_tier_min_hot_genes)),
-            cold_tier_k=int(c.get("cold_tier_k", cfg.context.cold_tier_k)),
-            cold_tier_min_cosine=float(c.get("cold_tier_min_cosine", cfg.context.cold_tier_min_cosine)),
             fingerprint_mode_profile=str(c.get("fingerprint_mode_profile", cfg.context.fingerprint_mode_profile)).lower(),
         )
 
@@ -2196,9 +2169,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             # Issue #327: tag-tier IDF discipline (see field docstring).
             tag_idf_enabled=bool(r.get("tag_idf_enabled", cfg.retrieval.tag_idf_enabled)),
             tag_df_cap=float(r.get("tag_df_cap", cfg.retrieval.tag_df_cap)),
-            # Issue #202: warm ΣĒMA boost knob (new).
-            sema_boost_weight=float(r.get("sema_boost_weight", cfg.retrieval.sema_boost_weight)),
-            sema_cold_weight=float(r.get("sema_cold_weight", cfg.retrieval.sema_cold_weight)),
             lex_anchor_weight=float(r.get("lex_anchor_weight", cfg.retrieval.lex_anchor_weight)),
             harmonic_weight=float(r.get("harmonic_weight", cfg.retrieval.harmonic_weight)),
             harmonic_batching_enabled=bool(r.get("harmonic_batching_enabled", cfg.retrieval.harmonic_batching_enabled)),
@@ -2496,7 +2466,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
 
     cfg.hardware = Hardware(
         device=str(hardware_device),
-        sema_device=str(hw.get("sema_device", "auto")),
         rerank_device=str(hw.get("rerank_device", "auto")),
         batch_sizes=bs,
         low_vram_threshold_gb=float(hw.get("low_vram_threshold_gb", 4.0)),

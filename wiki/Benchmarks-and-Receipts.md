@@ -475,13 +475,10 @@ receipt.
   slice is `delivered_gold_rate`. The correction addendum republishes the tables
   on the delivered basis. Dense's harm and the lexical-floor finding **hold**;
   SPLADE's one apparent win **inverts**.
-- **Opting back in is one config line per store.** Existing beds keep their
-  vectors and expansion tables — unused until you set the flag. If a bed was
-  built while the ingest-side knobs were off, re-enabling retrieval also needs
-  `scripts/backfill_sema.py` (SEMA). Dense can no longer be re-enabled: it was
-  removed after 0.13.1
-  ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); reproduce
-  dense receipts from tag `tombstone/encoders-v0.13.1`.
+- **None of these can be re-enabled after 0.13.1.** Dense, SPLADE and SEMA
+  were removed ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593));
+  existing beds keep their vectors and expansion tables and open unchanged.
+  Reproduce these receipts from tag `tombstone/encoders-v0.13.1`.
 - Full receipt:
   [`docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md).
 

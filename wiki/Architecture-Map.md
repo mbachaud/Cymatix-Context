@@ -17,7 +17,7 @@
 | Package | Purpose |
 |---|---|
 | `adapters/` | Cache, data-access layer, external retriever protocol |
-| `backends/` | Compressor (legacy: ribosome), cross-encoder rerank, DeBERTa, NLI, SEMA codec |
+| `backends/` | Compressor (legacy: ribosome), cross-encoder rerank, DeBERTa, NLI |
 | `cli/` | The `cymatix` CLI: query, packet, refresh-targets, ingest, document, neighbors, diag, config, status, mcp, compare, trace, serve |
 | `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
@@ -92,10 +92,11 @@ signals read:
   produced by the ingest tagger. These feed D1 and D2.
 - **Extracted key-value pairs**, which feed the path-key tier and the
   health/ellipticity diagnostics.
-- **A 20-dimension SEMA vector** and, when the opt-in dense path is enabled, a
-  1024-dimension BGE-M3 vector. Both are NULL on documents ingested while their
-  ingest-time knob was off — see [Configuration](Configuration) for the
-  backfill scripts.
+- **Legacy vector columns.** Stores built on 0.13.1 or earlier may hold a
+  20-dimension SEMA vector and a 1024-dimension BGE-M3 vector. Both encoders
+  were removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)):
+  nothing writes these columns now, and of the two only the SEMA vector is
+  still read (by TCM, when present).
 - **Access metadata** — a ring buffer of recent access timestamps, a decay
   score, and the per-document co-activation list. This is D4.
 - **Provenance**, auto-populated at ingest from the source path: source kind
@@ -114,7 +115,7 @@ across all three** — the tier changes what gets queried, not what is kept.
 |---|---|---|---|
 | Hot | `chromatin = 0` | OPEN | Always queried |
 | Warm | `chromatin = 1` | EUCHROMATIN | Queried with hot |
-| Cold | `chromatin = 2` | HETEROCHROMATIN | Excluded; opt in with `[context] cold_tier_enabled` or a per-call `include_cold` |
+| Cold | `chromatin = 2` | HETEROCHROMATIN | Excluded. The opt-in cold tier that searched it by SEMA vector was removed after 0.13.1 (#593) |
 
 A density gate assigns the tier at ingest, and the working-set access rate can
 pull a document back toward hot as it gets used. Delta sync's tombstones are

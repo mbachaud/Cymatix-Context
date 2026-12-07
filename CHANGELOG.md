@@ -2,6 +2,68 @@
 
 ## Unreleased
 
+- **Removed: SEMA (MiniLM) ingest embeddings, the Tier-4 SEMA re-rank, and
+  the cold tier (#593, PR D).** SEMA has been off by default since 2026-08-19
+  (#371: the 829k read-gate cell was a wash, +1 delivered needle, PR
+  #399/#400). The opt-in cold tier searched heterochromatin documents by
+  SEMA vector, so it goes with it. Gone:
+  - `backends/sema.py`, `backends/sema_codec.py` and `scripts/backfill_sema.py`
+  - the ingest-time SEMA encode (in `ingest`, `ingest_many` workers, `learn`
+    and `consolidate`), and the Tier-4 `sema_boost` / `sema_cold` blocks in
+    `query_docs` with their vector caches and vectorless gate
+  - the cold tier: `query_cold_tier`, the `_retrieve` fallthrough, and the
+    Stage-7 cold peek behind `MissBlock(reason="cold")`
+  - `POST /admin/sema/rebuild`, the SEMA rebuild in `/admin/reload` and
+    `/admin/swap-db`, and the `sema` entry in `/admin/components`
+  - the `SemaCodec`, `SemaPrime`, `PRIMES` and `PRIME_COUNT` package exports
+  - `benchmarks/bench_external_retriever.py` and
+    `benchmarks/dogfood/erb/sema_readgate_cell.py`
+
+  `[ingestion] sema_embed_on_ingest` and `[context] cold_tier_enabled` still
+  parse (old configs load) but are ignored and warn once. The tuning keys are
+  deleted outright; an old config that sets one gets the loader's "Unknown
+  keys" warning: `[ingestion] sema_model`, `[retrieval] sema_boost_weight`,
+  `sema_cold_weight`, `[hardware] sema_device`, `[context]
+  cold_tier_min_hot_genes`, `cold_tier_k`, `cold_tier_min_cosine`.
+
+  Kept for compatibility, now inert:
+  - **`include_cold`** is still accepted by `/context`, `/fingerprint`,
+    `build_context` and `CymatixSession.query`, and ignored. The
+    `cold_tier_used` / `cold_tier_count` response fields stay, always
+    `false` / `0`.
+  - **Neighbors.** `GET /debug/neighbors`, `cymatix neighbors`,
+    `CymatixSession.neighbors` and the `cymatix_neighbors` /
+    `cymatix_document_neighbors` MCP tools were a SEMA vector search; they
+    keep their response shape and always return no neighbors.
+    `/debug/resonance` keeps its fields; `query_sema` is null and
+    `neighbors` empty.
+  - **`cymatix ingest --okf --deterministic`** is accepted and has no effect:
+    ingest no longer writes float embeddings at all.
+
+  Unchanged:
+  - **Old stores.** `genes.embedding` stays. Stored vectors still read back
+    onto `Gene.embedding` (TCM uses them) and a re-upserted gene keeps its
+    vector; nothing computes new ones. The decode moved to
+    `cymatix_context/embedding_blob.py`. The `cwola_log.query_sema` /
+    `top_candidate_sema` columns stay and are written NULL.
+  - **Tier labels.** `sema_boost` and `sema_cold` stay in the PLR, CWoLa,
+    know-decision and know-lane feature lists so recorded traces and the
+    trained PLR model read the same way; they never fire now.
+  - **Know inputs.** `lexical_dense_agree` can no longer be produced (no
+    dense-type lane is left), so `producible_inputs` never lists it.
+  - **Ray-trace theta** read its direction scores from the SEMA cache; it now
+    always samples uniformly, which is what it already did on every store
+    without a built cache.
+  - **Compact tag tiers.** SEMA no longer blocks the compact (Rust) tag-tier
+    mode; at shipped defaults it was already off, so defaults are unaffected.
+
+  Script changes: `scripts/backfill_seeded_edges.py` uses the no-vector edge
+  weight for every pair; `ablation_ladder.py` drops the `no_sema` and
+  `no_cold_tier` arms; `bench_cymatix_rag_composition.py` reports its SEMA
+  cell unavailable.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
 - **Removed: SPLADE sparse expansion (#593, PR C).** Off by default since
   2026-08-16 (n=469 receipts on the 829k blob measured query-side SPLADE
   null-to-negative against the lexical floor, and the expansion index added

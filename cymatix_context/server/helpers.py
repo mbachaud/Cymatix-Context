@@ -296,7 +296,6 @@ def _compute_know_or_miss_block(
     Stage 7 (2026-05-08) hooks the freshness pipeline here:
       * top-1 mtime revalidation via ``freshness.revalidate_and_mark``
       * Path-A supersession check via ``freshness.check_superseded``
-      * cold-tier peek via ``CymatixContextManager._cold_tier_peek``
       * ``health.freshness_min`` plumbed through to ``compute_confidence``
         for the beta5 contribution.
     """
@@ -394,7 +393,6 @@ def _compute_know_or_miss_block(
     # (~3 stat calls warm = sub-millisecond per spec section 5).
     freshness_status: Optional[str] = None
     successor_source_id: Optional[str] = None
-    cold_targets: list[str] = []
     if top_gene is not None and gene_ids:
         try:
             from ..retrieval.freshness import (
@@ -469,21 +467,8 @@ def _compute_know_or_miss_block(
         except Exception:
             log.debug("Stage-7 top-1 fetch failed", exc_info=True)
 
-    # Cold-tier peek -- fires only when retrieved set is thin AND
-    # corpus health is not abstain (spec section 6). Caches the
-    # refresh_targets on the manager so the route layer can attach
-    # them to the agent payload without re-querying.
-    try:
-        genes_expressed_n = int(
-            getattr(window.context_health, "genes_expressed", 0) or 0
-        )
-        health_status = getattr(window.context_health, "status", "")
-        if genes_expressed_n < 3 and health_status not in ("abstain", "denatured"):
-            cold_targets = cymatix._cold_tier_peek(query, k=3, min_cosine=0.4)
-            cymatix._last_cold_peek_targets = list(cold_targets)
-    except Exception:
-        log.debug("Stage-7 cold-tier peek failed", exc_info=True)
-        cold_targets = []
+    # The Stage-7 cold-tier peek (MissBlock reason "cold") searched by SEMA
+    # vector and was removed with SEMA in #593.
 
     # #482: [know] model = "lanes" -- dense-free confidence over what this
     # query actually produced (scoring/know_lanes.py). Any failure falls back
@@ -526,7 +511,6 @@ def _compute_know_or_miss_block(
         freshness_min=freshness_min,
         freshness_status=freshness_status,
         successor_source_id=successor_source_id,
-        cold_refresh_targets=cold_targets,
         live_inputs=live_inputs,
         confidence_override=confidence_override,
     )
@@ -600,38 +584,10 @@ def _compute_plr_confidence(
     except ImportError:
         pass
 
-    # 3. cos(query_sema, top_candidate_sema) -- same computation as the CWoLa
-    #    Phase 1 logger enrichment in server.py ~line 910.
+    # 3. cos(query_sema, top_candidate_sema) needed the SEMA codec, removed
+    #    in #593. The fuser takes None as "unavailable", which is what it
+    #    always got at defaults (SEMA off since 2026-08-19).
     cos_qc: Optional[float] = None
-    try:
-        codec = getattr(cymatix, "_sema_codec", None)
-        if codec is None:
-            raise RuntimeError("sema codec unavailable")
-        q_sema = codec.encode(query)
-
-        top_gene_id = None
-        # #350: snapshot-first read (see docstring).
-        last_scores = (
-            retrieval_scores
-            if retrieval_scores is not None
-            else (getattr(cymatix.genome, "last_query_scores", {}) or {})
-        )
-        if last_scores:
-            top_gene_id = max(last_scores, key=last_scores.get)
-        if top_gene_id:
-            gene = cymatix.genome.get_doc(top_gene_id)
-            if gene is not None and gene.embedding and q_sema is not None:
-                # inline cosine to avoid extra imports
-                a, b = q_sema, gene.embedding
-                if len(a) == len(b) and a:
-                    import math as _math
-                    dot = sum(float(x) * float(y) for x, y in zip(a, b))
-                    na = _math.sqrt(sum(float(x) * float(x) for x in a))
-                    nb = _math.sqrt(sum(float(y) * float(y) for y in b))
-                    if na > 0 and nb > 0:
-                        cos_qc = dot / (na * nb)
-    except Exception:
-        cos_qc = None
 
     out = fuser.query_confidence(tier_totals, window_features, cos_qc)
     out["high_risk"] = out["prob_B"] > config.plr.high_risk_threshold

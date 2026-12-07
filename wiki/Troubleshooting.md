@@ -42,9 +42,9 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   `python -c "import cymatix_context; print(cymatix_context.CpuTagger)"`. On
   0.13.1 and earlier a `None` means `spacy` or the pipeline is missing; after
   0.13.1 the class imports without spaCy, so a `None` points at another
-  import failure in the server log. Note the proxy itself wants
-  `embeddings` for the SEMA cache even though the neural retrieval tiers are
-  default-off, which is why the lean set includes it.
+  import failure in the server log. On 0.13.1 and earlier the proxy also
+  wanted `embeddings` for the SEMA cache; SEMA was removed after 0.13.1
+  (#593), so that reason is gone.
 
 ### `cymatix.toml` is malformed
 

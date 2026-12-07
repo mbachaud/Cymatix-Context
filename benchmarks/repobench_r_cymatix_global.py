@@ -157,7 +157,7 @@ def cymatix_sid_scores(cymatix, query, n_corpus):
     """Return {sid: best_score} for this query over the whole genome."""
     _eq, dom, ent = cymatix._prepare_query_signals(query, session_context=None,
                                                  expand_query=False)
-    cands = cymatix._retrieve(dom, ent, n_corpus, query_text=query, include_cold=None,
+    cands = cymatix._retrieve(dom, ent, n_corpus, query_text=query,
                             party_id="default", use_harmonic=False, use_sr=False)
     cands, _ = cymatix._apply_candidate_refiners(query, cands, n_corpus,
                                                use_cymatics=False,

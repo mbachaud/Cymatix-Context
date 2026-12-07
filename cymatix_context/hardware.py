@@ -180,7 +180,7 @@ _layer_resolved: Dict[str, str] = {}
 def resolve_layer_device(layer: str) -> str:
     """Per-layer device resolution (2026-08-04 CUDA A/B enablement).
 
-    ``[hardware] {sema,rerank}_device`` pin individual encoder
+    ``[hardware] rerank_device`` pins an individual encoder
     layers so the GPU can serve the expensive layers while cheaper ones stay
     on CPU (or vice versa for the low-cost operating profile).
 

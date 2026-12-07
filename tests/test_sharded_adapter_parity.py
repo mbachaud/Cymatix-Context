@@ -62,7 +62,6 @@ REQUIRED_CALLER_SURFACE = frozenset({
 
     # Retrieval API
     "query_docs",
-    "query_cold_tier",
     "get_doc",
     "get_source_documents",
     "get_gene",  # back-compat alias for get_doc; helpers.py reads via this name
@@ -75,14 +74,7 @@ REQUIRED_CALLER_SURFACE = frozenset({
     "_entity_graph_retrieval_enabled",
     "_last_query_scores_lock",
 
-    # SEMA cache (admin + invalidation paths)
-    "_sema_cache",
-    "_build_sema_cache",
-    "invalidate_sema_cache",
-    # #339 rider: /admin/sema/rebuild and /admin/reload now invalidate the
-    # cold-tier cache beside the hot one, so the adapter must expose it
-    # (no-op — cold-tier state is per-shard in V1).
-    "invalidate_cold_sema_cache",
+    # (The SEMA cache and cold-tier surface went with SEMA, #593.)
 
     # Document write surface (no-ops on adapter, but must exist)
     "upsert_doc",
@@ -131,7 +123,7 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
 
     # KnowledgeStore-internal constructor parameters / config snapshots —
     # the adapter holds these on its per-shard Genomes instead.
-    "synonym_map", "sema_codec", "splade_enabled", "entity_graph",
+    "synonym_map", "splade_enabled", "entity_graph",
     "sr_enabled", "sr_gamma", "sr_k_steps", "sr_weight", "sr_cap",
     "seeded_edges_enabled", "read_only",
     "_reader", "_fusion_mode",
@@ -221,12 +213,6 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # to recompute its candidates' BM25 lexical sub-score with the injected
     # global IDF. No adapter fan-out — they operate on one .db's FTS index.
     "rescore_lexical_global_idf", "_ensure_fts_vocab",
-
-    # Cold-tier internals — adapter exposes query_cold_tier as a no-op
-    # but the underlying state is per-shard. (invalidate_cold_sema_cache
-    # moved to REQUIRED_CALLER_SURFACE — #339 rider: routes_admin calls it.)
-    "_cold_tier_enabled", "_cold_tier_k", "_cold_tier_min_cosine",
-    "_build_cold_sema_cache",
 
     # Schema / DDL — handled at shard creation time, not at adapter time.
     "_ensure_schema", "_apply_indexes", "ddl_version",

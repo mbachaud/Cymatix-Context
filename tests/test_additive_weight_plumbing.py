@@ -1,13 +1,12 @@
 """Issue #202: the documented ``[retrieval]`` tier weights must bind in
 ADDITIVE fusion mode (the default), not just under RRF.
 
-Before the fix, ``fts5_weight``, ``splade_weight`` (SPLADE removed in #593),
-``tag_exact_weight``,
-``tag_prefix_weight``, ``sema_cold_weight``, ``lex_anchor_weight``,
-``harmonic_weight`` and ``entity_graph_weight`` were consumed ONLY via
-``fuser.add_tier()`` — dead knobs under ``fusion_mode="additive"`` whose
-tier scores were inline literals.  The warm ΣĒMA boost (``sim * 2.0``)
-had no knob at all; the fix adds ``sema_boost_weight`` (default 2.0).
+Before the fix, ``fts5_weight``, ``tag_exact_weight``,
+``tag_prefix_weight``, ``lex_anchor_weight``, ``harmonic_weight`` and
+``entity_graph_weight`` were consumed ONLY via ``fuser.add_tier()`` —
+dead knobs under ``fusion_mode="additive"`` whose tier scores were inline
+literals.  (``splade_weight``, ``sema_cold_weight`` and the
+``sema_boost_weight`` knob the fix added went with SPLADE and SEMA, #593.)
 
 Three test families:
 
@@ -20,11 +19,9 @@ Three test families:
        python -c "import sys; sys.path.insert(0, '.'); \
 from tests.test_additive_weight_plumbing import print_golden; print_golden()"
 
-   Caveat: the fts5 contributions embed raw SQLite BM25 magnitudes and
-   the sema tiers go through numpy float32 dot products.  Both are
-   deterministic for a fixed corpus and chosen so no reduction-order
-   ambiguity exists (single-overlap unit vectors), but a future SQLite
-   bm25 change would require a regen (the additive snapshot test in
+   Caveat: the fts5 contributions embed raw SQLite BM25 magnitudes.
+   They are deterministic for a fixed corpus, but a future SQLite bm25
+   change would require a regen (the additive snapshot test in
    ``test_fusion_rrf.py`` would trip too).
 
 2. **Knob moves its tier** — setting a weight scales exactly that
@@ -35,8 +32,6 @@ from tests.test_additive_weight_plumbing import print_golden; print_golden()"
    tier stops firing entirely for gated tiers like lex_anchor).
 """
 from __future__ import annotations
-
-import math
 
 import pytest
 
@@ -49,42 +44,13 @@ from cymatix_context.schemas import (
 
 QUERY_DOMAINS = ["alpha"]
 QUERY_ENTITIES = ["epsilon"]
-MAX_GENES = 12  # limit = 24 → cold-tier gate len(gene_scores) < 12 holds
-
-
-class FakeSemaCodec:
-    """Deterministic stand-in for backends.sema.SemaCodec.
-
-    ``encode`` returns a fixed unit vector; ``nearest`` reimplements the
-    real codec's cosine contract in pure python (no numpy reductions →
-    bit-stable across BLAS implementations).
-    """
-
-    QUERY_VEC = [1.0] + [0.0] * 19
-
-    def encode(self, text: str):
-        return list(self.QUERY_VEC)
-
-    def nearest(self, query_vec, candidates, k=5):
-        def cos(a, b):
-            num = sum(x * y for x, y in zip(a, b))
-            na = math.sqrt(sum(x * x for x in a))
-            nb = math.sqrt(sum(y * y for y in b))
-            if na < 1e-8 or nb < 1e-8:
-                return 0.0
-            return num / (na * nb)
-
-        scored = [(gid, cos(query_vec, vec)) for gid, vec in candidates]
-        scored.sort(key=lambda t: (-t[1], t[0]))
-        return scored[:k]
+MAX_GENES = 12
 
 
 def _vec(first: float, second: float = 0.0):
-    """20-dim vector overlapping the query vec on dim 0 only.
-
-    Cosine vs QUERY_VEC == first / ||v|| — a single multiply, no
-    summation-order ambiguity in the numpy cold-tier matmul.
-    """
+    """A legacy 20-dim SEMA vector. Nothing scores these since #593; the
+    corpus keeps them so an old store's stored vectors are exercised as
+    inert data."""
     v = [0.0] * 20
     v[0] = first
     v[1] = second
@@ -108,13 +74,13 @@ def _gene(gid, content, domains, entities=(), embedding=None) -> Gene:
 def build_corpus(g: Genome) -> None:
     """10 synthetic documents lighting up every additive tier.
 
-    gA — exact tag 'alpha' + prefix + FTS + warm ΣĒMA +
-         lex anchor + harmonic + entity_graph + authority
+    gA — exact tag 'alpha' + prefix + FTS + lex anchor + harmonic +
+         entity_graph + authority
     gB — prefix tag 'alphabeta' + harmonic link to gA + entity_graph
     gC — exact tag 'epsilon' + FTS + lex anchor
     gD — no lexical hit (was the SPLADE-only candidate before #593)
-    gE/gF — cold ΣĒMA fills (sim 1.0 / cos vs query 0.7071...)
-    gG — embedding below the 0.4 cold floor (control, never retrieved)
+    gE/gF/gG — carry legacy SEMA vectors only; they were the sema_cold
+         fills before #593 and are never retrieved now
     gH/gI/gJ — inert filler (corpus size / IDF stability)
     """
     docs = [
@@ -173,7 +139,6 @@ def build_corpus(g: Genome) -> None:
 def make_genome(**weight_kwargs) -> Genome:
     g = Genome(
         path=":memory:",
-        sema_codec=FakeSemaCodec(),
         entity_graph_retrieval_enabled=True,
         **weight_kwargs,
     )
@@ -204,7 +169,13 @@ def capture():
 
 
 def print_golden():  # pragma: no cover — regen helper, run by hand
-    ranked, scores, contrib = capture()
+    # The golden pins the additive accumulator, so capture in that mode
+    # (capture() runs the store default, RRF).
+    g = make_genome(fusion_mode="additive")
+    try:
+        ranked, scores, contrib = run_query(g)
+    finally:
+        g.close()
     print("_GOLDEN_RANKED =", repr(ranked))
     print("_GOLDEN_SCORES =", repr(scores))
     print("_GOLDEN_CONTRIB =", repr(contrib))
@@ -215,10 +186,13 @@ def print_golden():  # pragma: no cover — regen helper, run by hand
 # the SPLADE-only gD are gone, and gA's sema_boost moved 1.2185 -> 1.3641
 # because the warm boost is scaled against the pre-boost top score, which no
 # longer includes SPLADE's 3.5. Every other number is unchanged.
+# Regenerated for #593 PR D (SEMA removed): gA loses its sema_boost
+# (15.0745 - 1.3641 = 13.7103) and the sema_cold-only gE/gF are gone. gC, gB
+# and every other contribution are unchanged.
 
-_GOLDEN_RANKED = ['gA', 'gC', 'gB', 'gE', 'gF']
-_GOLDEN_SCORES = {'gA': 15.074475416879356, 'gC': 12.118210600885599, 'gB': 3.5, 'gE': 3.5, 'gF': 2.6213203072547913}
-_GOLDEN_CONTRIB = {'gA': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.71034323891445, 'sema_boost': 1.3641321779649052, 'lex_anchor': 3.0, 'authority': 2.0, 'harmonic': 1.0, 'entity_graph': 0.5}, 'gC': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.618210600885599, 'lex_anchor': 3.0, 'authority': 2.0}, 'gB': {'tag_prefix': 1.5, 'authority': 0.5, 'harmonic': 1.0, 'entity_graph': 0.5}, 'gE': {'sema_cold': 3.0, 'authority': 0.5}, 'gF': {'sema_cold': 2.1213203072547913, 'authority': 0.5}}
+_GOLDEN_RANKED = ['gA', 'gC', 'gB']
+_GOLDEN_SCORES = {'gA': 13.71034323891445, 'gC': 12.118210600885599, 'gB': 3.5}
+_GOLDEN_CONTRIB = {'gA': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.71034323891445, 'lex_anchor': 3.0, 'authority': 2.0, 'harmonic': 1.0, 'entity_graph': 0.5}, 'gC': {'tag_exact': 3.0, 'tag_prefix': 1.5, 'fts5': 2.618210600885599, 'lex_anchor': 3.0, 'authority': 2.0}, 'gB': {'tag_prefix': 1.5, 'authority': 0.5, 'harmonic': 1.0, 'entity_graph': 0.5}}
 
 
 # ─── 1. byte-identity with the pre-fix additive literals ─────────────
@@ -247,16 +221,18 @@ def test_additive_default_scores_byte_identical_to_prefix_golden():
 
 
 def test_every_plumbed_tier_fired_in_golden_corpus():
-    """Guard the fixture itself: all 8 knob-bound tiers must appear."""
+    """Guard the fixture itself: all 6 knob-bound tiers must appear, and
+    the SEMA tiers (removed, #593) must not, though the corpus still
+    carries legacy SEMA vectors."""
     _, _, contrib = capture()
     fired = {tier for tiers in contrib.values() for tier in tiers}
     expected = {
         "tag_exact", "tag_prefix", "fts5",
-        "sema_boost", "sema_cold", "lex_anchor", "harmonic",
-        "entity_graph",
+        "lex_anchor", "harmonic", "entity_graph",
     }
     missing = expected - fired
     assert not missing, f"corpus no longer exercises tiers: {missing}"
+    assert not fired & {"sema_boost", "sema_cold"}
 
 
 def test_explicit_default_weights_byte_identical():
@@ -267,8 +243,6 @@ def test_explicit_default_weights_byte_identical():
         fts5_weight=3.0,
         tag_exact_weight=3.0,
         tag_prefix_weight=1.5,
-        sema_boost_weight=2.0,
-        sema_cold_weight=3.0,
         lex_anchor_weight=1.5,
         harmonic_weight=1.0,
         entity_graph_weight=0.5,
@@ -326,14 +300,6 @@ def test_fts5_weight_scales_cap(default_run):
         pytest.param(
             "tag_prefix", "tag_prefix_weight", 3.0, ("gB",), {}, {},
             id="tag_prefix",
-        ),
-        pytest.param(
-            "sema_boost", "sema_boost_weight", 4.0, ("gA",), {}, {},
-            id="sema_boost",
-        ),
-        pytest.param(
-            "sema_cold", "sema_cold_weight", 6.0, ("gE", "gF"), {}, {},
-            id="sema_cold",
         ),
         pytest.param(
             # Cap scales with the knob too (cap = 2.0 × weight; 2.0 ×
@@ -397,8 +363,6 @@ def test_zero_lex_anchor_weight_kills_tier():
         pytest.param("tag_exact", "tag_exact_weight", ("gA", "gC"), id="tag_exact"),
         pytest.param("tag_prefix", "tag_prefix_weight", ("gB",), id="tag_prefix"),
         pytest.param("fts5", "fts5_weight", ("gA", "gC"), id="fts5"),
-        pytest.param("sema_boost", "sema_boost_weight", ("gA",), id="sema_boost"),
-        pytest.param("sema_cold", "sema_cold_weight", ("gE", "gF"), id="sema_cold"),
         pytest.param("harmonic", "harmonic_weight", ("gA", "gB"), id="harmonic"),
         pytest.param(
             "entity_graph", "entity_graph_weight", ("gA", "gB"), id="entity_graph",
@@ -425,19 +389,16 @@ def test_retrieval_config_defaults_match_additive_literals():
     assert cfg.fts5_weight == 12.0
     assert cfg.tag_exact_weight == 1.0
     assert cfg.tag_prefix_weight == 0.5
-    assert cfg.sema_boost_weight == 2.0    # new knob (#202)
-    assert cfg.sema_cold_weight == 3.0
+    assert not hasattr(cfg, "sema_boost_weight")  # removed with SEMA, #593
+    assert not hasattr(cfg, "sema_cold_weight")
     assert cfg.lex_anchor_weight == 0.75
     assert cfg.harmonic_weight == 1.0      # additive cap = 3.0 × 1.0 = 3.0
     assert cfg.entity_graph_weight == 0.5  # additive cap = 4.0 × 0.5 = 2.0
 
 
-def test_toml_loader_plumbs_sema_boost_weight(tmp_path):
+def test_toml_loader_plumbs_tag_exact_weight(tmp_path):
     cfg_file = tmp_path / "cymatix.toml"
-    cfg_file.write_text(
-        "[retrieval]\nsema_boost_weight = 9.0\ntag_exact_weight = 4.5\n"
-    )
+    cfg_file.write_text("[retrieval]\ntag_exact_weight = 4.5\n")
     from cymatix_context.config import load_config
     cfg = load_config(str(cfg_file))
-    assert cfg.retrieval.sema_boost_weight == 9.0
     assert cfg.retrieval.tag_exact_weight == 4.5

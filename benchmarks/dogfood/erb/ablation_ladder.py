@@ -19,16 +19,8 @@ no such branch are DROPPED, with the evidence recorded in the receipt under
 ``dropped_arms`` (and repeated below).
 
 KEPT
-  (no_splade / splade_on / no_splade_no_pki went with SPLADE, #593.)
-
-  no_sema       [ingestion] sema_embed_on_ingest  (#227 semantics: this is the
-                 GLOBAL sema switch, not merely an ingest-write flag — it gates
-                 codec *materialisation*, so the query side dies with it)
-                 config.py:291 -> context_manager.py:903-935 (self._sema_codec
-                 stays None when false) -> context_manager.py:953 (sema_codec=)
-                 -> knowledge_store.py:665 -> knowledge_store.py:2848
-                 `if self._sema_codec is not None:` (Tier 4 A/B)
-                 signal key: 'sema_boost' (knowledge_store.py:2894)
+  (no_splade / splade_on / no_splade_no_pki went with SPLADE, and no_sema /
+  no_cold_tier with SEMA, #593.)
 
   no_cymatics    [cymatics] enabled
                  config.py:390 -> context_manager.py:1216 (self._use_cymatics)
@@ -75,11 +67,9 @@ KEPT
 CONDITIONAL — kept in the arm table, dropped at RUNTIME when the effective
 config already sits at the ablated value (an ablation that changes nothing
 measures nothing, and reporting it as a null result would be a lie):
-  no_cold_tier   [context] cold_tier_enabled -> context_manager.py:3013-3018
   no_sr          [retrieval] sr_enabled -> knowledge_store.py:3162
   no_seeded_edges [retrieval] seeded_edges_enabled -> knowledge_store.py:3462
-On the shipped cymatix.toml all three are already ``false`` (cymatix.toml:311,
-:349, :359), so all three drop. The check is done against the LOADED config,
+On the shipped cymatix.toml both are already ``false``, so both drop. The check is done against the LOADED config,
 not against my reading of the toml, so a future flip re-arms them for free.
 
 DROPPED (no query-time gate — see ``dropped_arms`` in the receipt)
@@ -267,21 +257,6 @@ ARMS: Tuple[Arm, ...] = (
               "(Tier 0 path-key compound index)"),
         validation=VALIDATION_SIGNAL,
         expect_absent=("pki",),
-    ),
-    Arm(
-        name="no_sema",
-        knobs={"ingestion.sema_embed_on_ingest": False},
-        gate=("context_manager.py:903-935 (codec never materialised) -> "
-              "knowledge_store.py:2848 `if self._sema_codec is not None:`"),
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("sema_boost",),
-    ),
-    Arm(
-        name="no_cold_tier",
-        knobs={"context.cold_tier_enabled": False},
-        gate="context_manager.py:3013-3018 cold_enabled gate",
-        validation=VALIDATION_COLD,
-        expect_absent=("cold_tier_used",),
     ),
     Arm(
         name="no_sr",

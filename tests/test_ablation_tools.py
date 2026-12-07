@@ -292,8 +292,10 @@ def test_cymatics_arm_validates_on_call_probe():
     assert "did not take" in detail
 
 
-def test_cold_tier_arm_validates_on_fired_flag():
-    arm = _arm("no_cold_tier")
+def test_cold_tier_validation_kind_validates_on_fired_flag():
+    # The no_cold_tier arm went with SEMA (#593); the validator stays.
+    arm = ladder.Arm(name="x", knobs={"context.cold_tier_enabled": False},
+                     validation=ladder.VALIDATION_COLD)
     valid, _ = ladder.validate_arm(arm, {"cold_tier_queries": 0}, {"cold_tier_queries": 4})
     assert valid is True
 

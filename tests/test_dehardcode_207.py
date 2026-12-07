@@ -1,12 +1,11 @@
-"""Issue #207 (de-hardcoding wave 2, items 1-3): config knobs for the SEMA
-model ID and the citation-shortener
-ingest-root anchors. Every default must reproduce the prior hardwired literal
-byte-for-byte; overrides let air-gap / mirror deployments repoint the models
-and stop owner path segments leaking into citations.
+"""Issue #207 (de-hardcoding wave 2, items 1-3): config knobs for the
+citation-shortener ingest-root anchors. Every default must reproduce the
+prior hardwired literal byte-for-byte; overrides stop owner path segments
+leaking into citations.
 
-The dense fast-follow knobs (BGE-M3 model ID + passage cap) and the SPLADE
-model ID + content cap, with their tests, were removed with those encoders
-(#593).
+The SEMA model ID, the dense fast-follow knobs (BGE-M3 model ID + passage
+cap) and the SPLADE model ID + content cap, with their tests, were removed
+with those encoders (#593).
 
 Wave 2 items 5-6 (2026-07-10 lite follow-up, #207):
   item 5 -- deny-list extensibility. knowledge_store.DENY_PATTERNS is now a
@@ -52,7 +51,6 @@ from tests.conftest import make_gene
 
 def test_ingestion_knob_defaults_match_prior_literals():
     ing = CymatixConfig().ingestion
-    assert ing.sema_model == "all-MiniLM-L6-v2"
     assert ing.citation_path_anchors == ["sources", "Projects"]
 
 
@@ -60,11 +58,9 @@ def test_ingestion_knobs_load_from_toml(tmp_path):
     toml = tmp_path / "cymatix.toml"
     toml.write_text(textwrap.dedent("""
         [ingestion]
-        sema_model = "/mnt/mirror/minilm"
         citation_path_anchors = ["corpus", "sources"]
     """), encoding="utf-8")
     ing = load_config(str(toml)).ingestion
-    assert ing.sema_model == "/mnt/mirror/minilm"
     assert ing.citation_path_anchors == ["corpus", "sources"]
 
 

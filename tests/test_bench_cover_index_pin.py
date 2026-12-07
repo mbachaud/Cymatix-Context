@@ -32,7 +32,6 @@ PINNED = [
     "benchmarks/dogfood/erb/probe_harmonic_off_dilution.py",
     "benchmarks/dogfood/erb/probe_head_lane_live.py",
     "benchmarks/dogfood/erb/probe_pool_depth.py",
-    "benchmarks/dogfood/erb/sema_readgate_cell.py",
     "benchmarks/dogfood/erb/verify_a1_code_trace.py",
     "benchmarks/dogfood/hit_slate_sample.py",
     "benchmarks/dogfood/jev/sonnet_crater_search.py",

@@ -130,7 +130,7 @@ class TestClockIndependence:
 
 class TestFloatExclusion:
     @requires_spacy_model
-    def test_embeddings_vary_with_config_but_digest_does_not(self):
+    def test_ingest_writes_no_embedding_and_digest_is_stable(self):
         pytest.importorskip("spacy")
         from cymatix_context.context_manager import CymatixContextManager
         from cymatix_context.okf import ingest_bundle
@@ -138,39 +138,24 @@ class TestFloatExclusion:
 
         path = OKF_FIXTURES / "type_only"
 
-        # Embedding-bearing arm: the SEMA vector (genes.embedding) is the
-        # ingest-time float that remains after BGE-M3 dense was removed
-        # (#593). A deterministic stub codec stands in for MiniLM so the
-        # test needs no model.
-        class _StubSema:
-            def encode_batch(self, texts):
-                return [[0.25] * 20 for _ in texts]
+        # The SEMA vector (genes.embedding) was the last ingest-time float;
+        # SEMA was removed in #593, so even the retired knob turned on
+        # writes no vector, and the digest is the same either way.
+        on_cfg = make_cymatix_config()
+        on_cfg.ingestion.sema_embed_on_ingest = True
+        mgr_on = CymatixContextManager(on_cfg)
+        res_on = ingest_bundle(mgr_on, path)
 
-        emb_cfg = make_cymatix_config()
-        mgr_emb = CymatixContextManager(emb_cfg)
-        mgr_emb._sema_codec = _StubSema()
-        res_emb = ingest_bundle(mgr_emb, path)
+        mgr_off = CymatixContextManager(make_cymatix_config())
+        res_off = ingest_bundle(mgr_off, path)
 
-        det_cfg = make_cymatix_config()
-        det_cfg.ingestion.sema_embed_on_ingest = False
-        det_cfg.ingestion.splade_enabled = False
-        mgr_det = CymatixContextManager(det_cfg)
-        res_det = ingest_bundle(mgr_det, path)
-
-        assert res_emb.digest == res_det.digest
-
-        emb_on = mgr_emb.genome.conn.execute(
-            "SELECT embedding FROM genes WHERE gene_id = ?",
-            (res_emb.gene_ids[0],),
-        ).fetchone()[0]
-        emb_det = mgr_det.genome.conn.execute(
-            "SELECT embedding FROM genes WHERE gene_id = ?",
-            (res_det.gene_ids[0],),
-        ).fetchone()[0]
-        # The embedding arm stores a float vector; the deterministic-ingest
-        # profile stores NULL — and neither is visible to the digest.
-        assert emb_on is not None
-        assert emb_det is None
+        assert res_on.digest == res_off.digest
+        for mgr, res in ((mgr_on, res_on), (mgr_off, res_off)):
+            emb = mgr.genome.conn.execute(
+                "SELECT embedding FROM genes WHERE gene_id = ?",
+                (res.gene_ids[0],),
+            ).fetchone()[0]
+            assert emb is None
 
 
 class TestPayloadShape:

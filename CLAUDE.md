@@ -45,7 +45,7 @@ A transparent OpenAI-compatible proxy that intercepts LLM requests and injects c
 
 0. **Classify** — rule-based query classifier picks decoder mode + assembly cap (no model call)
 1. **Extract** — heuristic keyword extraction from query (no model call)
-2. **Retrieve** — FTS5 lexical + tag lookup + synonym expansion + co-activation + cymatics 256-bin spectrum scoring, all algorithmic with no model inference, fused by Reciprocal Rank Fusion (`[retrieval] fusion_mode = "rrf"`). BGE-M3 dense recall and SPLADE sparse expansion were **removed in #593** (last tree with them: tag `tombstone/encoders-v0.13.1`; receipts showed both null or negative, see `docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md`)
+2. **Retrieve** — FTS5 lexical + tag lookup + synonym expansion + co-activation + cymatics 256-bin spectrum scoring, all algorithmic with no model inference, fused by Reciprocal Rank Fusion (`[retrieval] fusion_mode = "rrf"`). BGE-M3 dense recall, SPLADE sparse expansion and the SEMA (MiniLM) boost and cold tier were **removed in #593** (last tree with them: tag `tombstone/encoders-v0.13.1`; receipts showed each null or negative, see `docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md` and PR #399/#400)
 3. **Re-rank** — CPU model scores candidates by relevance (optional, off by default)
 4. **Splice** — CPU model compresses each candidate, keeping high-value fragments (batched)
 5. **Assemble** — join spliced parts, enforce token budget, attach per-document legibility headers (fired tiers, confidence marker, compression ratio), elide already-delivered documents via session working-set register
@@ -62,7 +62,7 @@ After the repo restructure, `cymatix_context/` is organized into 17 sub-packages
 | Package | Purpose |
 |---------|---------|
 | `adapters/` | Cache, DAL, retriever abstractions |
-| `backends/` | Compressor (formerly ribosome), cross-encoder rerank, DeBERTa, NLI, SEMA codec |
+| `backends/` | Compressor (formerly ribosome), cross-encoder rerank, DeBERTa, NLI |
 | `cli/` | `cymatix` CLI: query, packet, ingest, gene, neighbors, diag, config, status |
 | `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
@@ -108,8 +108,8 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 | `[trace]` | Packet trace (experimental, #493, `docs/specs/packet-trace-v0.md`): enabled (**true** since 2026-10-18, metadata level; `enabled = false` or `CYMATIX_TRACE_ENABLED=0` writes nothing), level (`"metadata"` / `"full"` / `"off"`; metadata holds HMAC hashes and ids only), path, hash_chain, sampler_ratio, rotate_bytes. A packet id is returned on every `/context` response even when off; read with `GET /trace/{id}` |
 | `[headroom]` | route_upstream toggle for Headroom proxy integration |
 | `[encoder_daemon]` | url (`""` = off, rerank in-process; `CYMATIX_ENCODER_URL` env wins; routes the cross-encoder rerank stage only, to the Rust server under native/rerank-daemon, port 11440; the Python daemon and its dense, SPLADE and SEMA routing were removed in #593, last tree with them: tag `tombstone/encoders-v0.13.1`) |
-| `[ingestion]` | backend (`"cpu"` / `"ollama"` / `"hybrid"`), tagger_impl (**`"rules"`** after 0.13.1; `"spacy"` = legacy NER, needs the cpu extra and the spaCy small English model; `CYMATIX_TAGGER_IMPL` wins), defer_indexes (**true**), build_sidecars_on_ingest (**true**), ingest_workers (**0** = auto; these three are read by `cymatix ingest` only), splade_enabled (**REMOVED, #593**; still parsed, ignored, warns once when true; the SPLADE tuning knobs are gone), rerank_model, entity_graph, sema_embed_on_ingest (**false**; backfill with `scripts/backfill_sema.py`), dense_embed_on_ingest (**REMOVED, #593**; still parsed, ignored, warns once), entity_autolink_hub_cutoff (**200**; 0 = legacy linking; bench builder reads `CYMATIX_BFM_HUB_CUTOFF`) |
-| `[context]` | cold_tier_enabled, cold_tier_k, cold_tier_min_cosine, freshness_basis (`"clock"` default, age-based decay that turns a static store all-stale ~15 days after ingest / `"source"` opt-in, verify against the file on disk, #482) |
+| `[ingestion]` | backend (`"cpu"` / `"ollama"` / `"hybrid"`), tagger_impl (**`"rules"`** after 0.13.1; `"spacy"` = legacy NER, needs the cpu extra and the spaCy small English model; `CYMATIX_TAGGER_IMPL` wins), defer_indexes (**true**), build_sidecars_on_ingest (**true**), ingest_workers (**0** = auto; these three are read by `cymatix ingest` only), splade_enabled (**REMOVED, #593**; still parsed, ignored, warns once when true; the SPLADE tuning knobs are gone), rerank_model, entity_graph, sema_embed_on_ingest (**REMOVED, #593**; still parsed, ignored, warns once when true; old stores' vectors still read back for TCM), dense_embed_on_ingest (**REMOVED, #593**; still parsed, ignored, warns once), entity_autolink_hub_cutoff (**200**; 0 = legacy linking; bench builder reads `CYMATIX_BFM_HUB_CUTOFF`) |
+| `[context]` | cold_tier_enabled (**REMOVED, #593**, with SEMA; still parsed, ignored, warns once when true; its tuning keys are gone and the per-request include_cold flag is accepted and ignored), freshness_basis (`"clock"` default, age-based decay that turns a static store all-stale ~15 days after ingest / `"source"` opt-in, verify against the file on disk, #482) |
 | `[cymatics]` | enabled, distance_metric (`"cosine"` / `"w1"`), harmonic_links |
 | `[classifier]` | Rule-based query classifier: `enabled` toggle only; per-class caps/decoder hints are code constants pending #205 |
 | `[retrieval]` | fusion_mode (`"rrf"` / `"additive"` legacy), rrf_k (**20**), rerank_combinator_by_class (all five classes → eps_band), dense_embedding_enabled (**REMOVED, #593**; still parsed, ignored, warns once), pki_enabled (**false**), sr_enabled, sr_gamma, ray_trace_theta, seeded_edges_enabled, cover_walk_enabled (**false**), fts5_candidate_depth (0 = auto), blend_mode (`"scale_relative"`; `"legacy"` deprecated) |
@@ -163,7 +163,7 @@ GET  /stats                — corpus metrics + compression ratio
 GET  /health               — model, document count, upstream URL
 GET  /genes/{gene_id}      — single document detail
 GET  /debug/resonance      — tier activation profile
-GET  /debug/neighbors      — co-activation graph neighbors
+GET  /debug/neighbors      — kept for compatibility; always empty (SEMA neighbor search removed, #593)
 GET  /metrics/tokens       — token usage counters
 GET  /vault/status         — Obsidian vault export state
 ```

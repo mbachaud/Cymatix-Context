@@ -431,22 +431,14 @@ def producible_inputs(cfg) -> frozenset[str]:
 
     top_score, score_gap, coordinate_confidence and freshness_min come from
     every retrieval. lexical_dense_agree needs a dense-type ranker (one of
-    ``know_decision._DENSE_TIERS``): the SEMA boost or the SEMA cold tier
-    (BGE-M3 dense recall and SPLADE were removed in #593, so their retired
-    ``dense_embedding_enabled`` / ``splade_enabled`` knobs no longer count).
-    When none is enabled
-    the agreement input cannot exist, so a calibration that relied on it is
-    mis-specified -- flipping a lane on or off is picked up here with no
-    manual edit.
+    ``know_decision._DENSE_TIERS``). The last ones -- BGE-M3 dense recall,
+    SPLADE, the SEMA boost and the SEMA cold tier -- were removed in #593,
+    so the agreement input can no longer be produced and their retired
+    knobs do not count. A calibration that relied on it is reported as
+    mis-specified by ``profile_mismatch``.
     """
-    names = set(FEATURE_NAMES) - {"lexical_dense_agree"}
-    dense_lane = any((
-        bool(getattr(getattr(cfg, "ingestion", None), "sema_embed_on_ingest", False)),
-        bool(getattr(getattr(cfg, "context", None), "cold_tier_enabled", False)),
-    ))
-    if dense_lane:
-        names.add("lexical_dense_agree")
-    return frozenset(names)
+    del cfg  # every lane that could add an input is gone (#593)
+    return frozenset(set(FEATURE_NAMES) - {"lexical_dense_agree"})
 
 
 def profile_mismatch(cal: KnowCalibration, live_inputs: Collection[str]) -> list[str]:

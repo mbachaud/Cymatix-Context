@@ -118,8 +118,9 @@
      shipped `false`** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341));
      with it off, this stage is skipped entirely. This is the pipeline's only
      retrieval-path model stage.
-  2. **Post-fusion rerank classes** — four algorithmic signals (authority,
-     `sema_boost`, party attribution, access rate) that combine with the fused
+  2. **Post-fusion rerank classes** — algorithmic signals (authority, party
+     attribution, access rate; the SEMA `sema_boost` class was removed after
+     0.13.1, #593) that combine with the fused
      score through a per-class combinator. `eps_band` lets them break ties only
      inside a relative band of the leader's fused score, so they cannot
      overturn a decisive fusion result.

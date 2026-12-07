@@ -906,9 +906,9 @@ def genome_checkpoint_blocked_counter():
 def dense_cosine_histogram():
     """Histogram of raw dense-tier cosines at their computation sites.
 
-    Attributes: {arm: str} — "cold" for the heterochromatin ΣĒMA scan in
-    query_cold_tier (above-floor hits only). The "hot" arm (BGE-M3 dense
-    recall) was removed in #593; the metric name is kept for dashboards.
+    Nothing records to it any more: both arms ("hot" BGE-M3 dense recall,
+    "cold" the SEMA cold-tier scan) were removed in #593. The instrument is
+    kept so dashboards and the telemetry contract tests keep resolving.
     """
     if "dense_cosine" not in _instruments:
         _instruments["dense_cosine"] = meter.create_histogram(

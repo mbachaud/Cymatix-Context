@@ -91,8 +91,6 @@ KNOBS = [
     ("retrieval", "fts5_weight", 9.0, "_fts5_weight"),
     ("retrieval", "tag_exact_weight", 8.0, "_tag_exact_weight"),
     ("retrieval", "tag_prefix_weight", 4.5, "_tag_prefix_weight"),
-    ("retrieval", "sema_boost_weight", 5.5, "_sema_boost_weight"),
-    ("retrieval", "sema_cold_weight", 6.5, "_sema_cold_weight"),
     ("retrieval", "lex_anchor_weight", 2.75, "_lex_anchor_weight"),
     ("retrieval", "harmonic_weight", 3.25, "_harmonic_weight"),
     ("retrieval", "entity_graph_weight", 1.25, "_entity_graph_weight"),

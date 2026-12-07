@@ -19,7 +19,6 @@ from .helpers import (
     _paused_ribosomes,
     build_admin_auth,
 )
-from ..backends.sema_codec import decode_embedding
 
 log = logging.getLogger("cymatix.server")
 
@@ -90,53 +89,13 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
         try:
             genome = cymatix.genome
-            codec = getattr(cymatix, "_sema_codec", None)
 
-            from ..scoring.cymatics import query_spectrum, cached_doc_spectrum, resonance_score
+            from ..scoring.cymatics import query_spectrum
             q_spec = query_spectrum(query)
-            q_sema = codec.encode(query) if codec is not None else None
 
+            # The top-k neighbors came from the SEMA vector search, removed
+            # in #593; the field stays (always empty) so the shape is stable.
             neighbors: list = []
-            if q_sema is not None:
-                rows = genome.read_conn.execute(
-                    "SELECT gene_id, embedding FROM genes "
-                    "WHERE embedding IS NOT NULL AND chromatin < 2 "
-                    "LIMIT 20000"
-                ).fetchall()
-                scored = []
-                for r in rows:
-                    try:
-                        vec = decode_embedding(r["embedding"])
-                    except Exception:
-                        continue
-                    sim = codec.similarity(q_sema, vec)
-                    scored.append((sim, r["gene_id"]))
-                scored.sort(key=lambda x: x[0], reverse=True)
-                top = scored[:k]
-
-                for sim, gid in top:
-                    g = genome.get_doc(gid)
-                    if g is None:
-                        continue
-                    try:
-                        g_spec = cached_doc_spectrum(g)
-                        cym_sim = resonance_score(q_spec, g_spec)
-                    except Exception:
-                        cym_sim = 0.0
-                    path = None
-                    if g.promoter and g.promoter.metadata:
-                        path = g.promoter.metadata.get("path")
-                    chrom = 0
-                    if g.epigenetics:
-                        chrom = getattr(g.epigenetics, "chromatin", 0)
-                    neighbors.append({
-                        "gene_id": gid,
-                        "sema_cos_sim": round(float(sim), 4),
-                        "cymatic_cos_sim": round(float(cym_sim), 4),
-                        "path": path,
-                        "preview": (g.content or "")[:120],
-                        "chromatin": chrom,
-                    })
 
             edges: list = []
             if neighbors:
@@ -168,7 +127,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
             return {
                 "query": query,
-                "query_sema": [round(float(x), 4) for x in q_sema] if q_sema is not None else None,
+                "query_sema": None,  # SEMA removed in #593
                 "query_spectrum": _downsample(q_spec, downsample),
                 "spectrum_bins": downsample,
                 "spectrum_bins_raw": len(q_spec),
@@ -176,7 +135,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 "edges": edges,
                 "edge_count": len(edges),
                 "k": k,
-                "sema_available": codec is not None,
+                "sema_available": False,
             }
         except Exception:
             log.error(
@@ -214,70 +173,23 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         name="document_get_endpoint",
     )
 
-    # -- Debug: lightweight SEMA neighbors ---
+    # -- Debug: SEMA neighbors (removed) ---
 
     @app.get("/debug/neighbors")
     async def neighbors_endpoint(query: str, k: int = 10):
-        """Top-k SEMA neighbors for ``query``."""
-        import json as _json
+        """Kept for compatibility: always empty.
 
-        try:
-            rows = cymatix.genome.read_conn.execute(
-                "SELECT gene_id, embedding FROM genes "
-                "WHERE embedding IS NOT NULL AND chromatin < 2 "
-                "LIMIT 20000"
-            ).fetchall()
-            if not rows:
-                return {
-                    "query": query,
-                    "k": k,
-                    "count": 0,
-                    "neighbors": [],
-                }
-            codec = getattr(cymatix, "_sema_codec", None)
-            if codec is None:
-                return JSONResponse(
-                    {
-                        "error": "SEMA codec not available",
-                        "hint": "Ingest must have populated embeddings first.",
-                    },
-                    status_code=503,
-                )
-            q_sema = codec.encode(query)
-            scored: list = []
-            for r in rows:
-                try:
-                    vec = decode_embedding(r["embedding"])
-                except Exception:
-                    continue
-                sim = codec.similarity(q_sema, vec)
-                scored.append((sim, r["gene_id"]))
-            scored.sort(key=lambda x: x[0], reverse=True)
-            top = scored[:k]
-
-            neighbors: list = []
-            for sim, gid in top:
-                g = cymatix.genome.get_doc(gid)
-                if g is None:
-                    continue
-                path = None
-                if g.promoter and g.promoter.metadata:
-                    path = g.promoter.metadata.get("path")
-                neighbors.append({
-                    "gene_id": gid,
-                    "sema_cos_sim": round(float(sim), 4),
-                    "preview": (g.content or "")[:160],
-                    "path": path,
-                })
-            return {
-                "query": query,
-                "k": k,
-                "neighbors": neighbors,
-                "count": len(neighbors),
-            }
-        except Exception:
-            log.error("/debug/neighbors failed", exc_info=True)
-            raise HTTPException(status_code=500, detail="Internal error")
+        This was a top-k SEMA vector search; SEMA was removed in #593 (last
+        tree with it: tag tombstone/encoders-v0.13.1). The response keeps
+        its shape so existing CLI and MCP callers still parse it.
+        """
+        return {
+            "query": query,
+            "k": k,
+            "count": 0,
+            "neighbors": [],
+            "note": "SEMA neighbor search was removed (#593)",
+        }
 
     # -- Debug: context-pipeline dry run (no splice) ---
 
@@ -698,7 +610,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         by provenance — mem_sync calls this when a watched memory file is
         deleted so the documents drop out of hot-tier retrieval. Content is
         preserved (``compress_to_heterochromatin`` only flips the tier
-        flags), so the documents stay reachable via cold-tier retrieval.
+        flags); hot-tier retrieval stops returning them.
         """
         data = await request.json()
         source_id = data.get("source_id")
@@ -1067,22 +979,6 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 "loaded": rib_loaded,
             })
 
-        sema = getattr(cymatix, "_sema_codec", None)
-        if sema is not None:
-            # LazySemaCodec exposes ``loaded`` without touching the model;
-            # a plain (eager) SemaCodec has no such attr -> resident.
-            sema_loaded = bool(getattr(sema, "loaded", True))
-            components.append({
-                "name": "sema",
-                "kind": "encoder",
-                "status": _status(sema_loaded),
-                "loaded": sema_loaded,
-                # #376: "daemon" / "in-process" — the transport the last
-                # encode actually used; None for a purely local codec or
-                # before the first encode.
-                "transport": getattr(sema, "last_transport", None),
-            })
-
         if getattr(cymatix, "_cpu_tagger", None) is not None:
             # spaCy loads lazily inside tagger._get_nlp(); the module
             # global reflects whether the pipeline is resident.
@@ -1125,23 +1021,6 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             "idle_threshold_s": idle_threshold_s,
         }
 
-    @app.post("/admin/sema/rebuild", dependencies=_admin_auth)
-    async def admin_sema_rebuild():
-        """Force-rebuild the SEMA vector cache."""
-        cymatix.genome.invalidate_sema_cache()
-        # #339 rider: also drop the cold-tier cache (and its vectorless
-        # gate) — it scans the disjoint heterochromatin partition and is
-        # lazily rebuilt by query_cold_tier, so without this a forced
-        # rebuild left stale cold vectors serving until process restart.
-        cymatix.genome.invalidate_cold_sema_cache()
-        cymatix.genome._build_sema_cache()
-        cache = cymatix.genome._sema_cache
-        return {
-            "rebuilt": True,
-            "vectors": len(cache["gene_ids"]) if cache else 0,
-            "memory_kb": (cache["matrix"].nbytes // 1024) if cache else 0,
-        }
-
     @app.post("/admin/reload", dependencies=_admin_auth)
     async def admin_reload():
         """Hot-reload server runtime state without killing the process."""
@@ -1182,21 +1061,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         except Exception as exc:
             changes["genome_error"] = str(exc)[:200]
 
-        # 3. Rebuild SEMA vector cache
-        try:
-            cymatix.genome.invalidate_sema_cache()
-            # #339 rider: the refresh() above reopened the WAL snapshot to
-            # see external writers, so the cold-tier cache may be stale
-            # too. Invalidate it (query_cold_tier lazy-rebuilds).
-            cymatix.genome.invalidate_cold_sema_cache()
-            cymatix.genome._build_sema_cache()
-            cache = cymatix.genome._sema_cache
-            if cache:
-                changes["sema_vectors"] = len(cache["gene_ids"])
-        except Exception as exc:
-            changes["sema_error"] = str(exc)[:200]
-
-        # 4. Clear last_query_scores
+        # 3. Clear last_query_scores
         cymatix.genome.last_query_scores = {}
 
         log.info("Admin reload complete: %s", changes)
@@ -1263,9 +1128,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             # tests/test_swap_db_knob_sync.py for the per-knob contract.
             new_store = open_read_source(
                 genome_path=path,
-                **build_genome_kwargs(
-                    config, sema_codec=getattr(cymatix, "_sema_codec", None)
-                ),
+                **build_genome_kwargs(config),
             )
             # A frozen store stays read-only whatever the caller asked for.
             from ..store_settings import load_settings as _load_store_settings
@@ -1274,17 +1137,6 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             _apply_symbol_expansion_cap(
                 new_store, config.retrieval.symbol_expansion_cap
             )
-
-            # Rebuild caches on the new store
-            new_store.invalidate_sema_cache()
-            new_store._build_sema_cache()
-            # #339 rider: deliberately NO invalidate_cold_sema_cache() here.
-            # new_store is freshly constructed by open_read_source(), so its
-            # cold-tier cache is unbuilt (_cold_sema_cache=None,
-            # _cold_sema_vectorless=False at __init__) — there is no stale
-            # cold state to drop, and the old store's caches die with
-            # old_store.close() below. query_cold_tier lazy-builds from the
-            # swapped-in db on first use.
 
             # Atomic swap
             old_store = cymatix.genome

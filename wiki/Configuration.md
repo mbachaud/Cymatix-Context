@@ -46,8 +46,9 @@
 
 Highest priority wins:
 
-1. **Per-call request fields** — `caller_model_class`, `include_cold`,
-   `decoder_mode`, `ignore_delivered` and friends on the `/context` body.
+1. **Per-call request fields** — `caller_model_class`, `decoder_mode`,
+   `ignore_delivered` and friends on the `/context` body (`include_cold` is
+   still accepted and ignored since the cold tier was removed, #593).
    These never mutate the loaded config.
 2. **Environment variables** — the `CYMATIX_*` set below.
 3. **`cymatix.toml`** — the path in `CYMATIX_CONFIG`, else `cymatix.toml` in
@@ -103,8 +104,8 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[telemetry]` | OpenTelemetry export defaults. | `enabled = false`, `endpoint = "localhost:4317"`, `insecure = true`, `sampler_ratio = 1.0`, `redact_query = true`, `logs_enabled = true`, `logs_level = "INFO"` |
 | `[trace]` | Packet trace (0.11.2; on by default after 0.13.1). Shipped commented out. | `enabled = true`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
 | `[headroom]` | Optional Headroom compression-proxy lifecycle — launcher only. | `enabled = true`, `autostart = true`, `port = 8787`, `mode = "token"`, `route_upstream = false` |
-| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(after 0.13.1; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, after 0.13.1)*, `entity_graph = true`, `splade_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `sema_embed_on_ingest = false`, `dense_embed_on_ingest = false` *(removed after 0.13.1, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
-| `[context]` | Cold-tier fallthrough, the fingerprint profile, and what decides freshness. | `cold_tier_enabled = false`, `cold_tier_k = 3`, `cold_tier_min_cosine = 0.15`, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
+| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(after 0.13.1; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, after 0.13.1)*, `entity_graph = true`, `splade_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `sema_embed_on_ingest = false` *(removed after 0.13.1, #593: still parses, ignored, warns once when true)*, `dense_embed_on_ingest = false` *(removed after 0.13.1, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
+| `[context]` | The fingerprint profile and what decides freshness. | `cold_tier_enabled = false` *(removed after 0.13.1 with SEMA, #593: still parses, ignored, warns once when true; `cold_tier_min_hot_genes`, `cold_tier_k` and `cold_tier_min_cosine` are gone)*, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (or `"w1"`), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
 | `[retrieval]` | The big one: every recall tier, the fuser, the rerank layer. | `fusion_mode = "rrf"`, `rrf_k = 20` *(0.9.1; was 60)*, `rerank_combinator_by_class` = all five classes → `eps_band` *(0.9.1; was `{multi_hop, default}`)*, `cover_walk_enabled = false` *(0.9.1, W2.1 — shipped inert, killed by its receipt, [#408](https://github.com/mbachaud/Cymatix-Context/pull/408))*, `dense_embedding_enabled = false` *(removed after 0.13.1, #593: still parses, ignored, warns once)*, `pki_enabled = false`, `rerank_enabled = false`, `filename_anchor_enabled = true`, `bm25_shortlist_enabled = true`, `sr_enabled = false`, `seeded_edges_enabled = false`, `harmonic_batching_enabled = false` *(0.10.0, opt-in)*, `blend_mode = "scale_relative"` |
@@ -134,7 +135,7 @@ retrieval path has made **zero model calls** since 0.9.1 as a result.
 | `[retrieval] dense_embedding_enabled` | `false` | 2026-08-15 | Four-scale isolation receipts (100k / 250k / 500k carves + the 829k blob, every pair replicated) measured dense **displacing** gold from the delivered top-k at every scale — final recall −0.20..−0.33 against the lexical floor — for at most +0.02 pool recall. The dense path itself was removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `[ingestion] splade_enabled` | `false` | 2026-08-16 | At n=469 on the 829k blob, query-side SPLADE over the full 147M-row expansion index was null-to-negative against the lexical floor, and the index contributed nothing passively (floors byte-identical with and without it). SPLADE itself was removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `[retrieval] pki_enabled` | `false` | **2026-08-17** ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) | The exact-shipped-default confirm at full power (n=469, delivered basis) measured PKI on as **−1 delivered needle** — null-to-hair-negative. Flipping it back does not reclaim an existing `path_key_index` table |
-| `[ingestion] sema_embed_on_ingest` | `false` | 2026-08-19 ([#371](https://github.com/mbachaud/Cymatix-Context/issues/371)) | Its only live retrieval consumer at shipped defaults is the Tier-4 `sema_boost` re-rank, and the deciding read-gate cell was a wash (+1 delivered needle, ranks byte-identical). Riders: ~9.7 s cold start removed, ingest wall 835.9 s → 761.5 s on the 1,181-file corpus |
+| `[ingestion] sema_embed_on_ingest` | `false` | 2026-08-19 ([#371](https://github.com/mbachaud/Cymatix-Context/issues/371)) | Its only live retrieval consumer at shipped defaults is the Tier-4 `sema_boost` re-rank, and the deciding read-gate cell was a wash (+1 delivered needle, ranks byte-identical). Riders: ~9.7 s cold start removed, ingest wall 835.9 s → 761.5 s on the 1,181-file corpus. SEMA itself, and the cold tier that searched by it, were removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `[ingestion] dense_embed_on_ingest` | `false` | 2026-08-19 ([#371](https://github.com/mbachaud/Cymatix-Context/issues/371)) | A dead write at neural-free retrieval defaults — nothing read the vectors. Removed after 0.13.1 with the rest of BGE-M3 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `[retrieval] rerank_enabled` | `false` | always ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341)) | The cross-encoder costs roughly 270–560 ms/query at 829k documents on a GPU encoder daemon; enable it only on populations with near-cutoff rerank headroom |
 | `[compressor] enabled` | `false` | always | The design pillar. With it false the backend string is ignored entirely and `/context` never touches an LLM |
@@ -165,10 +166,19 @@ splade_device`. Old stores keep their `splade_terms` tables and open
 unchanged; new stores do not create them. The same tag,
 `tombstone/encoders-v0.13.1`, is the last tree with SPLADE.
 
-**Two consequences worth internalizing.** Turning a retrieval knob back on is
-not enough on its own — SEMA additionally needs its vectors to exist, so a
-store ingested with `sema_embed_on_ingest = false` gets nothing from it until
-`scripts/backfill_sema.py` has run. And the dense-off default carries a disclosed p50
+**SEMA and the cold tier are gone after 0.13.1** ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
+`[ingestion] sema_embed_on_ingest` and `[context] cold_tier_enabled` still
+parse so old configs load, but they are ignored, warn once, and show in
+`/admin/config-dump` `deprecated_knobs_set`. The tuning keys were deleted
+outright, so an old config that sets one gets the loader's "Unknown keys"
+warning: `[ingestion] sema_model`; `[retrieval] sema_boost_weight`,
+`sema_cold_weight`; `[hardware] sema_device`; `[context]
+cold_tier_min_hot_genes`, `cold_tier_k`, `cold_tier_min_cosine`. The per-call
+`include_cold` field is accepted and ignored. Old stores keep their
+`genes.embedding` column; stored vectors still read back for TCM, and nothing
+writes new ones. `tombstone/encoders-v0.13.1` is the last tree with SEMA.
+
+**One consequence worth internalizing.** The dense-off default carries a disclosed p50
 latency regression — dense's ANN gate was load-bearing as a candidate-list cap
 — ×2.5–2.6 at 100k fragments, shrinking to ×1.09–1.38 at the 829k operating
 point ([#374](https://github.com/mbachaud/Cymatix-Context/issues/374)); the

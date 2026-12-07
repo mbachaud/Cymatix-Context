@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 from ..accel import parse_epigenetics
 from ..schemas import ChromatinState, Gene
-from ..backends.sema_codec import decode_embedding
+from ..embedding_blob import decode_embedding
 
 log = logging.getLogger(__name__)
 

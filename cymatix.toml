@@ -2,7 +2,7 @@
 # [ribosome] — OPTIONAL ENRICHMENT LAYER. Off the hot path.
 #
 # The 12-tier retrieval pipeline and /context path are LLM-free today.
-# MiniLM (SEMA) and DeBERTa (rerank/splice, when enabled) are encoders/
+# DeBERTa and the cross-encoder (rerank/splice, when enabled) are encoders/
 # classifiers, not generators. Context assembly is pure Python.
 #
 # The ribosome is only consulted when a ribosome op is EXPLICITLY
@@ -70,7 +70,7 @@ batch_sizes = "auto"
 low_vram_threshold_gb = 4.0
 
 # Encoder lazy-loading (#219 slice 2). true (default) defers heavy encoder
-# construction (ΣĒMA MiniLM, DeBERTa rerank/splice) to first use, so an idle
+# construction (DeBERTa rerank/splice) to first use, so an idle
 # serving process stays lean (an 829K-gene server measured 20.3 GB RSS with
 # the fully-eager stack; tray backend + bench server + build workers each
 # paid it — the #176/#191 3-CUDA-context incident class). false restores
@@ -349,24 +349,13 @@ entity_graph = true                     # Phase 5: entity-based co-activation li
 # re-probe (natural hubs persist; 0.22% of entities hold 30.1% of
 # postings at 200). 0 = disabled = legacy unbounded probe set.
 entity_autolink_hub_cutoff = 200
-# Compute the 20D MiniLM SEMA embedding (gene.embedding) inline at ingest
-# (the #227 knob). Default off since 2026-08-19 (#371): at shipped defaults
-# its only live retrieval consumer is the Tier-4 sema_boost re-rank
-# (consumer audit, PR #399 — cymatics reads tags, cold tier is opt-in), and
-# the deciding 829k read-gate cell (n=469, delivered basis, PR #400)
-# measured the flip as a wash — delivered 264 -> 265/469 (+1 needle),
-# r@12/fr@12/ranks byte-identical, abstain set identical. Riders: ~9.7 s
-# cold start removed, ingest wall 835.9 s -> 761.5 s on the 1,181-file
-# corpus, -0.48% bed bytes. Set true to re-opt-in: new ingests embed; docs
-# ingested while the knob was off have NULL vectors until
-# scripts/backfill_sema.py (or re-ingest/consolidate). TCM's tag-hash
-# fallback covers vectorless docs by design (#227).
-sema_embed_on_ingest = false            # default off since 2026-08-19 (#371)
 # BGE-M3 dense (dense_embed_on_ingest, [retrieval] dense_embedding_enabled and
-# the ANN knobs) and SPLADE (splade_enabled, the #164 auto-toggle,
+# the ANN knobs), SPLADE (splade_enabled, the #164 auto-toggle,
 # splade_model, splade_content_cap, [retrieval] splade_weight and
-# splade_df_cap_fraction) were removed in #593; last tree with them: tag
-# tombstone/encoders-v0.13.1.
+# splade_df_cap_fraction) and SEMA/MiniLM (sema_embed_on_ingest, sema_model,
+# [retrieval] sema_boost_weight and sema_cold_weight, [hardware]
+# sema_device, and the [context] cold tier that searched by SEMA vector)
+# were removed in #593; last tree with them: tag tombstone/encoders-v0.13.1.
 
 
 # WS2 (symbol graph, code only): at ingest, index symbol definitions and emit
@@ -378,25 +367,10 @@ sema_embed_on_ingest = false            # default off since 2026-08-19 (#371)
 symbol_graph = false
 
 [context]
-# Cold-tier retrieval (C.2 of B->C, 2026-04-10)
-# Heterochromatin-tier genes are demoted by the density gate but their
-# content is preserved (C.1). When the hot-tier retrieval returns too
-# few results, this fallthrough consults cold-tier genes via SEMA cosine
-# similarity in 20-dim space. Off by default — opt in here OR per-request
-# via `include_cold: true` in the /context POST body.
-#
-# Note on min_cosine: SEMA's 20-dim projection is SPARSE by design.
-# Empirical anchor — typical close-paraphrase pairs in 20-dim score:
-#   "def authenticate_user(...)" vs "user authentication password" -> 0.18
-#   "factorio mod portal license" vs Factorio EULA gene             -> 0.10-0.20
-# These are NOT 0.6-0.9 like full 384-dim sentence embeddings would
-# produce. Setting min_cosine too high (e.g. 0.25) means cold-tier
-# returns nothing on real NIAH queries. 0.15 is calibrated to surface
-# weak-but-relevant matches without flooding the result set with noise.
-cold_tier_enabled = false               # master opt-in
-cold_tier_min_hot_genes = 0             # fall through when hot returns <= this many genes (0 = only on empty)
-cold_tier_k = 3                         # max cold-tier genes per query
-cold_tier_min_cosine = 0.15             # SEMA cosine floor (sparse 20-dim — see comment above)
+# The opt-in cold tier (cold_tier_enabled, cold_tier_min_hot_genes,
+# cold_tier_k, cold_tier_min_cosine and the per-request include_cold flag)
+# searched heterochromatin documents by SEMA vector and was removed with
+# SEMA in #593; last tree with it: tag tombstone/encoders-v0.13.1.
 fingerprint_mode_profile = "balanced"   # "fast" | "balanced" | "quality" for POST /fingerprint and /debug/preview
 
 [cymatics]

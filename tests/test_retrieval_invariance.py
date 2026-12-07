@@ -12,7 +12,7 @@ DEFECT-1  Under ``fusion_mode="rrf"`` (the config default), the final
           the re-rank additives carry additive-scale authority bonuses
           (+2.0 source-path, +1.5 domain-primacy, +0.5 recency at
           knowledge_store.py:1562/1570/1580), party +0.5, access-rate
-          <=0.25 and the warm sema_boost.  One authority hit is ~40x the
+          <=0.25 (and, before #593, the warm sema_boost).  One authority hit is ~40x the
           fused signal — the bonuses effectively BECOME the ranking.
 
 DEFECT-2  FIXED in #256: ``KnowledgeStore.__init__`` now defaults
@@ -24,7 +24,7 @@ DEFECT-2  FIXED in #256: ``KnowledgeStore.__init__`` now defaults
 
 Companion unit-level tests: tests/test_fusion_invariance.py.
 Audit doc: docs/research/2026-07-08-scoring-invariance-audit.md.
-Reused harness: tests/test_additive_weight_plumbing.py.
+(The sema_boost damping pin went with SEMA, #593.)
 """
 from __future__ import annotations
 
@@ -41,10 +41,6 @@ from cymatix_context.pipeline.tier_logic import apply_budget_tiers
 from cymatix_context.retrieval import fusion as fusion_mod
 from cymatix_context.schemas import (
     ChromatinState, EpigeneticMarkers, Gene, PromoterTags,
-)
-from tests.test_additive_weight_plumbing import (
-    make_genome as harness_make_genome,
-    run_query as harness_run_query,
 )
 
 # ─── Local corpus helpers ─────────────────────────────────────────────
@@ -408,72 +404,3 @@ def test_abstain_floors_bypassed_under_rrf():
     assert add_big.budget_tier == "broad"
     assert rrf_big.abstain is False
     assert rrf_big.budget_tier == "broad"
-
-
-def test_sema_boost_damping_inert_under_rrf():
-    # Pins the sema_boost damping formula boost_scale = max(0.5, 1 - top/40)
-    # (knowledge_store.py:2429-2432): its constants are additive-calibrated,
-    # so at RRF fused magnitudes the damping never engages and the boost
-    # lands on final_scores at ~an order of magnitude above the entire
-    # fused budget — see docs/research/2026-07-08-scoring-invariance-audit.md;
-    # a fix PR must consciously flip this.
-    """Two-part pin (the formula constants are inline literals, so part A
-    replicates them with a source-line reference rather than importing):
-
-    A) Formula: for tops on the RRF final-score scale (<= ~0.5, since a
-       doc ranked #1 in every fused tier tops out near sum(weights)/(k+1)
-       ~ 0.4), boost_scale stays >= 0.9875 — within 1.25% of undamped.
-       The 0.5 floor is reached exactly at top == 20.0, which is also the
-       tier's own entry gate (top_score < 20.0, knowledge_store.py:2402):
-       inside the gate the damping factor lives in (0.5, 1.0] and can
-       never counteract the ~40x fused/additive scale mismatch.
-
-    B) Code path (harness corpus, fusion_mode="rrf"): gA's sema_boost
-       tier contribution — a rerank additive summed into final_scores at
-       knowledge_store.py:2928-2931 — exceeds the maximum fused score ANY
-       document could achieve (rank #1 in every tier).
-       NOTE: gene_scores dual-writes identically in both modes, so
-       top_score at the sema stage is additive-scale even under rrf; the
-       damping is computed against a scale the RRF output never sees.
-    """
-    # ── A: formula replication (knowledge_store.py:2429) ──
-    # Drift guard: part A replicates inline literals, so pin them to the
-    # actual source — if the constants change upstream, this test breaks
-    # instead of silently validating its own copy.
-    ks_source = inspect.getsource(KnowledgeStore)
-    assert "boost_scale = max(0.5, 1.0 - top_score / 40.0)" in ks_source
-    assert "top_score < 20.0" in ks_source
-
-    def boost_scale(top: float) -> float:
-        return max(0.5, 1.0 - top / 40.0)
-
-    for rrf_scale_top in (0.0, 0.05, 0.1475, 0.295, 0.5):
-        assert boost_scale(rrf_scale_top) >= 0.9875
-    assert boost_scale(20.0) == 0.5      # floor met exactly at the entry gate
-    assert boost_scale(19.0) > 0.5       # never reached inside the gate
-
-    # ── B: code path ──
-    g = harness_make_genome(fusion_mode="rrf")
-    try:
-        _ranked, _scores, contrib = harness_run_query(g)
-    finally:
-        g.close()
-
-    sema_boost = contrib["gA"]["sema_boost"]
-    # Generous over-bound on any doc's total fused score: sum of ALL
-    # default tier weights (pki 1.0 + filename 4.0 + tag_exact 3.0 +
-    # tag_prefix 1.5 + fts5 3.0 + (retired splade 3.5 + dense 1.0) + sema_cold 3.0 +
-    # lex_anchor 1.5 + harmonic 1.0 + entity_graph 0.5 + sr 1.5 ~ 24.5,
-    # padded to 30) / (k + 1).
-    max_possible_fused = 30.0 / 61.0
-    assert sema_boost > max_possible_fused, (
-        "sema_boost rerank additive no longer dominates the fused scale "
-        f"({sema_boost:.4f} <= {max_possible_fused:.4f})"
-    )
-
-    # Recover the damping factor actually applied: sema_boost = sim * 2.0
-    # * boost_scale, with gA's cosine fixed by the harness FakeSemaCodec
-    # (_vec(0.75, 0.5) vs the unit query vec).
-    sim_gA = 0.75 / math.hypot(0.75, 0.5)
-    observed_scale = sema_boost / (2.0 * sim_gA)
-    assert 0.5 <= observed_scale <= 1.0

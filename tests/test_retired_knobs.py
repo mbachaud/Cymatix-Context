@@ -30,6 +30,7 @@ RETIRED = [
     ("ingestion", "dense_embed_on_ingest = true", "ingestion.dense_embed_on_ingest"),
     ("ingestion", "splade_enabled = true", "ingestion.splade_enabled"),
     ("ingestion", "sema_embed_on_ingest = true", "ingestion.sema_embed_on_ingest"),
+    ("context", "cold_tier_enabled = true", "context.cold_tier_enabled"),
     ("retrieval", "cover_walk_enabled = true", "retrieval.cover_walk_enabled"),
     ("retrieval", "pki_enabled = true", "retrieval.pki_enabled"),
     ("retrieval", 'fusion_mode = "additive"', "retrieval.fusion_mode"),
@@ -110,6 +111,12 @@ REMOVED = [
     # PR C — SPLADE sparse expansion (ingest-time index + query-time tier)
     ("ingestion", "splade_enabled = true", "ingestion.splade_enabled",
      ("cymatix_context.backends.splade_backend",)),
+    # PR D — SEMA / MiniLM ingest, the Tier-4 sema_boost / sema_cold re-rank,
+    # and the cold tier, which could only search by SEMA vector
+    ("ingestion", "sema_embed_on_ingest = true", "ingestion.sema_embed_on_ingest",
+     ("cymatix_context.backends.sema", "cymatix_context.backends.sema_codec")),
+    ("context", "cold_tier_enabled = true", "context.cold_tier_enabled",
+     ("cymatix_context.backends.sema",)),
 ]
 
 
@@ -187,6 +194,81 @@ def test_splade_on_does_not_create_or_write_the_index(tmp_path):
             "SELECT COUNT(*) FROM sqlite_master WHERE name='splade_terms'"
         ).fetchone()
         assert row[0] == 0
+    finally:
+        store.close()
+
+
+def test_removed_sema_and_cold_tier_tuning_keys_are_no_longer_config_fields():
+    """#593 PR D: the SEMA and cold-tier tuning knobs are deleted outright;
+    only the retired switches (sema_embed_on_ingest, cold_tier_enabled)
+    still parse (and warn)."""
+    from dataclasses import fields as dc_fields
+
+    from cymatix_context.config import (
+        ContextConfig,
+        Hardware,
+        IngestionConfig,
+        RetrievalConfig,
+    )
+
+    gone = {
+        IngestionConfig: {"sema_model"},
+        RetrievalConfig: {"sema_boost_weight", "sema_cold_weight"},
+        Hardware: {"sema_device"},
+        ContextConfig: {"cold_tier_min_hot_genes", "cold_tier_k", "cold_tier_min_cosine"},
+    }
+    for cls, names in gone.items():
+        present = names & {f.name for f in dc_fields(cls)}
+        assert not present, f"{cls.__name__} still has {sorted(present)}"
+
+
+def test_store_has_no_sema_or_cold_tier_path(tmp_path):
+    """#593 PR D: the store takes no SEMA codec and has no cold-tier query."""
+    import inspect
+
+    from cymatix_context.knowledge_store import KnowledgeStore
+
+    assert "sema_codec" not in inspect.signature(KnowledgeStore.__init__).parameters
+    for gone in ("query_cold_tier", "invalidate_sema_cache",
+                 "invalidate_cold_sema_cache", "_build_sema_cache"):
+        assert not hasattr(KnowledgeStore, gone), gone
+
+
+def test_cold_tier_on_is_ignored_by_the_retriever(tmp_path):
+    """#593 PR D: cold_tier_enabled = true (or include_cold) adds nothing."""
+    from cymatix_context.context_manager import CymatixContextManager
+
+    assert not hasattr(CymatixContextManager, "_cold_tier_peek")
+
+
+def test_old_store_sema_vectors_still_decode(tmp_path):
+    """#593 PR D: a pre-removal store keeps its genes.embedding column and
+    the stored vectors still read back onto Gene.embedding (TCM uses them),
+    though nothing writes new ones."""
+    import json
+
+    from cymatix_context.knowledge_store import KnowledgeStore
+    from cymatix_context.schemas import Gene, PromoterTags
+
+    store = KnowledgeStore(path=str(tmp_path / "g.db"))
+    try:
+        gene = Gene(
+            gene_id="g-sema-old",
+            content="the splice step compresses each candidate",
+            complement="splice", codons=[], promoter=PromoterTags(domains=["splice"]),
+        )
+        gid = store.upsert_doc(gene)
+        assert store.conn.execute(
+            "SELECT embedding FROM genes WHERE gene_id=?", (gid,)
+        ).fetchone()[0] is None
+        vec = [0.05 * i for i in range(20)]
+        store.conn.execute(
+            "UPDATE genes SET embedding=? WHERE gene_id=?", (json.dumps(vec), gid)
+        )
+        store.conn.commit()
+        got = store.get_doc(gid)
+        assert got is not None and got.embedding is not None
+        assert [round(x, 6) for x in got.embedding] == [round(x, 6) for x in vec]
     finally:
         store.close()
 

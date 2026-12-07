@@ -236,35 +236,6 @@ def types_simple_namespace_factory():
     return _Fake
 
 
-def test_sema_codec_load_records_model_load(monkeypatch):
-    """SemaCodec.__init__ loads MiniLM + builds the projection — the second
-    biggest cold sink after BGE-M3; must land in model_load_ms (cold-start
-    smoke showed 8.1s unattributed without it)."""
-    import numpy as np
-
-    sentence_transformers = pytest.importorskip("sentence_transformers")
-    from cymatix_context.telemetry import otel as otel_mod
-
-    monkeypatch.setattr(otel_mod, "_MODEL_LOAD_MS", {})
-
-    class _FakeST:
-        def __init__(self, name, device=None):
-            pass
-
-        def get_sentence_embedding_dimension(self):
-            return 384
-
-        def encode(self, texts, **kw):
-            return np.zeros((len(texts), 384), dtype=np.float32)
-
-    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", _FakeST)
-
-    from cymatix_context.backends.sema import SemaCodec
-    SemaCodec(device="cpu")
-
-    assert "sema" in otel_mod.model_load_ms()
-
-
 def test_stage_receipts_aggregate():
     import _stage_receipts as sr
 

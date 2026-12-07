@@ -180,7 +180,7 @@ def gene_src(g):
 def run_fingerprint(cymatix, q, max_results=400):
     """LLM-free fingerprint. Returns ranked list of genes (by last_query_scores desc)."""
     eq, dom, ent = cymatix._prepare_query_signals(q, session_context=None, expand_query=False)
-    cands = cymatix._retrieve(dom, ent, max_results, query_text=q, include_cold=None,
+    cands = cymatix._retrieve(dom, ent, max_results, query_text=q,
                             party_id="default", use_harmonic=False, use_sr=False)
     cands, contrib = cymatix._apply_candidate_refiners(
         q, cands, max_results, use_cymatics=False, use_harmonic_bin=False,

@@ -204,8 +204,6 @@ class ShardedGenomeAdapter:
       - ``upsert_gene`` / ``store_*`` / ``touch_*`` etc. are silent no-ops;
         anything that needs to write hot state (persistence, session delivery)
         will not persist.
-      - ``query_cold_tier`` returns empty; cold-tier fan-out across shards
-        is deferred.
       - ``conn`` returns the main-routing connection. Callers that expect a
         full knowledge store schema (session_delivery tables, documents table) will see
         SQLite ``no such table`` errors; guard those paths with
@@ -288,10 +286,6 @@ class ShardedGenomeAdapter:
     # Back-compat alias so older callers (and the existing shard-router
     # tests) keep working after the canonical rename.
     query_genes = query_docs
-
-    def query_cold_tier(self, *args: Any, **kwargs: Any) -> list:
-        """Cold-tier queries aren't fanned out in V1; return empty."""
-        return []
 
     # ── BM25 IDF aggregation (issue #118) ─────────────────────────────
     # These methods aggregate per-shard BM25 vocabulary statistics so a
@@ -555,15 +549,6 @@ class ShardedGenomeAdapter:
     def token_counter_flush(self, *_a, **_kw) -> None: pass
     def vacuum(self, *_a, **_kw) -> dict: return {"vacuumed": 0, "sharded": True}
     def compact_genome(self, *_a, **_kw) -> dict: return {"compacted": 0, "sharded": True}
-    def invalidate_sema_cache(self, *_a, **_kw) -> None: pass
-    # #339 rider: routes_admin now invalidates the cold-tier cache beside
-    # the hot one on /admin/sema/rebuild + /admin/reload; cold-tier state
-    # is per-shard in V1, so the adapter mirrors this as a no-op too.
-    def invalidate_cold_sema_cache(self, *_a, **_kw) -> None: pass
-    def _build_sema_cache(self, *_a, **_kw) -> None: pass
-    # Sema is main-only in V1 (see _sema_cache below), so the vectorless
-    # auto-gate probe has nothing to scan here — no-op shim for surface parity.
-    def _probe_sema_vectorless(self, *_a, **_kw) -> None: pass
     # #372: document-scoped transactions are per-connection; V1 sharding has
     # no cross-shard transaction, so both seams are no-op scopes — each shard
     # store keeps the historical commit-per-call behavior (the same semantics
@@ -575,16 +560,13 @@ class ShardedGenomeAdapter:
         import contextlib
         return contextlib.nullcontext()
 
-    # SEMA cache is main-only (not per-shard in V1); expose an empty one.
-    _sema_cache: dict = {}
-
     # ── Lifecycle ─────────────────────────────────────────────────────
 
     def close(self) -> None:
         self._router.close()
 
 
-def build_genome_kwargs(config, sema_codec=None) -> dict:
+def build_genome_kwargs(config) -> dict:
     """Every config-driven ``KnowledgeStore`` constructor kwarg, in one place.
 
     Single source of truth for BOTH store-construction paths — boot
@@ -605,7 +587,6 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
     ingestion = config.ingestion
     return dict(
         synonym_map=config.synonym_map,
-        sema_codec=sema_codec,
         synchronous=config.genome.synchronous,  # #372: writer PRAGMA synchronous
         cover_index_autobuild=config.genome.cover_index_autobuild,
         deny_list_extra=ingestion.deny_list_extra,  # #207 item 5
@@ -666,8 +647,6 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         tag_idf_enabled=retrieval.tag_idf_enabled,
         tag_df_cap=retrieval.tag_df_cap,
         # Issue #202: ΣĒMA boost knobs (additive-mode Tier 4A).
-        sema_boost_weight=retrieval.sema_boost_weight,
-        sema_cold_weight=retrieval.sema_cold_weight,
         lex_anchor_weight=retrieval.lex_anchor_weight,
         harmonic_weight=retrieval.harmonic_weight,
         harmonic_batching_enabled=retrieval.harmonic_batching_enabled,

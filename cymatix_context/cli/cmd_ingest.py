@@ -98,8 +98,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--workers", type=int, default=None, metavar="N",
         help="Tag N files at once in worker processes (default: config "
              "[ingestion] ingest_workers, 0 = auto-size to this machine; "
-             "1 = serial). Single-file ingests stay in-process. Falls back "
-             "to serial when an ingest-time encoder (SEMA) is on.",
+             "1 = serial). Single-file ingests stay in-process.",
     )
     parser.add_argument(
         "--no-sidecars", action="store_true",
@@ -124,11 +123,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--deterministic", action="store_true",
-        help="Deterministic-ingest profile: disable SEMA "
-             "encodes at ingest so the store contains no float tensors. "
-             "Embeddings are backfilled per host afterwards "
-             "(scripts/backfill_sema.py) as per-host artifacts — they "
-             "are never covered by the OKF interop claim. Only with --okf.",
+        help="Accepted for compatibility; has no effect. Ingest no "
+             "longer writes float embeddings (the SEMA encoder was "
+             "removed, #593), so every OKF ingest is float-free. "
+             "Only with --okf.",
     )
     return parser
 
@@ -180,18 +178,11 @@ def _run_okf(args) -> int:
             output.eprint(err["error"])
         return output.EXIT_ERROR
 
-    # Default = standard config: the public determinism claim is scoped to
-    # the canonical digest, not to stored bytes. --deterministic opts into
-    # the float-free profile (embeddings backfilled per host afterwards).
-    config = None
-    if args.deterministic:
-        from cymatix_context.config import load_config
-
-        config = load_config()
-        config.ingestion.sema_embed_on_ingest = False
-
+    # The public determinism claim is scoped to the canonical digest, not to
+    # stored bytes. --deterministic is a no-op since #593 removed the SEMA
+    # encoder: ingest writes no float embeddings either way.
     try:
-        sess = open_session(config=config)
+        sess = open_session(config=None)
         from cymatix_context.okf import ingest_bundle
 
         result = ingest_bundle(sess._manager, root, bundle_id=args.bundle_id)

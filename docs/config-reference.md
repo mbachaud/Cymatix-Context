@@ -144,11 +144,10 @@ from `hardware.init_from_config()` at server startup.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `device` | `str` | `"auto"` |  |
-| `sema_device` | `str` | `"auto"` | 2026-08-04 per-layer device pins (CUDA A/B enablement): each encoder layer can be pinned independently — GPU for fast benchmarking, CPU for the cheaper-to-operate profile. "auto" inherits the global `device` resolution. rerank_device is consumed when the pre-cap cross-encoder rerank lands. |
-| `rerank_device` | `str` | `"auto"` |  |
+| `rerank_device` | `str` | `"auto"` | 2026-08-04 per-layer device pins (CUDA A/B enablement): each encoder layer can be pinned independently — GPU for fast benchmarking, CPU for the cheaper-to-operate profile. "auto" inherits the global `device` resolution. rerank_device is consumed when the pre-cap cross-encoder rerank lands. (sema_device went with SEMA in #593.) |
 | `batch_sizes` | `Dict[str, int]` | `{}` |  |
 | `low_vram_threshold_gb` | `float` | `4.0` |  |
-| `lazy_encoders` | `bool` | `true` | #219 slice 2: when true (default), heavy encoders (ΣĒMA MiniLM, DeBERTa rerank/splice) are armed lazily and load on FIRST USE; when false, restore the pre-slice eager warmup at manager init for operators who want first-query latency paid at boot. spaCy was already first-use-lazy and ignores this knob. |
+| `lazy_encoders` | `bool` | `true` | #219 slice 2: when true (default), heavy encoders (DeBERTa rerank/splice) are armed lazily and load on FIRST USE; when false, restore the pre-slice eager warmup at manager init for operators who want first-query latency paid at boot. spaCy was already first-use-lazy and ignores this knob. |
 <!-- END GENERATED -->
 
 `batch_sizes`'s generated default of `{}` is the runtime-equivalent of
@@ -633,21 +632,18 @@ section.
 | `entity_graph` | `bool` | `true` | Phase 5: entity-based co-activation links (ingest-time edges). Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
 | `entity_autolink_hub_cutoff` | `int` | `200` | Posting-count hub cutoff for ingest-time entity auto-linking (the relation=5 COVER edges). > 0 drops entities with more than this many entity_graph postings from the probe set before the per-insert GROUP BY — bounds the O(hub-posting-list) sweep that made ingest O(N^2) on the enronqa_padded bed (89.5% of writer wall time, 148.9 ms/insert vs 7.4 ms without the two MIME hubs; benchmarks/dogfood/receipts/ ingest_decay_enronqa_2026-08-30.json). Default 200 since 2026-08-31 (#411 flip, PKI_NOISE_CUTOFF precedent) — both flip conditions receipted: retrieval null on the v2/v2c cutoff twins (gene-id sets identical, 0/500 delivered flips both arms) and the post-tagger-v2 re-probe (entity_hub_cutoff_reprobe_85k_taggerv2_2026-08-31.json: natural hubs persist — enron 16,048 postings — 0.22% of entities hold 30.1% of postings at 200; link call 4.15 -> 0.42 ms at 85k). 0 = disabled = legacy unbounded probe set. |
 | `dense_embed_on_ingest` | `bool` | `false` | REMOVED (#593): the inline BGE-M3 dense write at ingest is gone (default off since 2026-08-19, #371). Still parsed so old configs load; true warns once that it is ignored. Last tree with it: tag tombstone/encoders-v0.13.1. |
-| `sema_embed_on_ingest` | `bool` | `false` | Issue #227 knob: compute the 20D ΣĒMA embedding at ingest (writes gene.embedding; False = the MiniLM model is never materialized and the Tier-4 sema_boost block is gated off — TCM falls back to its tag-hash/ text path by design, #227). 2026-08-19 default flip -> False (#371): the consumer audit (PR #399) found the ONLY live retrieval-path consumer of gene.embedding at shipped defaults is the Tier-4 sema_boost re-rank (cymatics reads tags, cold tier is opt-in, freshness gate / packet know/PLR read no embeddings), and the deciding read-gate cell on the 829k bed at n=469, delivered basis (PR #400, benchmarks/dogfood/erb/receipts/sema_readgate_829k_n469.json) measured the flip as a wash: delivered 264/469 -> 265/469 (+1 needle), r@12 / fr@12 / median+mean rank byte-identical, 0 recall flips, 0 final-rank moves, abstain set byte-identical (16/469, all pre-existing). Riders: ~9.7 s cold start removed (the SEMA/MiniLM load was 97.7% of first-request latency, cold_start_postflip.json), ingest wall 835.9 s -> 761.5 s on the 1,181-file dogfood corpus, -0.48% bed bytes. Opt back in with [ingestion] sema_embed_on_ingest = true — new ingests then embed; docs ingested while the knob was off have NULL gene.embedding until scripts/backfill_sema.py (or re-ingest/ consolidate). |
+| `sema_embed_on_ingest` | `bool` | `false` | REMOVED (#593): the 20D SEMA (MiniLM) embedding at ingest and its Tier-4 sema_boost / sema_cold re-rank are gone (default off since 2026-08-19, #371: the 829k read-gate cell was a wash, +1 delivered needle, PR #399/#400). Still parsed so old configs load; true warns once that it is ignored. Stored genes.embedding vectors in old stores still read back onto Gene.embedding (TCM uses them); nothing writes new ones. Last tree with it: tag tombstone/encoders-v0.13.1. |
 | `symbol_graph` | `bool` | `false` | WS2 (symbol graph): at ingest, index symbol definitions and emit referencing-chunk -> defining-chunk SYMBOL_REF edges (code only). Resolution is intra-file (high precision). Off = WS1-only chunking, at zero extraction cost (the flag gates the symbol parse itself, not just emission — WS2 review FIX-3). Default False — INTENTIONAL DARK-SHIP (2026-07-20). The ContextBench held-out re-run cleared the merge gate (packet +2.8pp line / +3.8pp sym; docs/benchmarks/2026-07-20-armc-contextbench-heldout.md), so this deviates deliberately from decision rule 2's "merge default-on": SIKE 2026-07-19 showed a prose-bed regression with the current code-query gating, so default-on waits on the symbol_expansion_cap sweep {4,16} + code-gating validation. Flipping the default is #231's follow-up, not this PR's. |
-| `sema_model` | `str` | `"all-MiniLM-L6-v2"` | Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior hardwired literals byte-for-byte; air-gap / mirror deployments repoint the model IDs at a local mirror, and recall-ceiling tuning raises the caps. item 1 — model IDs (were hardwired in sema). |
-| `citation_path_anchors` | `List[str]` | `["sources", "Projects"]` | item 2 — citation shortener anchors (were literal 'sources'/'Projects' in context_manager): last occurrence of each, in list order, is the strip point. Add your ingest roots here for correct <GENE src=...> shortening. |
+| `citation_path_anchors` | `List[str]` | `["sources", "Projects"]` | Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior hardwired literals byte-for-byte; air-gap / mirror deployments repoint the model IDs at a local mirror, and recall-ceiling tuning raises the caps. (Item 1, the SEMA model ID, went with SEMA in #593.) item 2 — citation shortener anchors (were literal 'sources'/'Projects' in context_manager): last occurrence of each, in list order, is the strip point. Add your ingest roots here for correct <GENE src=...> shortening. |
 | `deny_list_extra` | `List[str]` | `[]` | Issue #207 item 5: deny-list extensibility. The built-in structural deny list is the documented constant knowledge_store.DENY_PATTERNS (+ LOCALE_DENY_PATTERN for non-English locale/ demotion, gated by locale_demotion_enabled below). deny_list_extra entries are regex fragments ORed onto the built-in list at KnowledgeStore construction (same re.IGNORECASE, directory-boundary-anchored semantics — e.g. r"[\\/]internal_only[\\/]"). Empty by default: byte-identical to the prior hardwired behavior. |
 | `locale_demotion_enabled` | `bool` | `true` | Non-English software locale/ directories (locale/de/, locale/ja/, ...) are demoted to HETEROCHROMATIN at ingest by default (high-volume, low-signal for typical English-primary retrieval workloads). Flip to False for deployments that DO want non-English locale content ingested at full tier. Default True reproduces the prior always-on behavior. |
 <!-- END GENERATED -->
 
-`sema_model` is the issue #207 de-hardcoding knob — its default
-reproduces the prior hardwired literal byte-for-byte; air-gap / mirror
-deployments repoint the model ID at a local mirror. The SPLADE knobs
-(#164 size-aware auto-toggle, `splade_model`, `splade_content_cap`) and
-the BGE-M3 `dense_passage_char_cap` were removed with those encoders
-(#593); `splade_enabled` and `dense_embed_on_ingest` still parse, and
-warn once when set true.
+The SPLADE knobs (#164 size-aware auto-toggle, `splade_model`,
+`splade_content_cap`), the BGE-M3 `dense_passage_char_cap` and the SEMA
+`sema_model` were removed with those encoders (#593); `splade_enabled`,
+`dense_embed_on_ingest` and `sema_embed_on_ingest` still parse, and warn
+once when set true.
 
 **Example.**
 
@@ -659,8 +655,6 @@ rerank_enabled = false
 # colbert_enabled REMOVED (#219 slice 5): parsed but zero readers ever shipped
 entity_graph = true
 entity_autolink_hub_cutoff = 200
-sema_embed_on_ingest = false
-sema_model = "all-MiniLM-L6-v2"
 ```
 
 **Cross-refs.** `cymatix_context/config.py`
@@ -670,22 +664,19 @@ sema_model = "all-MiniLM-L6-v2"
 
 ## `[context]`
 
-**Purpose.** Retrieval-time behavior for `context_manager`. The
-cold-tier knobs were added 2026-04-10 (C.2 of the B->C migration).
-Cold-tier is the opt-in retrieval path that consults cold-tier
-(legacy: heterochromatin) documents via SEMA cosine similarity,
-returning their preserved content (only possible after C.1 made
-`compress_to_heterochromatin` non-destructive).
+**Purpose.** Retrieval-time behavior for `context_manager`. The opt-in
+cold tier (added 2026-04-10) searched heterochromatin documents by SEMA
+vector and was removed with SEMA in #593; `cold_tier_enabled` still
+parses and warns once when set true, and its tuning keys
+(`cold_tier_min_hot_genes`, `cold_tier_k`, `cold_tier_min_cosine`) are
+gone.
 
 **Keys.**
 
 <!-- BEGIN GENERATED: config-tables:context -->
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `cold_tier_enabled` | `bool` | `false` | Master opt-in for cold-tier fallthrough |
-| `cold_tier_min_hot_genes` | `int` | `0` | Fall through when hot returns <= this many documents (0 = only on empty) |
-| `cold_tier_k` | `int` | `3` | Max cold-tier documents to retrieve per query |
-| `cold_tier_min_cosine` | `float` | `0.15` | SEMA cosine floor (sparse 20-dim — see Genome.query_cold_tier) |
+| `cold_tier_enabled` | `bool` | `false` | REMOVED (#593, with SEMA): the opt-in cold tier searched heterochromatin documents by SEMA vector, so it went with the SEMA codec. Still parsed so old configs load; true warns once that it is ignored. The cold_tier_min_hot_genes / _k / _min_cosine tuning keys are deleted. Last tree with it: tag tombstone/encoders-v0.13.1. |
 | `fingerprint_mode_profile` | `str` | `"balanced"` | "fast" \| "balanced" \| "quality" |
 | `freshness_basis` | `str` | `"clock"` | Issue #482: what decides an item's freshness. "clock" = age since last verification (legacy; a static store goes stale ~15 days after ingest). "source" = ask the source: unchanged on disk = verified, changed = needs refresh, not on this disk = unknown (not stale). |
 <!-- END GENERATED -->
@@ -694,15 +685,12 @@ returning their preserved content (only possible after C.1 made
 
 ```toml
 [context]
-cold_tier_enabled = false
-cold_tier_min_hot_genes = 0
-cold_tier_k = 3
-cold_tier_min_cosine = 0.15
 fingerprint_mode_profile = "balanced"
+freshness_basis = "clock"
 ```
 
 **Cross-refs.** `cymatix_context/config.py`
-(`ContextConfig`), `Genome.query_cold_tier` (consumer).
+(`ContextConfig`).
 
 ---
 
@@ -841,8 +829,6 @@ which stay additive) lives in
 | `tag_prefix_weight` | `float` | `0.5` | reduced under BM25-dominant RRF |
 | `tag_idf_enabled` | `bool` | `false` | Issue #327 (2026-07-31 tagger A/B, docs/benchmarks/2026-07-31-tagger- ab-tag-flood.md): Tier-1 scores a flat weight per matched tag with no corpus-frequency discipline, so a tag on 25%+ of the corpus ('cymatix' on 1,596/6,276 genes) floods the pool and drowns gold. When true, each matched tag's contribution is scaled by selectivity log(N/df)/log(N) (df=1 → 1.0, ubiquitous → ~0.0) — scale, don't drop. Default off pending the A/B receipt; target set by the tagger-ablation Arm D (density-only relief reached recall@12 0.833 vs flat-tag 0.667). |
 | `tag_df_cap` | `float` | `0.0` | #327 second iteration (2026-07-31): IDF *scaling* measured NULL on both beds — under RRF the flood is tier MEMBERSHIP, not score magnitude (flood-tied genes stay tied when scaled uniformly). This cap EXCLUDES a tag from Tier-1 when its df exceeds this fraction of the corpus (0.0 = off). Tag-side drop is not covered by the query- side "scale, don't drop" verdict — the tag is not query signal, it is index noise above this coverage. |
-| `sema_boost_weight` | `float` | `2.0` | Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight — NEW knob; the additive literal was sim·2.0·scale and the tier previously had no weight knob at all (post-fusion additive under RRF, never fused). Default == old literal, so untouched configs are bit-identical. |
-| `sema_cold_weight` | `float` | `3.0` | current sim·3.0 multiplier |
 | `lex_anchor_weight` | `float` | `0.75` | idf coeff; reduced under BM25-dominant RRF |
 | `harmonic_weight` | `float` | `1.0` | per-link weight; cap = 3.0 × this (3.0) |
 | `harmonic_batching_enabled` | `bool` | `false` | #431: execute oversized harmonic pools using temporary candidate storage. Off until paired measurements on a populated link bed pass. |
@@ -866,8 +852,8 @@ which stay additive) lives in
 
 `rerank_combinator` / `rerank_band_delta` / `rerank_tier_weight` are
 the issue #255 post-fusion rerank combinator (PR-2, 2026-07-10): under
-`fusion_mode == "rrf"` the four rerank classes (authority / sema_boost
-/ party_attr / access_rate) combine with the fused RRF score via this
+`fusion_mode == "rrf"` the rerank classes (authority / party_attr /
+access_rate; sema_boost went with SEMA in #593) combine with the fused RRF score via this
 operator. Default `"additive"` is byte-identical to the shipped
 fused+rerank_additive block so this knob ships inert; the alternatives
 (`"fused_tier"`, `"eps_band"`, `"eps_band_coverage"`, `"off"`) are
@@ -898,12 +884,11 @@ authoritative?" semantics survive unchanged. The split:
 | `tag_exact` | yes | `tag_exact_weight` |
 | `tag_prefix` | yes | `tag_prefix_weight` |
 | `fts5` | yes | `fts5_weight` |
-| `sema_cold` | yes (only when fires) | `sema_cold_weight` |
 | `lex_anchor` (IDF) | yes | `lex_anchor_weight` |
+| `sema_cold` / `sema_boost` | removed with SEMA (#593) | — |
 | `harmonic` | yes | `harmonic_weight` (additive cap = 3.0 × weight) |
 | `sr` (Successor Repr.) | yes | `sr_weight` (reused) |
 | `entity_graph` | yes | `entity_graph_weight` |
-| `sema_boost` (gate-only re-rank) | **no** — tiebreaker, applied AFTER RRF | `sema_boost_weight` (#202; additive/re-rank coefficient) |
 | `authority_*` (source/domain/recency) | **no** — flat boost on existing pool | n/a |
 | `party_attr` | **no** — flat additive AFTER RRF | n/a |
 | `access_rate` | **no** — explicit tiebreaker AFTER RRF | n/a |
@@ -965,8 +950,6 @@ rerank_tier_weight = 1.0
 fts5_weight = 3.0
 tag_exact_weight = 3.0
 tag_prefix_weight = 1.5
-sema_boost_weight = 2.0
-sema_cold_weight = 3.0
 lex_anchor_weight = 1.5
 harmonic_weight = 1.0
 entity_graph_weight = 0.5

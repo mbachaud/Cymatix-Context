@@ -61,7 +61,6 @@ _INACTIVE_VALUES = frozenset({"off", "false", "disabled", "none", "", "—"})
 # description of their own. The server's text wins when it sends one.
 _COMPONENT_GLOSSARY = {
     "ribosome": "Compressor: shortens retrieved chunks before they are delivered. Off by default.",
-    "sema": "Semantic encoder (MiniLM): similarity boosts at ingest and query time.",
     "cpu_tagger": "Ingest-time tagger: assigns keywords and entities to each chunk, on CPU.",
     "entity_graph": "Entity index: links chunks that mention the same entity.",
     "headroom": "Headroom proxy integration: routes upstream requests through Headroom.",

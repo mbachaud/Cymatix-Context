@@ -8,10 +8,9 @@ verifies the fix WITHOUT any real models: constructors are monkeypatched
 with counting (or raising) fakes.
 
 Covered:
-- CymatixContextManager init constructs NO encoder (sema / spacy /
-  deberta all untouched; splade and bgem3 were removed in #593);
+- CymatixContextManager init constructs NO encoder (spacy / deberta
+  untouched; SEMA, SPLADE and BGE-M3 were removed in #593);
 - first use constructs exactly once; later uses reuse the instance;
-- concurrent first use constructs exactly once (double-checked lock);
 - [hardware] lazy_encoders = false restores eager construction at init;
 - GET /admin/components reports loaded-ness without forcing a load;
 - DeBERTa factory failure falls back to the disabled ribosome (the old
@@ -21,18 +20,14 @@ Covered:
 from __future__ import annotations
 
 import sys
-import threading
-import time
 import types
 
 import pytest
 
-from cymatix_context.backends import sema as sema_mod
 from cymatix_context.config import (
     GenomeConfig,
     Hardware,
     CymatixConfig,
-    IngestionConfig,
     RibosomeConfig,
     ServerConfig,
     load_config,
@@ -74,53 +69,6 @@ def _pristine_encoder_singletons(monkeypatch):
 # ── fakes ────────────────────────────────────────────────────────────
 
 
-class CountingSemaCodec:
-    """Stands in for SemaCodec; records constructions and encodes."""
-
-    constructions = 0
-    construct_delay_s = 0.0
-
-    def __init__(self, model_name: str = "all-MiniLM-L6-v2", device=None):
-        if type(self).construct_delay_s:
-            time.sleep(type(self).construct_delay_s)
-        type(self).constructions += 1
-        self.model_name = model_name
-        self.device = device
-
-    def encode(self, text):
-        return [0.0] * 20
-
-    def encode_batch(self, texts, batch_size: int = 64):
-        return [[0.0] * 20 for _ in texts]
-
-    def signature(self, text, top_k: int = 5):
-        return []
-
-    def fingerprint(self, text):
-        return ""
-
-    @property
-    def projection_matrix(self):
-        return None
-
-    @property
-    def embed_dim(self):
-        return 384
-
-
-@pytest.fixture
-def fake_sema(monkeypatch):
-    """Pretend sentence-transformers is installed; count SemaCodec builds."""
-
-    class _Fake(CountingSemaCodec):
-        constructions = 0
-        construct_delay_s = 0.0
-
-    monkeypatch.setattr(sema_mod, "sema_available", lambda: True)
-    monkeypatch.setattr(sema_mod, "SemaCodec", _Fake)
-    return _Fake
-
-
 @pytest.fixture
 def fake_deberta(monkeypatch):
     """Inject a fake deberta_backend module (real one imports torch)."""
@@ -152,14 +100,10 @@ def _config(tmp_path, **hardware_kwargs) -> CymatixConfig:
     # file's own genome path (a real tmp file, not ":memory:") and the
     # [hardware] override are passed explicitly since the lazy-encoder
     # suite needs per-test hardware knobs make_cymatix_config doesn't cover.
-    # sema_embed_on_ingest defaults False since the 2026-08-19 flip (#371);
-    # this suite verifies HOW the SEMA codec loads (lazily) when configured,
-    # so it opts the knob back in explicitly.
     return make_cymatix_config(
         genome=GenomeConfig(path=str(tmp_path / "genome.db"), cold_start_threshold=5),
         server=ServerConfig(upstream="http://localhost:11434"),
         hardware=Hardware(**hardware_kwargs),
-        ingestion=IngestionConfig(sema_embed_on_ingest=True),
     )
 
 
@@ -177,7 +121,7 @@ def _deberta_config(tmp_path, lazy: bool = True) -> CymatixConfig:
 # ── init must not construct anything ─────────────────────────────────
 
 
-def test_manager_init_constructs_no_encoders(tmp_path, fake_sema, monkeypatch):
+def test_manager_init_constructs_no_encoders(tmp_path, monkeypatch):
     # spaCy: explode if anything tries to load it during init.
     fake_spacy = types.ModuleType("spacy")
 
@@ -191,107 +135,15 @@ def test_manager_init_constructs_no_encoders(tmp_path, fake_sema, monkeypatch):
 
     mgr = CymatixContextManager(_config(tmp_path))
 
-    # SemaCodec deferred: proxy armed, model not constructed.
-    assert fake_sema.constructions == 0
-    assert isinstance(mgr._sema_codec, sema_mod.LazySemaCodec)
-    assert mgr._sema_codec.loaded is False
-    # The knowledge store received the same proxy, so the store-side
-    # tier-4 encode is the (single) load trigger.
-    assert mgr.genome._sema_codec is mgr._sema_codec
-    # Already-lazy components stayed unloaded too.
+    # Already-lazy components stayed unloaded.
     assert getattr(tagger_mod, "_nlp", None) is None
-    # BGE-M3 is gone (#593): no dense codec slot on either holder.
-    assert not hasattr(mgr, "_dense_codec")
-    assert not hasattr(mgr.genome, "_dense_codec")
-
-
-def test_sema_disabled_when_dependency_missing(tmp_path, monkeypatch):
-    monkeypatch.setattr(sema_mod, "sema_available", lambda: False)
-    mgr = CymatixContextManager(_config(tmp_path))
-    assert mgr._sema_codec is None
-
-
-# ── first use semantics ──────────────────────────────────────────────
-
-
-def test_first_use_constructs_exactly_once(tmp_path, fake_sema):
-    mgr = CymatixContextManager(_config(tmp_path))
-    codec = mgr._sema_codec
-    assert fake_sema.constructions == 0
-
-    vec = codec.encode("what does the splice step do?")
-    assert vec == [0.0] * 20
-    assert fake_sema.constructions == 1
-    assert codec.loaded is True
-    assert codec.peek() is not None
-
-    codec.encode("again")
-    codec.encode_batch(["a", "b"])
-    assert fake_sema.constructions == 1
-
-
-def test_static_math_does_not_force_load(tmp_path, fake_sema):
-    mgr = CymatixContextManager(_config(tmp_path))
-    codec = mgr._sema_codec
-    e0 = [1.0] + [0.0] * 19
-    assert codec.similarity(e0, e0) == pytest.approx(1.0)
-    nearest = codec.nearest(e0, [("g1", e0)], k=1)
-    assert nearest[0][0] == "g1"
-    assert fake_sema.constructions == 0
-    assert codec.loaded is False
-
-
-def test_concurrent_first_use_constructs_once(tmp_path, fake_sema):
-    fake_sema.construct_delay_s = 0.05
-    mgr = CymatixContextManager(_config(tmp_path))
-    codec = mgr._sema_codec
-    errors = []
-    barrier = threading.Barrier(8)
-
-    def hit():
-        try:
-            barrier.wait(timeout=5)
-            codec.encode("race")
-        except Exception as exc:  # noqa: BLE001
-            errors.append(exc)
-
-    threads = [threading.Thread(target=hit) for _ in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=10)
-    assert not errors
-    assert fake_sema.constructions == 1
-
-
-def test_sema_load_failure_cached_not_retried(tmp_path, fake_sema, monkeypatch):
-    boom_calls = []
-
-    class _Boom:
-        def __init__(self, **kwargs):
-            boom_calls.append(1)
-            raise RuntimeError("model download failed")
-
-    monkeypatch.setattr(sema_mod, "SemaCodec", _Boom)
-    mgr = CymatixContextManager(_config(tmp_path))
-    codec = mgr._sema_codec
-    with pytest.raises(RuntimeError):
-        codec.encode("x")
-    with pytest.raises(RuntimeError):
-        codec.encode("y")
-    # Construction attempted exactly once; the failure is cached.
-    assert len(boom_calls) == 1
-    assert codec.loaded is False
+    # BGE-M3 and SEMA are gone (#593): no codec slot on either holder.
+    for slot in ("_dense_codec", "_sema_codec"):
+        assert not hasattr(mgr, slot)
+        assert not hasattr(mgr.genome, slot)
 
 
 # ── the [hardware] lazy_encoders knob ────────────────────────────────
-
-
-def test_lazy_encoders_false_restores_eager(tmp_path, fake_sema):
-    mgr = CymatixContextManager(_config(tmp_path, lazy_encoders=False))
-    assert fake_sema.constructions == 1
-    assert mgr._sema_codec is not None
-    assert mgr._sema_codec.loaded is True
 
 
 def test_lazy_encoders_knob_parses_from_toml(tmp_path):
@@ -371,7 +223,7 @@ def test_lazy_ribosome_private_lookup_never_loads(tmp_path, fake_deberta):
 # ── /admin/components reports without forcing loads ──────────────────
 
 
-def test_admin_components_reports_unloaded_without_loading(tmp_path, fake_sema):
+def test_admin_components_reports_unloaded_without_loading(tmp_path):
     from fastapi.testclient import TestClient
 
     from cymatix_context.server import create_app
@@ -384,12 +236,8 @@ def test_admin_components_reports_unloaded_without_loading(tmp_path, fake_sema):
     data = resp.json()
     by_name = {c["name"]: c for c in data["components"]}
 
-    assert "sema" in by_name
-    assert by_name["sema"]["loaded"] is False
-    assert by_name["sema"]["status"] == "idle (not loaded)"
-    # The probe itself must not have constructed the model.
-    assert fake_sema.constructions == 0
-    assert app.state.cymatix._sema_codec.loaded is False
+    # SEMA was removed (#593): no component row for it.
+    assert "sema" not in by_name
 
     # cpu_tagger configured (default backend "cpu") but spaCy not resident.
     if "cpu_tagger" in by_name:
@@ -399,29 +247,8 @@ def test_admin_components_reports_unloaded_without_loading(tmp_path, fake_sema):
     # Default ribosome is disabled -> omitted, exactly as before.
     assert "ribosome" not in by_name
 
-    # After first use the panel flips to loaded without further builds.
-    app.state.cymatix._sema_codec.encode("warm me up")
-    data2 = client.get("/admin/components").json()
-    by_name2 = {c["name"]: c for c in data2["components"]}
-    assert by_name2["sema"]["loaded"] is True
-    assert by_name2["sema"]["status"] in ("running", "idle")
-    assert fake_sema.constructions == 1
 
-
-def test_admin_components_transport_is_null_without_a_daemon(tmp_path, fake_sema):
-    """#376 field kept for API shape; with the encoder daemon removed (#593)
-    every codec is in-process and carries no last_transport, so it is None."""
-    from fastapi.testclient import TestClient
-
-    from cymatix_context.server import create_app
-
-    app = create_app(_config(tmp_path))
-    client = TestClient(app)
-    by_name = {c["name"]: c for c in client.get("/admin/components").json()["components"]}
-    assert by_name["sema"]["transport"] is None
-
-
-def test_admin_components_lazy_deberta_listed_unloaded(tmp_path, fake_deberta, fake_sema):
+def test_admin_components_lazy_deberta_listed_unloaded(tmp_path, fake_deberta):
     from fastapi.testclient import TestClient
 
     from cymatix_context.server import create_app

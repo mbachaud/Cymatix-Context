@@ -18,7 +18,7 @@
 
 | Dimension | Signal | Cost | Default state (v0.12.0) |
 |---|---|---|---|
-| **D1** Semantic content | FTS5 BM25 over document text; SEMA 20-dim cosine as a cold fallthrough (SPLADE sparse term expansion was removed after 0.13.1) | A primary query cost — the lexical backbone the best-scoring arms lean on | **FTS5 on.** SPLADE off since 2026-08-16 and **removed** after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). SEMA cold tier **off** (`[context] cold_tier_enabled`) |
+| **D1** Semantic content | FTS5 BM25 over document text (SPLADE sparse term expansion and the SEMA 20-dim cold fallthrough were removed after 0.13.1) | A primary query cost — the lexical backbone the best-scoring arms lean on | **FTS5 on.** SPLADE off since 2026-08-16 and **removed** after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). SEMA cold tier off, then **removed** after 0.13.1 (#593) |
 | **D2** Tagging | Exact and prefix lookup against the ingest-time tag index, with query terms expanded through `[synonyms]` | ms-scale at 100k; a substantial per-query cost at 829k in the dated ledger | **on**; since 0.11.2 the prefix tier no longer errors on queries over 500 terms ([#483](https://github.com/mbachaud/Cymatix-Context/pull/483)) |
 | **D3** Source provenance | `source_id` deny-list gate at the storage boundary, plus a per-source authority weight in fusion | negligible | **on** — provenance fields auto-populate at ingest |
 | **D4** Working-set access rate | Sliding-window access-rate over a ring buffer of recent accesses, applied as a capped tiebreaker | negligible | **on** (tiebreaker only) |
@@ -119,7 +119,7 @@ of current shipped state**, and several defaults have moved since.
 | Cymatics | KEEP-CHEAP, now measured — indistinguishable from random binning | Still on, still labelled experimental |
 | Co-activation / harmonic | TRIM-CANDIDATE — a post-rank pull-forward, invisible to rank-based recall@12 by construction | Still on; the delivered-basis metric it needs is now armed. On pools over SQLite's bind limit the tier is skipped unless the opt-in `harmonic_batching_enabled` is set |
 | Entity graph | REMOVE-CANDIDATE, plus a read-path flag leak the ledger found | Flag leak fixed; ingest-side edge building still ships **on** and has **never been ablated on the delivered basis** — deferred in the [#377](https://github.com/mbachaud/Cymatix-Context/issues/377) ledger |
-| SEMA (query-side) | REMOVE-CANDIDATE — null even after backfilling every vector | Ingest-side SEMA embedding default-off since 2026-08-19 |
+| SEMA (query-side) | REMOVE-CANDIDATE — null even after backfilling every vector | Ingest-side SEMA embedding default-off since 2026-08-19; SEMA **removed** after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | Synonyms | TRIM-CANDIDATE — the shipped map netted zero-to-negative on that bed: one entry load-bearing, two pool-bloating | Feature kept, map retune still open |
 | Classifier | KEEP-CHEAP — recall-identical, and its cap shrinks splice input for free | Unchanged |
 

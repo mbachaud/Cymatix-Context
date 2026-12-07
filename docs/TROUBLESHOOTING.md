@@ -112,9 +112,9 @@ ImportError: cannot import name 'CpuTagger' from 'cymatix_context'
 (`fastapi`, `uvicorn`, `httpx`, `pydantic`, `filelock`). All
 encoders, taggers, the launcher, and the codec live behind optional
 extras declared in `pyproject.toml` lines 38-97. The package
-`__init__.py:24-39` soft-imports `CpuTagger` and `SemaCodec` so the
-import does not crash, but downstream features silently degrade. The
-proxy itself, however, requires `embeddings` for the SEMA cache.
+`__init__.py` soft-imports `CpuTagger` so the import does not crash, but
+downstream features silently degrade. (The SEMA cache that made the proxy
+want `embeddings` was removed after 0.13.1, #593.)
 
 **Fix.**
 

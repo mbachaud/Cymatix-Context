@@ -209,7 +209,6 @@ def run_query(genome_path: str, query: str, max_genes: int = 5) -> Dict:
             entities=entities,
             max_genes=max_genes,
             query_text=query,
-            include_cold=False,
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000
         scores = mgr.genome.last_query_scores or {}

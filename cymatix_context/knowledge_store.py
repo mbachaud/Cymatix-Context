@@ -29,7 +29,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from .request_scoped import LastQueryValue, own_last
+from .request_scoped import LastQueryValue
 from .serialized_conn import SerializedConnection
 from .accel import (
     json_loads,
@@ -43,7 +43,7 @@ from . import native as _native
 from .exceptions import PromoterMismatch
 from .hardware import SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
-from .backends.sema_codec import decode_embedding, sema_vec_to_blob
+from .embedding_blob import decode_embedding, embedding_to_blob
 from .retrieval.measurement import current_retrieval, trace_retrieval
 
 log = logging.getLogger(__name__)
@@ -809,7 +809,6 @@ class KnowledgeStore:
         self,
         path: str,
         synonym_map: Optional[Dict[str, List[str]]] = None,
-        sema_codec=None,
         # Issue #207 item 5: structural deny-list extensibility. Extra regex
         # fragments ORed onto DENY_PATTERNS, and an on/off switch for the
         # LOCALE_DENY_PATTERN non-English demotion. Defaults reproduce the
@@ -916,12 +915,6 @@ class KnowledgeStore:
         # #327 iteration 2: exclude tags with df > cap×N from Tier-1
         # entirely (membership relief). 0.0 = off.
         tag_df_cap: float = 0.0,
-        # Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight. NEW knob --
-        # the tier's additive literal was 2.0 and it had no per-tier
-        # weight at all (under RRF it is a post-fusion additive, so it
-        # never went through fuser.add_tier()). Default == old literal.
-        sema_boost_weight: float = 2.0,
-        sema_cold_weight: float = 3.0,
         lex_anchor_weight: float = 1.5,
         harmonic_weight: float = 1.0,
         entity_graph_weight: float = 0.5,
@@ -989,7 +982,6 @@ class KnowledgeStore:
         self._bulk_deferred_indexes = False
         self._mem_plan = mem_plan
         self.synonym_map = synonym_map or {}
-        self._sema_codec = sema_codec  # Optional SemaCodec for Tier 4 retrieval
         self._replication_mgr = None  # Set by set_replication_manager()
         # #207 item 5: deny-list extensibility. Compiled once at construction
         # (extra patterns / locale toggle don't change over a store's life).
@@ -1099,8 +1091,6 @@ class KnowledgeStore:
         )
         self._tier_pool = None
         self._tier_pool_lock = threading.Lock()
-        self._sema_boost_weight: float = float(sema_boost_weight)
-        self._sema_cold_weight: float = float(sema_cold_weight)
         self._lex_anchor_weight: float = float(lex_anchor_weight)
         self._harmonic_weight: float = float(harmonic_weight)
         self._harmonic_batching_enabled: bool = bool(harmonic_batching_enabled)
@@ -1246,34 +1236,6 @@ class KnowledgeStore:
         # pipeline ring. Approximate under concurrent writers by design.
         self.commit_count: int = 0
         self._install_commit_trace()
-        self._sema_cache: Optional[Dict] = None  # Pre-materialized ΣĒMA vectors (hot tier)
-        self._cold_sema_cache: Optional[Dict] = None  # Pre-materialized ΣĒMA vectors (cold tier, C.2)
-        # Council fix: sema vectorless auto-gate. When a cache build finds
-        # ZERO non-null genes.embedding rows, the relevant flag flips true
-        # and short-circuits further work for that tier: hot
-        # (_sema_vectorless) gates the query-side Tier 4 codec.encode() call
-        # in query_docs (~:2850) — a hot-tier-vectorless store cannot
-        # produce a single sema candidate there, so the remote /encode/sema
-        # RTT is pure waste; cold (_cold_sema_vectorless) gates the
-        # repeated full-table rescan in query_cold_tier. Kept as two flags
-        # rather than one shared flag because the hot and cold builds scan
-        # disjoint chromatin partitions — a cold-tier-vectorless bed can
-        # still have hot-tier vectors (and vice versa), so folding them
-        # into one flag could false-positive-gate the *other* tier's
-        # perfectly good encode call. Both share one log-once guard, since
-        # spec wants a single "sema tier idle" line per store lifetime.
-        # Cleared by invalidate_sema_cache() / invalidate_cold_sema_cache()
-        # so a bed that later gains vectors (upsert, backfill script)
-        # re-checks on its next build.
-        self._sema_vectorless: bool = False
-        self._cold_sema_vectorless: bool = False
-        self._sema_idle_logged: bool = False  # one log.info per store lifetime
-        # Memo for _probe_sema_vectorless(). The cache build above only ever
-        # runs on the undersized-pool cycle, so on a vectorless bed whose
-        # queries always fill the candidate pool the gate would never arm.
-        # The probe is the evidence path that covers that case; this flag
-        # keeps it one-shot. Cleared by invalidate_sema_cache().
-        self._sema_probe_done: bool = False
         # Memoized corpus size for IDF weighting (refreshed every
         # _CORPUS_SIZE_TTL seconds). Prevents the IDF denominator from
         # collapsing to the scored-candidate count on every query.
@@ -1383,221 +1345,6 @@ class KnowledgeStore:
         except Exception:
             pass  # No active transaction — safe to ignore
 
-    # ── ΣĒMA vector cache (pre-materialized for fast Mode B scans) ──
-
-    def _build_sema_cache(self) -> None:
-        """
-        Load all ΣĒMA vectors into RAM as a numpy matrix for fast
-        cosine similarity. Eliminates 7K json_loads() per Mode B query.
-
-        Cache structure:
-            gene_ids: list[str] — ordered document IDs
-            matrix: np.ndarray (N, 20) — float32 ΣĒMA vectors
-        """
-        try:
-            import numpy as np
-        except ImportError:
-            log.debug("numpy not available, ΣĒMA cache disabled")
-            return
-
-        cur = self.read_conn.cursor()
-        # Try the tier-aware query first; fall back to legacy schema
-        # when the read path is a replica that hasn't been migrated yet.
-        try:
-            rows = cur.execute(
-                "SELECT gene_id, embedding FROM genes "
-                "WHERE embedding IS NOT NULL AND chromatin < ? "
-                "AND COALESCE(compression_tier, 0) < 2",
-                (int(ChromatinState.HETEROCHROMATIN),),
-            ).fetchall()
-        except sqlite3.OperationalError as e:
-            if "compression_tier" in str(e):
-                log.warning(
-                    "read_conn lacks compression_tier column — "
-                    "falling back to legacy schema (likely a stale replica)"
-                )
-                rows = cur.execute(
-                    "SELECT gene_id, embedding FROM genes "
-                    "WHERE embedding IS NOT NULL AND chromatin < ?",
-                    (int(ChromatinState.HETEROCHROMATIN),),
-                ).fetchall()
-            else:
-                raise
-
-        if not rows:
-            # Council fix: zero non-null genes.embedding rows in the
-            # hot-tier scan -> no candidate can ever carry a vector this
-            # cache build. Flip the store-level short-circuit so Tier 4's
-            # query-side codec.encode() call (and this full-table rescan,
-            # which Mode B would otherwise retry every query) stop firing
-            # until invalidate_sema_cache() clears the flag — e.g. after an
-            # upsert or backfill script adds a vector.
-            self._sema_vectorless = True
-            if not self._sema_idle_logged:
-                log.info("sema tier idle: no stored vectors")
-                self._sema_idle_logged = True
-            self._sema_cache = None
-            return
-
-        gene_ids = []
-        vectors = []
-        for r in rows:
-            try:
-                vec = decode_embedding(r["embedding"])
-                if isinstance(vec, list) and len(vec) == 20:
-                    gene_ids.append(r["gene_id"])
-                    vectors.append(vec)
-            except Exception:
-                continue
-
-        if vectors:
-            matrix = np.array(vectors, dtype=np.float32)
-            # Normalize rows for cosine similarity via dot product
-            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-            norms[norms < 1e-8] = 1.0
-            matrix = matrix / norms
-            self._sema_cache = {"gene_ids": gene_ids, "matrix": matrix}
-            log.info("ΣĒMA cache built: %d vectors (%d KB)",
-                     len(gene_ids), matrix.nbytes // 1024)
-        else:
-            self._sema_cache = None
-
-    def _probe_sema_vectorless(self) -> None:
-        """One-shot cheap evidence probe for the sema vectorless auto-gate.
-
-        ``_build_sema_cache()`` arms ``_sema_vectorless``, but it only ever
-        runs on the undersized-pool cycle (``len(gene_scores) < limit // 2``).
-        On a vectorless bed whose queries always fill the candidate pool —
-        the common case at 100k/829k, where the lexical tiers alone return
-        far more than ``limit // 2`` candidates — the gate therefore never
-        armed, and every query kept paying the Tier 4 ``codec.encode()`` RTT
-        for a tier that provably cannot produce a candidate. This closes
-        that hole with the cheapest available evidence query.
-
-        ``LIMIT 1`` and no materialization makes this strictly cheaper than
-        the cache build's ``SELECT gene_id, embedding ... WHERE embedding IS
-        NOT NULL`` full fetch, and on a bed that HAS vectors it returns on
-        the first matching row. It runs at most once per store lifetime per
-        invalidation: ``_sema_probe_done`` memoizes the verdict either way,
-        and ``invalidate_sema_cache()`` clears it so a bed that later gains
-        vectors (upsert, backfill script) re-checks.
-
-        Fail-safe: any probe error leaves ``_sema_vectorless`` false, i.e.
-        the pre-gate behaviour where encode() fires.
-        """
-        if self._sema_probe_done or self._sema_vectorless:
-            return
-        # Marked done before the query so a persistently failing probe
-        # degrades to "gate never arms" rather than "rescan every query".
-        self._sema_probe_done = True
-        try:
-            row = self.read_conn.execute(
-                "SELECT 1 FROM genes WHERE embedding IS NOT NULL LIMIT 1"
-            ).fetchone()
-        except Exception:
-            log.debug("sema vectorless probe failed", exc_info=True)
-            return
-        if row is None:
-            self._sema_vectorless = True
-            if not self._sema_idle_logged:
-                log.info("sema tier idle: no stored vectors")
-                self._sema_idle_logged = True
-
-    def invalidate_sema_cache(self) -> None:
-        """Mark hot-tier cache stale — rebuilt on next Mode B query."""
-        self._sema_cache = None
-        # Council fix: a bed that gains vectors (upsert, backfill) must
-        # re-check on the next build instead of staying permanently
-        # gated off by a stale vectorless verdict.
-        self._sema_vectorless = False
-        # ... and must re-run the one-shot probe, which is the arming path
-        # for beds whose queries never hit the undersized-pool cycle.
-        self._sema_probe_done = False
-
-    # ── Cold-tier ΣĒMA retrieval (C.2, 2026-04-10) ─────────────────────
-    #
-    # The hot-tier retrieval paths all filter `WHERE lifecycle tier <
-    # HETEROCHROMATIN`, so heterochromatin documents are invisible to normal
-    # /context queries. C.1 made compress_to_heterochromatin non-destructive
-    # so the underlying content/complement/codons are preserved. This
-    # block adds the opt-in retrieval path that consults cold-tier documents
-    # via ΣĒMA cosine similarity and returns them with content restored.
-    #
-    # Design notes:
-    #   - Separate cache from the hot-tier _sema_cache so hot queries have
-    #     zero overhead from cold-tier capability.
-    #   - Lazy build on first use. Invalidated on any upsert.
-    #   - Requires numpy for batched cosine similarity (falls back to
-    #     empty result if unavailable, matching hot-tier Mode B behavior).
-    #   - Requires a SemaCodec attached to the KnowledgeStore instance (for
-    #     encoding the query text). If no codec, returns empty.
-    #   - Callers must explicitly request cold-tier retrieval — it is
-    #     never invoked implicitly from query_genes(). The wiring into
-    #     context_manager is a follow-up (C.2-wire) and is gated behind
-    #     a cymatix.toml config flag.
-
-    def _build_cold_sema_cache(self) -> None:
-        """Build the heterochromatin ΣĒMA vector cache for fast cosine scans.
-
-        Scans all documents at ``chromatin = HETEROCHROMATIN`` that still have
-        an embedding (ΣĒMA vector). Normalizes and stacks them into a
-        dense numpy matrix for batched cosine similarity at query time.
-        """
-        try:
-            import numpy as np
-        except ImportError:
-            log.debug("numpy not available, cold ΣĒMA cache disabled")
-            return
-
-        cur = self.read_conn.cursor()
-        rows = cur.execute(
-            "SELECT gene_id, embedding FROM genes "
-            "WHERE embedding IS NOT NULL AND chromatin = ?",
-            (int(ChromatinState.HETEROCHROMATIN),),
-        ).fetchall()
-
-        if not rows:
-            # Council fix: zero non-null genes.embedding rows in the
-            # heterochromatin (cold-tier) scan -> flip the cold-only
-            # short-circuit so query_cold_tier stops re-running this
-            # full-table scan on every call until invalidate_cold_sema_cache()
-            # clears the flag (e.g. after a document is archived with a
-            # vector, or a backfill runs).
-            self._cold_sema_vectorless = True
-            if not self._sema_idle_logged:
-                log.info("sema tier idle: no stored vectors")
-                self._sema_idle_logged = True
-            self._cold_sema_cache = None
-            return
-
-        gene_ids = []
-        vectors = []
-        for r in rows:
-            try:
-                vec = decode_embedding(r["embedding"])
-                if isinstance(vec, list) and len(vec) == 20:
-                    gene_ids.append(r["gene_id"])
-                    vectors.append(vec)
-            except Exception:
-                continue
-
-        if vectors:
-            matrix = np.array(vectors, dtype=np.float32)
-            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-            norms[norms < 1e-8] = 1.0
-            matrix = matrix / norms
-            self._cold_sema_cache = {"gene_ids": gene_ids, "matrix": matrix}
-            log.info("Cold ΣĒMA cache built: %d vectors (%d KB)",
-                     len(gene_ids), matrix.nbytes // 1024)
-        else:
-            self._cold_sema_cache = None
-
-    def invalidate_cold_sema_cache(self) -> None:
-        """Mark cold-tier cache stale — rebuilt on next query_cold_tier call."""
-        self._cold_sema_cache = None
-        # Council fix: re-check on next build instead of staying gated.
-        self._cold_sema_vectorless = False
-
     def mark_verified(
         self,
         gene_ids: List[str],
@@ -1646,133 +1393,6 @@ class KnowledgeStore:
                 exc_info=True,
             )
             return 0
-
-    def query_cold_tier(
-        self,
-        query_text: str,
-        k: int = 3,
-        min_cosine: float = 0.15,
-    ) -> List[Gene]:
-        """Search heterochromatin-tier documents by ΣĒMA cosine similarity.
-
-        Cold-tier retrieval is opt-in — normal ``query_genes()`` does not
-        consult this path. Use when a query is known to target archived
-        knowledge, or as a fallthrough when hot-tier results are empty or
-        too sparse to answer confidently.
-
-        Parameters
-        ----------
-        query_text : str
-            Natural-language query to encode via the attached SemaCodec.
-        k : int
-            Maximum number of cold-tier documents to return. Defaults to 3 —
-            cold retrieval should be a precision tool, not a dump.
-        min_cosine : float
-            Similarity floor in 20-dim ΣĒMA space. Matches below this
-            are discarded. Defaults to 0.25 — ΣĒMA's 20-dim projection
-            is sparse by design, so typical close-paraphrase pairs score
-            around 0.15–0.30 in cosine. The existing hot-tier Mode A/B
-            paths use 0.3/0.4 as meaningful thresholds (see
-            ``query_genes`` Tier 4). 0.25 here is slightly more
-            permissive because the cold path is only reached when hot
-            results are already thin — better to surface a weak match
-            than nothing.
-
-        Returns
-        -------
-        list[Document]
-            Up to ``k`` heterochromatin documents with full content restored,
-            sorted by cosine similarity descending. Each document's
-            ``chromatin`` field will still show HETEROCHROMATIN — the
-            caller is responsible for deciding whether to promote the
-            document back to OPEN based on the retrieval event (e.g., by
-            updating access_count and letting a future sweep reconsider it).
-
-        Returns empty list when any precondition fails:
-            - No SemaCodec attached (self._sema_codec is None)
-            - numpy unavailable
-            - No heterochromatin documents with embeddings in the knowledge store
-            - No matches clear the min_cosine threshold
-        """
-        if self._sema_codec is None:
-            return []
-
-        try:
-            import numpy as np
-        except ImportError:
-            return []
-
-        if self._cold_sema_cache is None:
-            # Council fix: skip the full-table rescan once a prior build
-            # already proved the heterochromatin tier has zero non-null
-            # embeddings — invalidate_cold_sema_cache() clears this if a
-            # later archive/backfill adds a vector.
-            if self._cold_sema_vectorless:
-                return []
-            self._build_cold_sema_cache()
-        if self._cold_sema_cache is None:
-            return []  # Nothing in the cold tier
-
-        try:
-            query_vec = self._sema_codec.encode(query_text)
-            q = np.array(query_vec, dtype=np.float32)
-            q_norm = np.linalg.norm(q)
-            if q_norm < 1e-8:
-                return []
-            q = q / q_norm
-
-            cache = self._cold_sema_cache
-            sims = cache["matrix"] @ q  # (N,20) @ (20,) → (N,)
-
-            # Sort descending, filter by threshold, take top-k
-            top_idx = np.argsort(sims)[::-1]
-            selected_ids: List[str] = []
-            selected_sims: Dict[str, float] = {}
-            for idx in top_idx:
-                sim = float(sims[idx])
-                if sim < min_cosine:
-                    break  # Sorted descending — once below threshold, stop
-                gid = cache["gene_ids"][idx]
-                selected_ids.append(gid)
-                selected_sims[gid] = sim
-                if len(selected_ids) >= k:
-                    break
-
-            # #209 phase 1: observe above-floor cold-tier ΣĒMA cosines so
-            # the cold arm shares the cymatix_dense_cosine calibration
-            # surface. No-op instrument when OTel is off.
-            try:
-                from .telemetry import dense_cosine_histogram
-                _dch = dense_cosine_histogram()
-                for _sim in selected_sims.values():
-                    _dch.record(float(_sim), {"arm": "cold"})
-            except Exception:
-                pass
-
-            if not selected_ids:
-                return []
-
-            # Fetch full Document objects (content is preserved thanks to C.1)
-            genes: List[Gene] = []
-            for gid in selected_ids:
-                gene = self.get_doc(gid)
-                if gene is not None:
-                    genes.append(gene)
-
-            # Expose similarity scores via last_query_scores for the
-            # caller (context_manager uses this for tier-budget decisions)
-            with self._last_query_scores_lock:
-                # This thread's own map (query_docs ran on this thread just
-                # before); the plain attribute may already be another
-                # request's.
-                _own_scores = own_last(self, "last_query_scores")
-                for gid, sim in selected_sims.items():
-                    _own_scores[gid] = sim
-
-            return genes
-        except Exception:
-            log.debug("cold-tier ΣĒMA retrieval failed", exc_info=True)
-            return []
 
     # ── Persistence ──────────────────────────────────────────────────
 
@@ -2307,7 +1927,7 @@ class KnowledgeStore:
                         gene.epigenetics.model_dump_json(),
                         int(gene.chromatin),
                         int(gene.is_fragment),
-                        sema_vec_to_blob(gene.embedding) if gene.embedding else None,
+                        embedding_to_blob(gene.embedding) if gene.embedding else None,
                         gene.source_id,
                         gene.repo_root,
                         gene.source_kind,
@@ -2404,13 +2024,6 @@ class KnowledgeStore:
                 else:
                     self.checkpoint(_ckpt_mode)
 
-        # Invalidate ΣĒMA caches (new document may have embedding, and
-        # lifecycle tier changes can reshuffle hot/cold tier membership).
-        # Routed through the invalidate_* methods (not a bare None-assign)
-        # so the sema-vectorless auto-gate flags reset too — a bed that
-        # just gained a vector must re-check on its next cache build.
-        self.invalidate_sema_cache()
-        self.invalidate_cold_sema_cache()
         # IDF denominator: a new document changes the count.
         self._invalidate_corpus_size()
 
@@ -2829,7 +2442,6 @@ class KnowledgeStore:
         eg_on = (self._entity_graph_retrieval_enabled if use_entity_graph is None
                  else bool(use_entity_graph))
         if (sr_on or eg_on or self._pki_enabled
-                or self._sema_codec is not None
                 or self._harmonic_batching_enabled):
             return False
         if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
@@ -4725,150 +4337,6 @@ class KnowledgeStore:
                     log.warning("FTS5 query failed", exc_info=True)
                 finally:
                     _sig("fts5", _fts5_t0)
-
-        # ── Tier 4: ΣĒMA semantic retrieval + re-ranking ───────────────
-        # Two modes:
-        #   A) Boost existing candidates (when Tiers 1-3.5 have candidates)
-        #   B) Add new candidates via vector scan (when pool is too small)
-        if self._sema_codec is not None:
-            try:
-                # Council fix (sema vectorless auto-gate): resolve
-                # vectorlessness BEFORE paying the codec.encode() RTT below,
-                # but only on the cycle where Mode B's undersized-pool
-                # trigger would fire anyway (same condition Mode B checks
-                # further down) — this adds no cache-build work on beds
-                # where earlier tiers already fill the pool. If a prior
-                # build already proved zero non-null genes.embedding rows,
-                # or this proactive check just did, _sema_vectorless is now
-                # true and the block below skips encode() + Mode A/B
-                # entirely: neither mode can surface a candidate without a
-                # single stored vector. invalidate_sema_cache() clears the
-                # flag on the next write, so a bed that gains vectors
-                # re-enables automatically.
-                if (
-                    len(gene_scores) < limit // 2
-                    and self._sema_cache is None
-                    and not self._sema_vectorless
-                ):
-                    self._build_sema_cache()
-                elif self._sema_cache is None:
-                    # Full-pool cycle: the cache build above never runs, so
-                    # it can never arm the gate here. Fall back to the
-                    # one-shot LIMIT 1 probe — otherwise a vectorless bed
-                    # whose queries always fill the pool pays the encode()
-                    # RTT forever. No-op once memoized, and a no-op on beds
-                    # with a materialized cache (those provably have vectors).
-                    self._probe_sema_vectorless()
-
-                if not self._sema_vectorless:
-                    # Issue #341 fix: a local keyword-bag string for ΣĒMA's own dense
-                    # encode, kept out of the ``query_text`` parameter name so
-                    # it can't clobber the raw query the rerank seam reads.
-                    _sema_query_text = " ".join(query_terms)
-                    query_vec = self._sema_codec.encode(_sema_query_text)
-                    top_score = max(gene_scores.values()) if gene_scores else 0
-
-                    # Mode A: Boost existing candidates when confidence is weak
-                    _sema_boost_t0 = time.monotonic()
-                    if gene_scores and top_score < 20.0:
-                        existing_ids = list(gene_scores.keys())
-                        # Batched IN-clause — see _iter_in_batches.
-                        sema_rows = []
-                        for _ph, _batch in _iter_in_batches(existing_ids):
-                            sema_rows.extend(cur.execute(
-                                f"SELECT gene_id, embedding FROM genes "
-                                f"WHERE gene_id IN ({_ph}) AND embedding IS NOT NULL",
-                                _batch,
-                            ).fetchall())
-
-                        if sema_rows:
-                            candidates_sema = []
-                            for r in sema_rows:
-                                try:
-                                    vec = decode_embedding(r["embedding"])
-                                    if isinstance(vec, list) and len(vec) == 20:
-                                        candidates_sema.append((r["gene_id"], vec))
-                                except Exception:
-                                    continue
-
-                            if candidates_sema:
-                                nearest = self._sema_codec.nearest(
-                                    query_vec, candidates_sema, k=len(candidates_sema),
-                                )
-                                for gid, sim in nearest:
-                                    if sim > 0.3:
-                                        boost_scale = max(0.5, 1.0 - top_score / 40.0)
-                                        # #202: sema_boost_weight (default 2.0
-                                        # == legacy literal).
-                                        sema_boost = sim * self._sema_boost_weight * boost_scale
-                                        gene_scores[gid] += sema_boost
-                                        tier_contrib.setdefault(gid, {})["sema_boost"] = sema_boost
-                                        # Stage 3: post-fusion additive (re-rank class).
-                                        rerank_additive[gid] = rerank_additive.get(gid, 0.0) + sema_boost
-                                        # Issue #255 (PR-2): mirror into per-class map.
-                                        _sema_cls = rerank_by_class.setdefault("sema_boost", {})
-                                        _sema_cls[gid] = _sema_cls.get(gid, 0.0) + sema_boost
-                    _sig("sema_boost", _sema_boost_t0)
-
-                    # Mode B: Add new candidates when pool is undersized
-                    # Uses pre-materialized numpy cache for fast cosine scan
-                    # instead of deserializing 7K JSON blobs per query.
-                    if len(gene_scores) < limit // 2:
-                        # Build cache on first use (lazy init) — usually
-                        # already built by the proactive vectorless check
-                        # above; this is a no-op then. Kept for the (rare)
-                        # case where the pool shrank between that check and
-                        # here — it never does today, but stays a safe
-                        # belt-and-suspenders lazy init like before this fix.
-                        if self._sema_cache is None:
-                            self._build_sema_cache()
-
-                        if self._sema_cache is not None:
-                            try:
-                                import numpy as np
-                                cache = self._sema_cache
-                                q = np.array(query_vec, dtype=np.float32)
-                                q_norm = np.linalg.norm(q)
-                                if q_norm > 1e-8:
-                                    q = q / q_norm
-                                    # Batch cosine similarity: (N,20) @ (20,) → (N,)
-                                    sims = cache["matrix"] @ q
-                                    # Mask already-scored documents
-                                    existing = set(gene_scores.keys())
-                                    fill_count = limit - len(gene_scores)
-                                    # Get top-k indices
-                                    top_idx = np.argsort(sims)[::-1]
-                                    added = 0
-                                    _sema_cold_ranked: List[Tuple[str, float]] = []
-                                    for idx in top_idx:
-                                        if added >= fill_count:
-                                            break
-                                        gid = cache["gene_ids"][idx]
-                                        sim = float(sims[idx])
-                                        if gid in existing:
-                                            continue
-                                        if sim > 0.4:
-                                            # #202: sema_cold_weight (default
-                                            # 3.0 == legacy literal).
-                                            sema_new = sim * self._sema_cold_weight
-                                            gene_scores[gid] = sema_new
-                                            tier_contrib.setdefault(gid, {})["sema_cold"] = sema_new
-                                            # Stage 3: rank by RAW cosine
-                                            # similarity, not the weight-
-                                            # multiplied score — the
-                                            # multiplier is the additive
-                                            # weight, but rank comes from
-                                            # the cosine ordering itself.
-                                            _sema_cold_ranked.append((gid, sim))
-                                            added += 1
-                                    fuser.add_tier(
-                                        "sema_cold", _sema_cold_ranked,
-                                        weight=self._sema_cold_weight,
-                                    )
-                            except ImportError:
-                                pass  # numpy not available
-            except Exception:
-                log.debug("ΣĒMA retrieval failed, continuing without")
 
         if not gene_scores:
             raise PromoterMismatch("Zero genes matched across all tiers")
@@ -6920,10 +6388,6 @@ class KnowledgeStore:
                     "WHERE gene_id = ?",
                     (gene_id,),
                 )
-        # Document moved hot → cold — both tier caches (and the
-        # sema-vectorless auto-gate flags) are now stale.
-        self.invalidate_sema_cache()
-        self.invalidate_cold_sema_cache()
         log.debug("Moved gene %s to HETEROCHROMATIN (non-destructive)", gene_id)
         return True
 
@@ -7030,10 +6494,6 @@ class KnowledgeStore:
                 raise
 
         if deleted:
-            # Tier caches (and the sema-vectorless auto-gate flags) indexed
-            # the dead gene.
-            self.invalidate_sema_cache()
-            self.invalidate_cold_sema_cache()
             self._invalidate_corpus_size()
             log.debug("Deleted gene %s (+ index, symbol, and edge rows)", gene_id)
         return deleted
