@@ -54,6 +54,26 @@ def test_bm25_search_wrapper_forwards_boosts(monkeypatch):
     assert seen == {"exact_boost": 1.0, "stem_boost": 0.2, "meta_boost": 0.7, "args": ("d", ["a"], 5)}
 
 
+def test_boost_defaults_match_config_everywhere(monkeypatch):
+    """The Python wrapper and the store fallback use the config's boost defaults."""
+    import types
+
+    from cymatix_context.knowledge_store import KnowledgeStore
+
+    seen = {}
+
+    class _Fake:
+        def bm25_search(self, index_dir, terms, limit, **kw):
+            seen.update(kw)
+            return []
+
+    monkeypatch.setattr(native, "_mod", _Fake())
+    native.bm25_search("d", ["a"], 5)
+    assert seen == {"exact_boost": 1.0, "stem_boost": 1.0, "meta_boost": 1.0}
+    bare = types.SimpleNamespace()
+    assert KnowledgeStore._tantivy_boost_kwargs(bare) == {"exact_boost": 1.0, "stem_boost": 1.0, "meta_boost": 1.0}
+
+
 def test_build_wrapper_forwards_schema(monkeypatch):
     seen = {}
 
@@ -72,7 +92,8 @@ def test_config_defaults_and_validation():
     # v2 by default since the 10-bed board (2026-12-07): delivered +160/-42 over 7,039 needles
     assert r.tantivy_schema == "v2"
     assert RetrievalConfig(tantivy_schema="v1").tantivy_schema == "v1"
-    assert (r.tantivy_exact_boost, r.tantivy_stem_boost, r.tantivy_meta_boost) == (1.0, 0.35, 0.5)
+    # equal field weights since the 10-bed joint boost sweep (2026-12-07): delivered +122/-33 vs 1.0/0.35/0.5
+    assert (r.tantivy_exact_boost, r.tantivy_stem_boost, r.tantivy_meta_boost) == (1.0, 1.0, 1.0)
     with pytest.raises(ValueError):
         RetrievalConfig(tantivy_schema="v3")
     with pytest.raises(ValueError):

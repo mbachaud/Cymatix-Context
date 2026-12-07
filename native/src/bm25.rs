@@ -142,8 +142,9 @@ pub struct Boosts {
 
 impl Default for Boosts {
     fn default() -> Self {
-        // e=1.0 s=0.35 m=0.5: the 2026-12-06 lean ERB 947k sweep (tuned on ERB).
-        Boosts { exact: 1.0, stem: 0.35, meta: 0.5 }
+        // Equal weights: the 2026-12-07 10-bed joint boost sweep beat the ERB-tuned
+        // e=1.0 s=0.35 m=0.5 (delivered +122/-33, no bed net-negative).
+        Boosts { exact: 1.0, stem: 1.0, meta: 1.0 }
     }
 }
 

@@ -580,7 +580,7 @@ mod py {
     /// `exact_boost` / `stem_boost` / `meta_boost` weight the fields of a v2
     /// index (0 drops a field); v1 indexes ignore them.
     #[pyfunction]
-    #[pyo3(signature = (index_dir, terms, limit, exact_boost=1.0, stem_boost=0.35, meta_boost=0.5))]
+    #[pyo3(signature = (index_dir, terms, limit, exact_boost=1.0, stem_boost=1.0, meta_boost=1.0))]
     fn bm25_search(
         py: Python<'_>,
         index_dir: String,

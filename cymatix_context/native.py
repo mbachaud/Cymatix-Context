@@ -436,8 +436,8 @@ def bm25_search(
     limit: int,
     *,
     exact_boost: float = 1.0,
-    stem_boost: float = 0.35,
-    meta_boost: float = 0.5,
+    stem_boost: float = 1.0,
+    meta_boost: float = 1.0,
 ) -> Optional[List[Tuple[str, float]]]:
     """Search a Tantivy Block-Max WAND BM25 sidecar index.
 

@@ -1135,14 +1135,16 @@ class RetrievalConfig:
     # query time the schema comes from the index itself, so an existing v1
     # sidecar keeps serving v1 until it is rebuilt. The three boosts weight the
     # v2 fields at query time (0 drops a field) and are ignored by v1 sidecars.
-    # Boosts e=1.0 s=0.35 m=0.5 were picked on the lean ERB 947k bed; the
-    # 10-bed board at those boosts (escape off) gave delivered +160/-42 over
-    # 7,039 needles, 9 beds up or flat, enronqa_padded -2 (BASELINES row
-    # 2026-12-07-tantivy-v2-board). ERB raw r@12 0.743 -> 0.764.
+    # v1 -> v2 at e=1.0 s=0.35 m=0.5 (escape off): delivered +160/-42 over
+    # 7,039 needles on the 10-bed board (BASELINES 2026-12-07-tantivy-v2-board).
+    # Equal weights e=s=m=1.0 since the per-bed boost sweep on the same beds:
+    # delivered +122/-33 vs 0.35/0.5, no bed net-negative, lean ERB +9/-5; raw
+    # search latency unchanged (BASELINES 2026-12-07-tantivy-v2-boosts). Meta
+    # alone above 1.0 helps code/path beds but costs ERB (meta 2.0: -36).
     tantivy_schema: str = "v2"
     tantivy_exact_boost: float = 1.0
-    tantivy_stem_boost: float = 0.35
-    tantivy_meta_boost: float = 0.5
+    tantivy_stem_boost: float = 1.0
+    tantivy_meta_boost: float = 1.0
     # Per-query-class override, same resolution contract as
     # rerank_combinator_by_class above (see resolve_class_flag in
     # retrieval/rerank_combinators.py): an explicit class key wins, else

@@ -7,7 +7,7 @@
   the legacy single field) builds the `.tantivy` sidecar with three fields: `body_exact` (unicode61, as v1),
   `body_stem` (split on punctuation and `_`, English Porter stem) and `meta`
   (gene_id + source_id path parts). `tantivy_exact_boost` /
-  `tantivy_stem_boost` / `tantivy_meta_boost` (1.0 / 0.35 / 0.5) weight the
+  `tantivy_stem_boost` / `tantivy_meta_boost` (1.0 / 1.0 / 1.0) weight the
   fields at query time; v1 sidecars ignore them. The schema is read at build
   time (`rebuild_sidecars`); searches detect it from the index. Raw Tantivy on
   the lean ERB 947k bed: r@12 0.743 → 0.764, p50 61 → 37 ms, with the boosts
@@ -17,7 +17,12 @@
   On the 10-bed board (long-query escape off, v1 vs v2 sidecar on the same
   bed copy) v2 delivered +160/−42 over 7,039 questions: 9 beds up or flat,
   EnronQA padded .888 → .884 (+4/−6), lean ERB 947k .726 → .762; p50 flat or
-  lower everywhere (BASELINES `2026-12-07-tantivy-v2-board`). An existing
+  lower everywhere (BASELINES `2026-12-07-tantivy-v2-board`). That board ran
+  at boosts 1.0 / 0.35 / 0.5, picked on ERB. A per-bed sweep on the same ten
+  beds (14 boost settings) then set equal weights: delivered +122/−33 and
+  r@1 +86/−44 against 1.0 / 0.35 / 0.5, no bed net-negative, lean ERB
+  .762 → .770 (+9/−5); interleaved raw search latency on lean ERB unchanged
+  (p50 29.9 → 29.2 ms) (BASELINES `2026-12-07-tantivy-v2-boosts`). An existing
   sidecar keeps its schema until it is rebuilt; set `tantivy_schema = "v1"`
   and rebuild to go back.
 - **Fixed: Tantivy sidecar builds failed on Windows for larger stores.**

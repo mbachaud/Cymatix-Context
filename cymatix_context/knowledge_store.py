@@ -3665,7 +3665,7 @@ class KnowledgeStore:
 
     def _tantivy_boost_kwargs(self) -> Dict[str, float]:
         """``bm25_search`` field boosts from ``[retrieval] tantivy_*_boost``."""
-        e, s, m = getattr(self, "_tantivy_boosts", (1.0, 0.35, 0.5))
+        e, s, m = getattr(self, "_tantivy_boosts", (1.0, 1.0, 1.0))
         return {"exact_boost": e, "stem_boost": s, "meta_boost": m}
 
     def _bm25_candidate_set(self, query_terms: list[str], size: int) -> set[str] | None:
