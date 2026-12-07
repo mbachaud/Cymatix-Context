@@ -61,7 +61,7 @@ def trained_artifact(tmp_path: Path) -> Path:
     payload = {
         "schema_version": EXPECTED_SCHEMA_VERSION,
         "feat_names": list(FEAT_NAMES),
-        "classifier": clf,
+        "model": fusion_plr.gbdt_to_portable(clf),
         "label_set": "test",
         "cos_threshold": 0.7,
         "auc_mean": 0.99,
@@ -115,10 +115,67 @@ def test_load_raises_on_schema_mismatch(tmp_path: Path):
     joblib.dump({
         "schema_version": EXPECTED_SCHEMA_VERSION + 999,
         "feat_names": list(FEAT_NAMES),
-        "classifier": clf,
+        "model": fusion_plr.gbdt_to_portable(clf),
     }, path)
     with pytest.raises(PLRLoadError, match="schema_version mismatch"):
         StackedPLRFuser.load(path)
+
+
+def test_load_rejects_v1_pickled_estimator(tmp_path: Path):
+    """A v1 payload (sklearn estimator pickled under "classifier") is refused
+    by the schema check rather than scored."""
+    path = tmp_path / "plr.joblib"
+    joblib.dump({
+        "schema_version": 1,
+        "feat_names": list(FEAT_NAMES),
+        "classifier": _toy_classifier(),
+    }, path)
+    with pytest.raises(PLRLoadError, match="schema_version mismatch"):
+        StackedPLRFuser.load(path)
+
+
+def test_load_rejects_feature_count_mismatch(tmp_path: Path):
+    path = tmp_path / "plr.joblib"
+    joblib.dump({
+        "schema_version": EXPECTED_SCHEMA_VERSION,
+        "feat_names": list(FEAT_NAMES[:-1]),
+        "model": fusion_plr.gbdt_to_portable(_toy_classifier()),
+    }, path)
+    with pytest.raises(PLRLoadError, match="features"):
+        StackedPLRFuser.load(path)
+
+
+def test_load_rejects_malformed_model(tmp_path: Path):
+    model = fusion_plr.gbdt_to_portable(_toy_classifier())
+    model["trees"][0]["feature"][0] = 10_000  # split on a nonexistent column
+    path = tmp_path / "plr.joblib"
+    joblib.dump({
+        "schema_version": EXPECTED_SCHEMA_VERSION,
+        "feat_names": list(FEAT_NAMES),
+        "model": model,
+    }, path)
+    with pytest.raises(PLRLoadError, match="malformed portable model"):
+        StackedPLRFuser.load(path)
+
+
+def test_portable_model_matches_sklearn_predict_proba():
+    """gbdt_to_portable + PortableGBDT reproduce the installed sklearn's
+    predict_proba exactly, and reject non-finite input as sklearn does (which
+    query_confidence turns into the neutral 0.5)."""
+    clf = _toy_classifier()
+    port = fusion_plr.PortableGBDT(fusion_plr.gbdt_to_portable(clf))
+    rng = np.random.default_rng(1)
+    X = rng.normal(loc=0.75, scale=1.0, size=(300, len(FEAT_NAMES)))
+    np.testing.assert_array_equal(port.predict_proba(X), clf.predict_proba(X))
+
+    X[0, 3] = np.nan
+    with pytest.raises(ValueError):
+        clf.predict_proba(X[:1])
+    with pytest.raises(ValueError):
+        port.predict_proba(X[:1])
+    fuser = StackedPLRFuser(port, FEAT_NAMES)
+    out = fuser.query_confidence({"fts5": float("nan")})
+    assert out == {"prob_B": 0.5, "logit": 0.0, "score_A": 0.5}
 
 
 def test_load_raises_on_sha256_mismatch(trained_artifact: Path):
