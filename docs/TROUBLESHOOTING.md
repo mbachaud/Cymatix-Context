@@ -122,10 +122,10 @@ want `embeddings` was removed after 0.13.1, #593.)
 
    ```bash
    # Proxy + ingestion only (lean ~150 MB):
-   pip install -e ".[embeddings,cpu]"
+   pip install -e ".[cpu,plr]"
 
    # Proxy + launcher + tray (most desktops):
-   pip install -e ".[embeddings,cpu,launcher,launcher-tray]"
+   pip install -e ".[cpu,plr,launcher,launcher-tray]"
 
    # Everything (~2 GB; pulls torch + headroom + tree-sitter):
    pip install -e ".[all]"
@@ -569,7 +569,7 @@ recent SQLite with FTS5 enabled.
    ```bash
    python -m venv .venv
    source .venv/bin/activate
-   pip install -e ".[embeddings,cpu]"
+   pip install -e ".[cpu,plr]"
    ```
 
 4. Restart cymatix.
@@ -633,7 +633,7 @@ classifier list (lines 21-23) only certifies 3.11-3.13. See
 4. If you must stay on 3.14, install only the extras with binary
    wheels available:
    ```bash
-   pip install -e ".[embeddings,cpu]"   # no torch, no pystray
+   pip install -e ".[cpu,plr]"   # no torch, no pystray
    ```
    The proxy and CPU encoders work; the launcher tray and DeBERTa
    rerank backend will not.

@@ -29,8 +29,8 @@ is the condensed path; the canonical install document with every nuance is
   and `/context` work without it. Verify with
   `curl -s http://localhost:11434/api/tags` — the response must be JSON.
 - **Disk.** A full `[all]` install pulls roughly 2 GB (dominated by `torch`,
-  `sentence-transformers`, `headroom-ai`, tree-sitter parsers). The lean
-  proxy-only path (`embeddings,cpu`) is roughly 150 MB. The knowledge store
+  `headroom-ai`, tree-sitter parsers). The lean
+  proxy-only path (`cpu,plr`) is roughly 150 MB. The knowledge store
   (legacy: genome) grows linearly with corpus size — an 18.5k-document store
   is ~250 MB.
 
@@ -43,7 +43,9 @@ install two or three extras, not `[all]`.
 |---|---|---|
 | *(core)* | HTTP server, `/context`, `/context/packet`, FTS5 retrieval | Always — it is the base wheel |
 | `cpu` | The spaCy NER ingest tagger | You set `[ingestion] tagger_impl = "spacy"`. On 0.13.1 and earlier spaCy is the only tagger, so it is needed for any ingest; after 0.13.1 the default rules tagger needs no extra |
-| `embeddings` | `numpy` + `sentence-transformers`. On 0.13.1 and earlier: the SEMA codec and the BGE-M3 dense recall path, both removed after 0.13.1 (#593). After 0.13.1 it only matters as a way to pull in `torch` + `transformers` for the in-process cross-encoder rerank (`nli` does that more directly) | You enable `[retrieval] rerank_enabled` with a neural `rerank_model` and no `[encoder_daemon] url` |
+| `plr` | `numpy` + `joblib` + `scikit-learn` for the PLR query-confidence head (`[plr] enabled = true` ships on) | You want `plr_confidence` on `/context/packet`; without it the head turns itself off |
+| `rerank` | `torch` + `transformers` for the in-process cross-encoder rerank (the shipped model-free `"coverage"` rerank needs neither) | You set a neural `[retrieval] rerank_model` and no `[encoder_daemon] url` |
+| `embeddings` | **Deprecated alias** (#593): installs `plr` + `rerank`. It used to pull `sentence-transformers` for SEMA and BGE-M3 dense, both removed after 0.13.1 | Never for a new install; name `plr` / `rerank` instead |
 | `mcp` | `python -m cymatix_context.mcp_server` | Claude Code, Codex, Gemini CLI, Antigravity, or any MCP host |
 | `ast` | Tree-sitter chunking for Python / Rust / JS / TS | You ingest source code, not just prose |
 | `nli` | Standalone `torch` + `transformers` for the DeBERTa backend | You flipped the compressor backend to `"deberta"` |
@@ -62,10 +64,9 @@ Two things that have bitten operators:
 - `[all]` does **not** include `launcher-tray` (LGPL), `scorerift`
   (separate package), or `trace-export`. Add `,launcher-tray` explicitly if
   you want the tray.
-- `[embeddings]` transitively pulls `torch`. After 0.13.1 nothing on the
-  default retrieval path needs it: SEMA, the last retrieval feature that
-  used it, was removed (#593). Skip it unless you run the in-process
-  cross-encoder rerank.
+- `[embeddings]` is a deprecated alias (#593) for `[plr]` + `[rerank]`, so it
+  pulls `torch`. Name the extra you need instead; most installs want
+  `[plr]` and not `[rerank]`.
 
 Full matrix with the exact `pyproject.toml` line numbers:
 [`docs/SETUP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/SETUP.md).
@@ -74,9 +75,9 @@ Full matrix with the exact `pyproject.toml` line numbers:
 
 ```bash
 # 1. Install (README's recommended working set)
-pip install "cymatix-context[embeddings,cpu,mcp]"
+pip install "cymatix-context[cpu,mcp,plr]"
 # Betas of the next release (vX.Y.ZbN, cut from the beta branch) are opt-in:
-# pip install --pre "cymatix-context[embeddings,cpu,mcp]"
+# pip install --pre "cymatix-context[cpu,mcp,plr]"
 
 # 2. On 0.13.1 and earlier only: install the spaCy pipeline. pip never pulls
 #    it, and ingest fails without it. After 0.13.1 the default rules tagger
@@ -91,7 +92,7 @@ cymatix query "how does the splice step work?"
 ```
 
 For a headless proxy instead of the CLI, the lean set is
-`pip install -e ".[embeddings,cpu]"` (~150 MB) and then `cymatix-server`.
+`pip install -e ".[cpu,plr]"` (~150 MB) and then `cymatix-server`.
 
 ## First ingest
 

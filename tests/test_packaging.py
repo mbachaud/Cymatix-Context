@@ -50,6 +50,48 @@ def test_sdist_excludes_non_package_trees():
         assert tree in exclude, f"{tree} must be excluded from the sdist"
 
 
+def _names(deps) -> set:
+    """Bare distribution names of a dependency list (no version/marker)."""
+    import re
+
+    return {re.split(r"[<>=!~;\[ ]", d, maxsplit=1)[0].strip().lower() for d in deps}
+
+
+def test_no_extra_pulls_a_retired_encoder_library():
+    """#593: BGE-M3 dense, SPLADE and SEMA are gone; no extra may still pull
+    their libraries."""
+    for name, deps in _extras().items():
+        bad = _names(deps) & {"sentence-transformers", "flagembedding"}
+        assert not bad, f"[{name}] still pulls {sorted(bad)}"
+
+
+def test_plr_extra_has_what_the_plr_head_loads():
+    """[plr] enabled = true ships on; fusion_plr imports numpy + joblib and
+    the pickled model needs scikit-learn to unpickle."""
+    assert {"numpy", "joblib", "scikit-learn"} <= _names(_extras()["plr"])
+
+
+def test_rerank_extra_has_the_cross_encoder_runtime():
+    """The in-process cross-encoder rerank (backends/rerank_backend.py)
+    imports torch + transformers."""
+    assert {"torch", "transformers"} <= _names(_extras()["rerank"])
+
+
+def test_embeddings_alias_keeps_old_installs_whole():
+    """[embeddings] stays one release as a deprecated alias: it installs
+    what it used to provide minus the retired encoder (numpy and torch, via
+    the plr and rerank extras)."""
+    extras = _extras()
+    assert _names(extras["embeddings"]) == (
+        _names(extras["plr"]) | _names(extras["rerank"])
+    )
+
+
+def test_all_extra_covers_plr_and_rerank():
+    extras = _extras()
+    assert _names(extras["plr"]) | _names(extras["rerank"]) <= _names(extras["all"])
+
+
 def test_all_extra_includes_platformdirs():
     """[all] (the meta-extra) keeps the extras-matrix sensible by
     including everything from individual extras."""

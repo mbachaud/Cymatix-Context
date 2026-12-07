@@ -34,8 +34,8 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   'tree_sitter'`, or `cannot import name 'CpuTagger'`.
 - **Fix.** The base wheel ships only the proxy spine; encoders, taggers,
   launcher, and codec live behind extras. Install the set that matches your
-  deployment — `pip install -e ".[embeddings,cpu]"` (lean),
-  `".[embeddings,cpu,launcher,launcher-tray]"` (desktop), or `".[all]"` — and
+  deployment — `pip install -e ".[cpu,plr]"` (lean),
+  `".[cpu,plr,launcher,launcher-tray]"` (desktop), or `".[all]"` — and
   restart. The `cpu` extra and `python -m spacy download en_core_web_sm` are
   needed only with `[ingestion] tagger_impl = "spacy"`, or on 0.13.1 and
   earlier, where spaCy is the only tagger. Verify with
@@ -191,7 +191,7 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
 - **Symptom.** `Could not find a version that satisfies the requirement
   torch`, `Failed building wheel for pystray`, or an import-time segfault.
 - **Fix.** Build a venv on 3.12 or 3.13 and reinstall. If you must stay on
-  3.14, install only `".[embeddings,cpu]"` — the proxy and CPU encoders work,
+  3.14, install only `".[cpu,plr]"` — the proxy and CPU encoders work,
   the tray and the DeBERTa backend do not.
 
 ### Tray icon missing on Linux or macOS

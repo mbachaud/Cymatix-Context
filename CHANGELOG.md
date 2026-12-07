@@ -41,6 +41,17 @@
   isolation curve now point at tag `tombstone/encoders-v0.13.1` for the
   retired arms.
 
+  Packaging: no extra pulls `sentence-transformers` any more (nothing
+  imports it after #593). Two new extras name what is left: `plr` (`numpy`,
+  `joblib`, `scikit-learn`: the PLR packet-confidence head, which ships on
+  but used to have no extra declaring `joblib` or `scikit-learn`) and
+  `rerank` (`torch`, `transformers`: the in-process cross-encoder rerank).
+  `embeddings` stays one release as a deprecated alias for `plr` + `rerank`,
+  so an existing `[embeddings]` install keeps numpy and torch. `all` swaps
+  `sentence-transformers` for `joblib` + `scikit-learn`. The non-required
+  weekly CI job no longer runs `tests/test_sema.py` (deleted in PR D) and now
+  installs `rerank,nli,plr`.
+
 - **Removed: the COVER-edge walk and the Tier-0 path-key index (PKI) (#593,
   PR E).** The W2.1 COVER walk shipped inert and was killed by its own
   receipt (PR #408: walk mass went to hubs, not gold). PKI has been off by

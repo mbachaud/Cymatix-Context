@@ -62,9 +62,9 @@ problem ended up reading this file.
     Without FTS5 the BM25 tier (Tier 5 of the 9-tier fusion scorer)
     is unavailable and `cymatix ingest` will fail at document-table init.
 - **Disk.** A full `pip install -e ".[all]"` pulls roughly 2 GB —
-  dominated by `torch`, `sentence-transformers`, `headroom-ai`, and
+  dominated by `torch`, `headroom-ai`, and
   `tree-sitter` parser binaries. The lean proxy-only path
-  (`embeddings,cpu`) is roughly 150 MB. The knowledge store itself grows linearly
+  (`cpu,plr`) is roughly 150 MB. The knowledge store itself grows linearly
   with corpus size; an 18.5k-document main knowledge store is ~250 MB on disk.
 
 ## Extras decision matrix
@@ -78,10 +78,12 @@ block, lines 39–113.
 | Extra | What it enables | Install when |
 |---|---|---|
 | `accel` ([`pyproject.toml:43`](../pyproject.toml)) | `orjson` fast-path for JSON encode/decode on the `/context` and `/ingest` paths. | Optional perf boost — small but always-on. |
-| `embeddings` ([`pyproject.toml:44`](../pyproject.toml)) | `numpy` + `sentence-transformers`. On 0.13.1 and earlier it powered the SEMA codec (MiniLM 20-dim projection, cold-tier retrieval) and BGE-M3 dense recall; both were removed after 0.13.1 (#593). After that it only pulls `torch` + `transformers` for the in-process cross-encoder rerank (the `nli` extra does that more directly). | You run the cross-encoder rerank in-process (`[retrieval] rerank_enabled` with a neural `rerank_model`, no `[encoder_daemon] url`). |
+| `plr` ([`pyproject.toml`](../pyproject.toml)) | `numpy` + `joblib` + `scikit-learn` for the PLR query-confidence head (`[plr] enabled = true` ships on). | You want `plr_confidence` on `/context/packet`. Without it the head turns itself off. |
+| `rerank` ([`pyproject.toml`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` for the in-process cross-encoder rerank. The shipped model-free `"coverage"` rerank needs neither. | You set a neural `[retrieval] rerank_model` and no `[encoder_daemon] url`. |
+| `embeddings` ([`pyproject.toml`](../pyproject.toml)) | **Deprecated alias** (#593), kept for one release: installs `plr` + `rerank`. It used to pull `sentence-transformers` for the SEMA codec and BGE-M3 dense recall, both removed after 0.13.1. | Never for a new install; name `plr` / `rerank` instead. |
 | `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. After 0.13.1 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
 | `mcp` ([`pyproject.toml:49`](../pyproject.toml)) | `mcp>=2,<3` Python SDK for the MCP shim. Required for `python -m cymatix_context.mcp_server`. | You are integrating with Claude Code, Codex, Gemini CLI, Antigravity, or another MCP host. |
-| `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. If you have `embeddings` already, sentence-transformers transitively pulls torch — you only need this extra for the standalone deberta-only path. |
+| `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. Same libraries as `rerank`. |
 | `otel` ([`pyproject.toml:57`](../pyproject.toml)) | OpenTelemetry SDK + OTLP gRPC exporter + FastAPI instrumentation. Emits metrics, traces, and logs to the OTel collector at `localhost:4317`. | **Silently required by `start-cymatix-tray.bat`**, which sets `CYMATIX_OTEL_ENABLED=1` unconditionally. Without this extra the cymatix server starts and serves `/context`, but emits no telemetry — Grafana dashboards will be empty. See section 5. |
 | `launcher` ([`pyproject.toml:62`](../pyproject.toml)) | `jinja2`, `psutil`, `platformdirs`, `py-cpuinfo`. The `cymatix-launcher` and `cymatix-status` console scripts. | Tray / supervisor flow — required by every flow that uses `start-cymatix-tray.bat`, `setup-cymatix.bat`, `backend-with-otel.bat`, or `launcher-with-otel.bat`. |
 | `launcher-native` ([`pyproject.toml:63`](../pyproject.toml)) | Everything in `launcher` plus `pywebview`. Adds the native-window dashboard (`cymatix-launcher --native`) instead of opening the dashboard in a browser tab. | You want a native desktop window UI but cannot or will not install LGPL dependencies. |
@@ -90,13 +92,13 @@ block, lines 39–113.
 | `scorerift` ([`pyproject.toml:82`](../pyproject.toml)) | The `scorerift` companion package (CD spectroscope bridge). Powers ScoreRift dimensions in the audit pipeline. | You are running the ScoreRift integration. Most operators do not need this. |
 | `codec` ([`pyproject.toml:85`](../pyproject.toml)) | `headroom-ai[proxy,code]>=0.5.21` — Tejas Chopra's CPU-resident semantic compression proxy + dashboard. | You want the Headroom dashboard at `http://127.0.0.1:8787/dashboard` and the tray's "Open Headroom Dashboard" + Start/Restart/Stop menu items. The launcher adopts an already-running headroom proxy on its configured port; otherwise it spawns one. See `[headroom]` in [`cymatix.toml`](../cymatix.toml) lines 163–169. |
 | `dev` ([`pyproject.toml:86`](../pyproject.toml)) | `pytest`, `pytest-asyncio`, `numpy`, `spacy>=3.7`, `hypothesis>=6.0`. | You are a contributor running the test suite. Not for production. |
-| `all` ([`pyproject.toml:90`](../pyproject.toml)) | The full feature surface **minus** `dev` (contributor-only) and **minus** `launcher-tray` (LGPL). Includes `accel`, `embeddings`, `cpu`, `mcp`, `nli`, `otel`, `launcher`, `launcher-native`, `ast`, `codec`. Does NOT include `scorerift` (separate package). | Convenience for "I want everything Apache-2.0-clean and don't care about disk." Pulls ~2 GB. Install `[all,launcher-tray]` if you also want the tray. |
+| `all` ([`pyproject.toml:90`](../pyproject.toml)) | The full feature surface **minus** `dev` (contributor-only) and **minus** `launcher-tray` (LGPL). Includes `accel`, `plr`, `rerank`, `cpu`, `mcp`, `nli`, `otel`, `launcher`, `launcher-native`, `ast`, `codec`. Does NOT include `scorerift` (separate package). | Convenience for "I want everything Apache-2.0-clean and don't care about disk." Pulls ~2 GB. Install `[all,launcher-tray]` if you also want the tray. |
 
 A few notes on the matrix that have bitten operators:
 
 - `[all]` does **not** include `[launcher-tray]`. If you `pip install "cymatix-context[all]"` then run `start-cymatix-tray.bat`, the tray icon will not appear and the launcher falls back to the native window or browser. Add `,launcher-tray` explicitly if you want the tray.
 - `[all]` does **not** include `[scorerift]`. ScoreRift is a separate companion package and stays opt-in.
-- `[embeddings]` transitively pulls `torch`. After 0.13.1 no retrieval tier needs it (SEMA was removed, #593); skip it unless you run the in-process cross-encoder rerank.
+- `[embeddings]` is a deprecated alias (#593): it installs `[plr]` + `[rerank]`, which pulls `torch`. Name the extra you need instead; most installs want `[plr]` and not `[rerank]`.
 - `[codec]` pulls `headroom-ai` which itself has nontrivial dependencies. Only install if you want the Headroom proxy lifecycle.
 
 ## Install workflows
@@ -246,7 +248,7 @@ OpenAI-compatible `/v1/chat/completions` proxy on `:11437`, with no tray
 icon, no supervisor, no observability sidecar. Roughly 150 MB on disk.
 
 ```bash
-pip install -e ".[embeddings,cpu]"
+pip install -e ".[cpu,plr]"
 ```
 
 Add `,mcp` if you also want `python -m cymatix_context.mcp_server` (MCP
@@ -291,7 +293,7 @@ KnowBlock / MissBlock contract.
 Install:
 
 ```bash
-pip install -e ".[embeddings,cpu,mcp]"
+pip install -e ".[cpu,mcp,plr]"
 ```
 
 Run the proxy:
