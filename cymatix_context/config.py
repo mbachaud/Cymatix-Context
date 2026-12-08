@@ -317,6 +317,12 @@ class ServerConfig:
     upstream_timeout: float = 180.0     # Timeout for proxied requests to Ollama. Bumped from 120s on 2026-05-02 — observed Proxy 500s on slow gemma4:e4b GPQA queries at ~125s; 180s gives long-tail generation room without letting truly stuck requests hang. Override per-deployment via [server] in cymatix.toml.
     admin_token: str = ""               # Opt-in bearer token for the admin surface (/admin/*, /ingest, /consolidate). Default "" = no auth — byte-identical to pre-knob behavior. When set, those routes demand "Authorization: Bearer <token>" and 401 otherwise. Loopback bind is NOT auth: any same-host process can reach the port (2026-08-08 audit).
     swap_db_roots: List[str] = field(default_factory=list)  # Opt-in allowlist of directory roots /admin/swap-db may open. Default [] = unrestricted (today's behavior). When non-empty, a swap target resolving (os.path.realpath) outside every root is rejected 403 via os.path.commonpath; a root on a different drive never matches (2026-08-08 audit).
+    require_auth: bool = False          # Fail-closed server auth toggle. When true, every route except /health requires a valid credential (plugin auth or admin_token), and non-loopback bind without auth refuses startup.
+    max_request_bytes: int = 0          # Hard HTTP request body limit in bytes (0 = unlimited). Requests exceeding this limit are rejected with 413.
+    rate_limit_rpm: int = 0             # Sliding-window per-principal/IP HTTP rate limit in requests per minute (0 = disabled). Exceeding returns 429 with Retry-After.
+    cors_allowed_origins: List[str] = field(default_factory=list)  # Explicit CORS allowed origins ([] = no CORS middleware).
+    trusted_hosts: List[str] = field(default_factory=list)         # Explicit Host-header allowlist ([] = unrestricted).
+    trust_proxy_headers: bool = False   # Honor X-Forwarded-For / X-Forwarded-Proto / proxy identity headers when running behind a trusted TLS reverse proxy.
 
 
 @dataclass
@@ -2012,6 +2018,28 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
                 "CYMATIX_SERVER_UPSTREAM_TIMEOUT=%r is not a float — ignoring override",
                 os.environ["CYMATIX_SERVER_UPSTREAM_TIMEOUT"],
             )
+    if os.environ.get("CYMATIX_ADMIN_TOKEN"):
+        cfg.server.admin_token = os.environ["CYMATIX_ADMIN_TOKEN"]
+    if os.environ.get("CYMATIX_SERVER_REQUIRE_AUTH"):
+        cfg.server.require_auth = os.environ["CYMATIX_SERVER_REQUIRE_AUTH"].strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+    if os.environ.get("CYMATIX_SERVER_MAX_REQUEST_BYTES"):
+        try:
+            cfg.server.max_request_bytes = int(os.environ["CYMATIX_SERVER_MAX_REQUEST_BYTES"])
+        except ValueError:
+            log.warning(
+                "CYMATIX_SERVER_MAX_REQUEST_BYTES=%r is not an integer — ignoring override",
+                os.environ["CYMATIX_SERVER_MAX_REQUEST_BYTES"],
+            )
+    if os.environ.get("CYMATIX_SERVER_RATE_LIMIT_RPM"):
+        try:
+            cfg.server.rate_limit_rpm = int(os.environ["CYMATIX_SERVER_RATE_LIMIT_RPM"])
+        except ValueError:
+            log.warning(
+                "CYMATIX_SERVER_RATE_LIMIT_RPM=%r is not an integer — ignoring override",
+                os.environ["CYMATIX_SERVER_RATE_LIMIT_RPM"],
+            )
 
     # Encoder daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
     # an empty/unset env var never disables a toml-configured url; only a
@@ -2167,6 +2195,12 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             ),
             admin_token=str(s.get("admin_token", cfg.server.admin_token)),
             swap_db_roots=list(s.get("swap_db_roots", cfg.server.swap_db_roots)),
+            require_auth=bool(s.get("require_auth", cfg.server.require_auth)),
+            max_request_bytes=int(s.get("max_request_bytes", cfg.server.max_request_bytes)),
+            rate_limit_rpm=int(s.get("rate_limit_rpm", cfg.server.rate_limit_rpm)),
+            cors_allowed_origins=list(s.get("cors_allowed_origins", cfg.server.cors_allowed_origins)),
+            trusted_hosts=list(s.get("trusted_hosts", cfg.server.trusted_hosts)),
+            trust_proxy_headers=bool(s.get("trust_proxy_headers", cfg.server.trust_proxy_headers)),
         )
 
     # Encoder daemon (Fork 1 slice 1) — parsed BEFORE _apply_env_overrides so
