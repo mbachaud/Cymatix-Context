@@ -53,6 +53,47 @@
   "query_window"`. With the default `"summary"` text the same model loses
   (delivered 0.647, r@1 0.226), so set both. No BASELINES row yet; ERB only.
 
+- **feat(security): enterprise plugin seams and opt-in HTTP hardening
+  (#613).** New plugin types in `cymatix_context/plugins/api.py`
+  (`Principal`, `AuthzDecision`, `QueryScope`, `AuditEvent`, `IngestDecision`)
+  and optional hooks (`authenticate`, `authorize`, `retrieval_scope`,
+  `ingest_policy`, `on_audit_event`, `classify_route`, `server_routes`).
+  New `[server]` options, all off by default: `require_auth`,
+  `max_request_bytes`, `rate_limit_rpm`, `cors_allowed_origins` (a wildcard
+  is refused under `require_auth`), `trusted_hosts`. With a scope plugin, a
+  fail-closed `QueryScope` filters every retrieval path, and `/ingest`,
+  `/sessions`, `/hitl/recent` and `/trace/*` are bound to the caller's org.
+  Only the global `admin` role crosses orgs. `org_admin` is held to its own
+  org: it cannot ingest under another org's `org_id` or a party outside its
+  org. An authenticated principal with no `org_id` sees nothing. Nothing
+  changes without a plugin and with the shipped config.
+  **MCP HTTP forward-auth** (`CYMATIX_MCP_FORWARD_AUTH=1`) accepts any bearer
+  token at the MCP layer and leaves validation to the upstream cymatix
+  server. Use it on a non-loopback address only when that server requires
+  auth. A startup check is tracked in #618.
+- **feat(mcp): tool annotations, more install hosts, MCPB builder (#614).**
+  All 25 MCP tools carry `ToolAnnotations` (read-only, destructive,
+  idempotent, open-world hints). `cymatix mcp install` adds `vscode`,
+  `windsurf`, `antigravity`, `qwen-code`, `kimi-code` and `codex`.
+  `scripts/build_mcpb.py` builds and validates Claude Desktop MCPB v0.3
+  archives.
+- **Fixed: PLR confidence was silently off on scikit-learn 1.9 (#617).** The
+  shipped `training/models/stacked_plr.joblib` pickled a scikit-learn 1.8
+  model and failed to load on 1.9 (`No module named '_loss'`), so
+  `/context/packet` never carried `plr_confidence` although `[plr] enabled =
+  true`. The artifact is now schema v2: the same fitted trees stored as plain
+  data and scored with numpy (`PortableGBDT`). It is bit-exact against the
+  old model on 5,001 probe vectors under scikit-learn 1.8.0. Loading no
+  longer needs scikit-learn. v1 artifacts are rejected; convert them with
+  `scripts/pwpc/convert_plr_v1_to_v2.py`.
+- **Fixed: the Rust rerank daemon builds, and `[encoder_daemon] url` stays
+  (#604).** `native/rerank-daemon` did not compile (unpinned `ort` resolved
+  to an incompatible rc). `ort` is now pinned to `=2.0.0-rc.15`,
+  `Cargo.lock` is committed, and CI runs `cargo check --locked` on the
+  crate. Its default port moves 11438 → 11440, because 11438 is the
+  launcher UI. The README names the env var `CYMATIX_ENCODER_URL`.
+  `[encoder_daemon] url` is no longer a deprecated knob, since it is how
+  cymatix reaches this daemon for rerank.
 - **Changed defaults: BM25-dominant fusion and model-free coverage rerank
   (#599, #602).** `[retrieval] fts5_weight = 12.0` (was 3.0),
   `tag_exact_weight = 1.0` (was 3.0), `tag_prefix_weight = 0.5` (was 1.5),
