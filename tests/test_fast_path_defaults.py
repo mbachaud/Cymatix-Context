@@ -94,7 +94,7 @@ def test_build_all_sidecars_stamps_and_builds_both(tmp_path, monkeypatch):
         },
     )
 
-    def _fake_bm25_build(path, out_dir, num_threads=4, heap_mb=512):
+    def _fake_bm25_build(path, out_dir, num_threads=4, heap_mb=512, schema="v1"):
         os.makedirs(out_dir, exist_ok=True)
         (Path(out_dir) / "meta.json").write_text("{}", encoding="utf-8")
         return (1, 0.01)

@@ -1128,6 +1128,23 @@ class RetrievalConfig:
     # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
     long_query_fts5_min_terms: int = 10
     long_query_fts5_fallback: bool = True
+    # Tantivy sidecar schema (native ABI 10). "v2" (default since 2026-12-07) =
+    # body_exact (unicode61) + body_stem (split + English Porter) + meta
+    # (gene_id + source_id path parts). "v1" = the legacy single body field.
+    # Read when a sidecar is BUILT (rebuild_sidecars / build_bm25_index); at
+    # query time the schema comes from the index itself, so an existing v1
+    # sidecar keeps serving v1 until it is rebuilt. The three boosts weight the
+    # v2 fields at query time (0 drops a field) and are ignored by v1 sidecars.
+    # v1 -> v2 at e=1.0 s=0.35 m=0.5 (escape off): delivered +160/-42 over
+    # 7,039 needles on the 10-bed board (BASELINES 2026-12-07-tantivy-v2-board).
+    # Equal weights e=s=m=1.0 since the per-bed boost sweep on the same beds:
+    # delivered +122/-33 vs 0.35/0.5, no bed net-negative, lean ERB +9/-5; raw
+    # search latency unchanged (BASELINES 2026-12-07-tantivy-v2-boosts). Meta
+    # alone above 1.0 helps code/path beds but costs ERB (meta 2.0: -36).
+    tantivy_schema: str = "v2"
+    tantivy_exact_boost: float = 1.0
+    tantivy_stem_boost: float = 1.0
+    tantivy_meta_boost: float = 1.0
     # Per-query-class override, same resolution contract as
     # rerank_combinator_by_class above (see resolve_class_flag in
     # retrieval/rerank_combinators.py): an explicit class key wins, else
@@ -1230,6 +1247,13 @@ class RetrievalConfig:
             raise ValueError(
                 f"[retrieval] rerank_depth must be >= 1, got {self.rerank_depth}"
             )
+        if self.tantivy_schema not in ("v1", "v2"):
+            raise ValueError(
+                f"[retrieval] tantivy_schema must be \"v1\" or \"v2\", got {self.tantivy_schema!r}"
+            )
+        for _name in ("tantivy_exact_boost", "tantivy_stem_boost", "tantivy_meta_boost"):
+            if float(getattr(self, _name)) < 0.0:
+                raise ValueError(f"[retrieval] {_name} must be >= 0, got {getattr(self, _name)}")
 
         # blend_mode="legacy" deprecation (2026-07-13 council 3/3 CONCUR,
         # follow-up to PR #282's default flip legacy -> scale_relative on
@@ -2401,6 +2425,10 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
             long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
             long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
+            tantivy_schema=str(r.get("tantivy_schema", cfg.retrieval.tantivy_schema)),
+            tantivy_exact_boost=float(r.get("tantivy_exact_boost", cfg.retrieval.tantivy_exact_boost)),
+            tantivy_stem_boost=float(r.get("tantivy_stem_boost", cfg.retrieval.tantivy_stem_boost)),
+            tantivy_meta_boost=float(r.get("tantivy_meta_boost", cfg.retrieval.tantivy_meta_boost)),
             rerank_enabled_by_class=dict(
                 r.get(
                     "rerank_enabled_by_class",
