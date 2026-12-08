@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..identity.registry import DEFAULT_HEARTBEAT_INTERVAL_S, DEFAULT_TTL_S
+from .security import NO_ORG_SENTINEL, _PayloadTooLarge, caller_org_constraint
 
 log = logging.getLogger("cymatix.server")
 
@@ -20,11 +21,46 @@ log = logging.getLogger("cymatix.server")
 def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
     """Register session registry and HITL routes on *app*."""
 
+    def _caller_org_constraint(request: Request) -> Optional[str]:
+        return caller_org_constraint(getattr(request.state, "principal", None))
+
+    def _party_org(party_id: str) -> tuple[bool, Optional[str]]:
+        """(party row exists, its org_id or None)."""
+        conn = getattr(getattr(registry, "genome", None), "conn", None)
+        if conn is None:
+            return False, None
+        row = conn.execute("SELECT org_id FROM parties WHERE party_id = ?", (party_id,)).fetchone()
+        return (row is not None), ((row[0] or None) if row is not None else None)
+
+    def _participant_party(participant_id: str) -> Optional[str]:
+        conn = getattr(getattr(registry, "genome", None), "conn", None)
+        if conn is None:
+            return None
+        row = conn.execute(
+            "SELECT party_id FROM participants WHERE participant_id = ?", (participant_id,),
+        ).fetchone()
+        return row[0] if row is not None else None
+
+    def _org_party_ids(org_id: str) -> set[str]:
+        conn = getattr(getattr(registry, "genome", None), "conn", None)
+        if conn is None:
+            return set()
+        try:
+            rows = conn.execute(
+                "SELECT party_id FROM parties WHERE org_id = ?",
+                (org_id,),
+            ).fetchall()
+            return {r[0] for r in rows if r[0]}
+        except Exception:
+            return set()
+
     @app.post("/sessions/register")
     async def session_register_endpoint(request: Request):
         """Register a participant under a party. Trust-on-first-use for party_id."""
         try:
             data = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
 
@@ -65,6 +101,19 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         party_id = party_id_stripped
         handle = handle_stripped
 
+        # An org-bounded caller may register under a party of its own org, or
+        # create a brand-new party that is then linked to its org. It may not
+        # join another org's party or claim an existing party with no org.
+        caller_org = _caller_org_constraint(request)
+        new_party = False
+        if caller_org is not None:
+            if caller_org == NO_ORG_SENTINEL:
+                return JSONResponse({"error": "Authenticated principal lacks org_id"}, status_code=403)
+            exists, party_org = _party_org(party_id)
+            if exists and party_org != caller_org:
+                return JSONResponse({"error": "party_id is not a party of the caller's org"}, status_code=403)
+            new_party = not exists
+
         try:
             participant = registry.register_participant(
                 party_id=party_id,
@@ -80,6 +129,15 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
                 ide_detection_via=data.get("ide_detection_via"),
                 model_id=data.get("model_id"),
             )
+            if new_party:
+                registry.local_org(caller_org)
+                with registry._wlock():
+                    registry.genome.conn.execute(
+                        "UPDATE parties SET org_id = ? WHERE party_id = ? "
+                        "AND (org_id IS NULL OR org_id = '')",
+                        (caller_org, party_id),
+                    )
+                    registry.genome.conn.commit()
         except Exception as exc:
             log.warning("Session register failed: %s", exc, exc_info=True)
             return JSONResponse(
@@ -100,8 +158,23 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         """Update model_id and (optionally) ide_detected on a participant."""
         try:
             data = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+
+        caller_org = _caller_org_constraint(request)
+        if caller_org is not None:
+            conn = getattr(getattr(registry, "genome", None), "conn", None)
+            if conn is not None:
+                row = conn.execute(
+                    "SELECT p.party_id, pa.org_id FROM participants p "
+                    "LEFT JOIN parties pa ON pa.party_id = p.party_id "
+                    "WHERE p.participant_id = ?",
+                    (participant_id,),
+                ).fetchone()
+                if row is None or row[1] != caller_org:
+                    return JSONResponse({"error": "Participant not in caller organization"}, status_code=403)
 
         model_id = data.get("model_id")
         ide_override = data.get("ide_override")
@@ -131,6 +204,19 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         request: Request,
     ):
         """Refresh last_heartbeat for a participant. Returns 404 if unknown."""
+        caller_org = _caller_org_constraint(request)
+        if caller_org is not None:
+            conn = getattr(getattr(registry, "genome", None), "conn", None)
+            if conn is not None:
+                row = conn.execute(
+                    "SELECT p.party_id, pa.org_id FROM participants p "
+                    "LEFT JOIN parties pa ON pa.party_id = p.party_id "
+                    "WHERE p.participant_id = ?",
+                    (participant_id,),
+                ).fetchone()
+                if row is not None and row[1] != caller_org:
+                    return JSONResponse({"error": "Participant not in caller organization"}, status_code=403)
+
         result = registry.heartbeat(participant_id)
         if result is None:
             return JSONResponse(
@@ -143,14 +229,27 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         presence_gene_id: Optional[str] = None
         try:
             body = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             body = None
         if isinstance(body, dict) and body:
+            sec_runtime = getattr(getattr(app, "state", None), "security", None)
+            if sec_runtime is not None and getattr(sec_runtime, "ingest_plugins", None):
+                principal = getattr(request.state, "principal", None)
+                presence_text = "\n".join(
+                    str(body.get(k) or "") for k in ("current_focus", "blocked_on", "notes") if body.get(k)
+                )
+                if presence_text:
+                    dec = sec_runtime.evaluate_ingest_policy(presence_text, "text", None, principal)
+                    if not dec.allowed:
+                        return JSONResponse({"error": dec.reason or "Presence blocked by policy"}, status_code=403)
             try:
+                safe_party = body.get("party_id") if caller_org is None else None
                 presence_gene_id = registry.upsert_presence_gene(
                     participant_id,
                     handle=body.get("handle"),
-                    party_id=body.get("party_id"),
+                    party_id=safe_party,
                     current_focus=body.get("current_focus"),
                     blocked_on=body.get("blocked_on"),
                     in_flight=body.get("in_flight"),
@@ -172,6 +271,7 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
 
     @app.get("/sessions")
     async def session_list_endpoint(
+        request: Request,
         party_id: Optional[str] = None,
         status: str = "active",
         workspace: Optional[str] = None,
@@ -183,6 +283,10 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
                 status_filter=status,
                 workspace_prefix=workspace,
             )
+            caller_org = _caller_org_constraint(request)
+            if caller_org is not None:
+                allowed_parties = _org_party_ids(caller_org)
+                infos = [info for info in infos if info.party_id in allowed_parties]
         except Exception as exc:
             log.warning("Session list failed: %s", exc, exc_info=True)
             return JSONResponse(
@@ -196,12 +300,21 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
 
     @app.get("/sessions/{handle}/recent")
     async def session_recent_endpoint(
+        request: Request,
         handle: str,
         limit: int = 10,
         party_id: Optional[str] = None,
         since: Optional[float] = None,
     ):
         """Return recent documents authored by a handle, chronologically."""
+        query_scope = getattr(request.state, "query_scope", None)
+        principal = getattr(request.state, "principal", None)
+        if (
+            principal is not None
+            and getattr(principal, "auth_method", "anonymous") != "anonymous"
+            and getattr(principal, "party_id", None)
+        ):
+            party_id = principal.party_id
         try:
             genes = registry.get_recent_by_handle(
                 handle=handle,
@@ -209,6 +322,14 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
                 party_id=party_id,
                 since=since,
             )
+            if genes and query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                from ..knowledge_store import filter_gene_ids_by_scope
+                allowed = filter_gene_ids_by_scope(
+                    cymatix.genome.read_conn.cursor(),
+                    (g["gene_id"] for g in genes if g.get("gene_id")),
+                    query_scope,
+                )
+                genes = [g for g in genes if g.get("gene_id") in allowed]
         except Exception as exc:
             log.warning("Session recent failed: %s", exc, exc_info=True)
             return JSONResponse(
@@ -225,12 +346,22 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
 
     @app.get("/context/expand")
     async def context_expand_endpoint(
+        request: Request,
         gene_id: str,
         direction: str = "forward",
         k: int = 5,
         session_id: Optional[str] = None,
     ):
         """1-hop expand from `gene_id`. See cymatix_context/expand.py."""
+        query_scope = getattr(request.state, "query_scope", None)
+        principal = getattr(request.state, "principal", None)
+        eff_session = session_id
+        if (
+            eff_session is not None
+            and principal is not None
+            and getattr(principal, "auth_method", "anonymous") != "anonymous"
+        ):
+            eff_session = f"{principal.org_id or 'default'}:{principal.subject}:{eff_session}"
         try:
             from ..retrieval import expand as _expand
             result = _expand.expand_neighbors(
@@ -238,7 +369,8 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
                 gene_id=gene_id,
                 direction=direction,
                 k=max(1, min(100, int(k))),
-                session_id=session_id,
+                session_id=eff_session,
+                query_scope=query_scope,
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -253,15 +385,31 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
     # -- AI-Consumer Sprint 2: session working-set introspection --
 
     @app.get("/session/{session_id}/manifest")
-    async def session_manifest_endpoint(session_id: str, limit: int = 500):
+    async def session_manifest_endpoint(request: Request, session_id: str, limit: int = 500):
         """List document deliveries recorded for a session."""
+        query_scope = getattr(request.state, "query_scope", None)
+        principal = getattr(request.state, "principal", None)
+        eff_session = session_id
+        if (
+            principal is not None
+            and getattr(principal, "auth_method", "anonymous") != "anonymous"
+        ):
+            eff_session = f"{principal.org_id or 'default'}:{principal.subject}:{session_id}"
         try:
             from ..identity import session_delivery as _sd
             rows = _sd.session_manifest(
                 cymatix.genome.conn,
-                session_id=session_id,
+                session_id=eff_session,
                 limit=max(1, min(5000, int(limit))),
             )
+            if rows and query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                from ..knowledge_store import filter_gene_ids_by_scope
+                allowed = filter_gene_ids_by_scope(
+                    cymatix.genome.read_conn.cursor(),
+                    (r.get("gene_id") for r in rows if r.get("gene_id")),
+                    query_scope,
+                )
+                rows = [r for r in rows if r.get("gene_id") in allowed]
         except Exception as exc:
             log.warning("session_manifest failed: %s", exc, exc_info=True)
             return JSONResponse(
@@ -281,6 +429,8 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         """Record a HITL pause event."""
         try:
             data = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
 
@@ -289,6 +439,22 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
             return JSONResponse(
                 {"error": "pause_type is required"}, status_code=400,
             )
+
+        # Org-bounded callers may only emit for parties (direct, or via the
+        # participant) that already belong to their org.
+        caller_org = _caller_org_constraint(request)
+        if caller_org is not None:
+            parties = []
+            if data.get("participant_id"):
+                parties.append(_participant_party(str(data.get("participant_id"))))
+            if data.get("party_id"):
+                parties.append(str(data.get("party_id")))
+            if not parties or any(
+                p is None or _party_org(p)[1] != caller_org for p in parties
+            ):
+                return JSONResponse(
+                    {"error": "participant/party is not in the caller's org"}, status_code=403,
+                )
 
         try:
             event_id = registry.emit_hitl_event(
@@ -323,6 +489,7 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
 
     @app.get("/hitl/recent")
     async def hitl_recent_endpoint(
+        request: Request,
         party_id: Optional[str] = None,
         participant_id: Optional[str] = None,
         pause_type: Optional[str] = None,
@@ -341,6 +508,10 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
                 until=until,
                 limit=safe_limit,
             )
+            caller_org = _caller_org_constraint(request)
+            if caller_org is not None:
+                allowed_parties = _org_party_ids(caller_org)
+                events = [ev for ev in events if ev.get("party_id") in allowed_parties]
         except Exception as exc:
             log.warning("HITL recent failed: %s", exc, exc_info=True)
             return JSONResponse(

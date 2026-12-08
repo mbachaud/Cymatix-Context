@@ -142,6 +142,7 @@ def expand_neighbors(
     direction: str,
     k: int = 5,
     session_id: Optional[str] = None,
+    query_scope: Any = None,
 ) -> Dict[str, Any]:
     """1-hop neighborhood from `gene_id` in the given direction.
 
@@ -169,6 +170,20 @@ def expand_neighbors(
         )
     if k <= 0:
         k = 5
+
+    if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+        try:
+            seed_doc = genome.get_doc(gene_id, query_scope=query_scope)
+        except TypeError:
+            raise
+        if seed_doc is None:
+            return {
+                "gene_id": gene_id,
+                "direction": direction,
+                "neighbors": [],
+                "count": 0,
+                "skipped_delivered": 0,
+            }
 
     conn = genome.conn
     # Fetch extra candidates so we can still hit k after filtering out
@@ -198,7 +213,12 @@ def expand_neighbors(
                 # log check errored — consumer can still decide to skip.
         # Resolve the document row so we can emit summary + tags.
         try:
-            gene = genome.get_doc(gid)
+            try:
+                gene = genome.get_doc(gid, query_scope=query_scope)
+            except TypeError:
+                if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                    raise
+                gene = genome.get_doc(gid)
         except Exception:
             log.debug("get_gene(%s) failed during expand", gid, exc_info=True)
             gene = None

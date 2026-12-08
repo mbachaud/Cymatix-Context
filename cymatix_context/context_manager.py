@@ -1923,6 +1923,7 @@ class CymatixContextManager:
             db_path,
             build_tagidx=build_tagidx,
             build_tantivy=build_tantivy,
+            tantivy_schema=self.config.retrieval.tantivy_schema,
         )
 
     async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
@@ -2025,6 +2026,7 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """
         Build the active context window for a query.
@@ -2088,6 +2090,7 @@ class CymatixContextManager:
                     caller_model_class=caller_model_class,
                     query_type=query_type,
                     max_genes=max_genes,
+                    query_scope=query_scope,
                 )
         finally:
             _request_timing.reset(_timing_tok)
@@ -2116,6 +2119,7 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """``build_context`` body — see ``build_context`` for the contract."""
         self._maybe_compact()
@@ -2315,6 +2319,7 @@ class CymatixContextManager:
                     query_type=query_type,
                     rerank_combinator=_combinator_override,
                     rerank_override=_rerank_override,
+                    query_scope=query_scope,
                 )
                 with self.genome._last_query_scores_lock:
                     # own_last: what THIS thread's retrieval published. The
@@ -2342,6 +2347,7 @@ class CymatixContextManager:
                         query_type=query_type,
                         rerank_combinator=_combinator_override,
                         rerank_override=_rerank_override,
+                        query_scope=query_scope,
                     )
                     with self.genome._last_query_scores_lock:
                         scores = dict(own_last(self.genome, "last_query_scores") or {})
@@ -2765,6 +2771,7 @@ class CymatixContextManager:
                 query_scores=query_scores,
                 tier_contributions=tier_contribs,
                 party_id=party_id,
+                query_scope=query_scope,
             )
 
         # Annotate window with dynamic budget tier (for telemetry/benchmarks)
@@ -2942,6 +2949,7 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """Async wrapper -- runs the sync pipeline in thread pool."""
         loop = asyncio.get_event_loop()
@@ -2961,6 +2969,7 @@ class CymatixContextManager:
             caller_model_class,
             query_type,
             max_genes,
+            query_scope,
         )
 
     def reset_session_state(self, session_id: Optional[str] = None) -> None:
@@ -3409,6 +3418,7 @@ class CymatixContextManager:
         query_type: Optional[str] = None,
         rerank_combinator: Optional[str] = None,
         rerank_override: Optional[bool] = None,
+        query_scope: Optional[Any] = None,
     ) -> List[Gene]:
         """Query knowledge store + pending buffer for matching documents.
 
@@ -3481,6 +3491,7 @@ class CymatixContextManager:
                     read_only=read_only,
                     rerank_combinator=rerank_combinator,
                     rerank_override=rerank_override,
+                    query_scope=query_scope,
                 )
             else:
                 candidates = self.genome.query_docs(
@@ -3496,19 +3507,24 @@ class CymatixContextManager:
                     rerank_combinator=rerank_combinator,
                     query_text=query_text,
                     rerank_override=rerank_override,
+                    query_scope=query_scope,
                 )
         except PromoterMismatch:
             pass
 
-        # Check pending buffer for recently persisted documents not yet committed
-        with self._pending_lock:
-            for doc in self._pending:
-                doc_domains = set(d.lower() for d in doc.promoter.domains)
-                doc_entities = set(e.lower() for e in doc.promoter.entities)
-                query_terms = set(d.lower() for d in domains + entities)
+        # Check pending buffer for recently persisted documents not yet committed.
+        # Fail-closed: when an active QueryScope restricts retrieval, skip uncommitted
+        # buffer items that lack persisted attribution rows.
+        _scope_restricted = query_scope is not None and not getattr(query_scope, "is_unrestricted", True)
+        if not _scope_restricted:
+            with self._pending_lock:
+                for doc in self._pending:
+                    doc_domains = set(d.lower() for d in doc.promoter.domains)
+                    doc_entities = set(e.lower() for e in doc.promoter.entities)
+                    query_terms = set(d.lower() for d in domains + entities)
 
-                if doc_domains & query_terms or doc_entities & query_terms:
-                    candidates.append(doc)
+                    if doc_domains & query_terms or doc_entities & query_terms:
+                        candidates.append(doc)
 
         # Dedupe
         seen: set[str] = set()
@@ -3553,6 +3569,7 @@ class CymatixContextManager:
                         query_text=query_text,
                         k=k,
                         min_cosine=min_cos,
+                        query_scope=query_scope,
                     )
                     for cg in cold_genes:
                         if cg.gene_id not in seen:
@@ -3703,6 +3720,7 @@ class CymatixContextManager:
         query_scores: Optional[Dict[str, float]] = None,
         tier_contributions: Optional[Dict[str, Dict[str, float]]] = None,
         party_id: Optional[str] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """
         Sort spliced parts, join with dividers, wrap in expressed_context tags.
@@ -3979,7 +3997,16 @@ class CymatixContextManager:
 
             lookup = getattr(self.genome, "get_source_documents", None)
             if sorted_genes and self.config.budget.companion_chunks and callable(lookup):
-                source_docs = lookup([g.source_id for g in sorted_genes if g.source_id], party_id=party_id)
+                try:
+                    source_docs = lookup(
+                        [g.source_id for g in sorted_genes if g.source_id],
+                        party_id=party_id,
+                        query_scope=query_scope,
+                    )
+                except TypeError:
+                    if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                        raise
+                    source_docs = lookup([g.source_id for g in sorted_genes if g.source_id], party_id=party_id)
 
                 def accept_companion(doc):
                     block = render_complete(doc)
@@ -4562,6 +4589,7 @@ class CymatixContextManager:
         *,
         k: int = 3,
         min_cosine: float = 0.4,
+        query_scope: Optional[Any] = None,
     ) -> List[str]:
         """Stage 7 (spec §6) — surface heterochromatin SEMA hits as
         ``refresh_targets`` so the agent can re-ingest archived sources.
@@ -4584,7 +4612,7 @@ class CymatixContextManager:
         """
         try:
             cold_hits = self.genome.query_cold_tier(
-                query, k=k, min_cosine=min_cosine,
+                query, k=k, min_cosine=min_cosine, query_scope=query_scope,
             )
         except Exception:
             log.debug("_cold_tier_peek: query_cold_tier failed", exc_info=True)

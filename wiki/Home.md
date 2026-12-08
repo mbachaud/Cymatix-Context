@@ -35,8 +35,8 @@ path.
   confidence }` (grounded — you may answer) or `miss { reason, escalate_to }`
   (not found — don't answer from the knowledge store).
 - Every `/context` and `/context/packet` response also carries a `packet_id`
-  (body field and `X-Cymatix-Packet-Id` header). With the opt-in `[trace]`
-  section on, the server records a metadata-only event per packet that you
+  (body field and `X-Cymatix-Packet-Id` header). With `[trace]` on (the
+  default), the server records a metadata-only event per packet that you
   can read back by that id
   ([#493](https://github.com/mbachaud/Cymatix-Context/issues/493)).
 - The name comes from the engine's cymatics stage: each term is hashed (MD5)

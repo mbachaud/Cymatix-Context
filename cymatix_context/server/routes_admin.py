@@ -85,9 +85,10 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Resonance introspection endpoint -------------------------------
 
     @app.get("/debug/resonance")
-    async def resonance_endpoint(query: str, k: int = 10, downsample: int = 64):
+    async def resonance_endpoint(request: Request, query: str, k: int = 10, downsample: int = 64):
         import json as _json
 
+        query_scope = getattr(request.state, "query_scope", None)
         try:
             genome = cymatix.genome
             codec = getattr(cymatix, "_sema_codec", None)
@@ -103,6 +104,14 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                     "WHERE embedding IS NOT NULL AND chromatin < 2 "
                     "LIMIT 20000"
                 ).fetchall()
+                if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                    from ..knowledge_store import filter_gene_ids_by_scope
+                    allowed_res = filter_gene_ids_by_scope(
+                        genome.read_conn.cursor(),
+                        (r["gene_id"] for r in rows),
+                        query_scope,
+                    )
+                    rows = [r for r in rows if r["gene_id"] in allowed_res]
                 scored = []
                 for r in rows:
                     try:
@@ -115,7 +124,12 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 top = scored[:k]
 
                 for sim, gid in top:
-                    g = genome.get_doc(gid)
+                    try:
+                        g = genome.get_doc(gid, query_scope=query_scope)
+                    except TypeError:
+                        if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                            raise
+                        g = genome.get_doc(gid)
                     if g is None:
                         continue
                     try:
@@ -187,19 +201,28 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Debug: single-document fetch ---
 
     @app.get("/genes/{gene_id}")
-    async def gene_get_endpoint(gene_id: str):
+    async def gene_get_endpoint(gene_id: str, request: Request):
         """Fetch a single document by ID."""
+        query_scope = getattr(request.state, "query_scope", None)
         try:
-            gene = cymatix.genome.get_doc(gene_id)
+            try:
+                gene = cymatix.genome.get_doc(gene_id, query_scope=query_scope)
+            except TypeError:
+                if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                    raise
+                gene = cymatix.genome.get_doc(gene_id)
         except Exception as exc:
             log.warning("/genes/%s failed: %s", gene_id, exc, exc_info=True)
             return JSONResponse(
                 {"error": f"Gene lookup failed: {exc}"}, status_code=500,
             )
         if gene is None:
+            if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                request.state.audit_reason = "out_of_scope_or_missing"
             return JSONResponse(
                 {"error": f"Unknown gene_id: {gene_id}"}, status_code=404,
             )
+        request.state.audit_resource_ids = (gene_id,)
         return gene.model_dump()
 
     # Rosetta Tier 2 (docs/ROSETTA.md): software-lexicon alias of the
@@ -217,16 +240,25 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Debug: lightweight SEMA neighbors ---
 
     @app.get("/debug/neighbors")
-    async def neighbors_endpoint(query: str, k: int = 10):
+    async def neighbors_endpoint(request: Request, query: str, k: int = 10):
         """Top-k SEMA neighbors for ``query``."""
         import json as _json
 
+        query_scope = getattr(request.state, "query_scope", None)
         try:
             rows = cymatix.genome.read_conn.execute(
                 "SELECT gene_id, embedding FROM genes "
                 "WHERE embedding IS NOT NULL AND chromatin < 2 "
                 "LIMIT 20000"
             ).fetchall()
+            if rows and query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                from ..knowledge_store import filter_gene_ids_by_scope
+                allowed_nb = filter_gene_ids_by_scope(
+                    cymatix.genome.read_conn.cursor(),
+                    (r["gene_id"] for r in rows),
+                    query_scope,
+                )
+                rows = [r for r in rows if r["gene_id"] in allowed_nb]
             if not rows:
                 return {
                     "query": query,
@@ -257,7 +289,12 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
             neighbors: list = []
             for sim, gid in top:
-                g = cymatix.genome.get_doc(gid)
+                try:
+                    g = cymatix.genome.get_doc(gid, query_scope=query_scope)
+                except TypeError:
+                    if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                        raise
+                    g = cymatix.genome.get_doc(gid)
                 if g is None:
                     continue
                 path = None
@@ -283,6 +320,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
     @app.get("/debug/preview")
     async def preview_endpoint(
+        request: Request,
         query: str,
         max_genes: int = 12,
         profile: str = "balanced",
@@ -320,6 +358,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 session_context=None,
                 expand_query=expand_query,
             )
+            query_scope = getattr(request.state, "query_scope", None)
             candidates = cymatix._retrieve(
                 domains=domains,
                 entities=entities,
@@ -327,7 +366,9 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 query_text=query,
                 use_harmonic=use_harmonic,
                 use_sr=use_sr,
+                query_scope=query_scope,
             )
+            request.state.audit_resource_ids = tuple(g.gene_id for g in candidates)
             # Issue #350 (W1.6b): snapshot scores + tier contributions
             # atomically under the writer lock IMMEDIATELY after THIS
             # request's retrieval (request-scoped capture, mirroring
@@ -525,7 +566,10 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Health endpoint ---
 
     @app.get("/health")
-    async def health_endpoint():
+    async def health_endpoint(request: Request):
+        if getattr(config.server, "require_auth", False) and getattr(request.state, "principal", None) is None:
+            return {"status": "ok"}
+
         ribosome_disabled = getattr(cymatix.ribosome.backend, "is_disabled_backend", False)
         ribosome_model = "disabled" if ribosome_disabled else "unknown"
         if not ribosome_disabled and hasattr(cymatix.ribosome, "backend") and hasattr(cymatix.ribosome.backend, "model"):
@@ -730,6 +774,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         import dataclasses
         from .. import __version__
         from .. import native
+        from ..config import deprecated_knobs_set
         from ..lanes import current_lane
 
         dumped = dataclasses.asdict(config)
@@ -747,6 +792,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             "genome": {"path": str(cymatix.genome.path), "total_genes": total_genes,
                        "reader_cache": _reader_cache_status(cymatix.genome)},
             "config": dumped,
+            # Issue #593: retired knobs this process has turned on.
+            "deprecated_knobs_set": deprecated_knobs_set(config),
         }
 
     @app.post("/admin/vacuum", dependencies=_admin_auth)
@@ -939,8 +986,11 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         import os as _os
         import signal as _signal
 
+        from .security import _PayloadTooLarge
         try:
             data = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             data = {}
         actor = data.get("actor") or "unknown"
@@ -975,8 +1025,11 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     @app.post("/admin/announce_restart", dependencies=_admin_auth)
     async def admin_announce_restart(request: Request):
         """Announce an intentional server restart to other sessions."""
+        from .security import _PayloadTooLarge
         try:
             body = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             return JSONResponse(
                 {"error": "Invalid JSON body"},
@@ -1274,16 +1327,16 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         path = data.get("path", "")
         read_only = bool(data.get("read_only", False))
 
-        if not path or not _os.path.exists(path):
-            return JSONResponse(
-                {"error": f"path not found: {path}"}, status_code=400,
-            )
-
         # Opt-in allowlist (2026-08-08 audit): a non-empty [server]
         # swap_db_roots restricts which paths this endpoint may open.
-        # Default [] keeps today's unrestricted behavior.
+        # Validate BEFORE os.path.exists(path) so denied roots cannot probe files.
         roots = [r for r in getattr(config.server, "swap_db_roots", []) if r]
-        if roots:
+        if getattr(config.server, "require_auth", False) and not roots:
+            return JSONResponse(
+                {"error": "[server] swap_db_roots must be configured when require_auth=true"},
+                status_code=403,
+            )
+        if roots and path:
             resolved = _os.path.realpath(path)
             allowed = False
             for root in roots:
@@ -1300,6 +1353,11 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                     {"error": f"path outside [server] swap_db_roots: {path}"},
                     status_code=403,
                 )
+
+        if not path or not _os.path.exists(path):
+            return JSONResponse(
+                {"error": f"path not found: {path}"}, status_code=400,
+            )
 
         t0 = _time.time()
         old_path = str(cymatix.genome.path)

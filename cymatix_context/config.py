@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import warnings
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -316,6 +317,12 @@ class ServerConfig:
     upstream_timeout: float = 180.0     # Timeout for proxied requests to Ollama. Bumped from 120s on 2026-05-02 — observed Proxy 500s on slow gemma4:e4b GPQA queries at ~125s; 180s gives long-tail generation room without letting truly stuck requests hang. Override per-deployment via [server] in cymatix.toml.
     admin_token: str = ""               # Opt-in bearer token for the admin surface (/admin/*, /ingest, /consolidate). Default "" = no auth — byte-identical to pre-knob behavior. When set, those routes demand "Authorization: Bearer <token>" and 401 otherwise. Loopback bind is NOT auth: any same-host process can reach the port (2026-08-08 audit).
     swap_db_roots: List[str] = field(default_factory=list)  # Opt-in allowlist of directory roots /admin/swap-db may open. Default [] = unrestricted (today's behavior). When non-empty, a swap target resolving (os.path.realpath) outside every root is rejected 403 via os.path.commonpath; a root on a different drive never matches (2026-08-08 audit).
+    require_auth: bool = False          # Fail-closed server auth toggle. When true, every route except /health requires a valid credential (plugin auth or admin_token), and non-loopback bind without auth refuses startup.
+    max_request_bytes: int = 0          # Hard HTTP request body limit in bytes (0 = unlimited). Requests exceeding this limit are rejected with 413.
+    rate_limit_rpm: int = 0             # Sliding-window per-principal/IP HTTP rate limit in requests per minute (0 = disabled). Exceeding returns 429 with Retry-After.
+    cors_allowed_origins: List[str] = field(default_factory=list)  # Explicit CORS allowed origins ([] = no CORS middleware).
+    trusted_hosts: List[str] = field(default_factory=list)         # Explicit Host-header allowlist ([] = unrestricted).
+    trust_proxy_headers: bool = False   # Honor X-Forwarded-For / X-Forwarded-Proto / proxy identity headers when running behind a trusted TLS reverse proxy.
 
 
 @dataclass
@@ -400,14 +407,17 @@ class TelemetryConfig:
 
 @dataclass
 class TraceConfig:
-    """[trace] — opt-in packet trace (issue #493, schema v0).
+    """[trace] — packet trace (issue #493, schema v0).
 
     Like [telemetry], env > toml > default is resolved at use time in
     ``telemetry/trace.py`` (``resolve_trace_settings``), so ``load_config``
-    stays env-free. Off by default: with ``enabled = false`` no file or
-    thread is created (``packet_id`` is still minted and returned).
+    stays env-free. ON by default since 2026-10-18 at the "metadata" level
+    (keyed HMAC hashes and ids only, no raw query or chunk text; measured
+    ~0.3 ms/request p50 in docs/specs/packet-trace-v0.md). Set
+    ``enabled = false`` or CYMATIX_TRACE_ENABLED=0 to write nothing
+    (``packet_id`` is still minted and returned).
     """
-    enabled: bool = False               # Master switch (CYMATIX_TRACE_ENABLED)
+    enabled: bool = True                # Master switch (CYMATIX_TRACE_ENABLED)
     level: str = "metadata"             # "off" | "metadata" | "full" (CYMATIX_TRACE_LEVEL)
     path: str = ""                      # Trace dir (CYMATIX_TRACE_PATH). "" = <genome dir>/traces
     hash_chain: bool = False            # Each record carries sha256 of the previous line
@@ -1115,22 +1125,49 @@ class RetrievalConfig:
     # zero candidates is a config error, not a silent no-op.
     rerank_depth: int = 50
     rerank_model: str = "coverage"          # Model-free Rust/Python coverage rerank by default (no neural model loaded)
+    # EXPERIMENTAL opt-in cross-encoder depth cascade (retrieval/xenc_cascade.py).
+    # Empty list = off (the single-shot rerank_depth pass above, unchanged).
+    # e.g. [24, 50, 200]: score fused ranks 1-24, widen to 25-50 and then 51-200
+    # only while the best score is below rerank_cascade_tau; the deepest depth
+    # replaces rerank_depth as the pool width. Ignored for rerank_model "coverage".
+    rerank_cascade_depths: List[int] = field(default_factory=list)
+    # In the scorer's own units: raw logits from the Rust rerank daemon
+    # (3.6 = the #607 harness value for bge-reranker-v2-m3), sigmoid
+    # probabilities from the in-process rerank_backend.
+    rerank_cascade_tau: float = 3.6
+    # Pair text the cross-encoder scores: "summary" = summary [domains]
+    # (#341 form) or "query_window" = [source_id] + query-centred body snippet.
+    rerank_pair_text: str = "summary"
     # Opt-in profile-specific parent-folder entity+period pre-filter for
     # filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12).
     # Keep false for multi-folder email/chat/code corpora.
     filing_scope_enabled: bool = False
     # Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries
-    # with >= N non-stopword terms fall back to FTS5 Porter stemming + OR
-    # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
+    # with >= N BM25 terms read SQLite FTS5 (OR matching over genes_fts, whose
+    # text is source_id + tags + content; default unicode61 tokenizer, NOT
+    # Porter) instead of Tantivy. Default OFF since 2026-12-06: on the lean
+    # ERB 947k bed it fired on 452/470 queries and took p50 150 -> 3,119 ms
+    # (10 workers) for a net -3 delivered needles when off (+7/-10, 0.7319 ->
+    # 0.7255). Opt in per corpus if a paired receipt shows it pays.
     long_query_fts5_min_terms: int = 10
-    long_query_fts5_fallback: bool = True
-    # Opt-in deterministic multi-pass depth cascade for neural cross-encoder
-    # rerankers (e.g. Rust cymatix-rerank-daemon with bge-reranker-v2-m3 FP16).
-    # Pass 1 scores top depths[0] (24); deeper slices (50, 200) run only when
-    # max_logit < depth_cascade_tau_gate.
-    depth_cascade_enabled: bool = False
-    depth_cascade_depths: List[int] = field(default_factory=lambda: [24, 50, 200])
-    depth_cascade_tau_gate: float = 3.6
+    long_query_fts5_fallback: bool = False
+    # Tantivy sidecar schema (native ABI 10). "v2" (default since 2026-12-07) =
+    # body_exact (unicode61) + body_stem (split + English Porter) + meta
+    # (gene_id + source_id path parts). "v1" = the legacy single body field.
+    # Read when a sidecar is BUILT (rebuild_sidecars / build_bm25_index); at
+    # query time the schema comes from the index itself, so an existing v1
+    # sidecar keeps serving v1 until it is rebuilt. The three boosts weight the
+    # v2 fields at query time (0 drops a field) and are ignored by v1 sidecars.
+    # v1 -> v2 at e=1.0 s=0.35 m=0.5 (escape off): delivered +160/-42 over
+    # 7,039 needles on the 10-bed board (BASELINES 2026-12-07-tantivy-v2-board).
+    # Equal weights e=s=m=1.0 since the per-bed boost sweep on the same beds:
+    # delivered +122/-33 vs 0.35/0.5, no bed net-negative, lean ERB +9/-5; raw
+    # search latency unchanged (BASELINES 2026-12-07-tantivy-v2-boosts). Meta
+    # alone above 1.0 helps code/path beds but costs ERB (meta 2.0: -36).
+    tantivy_schema: str = "v2"
+    tantivy_exact_boost: float = 1.0
+    tantivy_stem_boost: float = 1.0
+    tantivy_meta_boost: float = 1.0
     # Per-query-class override, same resolution contract as
     # rerank_combinator_by_class above (see resolve_class_flag in
     # retrieval/rerank_combinators.py): an explicit class key wins, else
@@ -1232,6 +1269,25 @@ class RetrievalConfig:
         if self.rerank_depth < 1:
             raise ValueError(
                 f"[retrieval] rerank_depth must be >= 1, got {self.rerank_depth}"
+            )
+        if self.tantivy_schema not in ("v1", "v2"):
+            raise ValueError(
+                f"[retrieval] tantivy_schema must be \"v1\" or \"v2\", got {self.tantivy_schema!r}"
+            )
+        for _name in ("tantivy_exact_boost", "tantivy_stem_boost", "tantivy_meta_boost"):
+            if float(getattr(self, _name)) < 0.0:
+                raise ValueError(f"[retrieval] {_name} must be >= 0, got {getattr(self, _name)}")
+        _cd = list(self.rerank_cascade_depths or [])
+        if any(int(d) < 1 for d in _cd) or any(b <= a for a, b in zip(_cd, _cd[1:])):
+            raise ValueError(
+                "[retrieval] rerank_cascade_depths must be strictly increasing "
+                f"positive ints, got {self.rerank_cascade_depths!r}"
+            )
+        from .retrieval.xenc_cascade import PAIR_TEXT_MODES
+        if self.rerank_pair_text not in PAIR_TEXT_MODES:
+            raise ValueError(
+                f"[retrieval] rerank_pair_text must be one of {PAIR_TEXT_MODES}, "
+                f"got {self.rerank_pair_text!r}"
             )
 
         # blend_mode="legacy" deprecation (2026-07-13 council 3/3 CONCUR,
@@ -1519,6 +1575,12 @@ class EncoderDaemonConfig:
     ``CYMATIX_ENCODER_URL`` unset, to keep current behavior untouched.
     Timeouts / batch windows / retry cooldowns are env-tunable constants in
     ``encoder_client.py``, not config surface, for this slice.
+
+    The same URL routes the cross-encoder rerank seam
+    (``[retrieval] rerank_enabled``), so it can point at
+    ``native/rerank-daemon`` (#602), which serves ``/encode/rerank`` only. The
+    key is not retired by #593; its dense/SPLADE/SEMA routing goes away with
+    those encoders.
     """
 
     url: str = ""
@@ -1817,6 +1879,69 @@ def _parse_lanes(entries: List[Any]) -> List[LaneConfig]:
     return lanes
 
 
+# ── Retired knobs (issue #593) ──
+# Each knob turns on a path that is off by default, was switched off by a
+# receipt, and is scheduled for removal. The last tree that still has them is
+# the tombstone tag. Setting one still works in this release; it warns once per
+# key per process and is listed by /admin/config-dump.
+RETIRED_KNOBS_TAG = "tombstone/encoders-v0.13.1"
+RETIRED_KNOBS_ISSUE = "#593"
+
+# (dotted key, predicate on the loaded config that says "this knob is in use")
+_RETIRED_KNOBS = (
+    ("retrieval.dense_embedding_enabled", lambda c: bool(c.retrieval.dense_embedding_enabled)),
+    ("ingestion.dense_embed_on_ingest", lambda c: bool(c.ingestion.dense_embed_on_ingest)),
+    ("ingestion.splade_enabled", lambda c: bool(c.ingestion.splade_enabled)),
+    ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
+    # [encoder_daemon] url is NOT retired: it also points the cross-encoder
+    # rerank seam at native/rerank-daemon (#602). Its dense/SPLADE/SEMA
+    # routing goes away with those encoders, which are retired above.
+    ("retrieval.cover_walk_enabled", lambda c: bool(c.retrieval.cover_walk_enabled)),
+    ("retrieval.pki_enabled", lambda c: bool(c.retrieval.pki_enabled)),
+    ("retrieval.fusion_mode", lambda c: c.retrieval.fusion_mode == "additive"),
+    ("retrieval.blend_mode", lambda c: c.retrieval.blend_mode == "legacy"),
+)
+
+_RETIRED_WARNED: set = set()
+
+
+def deprecated_knobs_set(cfg: CymatixConfig) -> List[str]:
+    """Dotted names of retired knobs (issue #593) that *cfg* turns on.
+
+    Empty at defaults. Never raises: a config shape this cannot read is
+    reported as nothing set rather than breaking startup or config-dump.
+    """
+    out: List[str] = []
+    for key, in_use in _RETIRED_KNOBS:
+        try:
+            if in_use(cfg):
+                out.append(key)
+        except AttributeError:
+            log.debug("retired-knob check skipped for %s", key, exc_info=True)
+    return out
+
+
+def _warn_retired_knobs(cfg: CymatixConfig) -> CymatixConfig:
+    """Warn once per process for each retired knob *cfg* turns on; return *cfg*."""
+    for key in deprecated_knobs_set(cfg):
+        if key in _RETIRED_WARNED:
+            continue
+        _RETIRED_WARNED.add(key)
+        msg = (
+            f"{key} is deprecated and will be removed in the next release "
+            f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
+            f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+        )
+        log.warning(msg)
+        warnings.warn(msg, DeprecationWarning, stacklevel=3)
+    return cfg
+
+
+def _reset_retired_warnings() -> None:
+    """Test hook: forget which retired knobs already warned in this process."""
+    _RETIRED_WARNED.clear()
+
+
 def _apply_ingestion_env_overrides(ing: IngestionConfig) -> None:
     """Apply CYMATIX_* fast-path ingestion env overrides (env > toml > default)."""
     if os.environ.get("CYMATIX_TAGGER_IMPL"):
@@ -1893,6 +2018,28 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
                 "CYMATIX_SERVER_UPSTREAM_TIMEOUT=%r is not a float — ignoring override",
                 os.environ["CYMATIX_SERVER_UPSTREAM_TIMEOUT"],
             )
+    if os.environ.get("CYMATIX_ADMIN_TOKEN"):
+        cfg.server.admin_token = os.environ["CYMATIX_ADMIN_TOKEN"]
+    if os.environ.get("CYMATIX_SERVER_REQUIRE_AUTH"):
+        cfg.server.require_auth = os.environ["CYMATIX_SERVER_REQUIRE_AUTH"].strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+    if os.environ.get("CYMATIX_SERVER_MAX_REQUEST_BYTES"):
+        try:
+            cfg.server.max_request_bytes = int(os.environ["CYMATIX_SERVER_MAX_REQUEST_BYTES"])
+        except ValueError:
+            log.warning(
+                "CYMATIX_SERVER_MAX_REQUEST_BYTES=%r is not an integer — ignoring override",
+                os.environ["CYMATIX_SERVER_MAX_REQUEST_BYTES"],
+            )
+    if os.environ.get("CYMATIX_SERVER_RATE_LIMIT_RPM"):
+        try:
+            cfg.server.rate_limit_rpm = int(os.environ["CYMATIX_SERVER_RATE_LIMIT_RPM"])
+        except ValueError:
+            log.warning(
+                "CYMATIX_SERVER_RATE_LIMIT_RPM=%r is not an integer — ignoring override",
+                os.environ["CYMATIX_SERVER_RATE_LIMIT_RPM"],
+            )
 
     # Encoder daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
     # an empty/unset env var never disables a toml-configured url; only a
@@ -1916,14 +2063,14 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
     config_path = Path(path)
     if not config_path.exists():
         log.info("No config file at %s, using defaults", path)
-        return _apply_env_overrides(CymatixConfig())
+        return _warn_retired_knobs(_apply_env_overrides(CymatixConfig()))
 
     with open(config_path, "rb") as f:
         try:
             raw = tomllib.load(f)
         except tomllib.TOMLDecodeError as exc:
             log.error("cymatix.toml is malformed (%s) — using defaults", exc)
-            return _apply_env_overrides(CymatixConfig())
+            return _warn_retired_knobs(_apply_env_overrides(CymatixConfig()))
 
     # Known sections must be tables (#418). Discard malformed shapes before
     # alias resolution so a scalar legacy section cannot hide a valid alias.
@@ -2048,6 +2195,12 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             ),
             admin_token=str(s.get("admin_token", cfg.server.admin_token)),
             swap_db_roots=list(s.get("swap_db_roots", cfg.server.swap_db_roots)),
+            require_auth=bool(s.get("require_auth", cfg.server.require_auth)),
+            max_request_bytes=int(s.get("max_request_bytes", cfg.server.max_request_bytes)),
+            rate_limit_rpm=int(s.get("rate_limit_rpm", cfg.server.rate_limit_rpm)),
+            cors_allowed_origins=list(s.get("cors_allowed_origins", cfg.server.cors_allowed_origins)),
+            trusted_hosts=list(s.get("trusted_hosts", cfg.server.trusted_hosts)),
+            trust_proxy_headers=bool(s.get("trust_proxy_headers", cfg.server.trust_proxy_headers)),
         )
 
     # Encoder daemon (Fork 1 slice 1) — parsed BEFORE _apply_env_overrides so
@@ -2340,12 +2493,16 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             rerank_enabled=bool(r.get("rerank_enabled", cfg.retrieval.rerank_enabled)),
             rerank_depth=int(r.get("rerank_depth", cfg.retrieval.rerank_depth)),
             rerank_model=str(r.get("rerank_model", cfg.retrieval.rerank_model)),
+            rerank_cascade_depths=[int(d) for d in r.get("rerank_cascade_depths", cfg.retrieval.rerank_cascade_depths)],
+            rerank_cascade_tau=float(r.get("rerank_cascade_tau", cfg.retrieval.rerank_cascade_tau)),
+            rerank_pair_text=str(r.get("rerank_pair_text", cfg.retrieval.rerank_pair_text)),
             filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
             long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
             long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
-            depth_cascade_enabled=bool(r.get("depth_cascade_enabled", cfg.retrieval.depth_cascade_enabled)),
-            depth_cascade_depths=[int(x) for x in r.get("depth_cascade_depths", cfg.retrieval.depth_cascade_depths)],
-            depth_cascade_tau_gate=float(r.get("depth_cascade_tau_gate", cfg.retrieval.depth_cascade_tau_gate)),
+            tantivy_schema=str(r.get("tantivy_schema", cfg.retrieval.tantivy_schema)),
+            tantivy_exact_boost=float(r.get("tantivy_exact_boost", cfg.retrieval.tantivy_exact_boost)),
+            tantivy_stem_boost=float(r.get("tantivy_stem_boost", cfg.retrieval.tantivy_stem_boost)),
+            tantivy_meta_boost=float(r.get("tantivy_meta_boost", cfg.retrieval.tantivy_meta_boost)),
             rerank_enabled_by_class=dict(
                 r.get(
                     "rerank_enabled_by_class",
@@ -2687,4 +2844,4 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
         cfg.ingestion.backend = "cpu"
 
     log.info("Config loaded from %s", config_path)
-    return cfg
+    return _warn_retired_knobs(cfg)

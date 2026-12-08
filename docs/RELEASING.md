@@ -236,7 +236,7 @@ Pre-release:
 Final release:
 
 - [ ] Merged-stack witness ladder receipt committed to `beta` with its BASELINES row
-- [ ] Wiki, `CLAUDE.md`, `README.md` and `docs/config-reference.md` describe the shipped defaults
+- [ ] Wiki, `CLAUDE.md`, `README.md` and `docs/config-reference.md` describe the shipped defaults (`python scripts/wiki_drift.py --base <last tag>` lists every changed default and the lines naming it; replace "after <last version>" with the new version; see the `wiki-sync` skill)
 - [ ] CI green on `beta`
 - [ ] `release/vX.Y.Z` cut, `final --version X.Y.Z --write`, `tests/test_version.py` green
 - [ ] PR to `master` green and merged with a merge commit

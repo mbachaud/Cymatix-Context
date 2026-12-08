@@ -2,6 +2,229 @@
 
 ## Unreleased
 
+- **Changed default: long-query FTS5 escape off.** `[retrieval]
+  long_query_fts5_fallback = false` (was true since #599). On the lean ERB
+  947k bed it sent 452 of 470 questions to SQLite FTS5 and raised p50 from
+  150 ms to 3,119 ms at 10 workers (470 questions in 149 s instead of 17 s).
+  Turning it off moved delivered 0.7319 → 0.7255 (+7/−10 needles). FTS5 here
+  does not stem: it uses SQLite's default tokenizer, and the difference from
+  Tantivy is that its text also holds each document's source path and tags.
+  Set it back to true to opt in. BASELINES row
+  `2026-12-06-long-query-escape-off`.
+- **Changed default: new Tantivy sidecars use the v2 multi-field schema
+  (native ABI 10).** `[retrieval] tantivy_schema = "v2"` (default; `"v1"` is
+  the legacy single field) builds the `.tantivy` sidecar with three fields: `body_exact` (unicode61, as v1),
+  `body_stem` (split on punctuation and `_`, English Porter stem) and `meta`
+  (gene_id + source_id path parts). `tantivy_exact_boost` /
+  `tantivy_stem_boost` / `tantivy_meta_boost` (1.0 / 1.0 / 1.0) weight the
+  fields at query time; v1 sidecars ignore them. The schema is read at build
+  time (`rebuild_sidecars`); searches detect it from the index. Raw Tantivy on
+  the lean ERB 947k bed: r@12 0.743 → 0.764, p50 61 → 37 ms, with the boosts
+  tuned on those same needles. The native extension must be rebuilt
+  (ABI 9 → 10). Ported from a prototype in issue #608's session, without its
+  v1 stemmer, phrase boost and top-k term pruning, which measured worse.
+  On the 10-bed board (long-query escape off, v1 vs v2 sidecar on the same
+  bed copy) v2 delivered +160/−42 over 7,039 questions: 9 beds up or flat,
+  EnronQA padded .888 → .884 (+4/−6), lean ERB 947k .726 → .762; p50 flat or
+  lower everywhere (BASELINES `2026-12-07-tantivy-v2-board`). That board ran
+  at boosts 1.0 / 0.35 / 0.5, picked on ERB. A per-bed sweep on the same ten
+  beds (14 boost settings) then set equal weights: delivered +122/−33 and
+  r@1 +86/−44 against 1.0 / 0.35 / 0.5, no bed net-negative, lean ERB
+  .762 → .770 (+9/−5); interleaved raw search latency on lean ERB unchanged
+  (p50 29.9 → 29.2 ms) (BASELINES `2026-12-07-tantivy-v2-boosts`). An existing
+  sidecar keeps its schema until it is rebuilt; set `tantivy_schema = "v1"`
+  and rebuild to go back.
+- **Fixed: Tantivy sidecar builds failed on Windows for larger stores.**
+  Background merge threads outlived the index writer and kept files open, so
+  the swap of the finished sidecar into place raised `WinError 5` (EnronQA
+  padded, 596,707 documents, failed every time). The build now waits for
+  merges before returning.
+- **EXPERIMENTAL opt-in: cross-encoder depth cascade.** `[retrieval]
+  rerank_cascade_depths` (default `[]` = off), `rerank_cascade_tau` (3.6) and
+  `rerank_pair_text` (`"summary"` default, or `"query_window"`). With a
+  cross-encoder named in `rerank_model`, the rerank stage scores fused ranks
+  1–24, then 25–50 and 51–200 only while the best score is below tau; only the
+  scored prefix is reordered. Ignored for `rerank_model = "coverage"`.
+  Defaults leave retrieval unchanged (beta vs this branch: 0 differences on
+  delivered, ranked and packet text over the 470 lean ERB questions).
+  Measured on lean ERB 947k with bge-reranker-v2-m3 through the Rust rerank
+  daemon (`CYMATIX_ENCODER_URL`), one worker: delivered 0.732 → 0.791
+  (+33/−5), r@1 0.494 → 0.615, p50 +317 ms, with `rerank_pair_text =
+  "query_window"`. With the default `"summary"` text the same model loses
+  (delivered 0.647, r@1 0.226), so set both. No BASELINES row yet; ERB only.
+
+- **feat(security): enterprise plugin seams and opt-in HTTP hardening
+  (#613).** New plugin types in `cymatix_context/plugins/api.py`
+  (`Principal`, `AuthzDecision`, `QueryScope`, `AuditEvent`, `IngestDecision`)
+  and optional hooks (`authenticate`, `authorize`, `retrieval_scope`,
+  `ingest_policy`, `on_audit_event`, `classify_route`, `server_routes`).
+  New `[server]` options, all off by default: `require_auth`,
+  `max_request_bytes`, `rate_limit_rpm`, `cors_allowed_origins` (a wildcard
+  is refused under `require_auth`), `trusted_hosts`. With a scope plugin, a
+  fail-closed `QueryScope` filters every retrieval path, and `/ingest`,
+  `/sessions`, `/hitl/recent` and `/trace/*` are bound to the caller's org.
+  Only the global `admin` role crosses orgs. `org_admin` is held to its own
+  org: it cannot ingest, register a session or emit a HITL event under
+  another org's `org_id` or party, or claim an existing party with no org,
+  and it does not pass the `admin_token` gate on global operations
+  (`/admin/*`, `/consolidate`). An authenticated principal with no `org_id`
+  sees nothing. Nothing
+  changes without a plugin and with the shipped config.
+  **MCP HTTP forward-auth** (`CYMATIX_MCP_FORWARD_AUTH=1`) accepts any bearer
+  token at the MCP layer and leaves validation to the upstream cymatix
+  server. Use it on a non-loopback address only when that server requires
+  auth. A startup check is tracked in #618.
+- **feat(mcp): tool annotations, more install hosts, MCPB builder (#614).**
+  All 25 MCP tools carry `ToolAnnotations` (read-only, destructive,
+  idempotent, open-world hints). `cymatix mcp install` adds `vscode`,
+  `windsurf`, `antigravity`, `qwen-code`, `kimi-code` and `codex`.
+  `scripts/build_mcpb.py` builds and validates Claude Desktop MCPB v0.3
+  archives.
+- **Fixed: PLR confidence was silently off on scikit-learn 1.9 (#617).** The
+  shipped `training/models/stacked_plr.joblib` pickled a scikit-learn 1.8
+  model and failed to load on 1.9 (`No module named '_loss'`), so
+  `/context/packet` never carried `plr_confidence` although `[plr] enabled =
+  true`. The artifact is now schema v2: the same fitted trees stored as plain
+  data and scored with numpy (`PortableGBDT`). It is bit-exact against the
+  old model on 5,001 probe vectors under scikit-learn 1.8.0. Loading no
+  longer needs scikit-learn. v1 artifacts are rejected; convert them with
+  `scripts/pwpc/convert_plr_v1_to_v2.py`.
+- **Fixed: the Rust rerank daemon builds, and `[encoder_daemon] url` stays
+  (#604).** `native/rerank-daemon` did not compile (unpinned `ort` resolved
+  to an incompatible rc). `ort` is now pinned to `=2.0.0-rc.15`,
+  `Cargo.lock` is committed, and CI runs `cargo check --locked` on the
+  crate. Its default port moves 11438 → 11440, because 11438 is the
+  launcher UI. The README names the env var `CYMATIX_ENCODER_URL`.
+  `[encoder_daemon] url` is no longer a deprecated knob, since it is how
+  cymatix reaches this daemon for rerank.
+- **Changed defaults: BM25-dominant fusion and model-free coverage rerank
+  (#599, #602).** `[retrieval] fts5_weight = 12.0` (was 3.0),
+  `tag_exact_weight = 1.0` (was 3.0), `tag_prefix_weight = 0.5` (was 1.5),
+  `lex_anchor_weight = 0.75` (was 1.5); `rerank_enabled = true` with
+  `rerank_model = "coverage"` (the stage was off; the coverage entry below
+  predates this flip and still says "Default off"); `long_query_fts5_fallback
+  = true` with `long_query_fts5_min_terms = 10` (queries with 10 or more BM25
+  terms skip a fresh Tantivy sidecar for SQLite FTS5). BM25 terms are now
+  built from the raw query text (#602). New opt-ins, off by default:
+  `[retrieval] filing_scope_enabled`, `[budget] tight_packet_enabled`.
+  Rankings change on every store; set the old values to go back. The wiki
+  (Configuration, Pipeline) now documents these, and
+  `test_caller_model_class`'s pre-Stage-5 archive records the one archived
+  miss that delivers since #602 (idx 10, two JWT documents for "Sum all
+  jwt-related expenses calculated last month.").
+  **Receipt (release witness, BASELINES `2026-12-07-v0132-merged-stack-witness`):**
+  paired per question against the v0.13.1 witness on its 11 beds, the 0.13.2
+  stack delivers +554/−270 on the SQLite FTS5 path. With a fresh v2 Tantivy
+  sidecar, the path `cymatix ingest` now builds, it delivers +587/−221 over 10
+  beds; r@1 rises on all of them. **Two code beds lose:** SWE-bench
+  .638 → .585 and MULoc .484 → .409 on the v2 path (.616 and .416 on FTS5). A
+  diagnostic traced the losses to these changes: reverting them reproduces
+  v0.13.1 exactly on both beds. Reverting the BM25-terms change alone does not
+  recover them on the v2 path and costs other beds (+122/−154 over 10 beds).
+  Tracked in #620.
+
+- **Deprecated: retired encoder paths and killed retrieval arms (#593).**
+  Eight knobs turn on paths that are off by default, each switched off by a
+  receipt, and are scheduled for removal in the next release:
+  `[retrieval] dense_embedding_enabled`, `[ingestion] dense_embed_on_ingest`,
+  `[ingestion] splade_enabled`, `[ingestion] sema_embed_on_ingest`,
+  `[retrieval] cover_walk_enabled`, `[retrieval] pki_enabled`,
+  `[retrieval] fusion_mode = "additive"` and `[retrieval] blend_mode = "legacy"`.
+  `[encoder_daemon] url` (and `CYMATIX_ENCODER_URL`) is not deprecated: it
+  also routes the cross-encoder rerank seam, which `native/rerank-daemon`
+  serves. Its dense, SPLADE and SEMA routing goes away with those encoders.
+  Setting one still works in this release. It now logs a WARNING and raises a
+  `DeprecationWarning` once per key per process, and `/admin/config-dump`
+  lists it under `deprecated_knobs_set`. Nothing changes at defaults or with
+  the shipped `cymatix.toml`. The last tree that still has these paths is tag
+  `tombstone/encoders-v0.13.1` (v0.13.1, `118dcad8`); check it out to
+  reproduce receipts that cite them. Existing stores keep their embedding
+  columns and keep opening unchanged.
+- **feat(ingest): fast-path ingest is the default (#591).** Four new
+  `[ingestion]` keys, all on by default:
+  - `tagger_impl = "rules"` swaps the spaCy pipeline inside the CPU tagger for
+    a regex and word-list tagger (`tagger_rules.py`). On 600 cached ERB
+    chunks it packed 99.0 → 3.1 ms per chunk (32x) and needs no spaCy model.
+    It tags differently: domains matched on 600/600, but mean Jaccard against
+    spaCy was 0.30 for entities and 0.15 for codons. **A store built with the
+    rules tagger is a different bed from a spaCy-built one:** compare beds
+    only after a paired rebuild, and pin `tagger_impl` in receipts. No
+    retrieval A/B receipt for this default is cited yet. Opt back in with
+    `tagger_impl = "spacy"` or `CYMATIX_TAGGER_IMPL=spacy` (needs the `cpu`
+    extra and `en_core_web_sm`). Any other value is an error: in TOML at
+    config load; in the env var, a warning at load and then a `ValueError`
+    at the first tagging.
+  - The other three are read only by the `cymatix ingest` CLI. Server
+    `/ingest`, MCP ingest and `[sync]` are unaffected by them.
+  - `defer_indexes = true` defers the secondary SQLite indexes on a parallel
+    `cymatix ingest` of 50 or more files and rebuilds them once at the end
+    (~2.75x faster writer at depth). `CYMATIX_DEFER_INDEXES=0` or
+    `--no-defer-indexes` disables.
+  - `build_sidecars_on_ingest = true` builds the native `<db>.tagidx` and
+    `<db>.tantivy` sidecars after `cymatix ingest` when `cymatix_native` is
+    installed, and does nothing without it. While `.tantivy` is fresh,
+    query-time BM25 reads it instead of SQLite FTS5 (the v0.13.0 board
+    measured Tantivy against FTS5 per bed), so a store built this way
+    retrieves like the Tantivy column. `CYMATIX_BUILD_SIDECARS=0` or
+    `--no-sidecars` skips the build; `CYMATIX_TANTIVY=0` keeps queries on
+    FTS5.
+  - `ingest_workers = 0` auto-sizes the worker pool for multi-file
+    `cymatix ingest` from the CPU count (was serial); `1` = serial. The store
+    is the same as a serial ingest. Single-file ingest stays in-process.
+- **feat(retrieval): native fast paths on by default (#591).**
+  `CYMATIX_NATIVE_SCAN_WORKERS` now defaults to auto (up to 4 Rust workers
+  for candidate pools of 4,000 or more; was serial). The Tantivy sidecar is
+  used only while fresh: a sidecar built by this release carries a
+  generation stamp, and any later write to the store sends queries back to
+  SQLite FTS5 until the sidecar is rebuilt. Sidecars without a stamp are
+  used as before.
+- **fix(session): delivery elision, TCM and `clean` resets are per explicit
+  `session_id` (#591).** `/context`, `/context/packet` and
+  `/context/refresh-plan` scope elision, TCM drift and `clean: true` resets
+  to the caller's `session_id`, so one agent no longer elides another's
+  documents or wipes its state. **Behaviour change:** the synthetic
+  IP-bucketed session (`[session] synthetic_session_enabled`) is now used
+  only for query-log bucketing. A request without a `session_id` gets no
+  delivery elision and no TCM bonus; pass a `session_id` to keep elision
+  across turns. A `clean` request without a `session_id` still resets every
+  session.
+- **feat(trace): packet trace is on by default (#592).** `[trace] enabled`
+  defaults to `true` at the `metadata` level (keyed HMAC hashes, ids, ranks
+  and timings, no raw query or chunk text), measured at ~0.3 ms per request
+  p50 (`docs/specs/packet-trace-v0.md`). Traces go to `<genome dir>/traces`.
+  Turn it off with `[trace] enabled = false` or `CYMATIX_TRACE_ENABLED` set
+  to anything but `1`. The ablation ladder still traces only with
+  `--trace-dir`.
+- **feat(bed): opt-in file-level tag dedup for lean beds (#592).**
+  `KnowledgeStore(file_tags=True)`, or `CYMATIX_BFM_FILE_TAGS=1` in the bench
+  builder, skips a `promoter_index` (kind, tag) row already indexed for the
+  same source file, and works with deferred secondary indexes. A
+  constructor and bench knob, not a TOML key; off by default.
+
+- **fix(retrieval): packet order no longer depends on earlier queries.** Each
+  manager held one Temporal Context Model (TCM) context, drifted by every
+  `build_context` call from every caller (read-only included), and its bonus
+  re-sorts the top-k after the `max_genes` cut. So the ORDER of
+  `expressed_gene_ids` depended on whatever the process had run before: on
+  coir_csn_ruby, 79/400 needles reordered when the same needles ran in reverse
+  (adjacent swaps; set and every rank metric unchanged). TCM drift is now kept
+  per `session_id` (least recently used dropped past 256 sessions); a call
+  without a `session_id` gets no TCM bonus and drifts nothing, and one
+  session's history no longer reorders another session's packet.
+  `reset_session_state()` drops every session's context; `/fingerprint` and
+  the admin refiner calls are sessionless and so TCM-free. Ladder repro after
+  the fix: serial vs reversed 0/400 differ. Bench callers (ladder, witness)
+  pass no session, so their delivered order changes vs earlier receipts. The
+  v0.13.1 11-bed board re-run on the fix (`b2eb3e91`, same config, env and
+  native extension) against the v0.13.1 witness receipts (`ba0d3819`): delivered
+  SET identical on all 6,509 questions; delivered rate, r@12 and every rank
+  field identical on every bed (ERB 947k delivered 0.6809); only order moved —
+  722/6,509 questions (`delivered_gene_ids`), 60 of them with a different
+  `delivered_gold_rank` (LoCoMo 179/2378, CodeRAG solutions 92/663, CoSQA
+  90/500, CodeRAG docs 83/709, FinanceBench 15/150, EnronQA v2 84/500,
+  SWE-bench 10/489, MULoc 38/680, EnronQA padded 47/500, ERB 947k 38/470,
+  ERB 947k lean 46/470).
+
 ## 0.13.1 (2026-12-04)
 
 - **Release gate: merged-stack witness PASS, exact on all 11 beds.** The

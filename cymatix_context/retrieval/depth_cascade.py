@@ -9,17 +9,24 @@ into top-12 and tight sub-1 invalid-extra packets without any LLM rephrasing:
 
 100% deterministic: every candidate is scored at most once, and high-confidence
 Pass-1 hits exit immediately with zero extra passes.
+
+EXPERIMENTAL offline helper: nothing in the request pipeline calls it and it
+has no config knobs. The pipeline cascade is ``[retrieval]
+rerank_cascade_depths`` / ``rerank_cascade_tau`` (``xenc_cascade.py``); this
+helper reuses that slice loop (``run_cascade``) and adds the
+``AdaptiveNeuralPolicy`` tight-packet pick on top, for harness use.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, List, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from .tight_packet import (
     AdaptiveNeuralDecision,
     AdaptiveNeuralPolicy,
     select_adaptive_neural_packet,
 )
+from .xenc_cascade import run_cascade
 
 
 @dataclass(frozen=True)
@@ -61,38 +68,25 @@ def run_depth_cascade(
         empty_dec = AdaptiveNeuralDecision([], 0, "abstain", -10.0)
         return DepthCascadeResult([], [], empty_dec, 0, 0, -10.0, [])
 
-    pool_ids: List[str] = []
-    pool_logits: List[float] = []
-    pool_ranks: List[int] = []
+    ids = list(all_candidate_ids)
     pass_max_logits: List[float] = []
-    prev_end = 0
-    passes_used = 0
-    max_logit = -1e9
 
-    for pass_idx, depth in enumerate(config.depths):
-        if depth <= prev_end or prev_end >= len(all_candidate_ids):
-            break
-        if pass_idx > 0 and max_logit >= config.tau_gate:
-            break
+    def _score_slice(start: int, end: int, pass_idx: int) -> Optional[List[float]]:
+        got = score_fn(query, fetch_texts_fn(ids[start:end], pass_idx))
+        if got is None or len(got) != end - start:
+            return None
+        out = [float(s) for s in got]
+        prior = pass_max_logits[-1] if pass_max_logits else float("-inf")
+        pass_max_logits.append(max(prior, max(out)))
+        return out
 
-        slice_ids = list(all_candidate_ids[prev_end:depth])
-        if not slice_ids:
-            break
-
-        passes_used += 1
-        texts = fetch_texts_fn(slice_ids, pass_idx)
-        logits = score_fn(query, texts)
-
-        for offset, (gid, lg) in enumerate(zip(slice_ids, logits)):
-            lf = float(lg)
-            pool_ids.append(gid)
-            pool_logits.append(lf)
-            pool_ranks.append(prev_end + offset + 1)
-            if lf > max_logit:
-                max_logit = lf
-
-        pass_max_logits.append(max_logit)
-        prev_end = depth
+    # Same slicing and stop rule as the pipeline cascade (rerank_cascade_*).
+    res = run_cascade(len(ids), config.depths, config.tau_gate, _score_slice)
+    pool_ids = ids[: res.scored]
+    pool_logits = res.scores
+    pool_ranks = list(range(1, res.scored + 1))
+    passes_used = res.passes
+    max_logit = max(pool_logits) if pool_logits else -10.0
 
     order = sorted(range(len(pool_ids)), key=lambda i: -pool_logits[i])
     ranked_ids = [pool_ids[i] for i in order[: config.top_k]]
@@ -111,6 +105,6 @@ def run_depth_cascade(
         tight_decision=tight_dec,
         passes_used=passes_used,
         total_scored=len(pool_ids),
-        max_logit=max_logit if pool_logits else -10.0,
+        max_logit=max_logit,
         pass_max_logits=pass_max_logits,
     )

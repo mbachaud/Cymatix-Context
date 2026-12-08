@@ -35,7 +35,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from .request_scoped import LastQueryValue, own_last
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .genome import Genome
 from .hardware import sqlite_memory_budget
@@ -937,6 +937,12 @@ class ShardRouter:
         # (use_harmonic, etc.). Pass it explicitly into route() and each
         # shard.query_docs() instead. None (default / arm off) is inert.
         query_type = kwargs.pop("query_type", None)
+        query_scope = kwargs.pop("query_scope", None)
+        if query_scope is not None and getattr(query_scope, "deny_all", False):
+            with self._last_query_scores_lock:
+                self.last_query_scores = {}
+                self.last_tier_contributions = {}
+            return []
         shard_names = self.route(domains, entities, query_type)
         # #209 phase 1: shard-router fan-out + discrimination telemetry.
         # fanout = shards consulted for this query; discrimination =
@@ -1053,9 +1059,12 @@ class ShardRouter:
                     party_id=party_id,
                     read_only=read_only,
                     query_type=query_type,
+                    query_scope=query_scope,
                     **kwargs,
                 )
             except TypeError:
+                if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                    raise
                 # Kwarg mismatch with an older KnowledgeStore schema — fall back to
                 # the minimal signature so a stale shard still contributes.
                 log.warning(
@@ -1445,6 +1454,7 @@ class ShardRouter:
                 merged=merged,
                 merged_tier=merged_tier,
                 limit=limit,
+                query_scope=query_scope,
             )
         except Exception:
             log.warning(
@@ -1476,6 +1486,7 @@ class ShardRouter:
         merged: Dict[str, Gene],
         merged_tier: Dict[str, Dict[str, float]],
         limit: int,
+        query_scope: Any = None,
     ) -> List[str]:
         """Pull 1-hop harmonic-link neighbours from across shards.
 
@@ -1618,7 +1629,11 @@ class ShardRouter:
                     promoted.add(gid)
                     continue
                 try:
-                    doc = shard.get_doc(gid)
+                    doc = (
+                        shard.get_doc(gid)
+                        if query_scope is None
+                        else shard.get_doc(gid, query_scope=query_scope)
+                    )
                 except Exception:
                     log.debug(
                         "co-activation: get_doc(%s) failed", gid,
