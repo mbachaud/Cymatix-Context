@@ -35,7 +35,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from .request_scoped import LastQueryValue, own_last
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .genome import Genome
 from .hardware import sqlite_memory_budget
@@ -1629,7 +1629,11 @@ class ShardRouter:
                     promoted.add(gid)
                     continue
                 try:
-                    doc = shard.get_doc(gid, query_scope=query_scope)
+                    doc = (
+                        shard.get_doc(gid)
+                        if query_scope is None
+                        else shard.get_doc(gid, query_scope=query_scope)
+                    )
                 except Exception:
                     log.debug(
                         "co-activation: get_doc(%s) failed", gid,

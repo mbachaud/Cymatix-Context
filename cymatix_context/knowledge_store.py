@@ -2135,7 +2135,13 @@ class KnowledgeStore:
             # Fetch full Document objects (content is preserved thanks to C.1)
             genes: List[Gene] = []
             for gid in selected_ids:
-                gene = self.get_doc(gid, query_scope=query_scope)
+                # Pass the scope only when set, so unscoped callers keep the
+                # pre-scope get_doc(gid) signature.
+                gene = (
+                    self.get_doc(gid)
+                    if query_scope is None
+                    else self.get_doc(gid, query_scope=query_scope)
+                )
                 if gene is not None:
                     genes.append(gene)
 

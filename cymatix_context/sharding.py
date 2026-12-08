@@ -437,6 +437,8 @@ class ShardedGenomeAdapter:
         except Exception:
             log.warning("get_doc: shard %s unavailable", row["shard_name"], exc_info=True)
             return None
+        if query_scope is None:
+            return shard.get_doc(gene_id)
         return shard.get_doc(gene_id, query_scope=query_scope)
 
     # Back-compat alias for callers still using the pre-R3 name.
@@ -465,8 +467,11 @@ class ShardedGenomeAdapter:
         documents = {}
         for name, scoped in sorted(owners.items()):
             shard = self._router._open_shard(name)
+            # Forward the scope only when set: unscoped calls keep the
+            # pre-scope shard signature.
+            scope_kw = {} if query_scope is None else {"query_scope": query_scope}
             for doc in shard.get_source_documents(
-                sorted(scoped), party_id=party_id, query_scope=query_scope,
+                sorted(scoped), party_id=party_id, **scope_kw,
             ):
                 if doc.source_id in scoped:
                     documents.setdefault(doc.gene_id, doc)
