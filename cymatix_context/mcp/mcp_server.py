@@ -125,6 +125,7 @@ from typing import Any, Dict, List, Optional
 # submodule so the test guards (`importorskip("mcp.server.mcpserver")`) track
 # exactly what this module needs. See docs/design/2026-08-16-mcp-2x-migration.md.
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 from ..schemas import CALLER_MODEL_CLASS_DEFAULT, CallerModelClass
 
@@ -219,6 +220,9 @@ _identity_headers: "contextvars.ContextVar[Dict[str, str]]" = contextvars.Contex
 _http_transport: "contextvars.ContextVar[bool]" = contextvars.ContextVar(
     "cymatix_mcp_http_transport", default=False
 )
+_forwarded_auth_header: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar(
+    "cymatix_mcp_forwarded_auth", default=None
+)
 
 
 def _apply_http_session_policy(body: Dict[str, Any], session_id: Optional[str]) -> None:
@@ -292,9 +296,16 @@ mcp = MCPServer("cymatix")
 
 def _request_headers(has_body: bool) -> Dict[str, str]:
     headers = {"Content-Type": "application/json"} if has_body else {}
-    # The server's optional [server] admin_token guards /ingest,
-    # /consolidate and /admin/*; without it those tools 401.
-    token = os.environ.get("CYMATIX_ADMIN_TOKEN", "").strip()
+    forwarded = _forwarded_auth_header.get()
+    if forwarded:
+        headers["Authorization"] = forwarded
+        return headers
+    # The server's optional [server] admin_token (or CYMATIX_API_TOKEN) guards
+    # protected routes; without it those tools 401 when auth is enabled.
+    token = (
+        os.environ.get("CYMATIX_API_TOKEN", "").strip()
+        or os.environ.get("CYMATIX_ADMIN_TOKEN", "").strip()
+    )
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -493,12 +504,47 @@ def _default_ingest_identity() -> Dict[str, Any]:
     return payload
 
 
+_READ_ONLY_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+# cymatix_context / cymatix_document_query are safe user reads (no delete/write
+# intent), but stdio session delivery elision + access telemetry make repeated
+# invocations non-idempotent.
+_RETRIEVAL_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+_WRITE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+_IDEMPOTENT_WRITE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_ADMIN_SWAP_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+
+
 # ── Tool: cymatix_context ──────────────────────────────────────────────
 # The main retrieval path — MCP hosts call this to get a compressed
 # context window for a query. Returns the same shape as /context,
 # minus streaming (MCP tools are one-shot).
 
-@mcp.tool()
+@mcp.tool(annotations=_RETRIEVAL_ANNOTATIONS)
 def cymatix_context(
     query: str,
     decoder_mode: Optional[str] = None,
@@ -550,7 +596,7 @@ def cymatix_context(
 # Use this when the agent needs to decide whether to act on retrieved
 # evidence OR reread the source first.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_context_packet(
     query: str,
     task_type: str = "explain",
@@ -584,7 +630,7 @@ def cymatix_context_packet(
 
 # ── Tool: cymatix_refresh_targets ──────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_refresh_targets(
     query: str,
     task_type: str = "edit",
@@ -609,7 +655,7 @@ def cymatix_refresh_targets(
 
 # ── Tool: cymatix_stats ────────────────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_stats() -> Dict[str, Any]:
     """Return knowledge store health + size stats.
 
@@ -622,7 +668,7 @@ def cymatix_stats() -> Dict[str, Any]:
 
 # ── Tool: cymatix_ingest ───────────────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_ANNOTATIONS)
 def cymatix_ingest(
     content: str,
     content_type: str = "text",
@@ -656,7 +702,7 @@ def cymatix_ingest(
 
 # ── Tool: cymatix_resonance ────────────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_resonance(query: str, k: int = 10, downsample: int = 64) -> Dict[str, Any]:
     """Four-primitive introspection view for `query`.
 
@@ -678,7 +724,7 @@ def cymatix_resonance(query: str, k: int = 10, downsample: int = 64) -> Dict[str
 # this surface lets Claude Code / Desktop / Antigravity emit events
 # without HTTP client boilerplate on their side.
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_ANNOTATIONS)
 def cymatix_hitl_emit(
     pause_type: str,
     task_context: Optional[str] = None,
@@ -747,7 +793,7 @@ def cymatix_hitl_emit(
 # clients ask "has this operator been flagging events recently?"
 # without a separate HTTP client.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_hitl_recent(
     party_id: Optional[str] = None,
     pause_type: Optional[str] = None,
@@ -783,7 +829,7 @@ def cymatix_hitl_recent(
 # List active participants in the session registry. Lets MCP clients
 # see peers -- "who else is working under this party right now?"
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_sessions_list(
     party_id: Optional[str] = None,
     status: str = "active",
@@ -815,7 +861,7 @@ def cymatix_sessions_list(
 # reliable broadcast channel -- short notes surface here regardless of
 # how much code/spec material lives in the knowledge store.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_session_recent(
     handle: str,
     limit: int = 10,
@@ -845,7 +891,7 @@ def cymatix_session_recent(
 # Trigger session memory consolidation. Distills the session buffer
 # into consolidated knowledge documents.
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_ANNOTATIONS)
 def cymatix_consolidate() -> Dict[str, Any]:
     """Consolidate the current session buffer into long-term knowledge documents.
 
@@ -864,7 +910,7 @@ def cymatix_consolidate() -> Dict[str, Any]:
 # heavier) -- useful for "is the server reachable / compressor configured?"
 # checks without pulling full knowledge store aggregates.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_health() -> Dict[str, Any]:
     """Compressor model, document count, upstream URL, and overall status.
 
@@ -879,7 +925,7 @@ def cymatix_health() -> Dict[str, Any]:
 # Hot-swap the knowledge store .db file without restarting the server.
 # Useful for bench runs and multi-tenant exploration.
 
-@mcp.tool()
+@mcp.tool(annotations=_ADMIN_SWAP_ANNOTATIONS)
 def cymatix_swap_db(
     path: str,
     read_only: bool = False,
@@ -909,7 +955,7 @@ def cymatix_swap_db(
 # session after cymatix_health so the dashboard can display the model
 # in the agent badge tooltip.
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT_WRITE_ANNOTATIONS)
 def cymatix_announce(
     model_id: str,
     ide_override: Optional[str] = None,
@@ -949,7 +995,7 @@ def cymatix_announce(
 # Session + lifetime token counters, exact-from-upstream when possible,
 # char-estimate fallback. Surfaces cymatix's cost/savings story.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_metrics_tokens() -> Dict[str, Any]:
     """Token counters for the current session and lifetime.
 
@@ -967,7 +1013,7 @@ def cymatix_metrics_tokens() -> Dict[str, Any]:
 # which remain server-side only (writes are better done via cymatix_ingest
 # or direct HTTP from a privileged client).
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_bridge_status() -> Dict[str, Any]:
     """Federation bridge status: shared_dir, inbox count, signal list.
 
@@ -983,7 +1029,7 @@ def cymatix_bridge_status() -> Dict[str, Any]:
 # Fetch a single document by ID. Indispensable for debugging retrieval
 # results -- "what were this document's tags? what's the content?"
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_gene_get(gene_id: str) -> Dict[str, Any]:
     """Fetch a single document by ID (legacy name — prefer cymatix_document_get).
 
@@ -1004,7 +1050,7 @@ def cymatix_gene_get(gene_id: str) -> Dict[str, Any]:
 # the caller only wants "what's near this query in SEMA space?" without
 # the cymatic spectrum / harmonic edges.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
     """Top-k SEMA neighbors for a query (light version of cymatix_resonance) (legacy name — prefer cymatix_document_neighbors).
 
@@ -1025,7 +1071,7 @@ def cymatix_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
 # SKIPS the expensive splice step. Answers "what WOULD be in the context
 # window?" without paying full /context cost (no compressor calls).
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_splice_preview(query: str, max_genes: int = 12) -> Dict[str, Any]:
     """Preview which documents WOULD be selected for a query's context window (legacy name — prefer cymatix_document_preview).
 
@@ -1049,7 +1095,7 @@ def cymatix_splice_preview(query: str, max_genes: int = 12) -> Dict[str, Any]:
     return _http("GET", path)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_fingerprint(
     query: str,
     max_results: Optional[int] = None,
@@ -1072,7 +1118,7 @@ def cymatix_fingerprint(
 #
 # Lexicon: see docs/ROSETTA.md for the full biology<->software map.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_get(document_id: str) -> Dict[str, Any]:
     """Fetch a single document by ID. Canonical alias for ``cymatix_gene_get``.
 
@@ -1085,7 +1131,7 @@ def cymatix_document_get(document_id: str) -> Dict[str, Any]:
     return _http("GET", f"/genes/{urllib.request.quote(document_id)}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_RETRIEVAL_ANNOTATIONS)
 def cymatix_document_query(
     query: str,
     decoder_mode: Optional[str] = None,
@@ -1130,7 +1176,7 @@ def cymatix_document_query(
     return _unwrap_context_list(_http("POST", "/context", body))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_preview(query: str, max_docs: int = 12) -> Dict[str, Any]:
     """Preview which documents WOULD be selected for a query. Canonical
     alias for ``cymatix_splice_preview``.
@@ -1149,7 +1195,7 @@ def cymatix_document_preview(query: str, max_docs: int = 12) -> Dict[str, Any]:
     return _http("GET", path)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_fingerprint(
     query: str,
     max_results: Optional[int] = None,
@@ -1164,7 +1210,7 @@ def cymatix_document_fingerprint(
     return _http("POST", "/fingerprint", body)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
     """Top-k co-activation neighbors for a query. Canonical alias for
     ``cymatix_neighbors``.
@@ -1479,23 +1525,26 @@ async def _send_status(send, status: int, body: bytes) -> None:
 class _IdentityASGI:
     """ASGI wrapper: optional bearer-token gate, and per-request identity."""
 
-    def __init__(self, inner: Any, token: Optional[str] = None) -> None:
+    def __init__(self, inner: Any, token: Optional[str] = None, forward_auth: bool = False) -> None:
         self.inner = inner
         self._token = token
+        self._forward_auth = forward_auth
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
 
     def _authorized(self, scope) -> bool:
-        if not self._token:
+        if not self._token and not self._forward_auth:
             return True
         for name, value in scope.get("headers", []):
             if bytes(name).lower() == b"authorization":
                 parts = bytes(value).decode("latin-1").split(None, 1)
                 if len(parts) == 2 and parts[0].lower() == "bearer":
-                    return hmac.compare_digest(
-                        parts[1].strip().encode("utf-8"), self._token.encode("utf-8")
-                    )
+                    if self._token:
+                        return hmac.compare_digest(
+                            parts[1].strip().encode("utf-8"), self._token.encode("utf-8")
+                        )
+                    return bool(parts[1].strip())
         return False
 
     async def __call__(self, scope, receive, send) -> None:
@@ -1507,9 +1556,17 @@ class _IdentityASGI:
             return
         token = _identity_headers.set(_parse_identity_headers(scope.get("headers", [])))
         flag = _http_transport.set(True)
+        fwd_token = None
+        if os.environ.get("CYMATIX_MCP_FORWARD_AUTH", "").strip().lower() in ("1", "true", "yes", "on"):
+            for name, value in scope.get("headers", []):
+                if bytes(name).lower() == b"authorization":
+                    fwd_token = _forwarded_auth_header.set(bytes(value).decode("latin-1"))
+                    break
         try:
             await self.inner(scope, receive, send)
         finally:
+            if fwd_token is not None:
+                _forwarded_auth_header.reset(fwd_token)
             _http_transport.reset(flag)
             _identity_headers.reset(token)
 
@@ -1518,16 +1575,24 @@ def build_http_app() -> Any:
     """Streamable-HTTP ASGI app for the current tool surface (stateless)."""
     from mcp.server.transport_security import TransportSecuritySettings
 
+    allowed_hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+    allowed_origins = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
+    extra_hosts = os.environ.get("CYMATIX_MCP_ALLOWED_HOSTS", "").strip()
+    if extra_hosts:
+        allowed_hosts.extend(h.strip() for h in extra_hosts.split(",") if h.strip())
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*"],
-        allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
     )
     inner = mcp.streamable_http_app(
         stateless_http=True, json_response=True, transport_security=security
     )
     token = os.environ.get("CYMATIX_MCP_HTTP_TOKEN", "").strip() or None
-    return _IdentityASGI(inner, token)
+    forward_auth = os.environ.get("CYMATIX_MCP_FORWARD_AUTH", "").strip().lower() in (
+        "1", "true", "yes", "on"
+    )
+    return _IdentityASGI(inner, token, forward_auth=forward_auth)
 
 
 def serve_http(
@@ -1537,10 +1602,21 @@ def serve_http(
     host: str = "127.0.0.1",
     upstream_url: Optional[str] = None,
 ) -> None:
-    """Serve the MCP tools over streamable HTTP, loopback only."""
+    """Serve the MCP tools over streamable HTTP (loopback by default)."""
     global CYMATIX_URL
-    if host != "127.0.0.1":
-        raise ValueError("non-loopback MCP HTTP binds are not supported")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        allow_non_loopback = os.environ.get("CYMATIX_MCP_ALLOW_NON_LOOPBACK", "").strip().lower() in (
+            "1", "true", "yes", "on"
+        )
+        http_token = os.environ.get("CYMATIX_MCP_HTTP_TOKEN", "").strip()
+        forward_auth = os.environ.get("CYMATIX_MCP_FORWARD_AUTH", "").strip().lower() in (
+            "1", "true", "yes", "on"
+        )
+        if not allow_non_loopback or (not http_token and not forward_auth):
+            raise ValueError(
+                "non-loopback MCP HTTP binds require CYMATIX_MCP_ALLOW_NON_LOOPBACK=1 "
+                "and CYMATIX_MCP_HTTP_TOKEN or CYMATIX_MCP_FORWARD_AUTH=1"
+            )
     import uvicorn
 
     logging.basicConfig(

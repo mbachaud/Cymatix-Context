@@ -16,19 +16,18 @@ One SQLite knowledge store on your own machine, a seven-stage pipeline, and an e
 
 ## Get started
 
-Python 3.11+. The core install is dependency-light (FastAPI + SQLite, no torch); extras add what you turn on — `cpu` (spaCy ingest tagging), `mcp`, `embeddings` (opt-in dense recall, pulls torch), `ast`, `otel`, `plugins` (signature checks for directory plugins), `launcher-tray`, `all`. Full extras matrix, GPU detection, and three worked workflows: [Getting Started](https://github.com/mbachaud/Cymatix-Context/wiki/Getting-Started) · [docs/SETUP.md](docs/SETUP.md).
+Python 3.11+. The core install is dependency-light (FastAPI + SQLite, no torch) and runs the fast rules-based ingest tagger out of the box — no spaCy download required. Extras add what you turn on — `cpu` (optional legacy spaCy NER tagger), `mcp`, `embeddings` (opt-in dense recall, pulls torch), `ast`, `otel`, `plugins` (signature checks for directory plugins), `launcher-tray`, `all`. A multi-file `cymatix ingest` sizes its worker pool to the machine and, on parallel runs of 50 or more files, defers secondary indexes to the end; when the Rust native extension (`cymatix_native`) is installed, it then builds the `.tagidx` + `.tantivy` retrieval sidecars. (These ingest defaults and the rules tagger are on `beta`, from 0.13.2; the 0.13.1 release on PyPI still tags with spaCy, see below.) Full extras matrix, GPU detection, and three worked workflows: [Getting Started](https://github.com/mbachaud/Cymatix-Context/wiki/Getting-Started) · [docs/SETUP.md](docs/SETUP.md).
 
 ```bash
-pip install "cymatix-context[cpu,mcp]"               # recommended working set, no torch
-python -m spacy download en_core_web_sm              # ingest tagger model
+pip install "cymatix-context[mcp]"                   # fast rules tagger + MCP, no torch or spaCy
 
-cymatix ingest path/to/your/project/ --recursive     # 1. build the store
+cymatix ingest path/to/your/project/ --recursive     # 1. build the store (+ Rust sidecars if installed)
 cymatix query "how does the splice step work?"       # 2. ask it — no server
 cymatix packet "edit the splice step" --task-type edit --json   # 3. agent bundle
 cymatix-server                                       # 4. proxy on 127.0.0.1:11437
 ```
 
-Dense recall is off by default since 2026-08-15 ([receipts](docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md)); add the `embeddings` extra only if you opt back in.
+On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: install `cymatix-context[cpu,mcp]` and run `python -m spacy download en_core_web_sm`. From 0.13.2, opt back into the spaCy tagger by installing `cymatix-context[cpu]`, running that download, and setting `[ingestion] tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). The two taggers write different tags, so re-ingest after switching; every benchmark bed below was built with spaCy. Dense recall is off by default since 2026-08-15 ([receipts](docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md)); add the `embeddings` extra only if you opt back in.
 
 ## Proof
 
@@ -48,9 +47,28 @@ Three numbers, each with a receipt:
 
 The 7,000 budget is a characters-over-four estimate, so a full 12-seat packet runs about 19% over it. The shipped default cuts about a third of these queries to 6 seats (#430), so its real average is at or below the 12-seat row. See the [write-up](docs/benchmarks/2026-09-29-packet-token-cost.md) and its [receipt](https://github.com/mbachaud/Cymatix-Context/blob/e3825e4b0463069e5d23f4d0a9f429f9ba7d651e/benchmarks/dogfood/erb/receipts/packet_token_cost_947k_2026-09-29.json). Multi-turn session delivery elides documents a session has already received; its savings are an **unverified design estimate** pending the `cymatix_session_tokens_saved_total` counter.
 
-**Internal benchmark board (retrieval layer, shipped defaults).** Every row is one committed receipt; beds differ, so compare rows only down a column's meaning, never as one averaged score. *Delivered* = gold document inside the delivered window; *r@12* = gold in the top-12 score map; *final r@12* = gold in the top-12 final order. *Retrieval p50 / p95* are retrieval-only CPU wall times on **AMD Ryzen 7 5800X, 48 GB DDR4, Samsung 980 Pro 1 TB NVMe** (RTX 3080 Ti installed; retrieval runs 100% CPU-only; Kompress OFF, `CYMATIX_NATIVE_SCAN_WORKERS=4`, `idx_genes_id_chromatin` + `idx_genes_authority`, Rust ABI v6 SQLite FTS5, `PYTHONHASHSEED=0`, `CYMATIX_DISABLE_LEARN=1`). *Tantivy* columns are the opt-in ABI v8 Block-Max WAND BM25 sidecar (`<db>.tantivy`, v0.13.0+, PR #560) on the same host, config and needles, from the 2026-12-02 v0.13.0 board run (one FTS5 receipt and one Tantivy receipt per bed, linked in the last column).
+**Highlighted benchmarks (retrieval layer).** Most widely known benchmarks from our internal and public-dataset boards. Every row is backed by a committed receipt; beds differ, so never average across rows. *Delivered* = gold document inside the delivered window; *r@12* = gold in the top-12 score map; *final r@12* = gold in the top-12 final order (not leaderboard nDCG@10). All runs are 100% CPU-only on **AMD Ryzen 7 5800X, 48 GB DDR4, Samsung 980 Pro 1 TB NVMe**.
 
-| Corpus | Lane | n | Delivered | r@12 | Final r@12 | Retrieval p50 | Retrieval p95 | Tantivy delivered (opt-in) | Tantivy p50 (opt-in) | Receipt |
+| Benchmark | Lane | n | Delivered | r@12 | Latency p50 | Notes / Receipt |
+|---|---|---:|---:|---:|---:|---|
+| **EnterpriseRAG-Bench (947k)** | enterprise docs | 470 | **0.668** (FTS5) · **0.655** (Tantivy) | 0.681 | 3.55 s (FTS5) · **1.32 s** (Tantivy) | Single-stream; [v6 cover](benchmarks/native/receipts/erb470_kompress_off_native_v6_cover_2026-12-01.json), [Tantivy](benchmarks/native/receipts/board10_v0130_erb947k_tantivy_2026-12-02.json) |
+| **SWE-bench** | code localization | 489 | **0.599** (FTS5) · **0.526** (Tantivy) | 0.638 | 310.5 ms (FTS5) · **138.9 ms** (Tantivy) | Single-stream; [FTS5](benchmarks/native/receipts/board10_v0130_swebench_fts5_2026-12-02.json) · [Tantivy](benchmarks/native/receipts/board10_v0130_swebench_tantivy_2026-12-02.json) |
+| **FinanceBench** | financial filings | 150 | **0.153** (FTS5) · **0.133** (Tantivy) | 0.153 | 162.9 ms (FTS5) · **87.8 ms** (Tantivy) | Single-stream; [FTS5](benchmarks/native/receipts/board10_v0130_financebench_fts5_2026-12-02.json) · [Tantivy](benchmarks/native/receipts/board10_v0130_financebench_tantivy_2026-12-02.json) |
+| **LoCoMo** | conversation memory | 2,378 | **0.435** (FTS5) · **0.461** (Tantivy) | 0.486 | 10.3 ms (FTS5) · **9.1 ms** (Tantivy) | Single-stream; [FTS5](benchmarks/native/receipts/board10_v0130_locomo_fts5_2026-12-02.json) · [Tantivy](benchmarks/native/receipts/board10_v0130_locomo_tantivy_2026-12-02.json) |
+| **MultiHop-RAG** | multi-hop QA | 2,255 | **0.971** | 0.971 | 25.1 ms (10 workers) | v0.13.1 + `.tagidx`; [extbench receipt](benchmarks/native/receipts/extbench_board_2026-12-04.json) |
+| **MuSiQue** | multi-hop QA | 2,417 | **0.818** | 0.820 | 22.4 ms (10 workers) | v0.13.1 + `.tagidx`; [extbench receipt](benchmarks/native/receipts/extbench_board_2026-12-04.json) |
+| **LongMemEval-S** | long-term memory | 470 | **0.979** | 0.979 | 16.6 ms † | Standard per-question protocol (145–170 chunks/bed); [extbench receipt](benchmarks/native/receipts/extbench_board_2026-12-04.json) |
+| **BRIGHT** *(12 domains)* | reasoning retrieval | 1,384 | **0.077–0.569** | 0.077–0.569 | 33.1 ms – 2.13 s (10 workers) | Top: Earth Science **0.569**, StackOverflow **0.410**, Robotics **0.396**; weakest: TheoremQA **0.077**; [extbench receipt](benchmarks/native/receipts/extbench_board_2026-12-04.json) |
+| **CoIR** *(19 tasks)* | code retrieval | 161,708 | **0.030–0.844** | 0.030–0.844 | 17.8 ms – 1.53 s (10 workers) | Top: CodeSearchNet Python **0.844**, CodeTrans DL **0.811**, CodeFeedback single **0.754**, CSN Go **0.723**, StackOverflow QA **0.705**; weakest: APPS **0.030**; [extbench receipt](benchmarks/native/receipts/extbench_board_2026-12-04.json) |
+
+<details>
+<summary><strong>More benchmarks</strong> — full 11-bed internal board (FTS5 + Tantivy) and all 34 external public beds (12 BRIGHT domains, 19 CoIR tasks, MultiHop-RAG, MuSiQue, LongMemEval-S)</summary>
+
+<br>
+
+**Internal benchmark board (retrieval layer, shipped defaults).** Every row is one committed receipt; beds differ, so compare rows only down a column's meaning, never as one averaged score. *Delivered* = gold document inside the delivered window; *r@12* = gold in the top-12 score map; *final r@12* = gold in the top-12 final order. *Retrieval p50 / p95* are retrieval-only CPU wall times on **AMD Ryzen 7 5800X, 48 GB DDR4, Samsung 980 Pro 1 TB NVMe** (RTX 3080 Ti installed; retrieval runs 100% CPU-only; Kompress OFF, `CYMATIX_NATIVE_SCAN_WORKERS=4`, `idx_genes_id_chromatin` + `idx_genes_authority`, Rust ABI v6 SQLite FTS5, `PYTHONHASHSEED=0`, `CYMATIX_DISABLE_LEARN=1`). *Tantivy* columns are the ABI v8 Block-Max WAND BM25 sidecar (`<db>.tantivy`, v0.13.0+, PR #560) on the same host, config and needles, from the 2026-12-02 v0.13.0 board run (one FTS5 receipt and one Tantivy receipt per bed, linked in the last column).
+
+| Corpus | Lane | n | Delivered | r@12 | Final r@12 | Retrieval p50 | Retrieval p95 | Tantivy delivered | Tantivy p50 | Receipt |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | EnterpriseRAG-Bench, 947,531 chunks | enterprise docs | 470 | **0.668** | 0.681 | 0.683 | **3.55 s** | 6.15 s | 0.655 (+19/−25) | **1.32 s** | [v6 cover](benchmarks/native/receipts/erb470_kompress_off_native_v6_cover_2026-12-01.json) (reproduces [v0.10.0 witness](https://github.com/mbachaud/Cymatix-Context/blob/e3825e4b0463069e5d23f4d0a9f429f9ba7d651e/benchmarks/dogfood/receipts/sweep_v0100_witness_947k_2026-09-29.json), 0/470 diffs); v0.13.0 [FTS5](benchmarks/native/receipts/board10_v0130_erb947k_fts5_2026-12-02.json) · [Tantivy](benchmarks/native/receipts/board10_v0130_erb947k_tantivy_2026-12-02.json) |
 | EnterpriseRAG-Bench, 100k carve | enterprise docs | 141 | **0.667** | 0.702 | 0.702 | — | — | — | — | [ladder](https://github.com/mbachaud/Cymatix-Context/blob/e3825e4b0463069e5d23f4d0a9f429f9ba7d651e/benchmarks/dogfood/erb/receipts/ladder_erb100k_beta_seed0_2026-09-04.json) |
@@ -64,9 +82,63 @@ The 7,000 budget is a characters-over-four estimate, so a full 12-seat packet ru
 | CosQA | code search | 500 | **0.286** | 0.362 | 0.358 | **11.6 ms** | 15.5 ms | **0.306** (+42/−32) | **9.1 ms** | [v6 cover](benchmarks/native/receipts/board_cosqa_native_v6_cover_2026-12-01.json); v0.13.0 [FTS5](benchmarks/native/receipts/board10_v0130_cosqa_fts5_2026-12-02.json) · [Tantivy](benchmarks/native/receipts/board10_v0130_cosqa_tantivy_2026-12-02.json) |
 | CodeRAG-Bench, library docs | code docs | 709 | **0.212** | 0.227 | 0.227 | **124.2 ms** | 230.7 ms | **0.238** (+47/−28) | **82.4 ms** | [v6 cover](benchmarks/native/receipts/board_coderag_docs_native_v6_cover_2026-12-01.json); v0.13.0 [FTS5](benchmarks/native/receipts/board10_v0130_coderag_docs_fts5_2026-12-02.json) · [Tantivy](benchmarks/native/receipts/board10_v0130_coderag_docs_tantivy_2026-12-02.json) |
 
-*Opt-in Tantivy note (v0.13.0+, PR #560):* building `<db>.tantivy` with `native.bm25_build_from_sqlite` took 18.5 s on the 947k ERB bed. *Tantivy delivered* shows paired needle gains/losses against the FTS5 arm on the same needles. The sidecar raises delivered recall on 6 of 10 corpora (LoCoMo +2.6 pp, CodeRAG docs +2.7 pp, CosQA +2.0 pp, EnronQA v2 +1.2 pp, CodeRAG solutions +0.5 pp, EnronQA padded +0.4 pp). It trails SQLite FTS5 on the other four (MULoc −7.8 pp, SWE-bench −7.4 pp, FinanceBench −2.0 pp, ERB 947k −1.3 pp), mostly on long code-issue queries, which PR #560 attributes to Tantivy's `ln(1+…)` IDF and quantized `fieldnorm`. Shipped defaults stay on SQLite FTS5 unless the sidecar is built. † The MULoc and EnronQA padded runs shared the host with an ingest profiling job, so treat those two Tantivy latencies as upper bounds.
+*Tantivy sidecar note (v0.13.0+, PR #560):* building `<db>.tantivy` with `native.bm25_build_from_sqlite` took 18.5 s on the 947k ERB bed. *Tantivy delivered* shows paired needle gains/losses against the FTS5 arm on the same needles. The sidecar raises delivered recall on 6 of 10 corpora (LoCoMo +2.6 pp, CodeRAG docs +2.7 pp, CosQA +2.0 pp, EnronQA v2 +1.2 pp, CodeRAG solutions +0.5 pp, EnronQA padded +0.4 pp) and cuts p50 latency 2–3×. It trails SQLite FTS5 on the other four (MULoc −7.8 pp, SWE-bench −7.4 pp, FinanceBench −2.0 pp, ERB 947k −1.3 pp), mostly on long code-issue queries, which PR #560 attributes to Tantivy's `ln(1+…)` IDF and quantized `fieldnorm`. From 0.13.2, `cymatix ingest` builds both sidecars by default when `cymatix_native` is installed, so a store built that way retrieves like the Tantivy column while `.tantivy` is fresh; any later write sends queries back to SQLite FTS5 until the next `cymatix ingest`. `CYMATIX_TANTIVY=0` keeps queries on FTS5 even with a sidecar on disk; `--no-sidecars` skips the build but leaves an existing sidecar in place. † The MULoc and EnronQA padded runs shared the host with an ingest profiling job, so treat those two Tantivy latencies as upper bounds.
 
 The 947k row is the v0.10.0 release witness (`a5a5dbef`). It exactly reproduces the v0.9.2 witness, which in turn exactly reproduced the frozen floor-12 reference. The v0.11.1, v0.11.2, v0.11.3 and v0.11.4 release witnesses each reproduced it again (EXACT_REPRODUCE, +0/−0 delivered; v0.11.3 and v0.11.4 ran with packet tracing on). v0.11.4 was never tagged or published to PyPI; its contents shipped in v0.12.0. v0.12.0 has no witness row: the owner waived it, and three of its changes touch the retrieval path (#537 per-thread score read-back, #536 serialized `:memory:` connection, #533 `corpus_size()` memo invalidation). #537 and #536 state that single-threaded and file-backed results are unchanged, and #533 changes only queries run within 60 s of an in-process write, but treat v0.12.0 retrieval numbers as unwitnessed until a row lands in BASELINES.md. Their raw ladders live in the private receipts archive; the rows in [BASELINES.md](docs/benchmarks/BASELINES.md) record commit, config hash and bed identity. The other rows are the beta witness sweep at `21606a0` (2026-09-04, shipped `cymatix.toml`, `PYTHONHASHSEED=0`, `CYMATIX_DISABLE_LEARN=1`). The 2026-12-01 v6 cover receipts re-ran every row on the native path, and the 2026-12-02 v0.13.0 board run (`9c89fe14`, ABI 8, shipped `cymatix.toml`, Kompress OFF) reproduced all ten v6 rows exactly: identical delivered lists on every needle. That clears the v0.12.0 caveat above for v0.13.0. Receipt links point at commit `e3825e4b`, the last commit that tracked the receipt trees before they moved to the archive. MULoc moves by a few needles between hash seeds (0.443–0.449 across receipts). The weak rows are real: FinanceBench, CosQA and library-docs retrieval are open problems, not tuned-away ones.
+
+**External public benchmarks (retrieval layer, shipped defaults, December 2026).** 33 beds built locally from public Hugging Face datasets (BRIGHT, CoIR, MultiHop-RAG, MuSiQue) plus LongMemEval-S under its standard protocol (one bed per question). The builders are `scripts/build_{bright,coir,multihoprag,musique,longmemeval}_corpus.py` with the matching `build_fixture_matrix.py` profiles; the derived question and gold files are regenerated by them, not committed.
+
+These rows use the board's metrics (*Delivered*, *r@12*, *final r@12*). They are **not** the nDCG@10 that the BRIGHT and CoIR leaderboards report, so do not set them next to leaderboard scores.
+
+Latency here is per-question wall time with **10 ladder workers running at once** (`ablation_ladder.py --workers 10`). It is not comparable to the single-stream latencies in the table above.
+
+The stack is the v0.13.1 tree with its native extension built from the same tree (ABI 9). It ran with the shipped `cymatix.toml`, the `.tagidx` sidecar on every bed, the lean bed profile, `PYTHONHASHSEED=0` and `CYMATIX_DISABLE_LEARN=1`, on the same host as above.
+
+| Family | Bed | Chunks | n | Delivered | r@12 | Final r@12 | p50 (10 workers) | p95 (10 workers) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| BRIGHT | aops | 176,651 | 111 | **0.144** | 0.144 | 0.144 | 296.0 ms | 1,019.7 ms |
+| BRIGHT | biology | 49,579 | 103 | **0.369** | 0.369 | 0.369 | 61.2 ms | 480.8 ms |
+| BRIGHT | earth science | 118,694 | 116 | **0.569** | 0.569 | 0.569 | 105.8 ms | 953.9 ms |
+| BRIGHT | economics | 41,215 | 103 | **0.311** | 0.311 | 0.311 | 102.5 ms | 371.4 ms |
+| BRIGHT | leetcode | 431,258 | 142 | **0.373** | 0.373 | 0.373 | 2,131.1 ms | 3,397.9 ms |
+| BRIGHT | pony | 6,183 | 112 | **0.393** | 0.393 | 0.375 | 33.1 ms | 219.9 ms |
+| BRIGHT | psychology | 44,775 | 101 | **0.317** | 0.317 | 0.317 | 79.1 ms | 361.5 ms |
+| BRIGHT | robotics | 40,675 | 101 | **0.396** | 0.396 | 0.396 | 133.5 ms | 1,397.9 ms |
+| BRIGHT | stackoverflow | 68,565 | 117 | **0.410** | 0.410 | 0.410 | 245.7 ms | 1,093.3 ms |
+| BRIGHT | sustainable living | 50,794 | 108 | **0.333** | 0.333 | 0.333 | 100.1 ms | 464.5 ms |
+| BRIGHT | theoremqa questions | 176,651 | 194 | **0.077** | 0.077 | 0.077 | 333.1 ms | 684.4 ms |
+| BRIGHT | theoremqa theorems | 24,253 | 76 | **0.105** | 0.105 | 0.105 | 54.7 ms | 312.9 ms |
+| CoIR | APPS | 8,852 | 3,765 | **0.030** | 0.030 | 0.030 | 69.6 ms | 109.2 ms |
+| CoIR | CodeFeedback multi-turn | 66,867 | 13,277 | **0.667** | 0.667 | 0.668 | 1,533.2 ms | 3,780.1 ms |
+| CoIR | CodeFeedback single-turn | 145,830 | 31,306 | **0.754** | 0.754 | 0.755 | 979.1 ms | 2,001.2 ms |
+| CoIR | CodeTrans contest | 1,092 | 221 | **0.611** | 0.611 | 0.606 | 17.8 ms | 63.1 ms |
+| CoIR | CodeTrans DL | 283 | 180 | **0.811** | 0.811 | 0.822 | 23.8 ms | 108.2 ms |
+| CoIR | CodeSearchNet Go | 182,440 | 8,122 | **0.723** | 0.723 | 0.723 | 226.2 ms | 545.9 ms |
+| CoIR | CodeSearchNet Java | 180,896 | 10,955 | **0.392** | 0.392 | 0.392 | 356.4 ms | 790.2 ms |
+| CoIR | CodeSearchNet JavaScript | 64,875 | 3,291 | **0.455** | 0.455 | 0.454 | 126.7 ms | 294.6 ms |
+| CoIR | CodeSearchNet PHP | 267,769 | 14,014 | **0.467** | 0.467 | 0.467 | 977.0 ms | 2,016.2 ms |
+| CoIR | CodeSearchNet Python | 280,792 | 14,917 | **0.844** | 0.844 | 0.844 | 717.5 ms | 1,879.0 ms |
+| CoIR | CodeSearchNet Ruby | 27,631 | 1,261 | **0.515** | 0.515 | 0.515 | 47.0 ms | 135.2 ms |
+| CoIR | CodeSearchNet-CCR Go | 179,861 | 8,122 | **0.425** | 0.425 | 0.425 | 213.5 ms | 785.2 ms |
+| CoIR | CodeSearchNet-CCR Java | 178,976 | 10,954 | **0.546** | 0.546 | 0.546 | 200.9 ms | 662.6 ms |
+| CoIR | CodeSearchNet-CCR JavaScript | 64,854 | 3,291 | **0.684** | 0.684 | 0.683 | 105.1 ms | 255.2 ms |
+| CoIR | CodeSearchNet-CCR PHP | 264,836 | 14,008 | **0.494** | 0.494 | 0.495 | 669.2 ms | 1,297.8 ms |
+| CoIR | CodeSearchNet-CCR Python | 280,125 | 14,918 | **0.702** | 0.702 | 0.702 | 930.9 ms | 2,053.7 ms |
+| CoIR | CodeSearchNet-CCR Ruby | 26,998 | 1,261 | **0.703** | 0.703 | 0.702 | 31.4 ms | 87.9 ms |
+| CoIR | StackOverflow QA | 21,131 | 1,994 | **0.705** | 0.705 | 0.703 | 117.9 ms | 300.4 ms |
+| CoIR | synthetic Text-to-SQL | 99,603 | 5,851 | **0.635** | 0.635 | 0.636 | 43.3 ms | 190.1 ms |
+| MultiHop-RAG | MultiHop-RAG | 1,951 | 2,255 | **0.971** | 0.971 | 0.971 | 25.1 ms | 35.4 ms |
+| MuSiQue | MuSiQue | 21,100 | 2,417 | **0.818** | 0.820 | 0.819 | 22.4 ms | 40.1 ms |
+| LongMemEval | LongMemEval-S, standard protocol (one bed per question) | 145–170 per bed | 470 | **0.979** | 0.979 | 0.979 | 16.6 ms † | 40.7 ms † |
+
+Notes on the external table:
+
+- **Receipt.** The summary receipt is [extbench_board_2026-12-04.json](benchmarks/native/receipts/extbench_board_2026-12-04.json). It holds per-bed aggregates and the sha256 of every full per-question receipt; the full receipts (up to 126 MB each) are in the private receipts archive.
+- **Re-check.** 19 of these beds were first scored one question at a time on the stack before #585. The `--workers 10` rerun on v0.13.1 matched those runs on every rank, recall and delivered set: 0 per-question differences across 18,067 questions.
+- **The weak rows are real.** BRIGHT is built so that keyword retrieval fails on reasoning-heavy queries, and the theorem and math sets (theoremqa, aops) are where a model-free lexical stack is weakest. CoIR APPS (natural-language problem → solution code) is the same kind of gap.
+- **LongMemEval (†).** Each question gets its own small bed (145–170 chunks), so its 0.979 measures finding the evidence session inside one user's history, not search at corpus scale. Its latencies are single-stream, one question per bed.
+
+</details>
 
 Release-by-release history (the 0.9.x default flips and their paired receipts), the modeled May 2026 token-economics table, older end-to-end runs, the sharded gap ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)), and the dense-off latency disclosure ([#374](https://github.com/mbachaud/Cymatix-Context/issues/374)) all live on [Benchmarks and Receipts](https://github.com/mbachaud/Cymatix-Context/wiki/Benchmarks-and-Receipts).
 
@@ -189,7 +261,7 @@ The **[wiki](https://github.com/mbachaud/Cymatix-Context/wiki)** is the narrativ
 | [docs/benchmarks/BASELINES.md](docs/benchmarks/BASELINES.md) | The receipt ledger and its comparability rules |
 | [wiki: Lexicon](https://github.com/mbachaud/Cymatix-Context/wiki/Lexicon) | Biology-to-software lexicon ([docs/ROSETTA.md](docs/ROSETTA.md) is now a stub that points there) |
 
-Built on [spaCy](https://spacy.io/) NER, SQLite FTS5 BM25, [BGE-M3](https://huggingface.co/BAAI/bge-m3), [Kompress](https://huggingface.co/chopratejas/kompress-base), [Headroom](https://github.com/chopratejas/headroom), and the Howard 2005 TCM / Stachenfeld 2017 SR literature — full attributions in [NOTICE](NOTICE).
+Built on SQLite FTS5 BM25, optional [spaCy](https://spacy.io/) NER (the `tagger_impl = "spacy"` ingest tagger), [BGE-M3](https://huggingface.co/BAAI/bge-m3), [Kompress](https://huggingface.co/chopratejas/kompress-base), [Headroom](https://github.com/chopratejas/headroom), and the Howard 2005 TCM / Stachenfeld 2017 SR literature — full attributions in [NOTICE](NOTICE).
 
 ## How this was built
 

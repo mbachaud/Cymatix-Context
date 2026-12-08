@@ -34,7 +34,9 @@ log = logging.getLogger(__name__)
 # 7: tag_exact_and_lex_scan supports tag_idf_enabled and tag_df_cap.
 # 8: adds Tantivy Block-Max WAND BM25 sidecar (bm25_build_from_sqlite, bm25_search, clear_bm25_pool).
 # 9: adds Rust-held tier handles (NativeTier, *_scan_h, tier_union_len) and NativeLazyRrf.
-ABI_VERSION = 9
+# 10: opt-in v2 multi-field Tantivy schema (bm25_build_from_sqlite(schema=)) and
+#     per-field boosts on bm25_search(exact_boost=, stem_boost=, meta_boost=).
+ABI_VERSION = 10
 
 _OFF_VALUES = frozenset({"0", "false", "off", "no"})
 
@@ -101,20 +103,17 @@ _MAX_SCAN_WORKERS = 8
 def _scan_workers_from_env() -> int:
     """Resolve worker count for ``authority_scan`` from ``CYMATIX_NATIVE_SCAN_WORKERS``.
 
-    Defaults to ``1`` (serial) so parallel workers remain opt-in until
-    measured with equal-RAM and concurrent-load receipts. ``"auto"`` or ``"0"``
-    lets Rust pick up to 4 workers for pools >= 4,000 candidates; positive
-    integers are clamped to ``1.._MAX_SCAN_WORKERS``.
+    Defaults to ``0`` (``"auto"``), letting Rust pick up to 4 workers for pools
+    >= 4,000 candidates. Set ``1`` for serial; positive integers are clamped to
+    ``1.._MAX_SCAN_WORKERS``.
     """
     raw = os.environ.get("CYMATIX_NATIVE_SCAN_WORKERS", "").strip().lower()
-    if not raw:
-        return 1
-    if raw == "auto":
+    if not raw or raw == "auto":
         return 0
     try:
         val = int(raw)
     except ValueError:
-        return 1
+        return 0
     if val <= 0:
         return 0
     return min(val, _MAX_SCAN_WORKERS)
@@ -417,12 +416,17 @@ def bm25_build_from_sqlite(
     *,
     num_threads: int = 4,
     heap_mb: int = 512,
+    schema: str = "v1",
 ) -> Optional[Tuple[int, float]]:
-    """Build a Tantivy Block-Max WAND BM25 sidecar index from SQLite ``genes``."""
+    """Build a Tantivy Block-Max WAND BM25 sidecar index from SQLite ``genes``.
+
+    ``schema="v2"`` (EXPERIMENTAL) builds the multi-field index
+    (body_exact + body_stem + meta); ``"v1"`` is the single-field default.
+    """
     if _mod is None:
         return None
     return _mod.bm25_build_from_sqlite(
-        str(db_path), str(index_dir), int(num_threads), int(heap_mb),
+        str(db_path), str(index_dir), int(num_threads), int(heap_mb), schema=str(schema),
     )
 
 
@@ -430,16 +434,25 @@ def bm25_search(
     index_dir: str,
     terms: Sequence[str],
     limit: int,
+    *,
+    exact_boost: float = 1.0,
+    stem_boost: float = 1.0,
+    meta_boost: float = 1.0,
 ) -> Optional[List[Tuple[str, float]]]:
     """Search a Tantivy Block-Max WAND BM25 sidecar index.
 
-    Returns ``[(gene_id, -bm25_score), ...]`` or ``None`` on fallback.
+    The boosts weight the fields of a v2 index (0 drops a field); v1 indexes
+    ignore them. Returns ``[(gene_id, -bm25_score), ...]`` or ``None`` on fallback.
     """
     global _bm25_search_warned
     if _mod is None:
         return None
     try:
-        return _mod.bm25_search(str(index_dir), list(terms), int(limit))
+        return _mod.bm25_search(
+            str(index_dir), list(terms), int(limit),
+            exact_boost=float(exact_boost), stem_boost=float(stem_boost),
+            meta_boost=float(meta_boost),
+        )
     except Exception as exc:  # noqa: BLE001 - any failure falls back to SQLite FTS5
         if not _bm25_search_warned:
             log.warning("native bm25_search failed, falling back to SQLite FTS5: %s", exc)

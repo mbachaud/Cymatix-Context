@@ -131,8 +131,10 @@ proxy itself, however, requires `embeddings` for the SEMA cache.
    pip install -e ".[all]"
    ```
 
-2. Download the spaCy model used by the CPU tagger
-   (`cymatix_context/tagger.py:56-57`):
+2. Only with `[ingestion] tagger_impl = "spacy"`, or on 0.13.1 and earlier
+   where spaCy is the only tagger: keep `cpu` in the extras above and download
+   the spaCy model the tagger loads. After 0.13.1 the default rules tagger
+   needs neither, so `cpu` can be dropped from the lines above.
    ```bash
    python -m spacy download en_core_web_sm
    ```
@@ -143,8 +145,12 @@ proxy itself, however, requires `embeddings` for the SEMA cache.
 ```bash
 python -c "import cymatix_context; print(cymatix_context.CpuTagger)"
 ```
-Expected: `<class 'cymatix_context.tagger.CpuTagger'>`. A `None` means
-the `spacy` extra is missing or `en_core_web_sm` is not installed.
+Expected: `<class 'cymatix_context.tagger.CpuTagger'>`. On 0.13.1 and
+earlier a `None` means the `spacy` extra is missing or `en_core_web_sm` is
+not installed. After 0.13.1 the class imports without spaCy, so a `None`
+points at another import failure (check the server log); with
+`tagger_impl = "spacy"`, a missing library or pipeline shows up at the first
+ingest instead (see the spaCy section below).
 
 **Prevention.** Use the one-click installers — `setup-cymatix.bat` on
 Windows runs `deploy/windows/setup-cymatix.ps1`, which pins the
@@ -697,6 +703,13 @@ catch up.
 ---
 
 ## spaCy NER model not downloaded: ingestion fails outright, /ingest returns 422
+
+**Applies to** `[ingestion] tagger_impl = "spacy"` (or
+`CYMATIX_TAGGER_IMPL=spacy`), and to every install on 0.13.1 and earlier.
+After 0.13.1 the default rules tagger has no model to download; if you did
+not opt into spaCy, check that `CYMATIX_TAGGER_IMPL` is unset. Another way
+out is to go back to the rules tagger, then re-ingest anything you need to
+compare, because the two taggers build different stores.
 
 **Symptom.** Every `/ingest` POST fails with HTTP 422 and nothing is
 ingested. The error body names the fix directly (`CpuTagger requires

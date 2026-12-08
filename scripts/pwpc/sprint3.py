@@ -34,9 +34,15 @@ from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.model_selection import StratifiedKFold
 from sklearn.metrics import roc_auc_score, brier_score_loss
 
+from cymatix_context.retrieval.fusion_plr import (
+    EXPECTED_SCHEMA_VERSION,
+    gbdt_to_portable,
+)
+
 # Bump this when the feature layout changes so older artifacts are rejected
 # at load time instead of silently scoring against the wrong vector shape.
-MODEL_SCHEMA_VERSION = 1
+# v2: the classifier is exported as plain lists (gbdt_to_portable), not pickled.
+MODEL_SCHEMA_VERSION = EXPECTED_SCHEMA_VERSION
 
 TIER_KEYS = [
     "fts5", "splade", "sema_boost", "lex_anchor",
@@ -390,7 +396,7 @@ def save_model_artifact(
         {
           "schema_version": int,
           "feat_names": list[str],      # names in fit order (for load-time check)
-          "classifier": sklearn estimator,
+          "model": dict,                # gbdt_to_portable(clf): plain lists, no pickled class
           "label_set": str,             # 'loose' | 't04' | 't05' | 't07'
           "cos_threshold": float | None,
           "auc_mean": float, "auc_std": float,
@@ -403,7 +409,7 @@ def save_model_artifact(
     payload = {
         "schema_version": MODEL_SCHEMA_VERSION,
         "feat_names": list(feat_names),
-        "classifier": clf,
+        "model": gbdt_to_portable(clf),
         "label_set": label_set,
         "cos_threshold": cos_threshold_used,
         "auc_mean": float(auc_mean),

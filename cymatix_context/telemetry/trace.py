@@ -58,7 +58,7 @@ _QUEUE_MAX = 10_000
 # config.TraceConfig's field defaults (config import avoided to keep this
 # module dependency-free; tests cross-check).
 _TRACE_DEFAULTS: Dict[str, Any] = {
-    "enabled": False,
+    "enabled": True,   # default ON since 2026-10-18 (metadata level)
     "level": "metadata",
     "path": "",
     "hash_chain": False,
@@ -204,8 +204,13 @@ def build_packet_event(
     stage_ms: Optional[Dict[str, float]] = None,
     signal_ms: Optional[Dict[str, float]] = None,
     pool: Optional[Dict[str, int]] = None,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble a schema-v0 ``packet`` event.
+
+    ``org_id`` is the org of an org-bounded authenticated caller (set by the
+    server); the trace read routes match it exactly. Omitted when None, so
+    records from callers that are not org-bounded are unchanged.
 
     ``stage_ms`` / ``signal_ms`` land under ``timing_ms.stages`` /
     ``timing_ms.signals`` (rounded to 0.01 ms); ``pool`` is the top-level
@@ -261,6 +266,8 @@ def build_packet_event(
         ev["pool"] = {k: int(v) for k, v in pool.items()}
     if traceparent:
         ev["trace"] = dict(traceparent)
+    if org_id:
+        ev["org_id"] = org_id
     if full:
         ev["query"] = query
     return ev
@@ -564,6 +571,7 @@ class PacketTracer:
     def emit_action(
         self, session_id: Optional[str], tool_name: str, args: Any,
         packet_id: Optional[str] = None, traceparent: Optional[Dict[str, str]] = None,
+        org_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Record an ``action`` event joined to a packet. None when disabled.
 
@@ -589,6 +597,8 @@ class PacketTracer:
             }
             if traceparent:
                 ev["trace"] = dict(traceparent)
+            if org_id:
+                ev["org_id"] = org_id
             if self.level == "full":
                 ev["args"] = args
             self.writer.submit(ev)

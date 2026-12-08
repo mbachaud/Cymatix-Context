@@ -1,6 +1,6 @@
 # Packet trace v0 (Phase 1)
 
-Status: experimental, opt-in, off by default. Tracks issue #493. This page
+Status: experimental, on by default at the `metadata` level since 2026-10-18 (set `enabled = false` or `CYMATIX_TRACE_ENABLED=0` to turn it off). Tracks issue #493. This page
 describes the Phase 1 subset; later phases are listed at the end.
 
 A packet trace records what Cymatix delivered for one query: ids, keyed
@@ -167,6 +167,15 @@ Phase 4 emits them.
 
 Both scan the local JSONL; they are for debugging and eval harnesses, not
 for high-volume use.
+
+**Org scoping (enterprise plugins, #613).** When the emitting caller is an
+org-bounded authenticated principal (a member or `org_admin` with an
+`org_id`), `packet` and `action` records carry a top-level `org_id`. For
+such a caller the read endpoints return only records whose `org_id` equals
+theirs exactly; `session_id` text is not trusted for scoping. Records
+without `org_id` (default no-plugin server, anonymous callers, the global
+`admin` role) are visible only to unbounded callers. A principal without
+an `org_id` reads nothing.
 
 ## Writer behaviour
 

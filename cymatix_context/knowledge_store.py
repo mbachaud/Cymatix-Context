@@ -51,6 +51,7 @@ from .exceptions import PromoterMismatch
 from .hardware import SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .backends.sema_codec import decode_embedding, sema_vec_to_blob
+from .plugins.api import QueryScope
 from .retrieval.measurement import current_capture, current_retrieval, trace_retrieval
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,104 @@ log = logging.getLogger(__name__)
 #: Writer connection busy_timeout (ms). The cover-index background build
 #: temporarily raises it (storage.ddl._WRITER_BUILD_BUSY_MS).
 WRITER_BUSY_MS = 30000
+
+
+def filter_gene_ids_by_scope(
+    cur: Any,
+    gene_ids: Iterable[str],
+    query_scope: Optional[QueryScope],
+) -> set[str]:
+    """Return the subset of *gene_ids* permitted by *query_scope* (fail-closed)."""
+    ids = [gid for gid in dict.fromkeys(gene_ids) if gid]
+    if not ids:
+        return set()
+    if query_scope is None or query_scope.is_unrestricted:
+        return set(ids)
+    if query_scope.deny_all:
+        return set()
+
+    has_attr = True
+    try:
+        has_attr = bool(cur.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='gene_attribution'"
+        ).fetchone()[0])
+    except Exception:
+        has_attr = False
+
+    if not has_attr and not query_scope.allow_unattributed:
+        return set()
+
+    attr_map: Dict[str, Tuple[Optional[str], Optional[str], Optional[str]]] = {}
+    if has_attr:
+        for _ph, _batch in _iter_in_batches(ids):
+            rows = cur.execute(
+                f"SELECT gene_id, org_id, party_id, participant_id "
+                f"FROM gene_attribution WHERE gene_id IN ({_ph})",
+                _batch,
+            ).fetchall()
+            for r in rows:
+                attr_map[r["gene_id"]] = (r["org_id"], r["party_id"], r["participant_id"])
+
+    need_doc_meta = bool(query_scope.denied_source_kinds) or query_scope.allowed_acl_tags is not None
+    doc_meta_map: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
+    if need_doc_meta:
+        for _ph, _batch in _iter_in_batches(ids):
+            rows = cur.execute(
+                f"SELECT gene_id, source_kind, promoter FROM genes WHERE gene_id IN ({_ph})",
+                _batch,
+            ).fetchall()
+            for r in rows:
+                doc_meta_map[r["gene_id"]] = (r["source_kind"], r["promoter"])
+
+    denied_kinds = set(query_scope.denied_source_kinds or ())
+    allowed_acl = (
+        set(query_scope.allowed_acl_tags)
+        if query_scope.allowed_acl_tags is not None
+        else None
+    )
+
+    allowed: set[str] = set()
+    for gid in ids:
+        attr = attr_map.get(gid)
+        if attr is None:
+            if not query_scope.allow_unattributed:
+                continue
+        else:
+            org_id, party_id, participant_id = attr
+            if query_scope.org_id is not None and org_id != query_scope.org_id:
+                continue
+            if query_scope.party_id is not None and party_id != query_scope.party_id:
+                continue
+            if query_scope.participant_id is not None and participant_id != query_scope.participant_id:
+                continue
+
+        if need_doc_meta:
+            source_kind, raw_promoter = doc_meta_map.get(gid, (None, None))
+            if denied_kinds and source_kind in denied_kinds:
+                continue
+            if allowed_acl is not None:
+                doc_tags: set[str] = set()
+                if raw_promoter:
+                    try:
+                        parsed = json_loads(raw_promoter) if isinstance(raw_promoter, str) else raw_promoter
+                        if isinstance(parsed, dict):
+                            meta_dict = parsed.get("metadata")
+                            raw_acl = (
+                                meta_dict.get("acl_tags")
+                                if isinstance(meta_dict, dict)
+                                else None
+                            )
+                            if raw_acl is None:
+                                raw_acl = parsed.get("acl_tags")
+                            if isinstance(raw_acl, list):
+                                doc_tags = {str(t) for t in raw_acl if t is not None}
+                    except Exception:
+                        doc_tags = set()
+                if not (doc_tags & allowed_acl):
+                    continue
+
+        allowed.add(gid)
+    return allowed
 
 # W2.2-narrow (eps_band_coverage): how deep into the fused head the
 # distinct-term coverage map is computed. The bands that can move delivery
@@ -956,6 +1055,11 @@ class KnowledgeStore:
         # 580-char chunks). True (default) = legacy writes. A bed built with
         # False cannot serve pki_enabled=true.
         pki_write: bool = True,
+        # Lean bench beds (opt-in): a (kind, tag) already indexed for an
+        # earlier chunk of the same source_id is not re-written to
+        # promoter_index; the file's first chunk is the representative.
+        # False (default) = legacy, byte-identical writes.
+        file_tags: bool = False,
         sr_enabled: bool = False,
         sr_gamma: float = 0.85,
         sr_k_steps: int = 4,
@@ -1131,6 +1235,15 @@ class KnowledgeStore:
         rerank_enabled: bool = False,
         rerank_depth: int = 50,
         rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        # Opt-in depth cascade (retrieval/xenc_cascade.py); () = off.
+        rerank_cascade_depths: Tuple[int, ...] = (),
+        rerank_cascade_tau: float = 3.6,
+        rerank_pair_text: str = "summary",
+        filing_scope_enabled: bool = False,
+        long_query_fts5_min_terms: int = 10,
+        long_query_fts5_fallback: bool = False,
+        # (exact, stem, meta) field boosts for v2 Tantivy sidecars; v1 ignores them.
+        tantivy_boosts: Tuple[float, float, float] = (1.0, 0.35, 0.5),
         # DI seam: a (query, texts) -> scores callable. None (the default)
         # lazy-imports backends.rerank_backend.score_pairs on first use, so
         # torch/transformers never enter the import graph of a store that
@@ -1188,6 +1301,9 @@ class KnowledgeStore:
         self._entity_autolink_enabled = bool(entity_autolink)
         self._entity_autolink_hub_cutoff = int(entity_autolink_hub_cutoff)
         self._pki_write = bool(pki_write)
+        self._file_tags = bool(file_tags)
+        self._ft_source: Optional[str] = None
+        self._ft_seen: set = set()
         # Tier 5b: entity graph retrieval boost (Step 3C, 2026-05-08).
         # Separate from _entity_graph_enabled (write-side) — this controls
         # whether entity_graph rows are consulted during query_genes().
@@ -1342,6 +1458,13 @@ class KnowledgeStore:
         self._rerank_enabled: bool = bool(rerank_enabled)
         self._rerank_depth: int = int(rerank_depth)
         self._rerank_model: str = str(rerank_model)
+        self._rerank_cascade_depths: Tuple[int, ...] = tuple(int(d) for d in rerank_cascade_depths)
+        self._rerank_cascade_tau: float = float(rerank_cascade_tau)
+        self._rerank_pair_text: str = str(rerank_pair_text)
+        self._filing_scope_enabled: bool = bool(filing_scope_enabled)
+        self._long_query_fts5_min_terms: int = int(long_query_fts5_min_terms)
+        self._long_query_fts5_fallback: bool = bool(long_query_fts5_fallback)
+        self._tantivy_boosts: Tuple[float, float, float] = tuple(float(b) for b in tantivy_boosts)
         self._rerank_scorer: Optional[Callable[[str, List[str]], List[float]]] = (
             rerank_scorer
         )
@@ -1906,6 +2029,8 @@ class KnowledgeStore:
         query_text: str,
         k: int = 3,
         min_cosine: float = 0.15,
+        *,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[Gene]:
         """Search heterochromatin-tier documents by ΣĒMA cosine similarity.
 
@@ -1978,7 +2103,16 @@ class KnowledgeStore:
             cache = self._cold_sema_cache
             sims = cache["matrix"] @ q  # (N,20) @ (20,) → (N,)
 
-            # Sort descending, filter by threshold, take top-k
+            if query_scope is not None and query_scope.deny_all:
+                return []
+
+            allowed_cold: Optional[set[str]] = None
+            if query_scope is not None and not query_scope.is_unrestricted:
+                allowed_cold = filter_gene_ids_by_scope(
+                    self.read_conn.cursor(), cache["gene_ids"], query_scope,
+                )
+
+            # Sort descending, filter by threshold and scope, take top-k
             top_idx = np.argsort(sims)[::-1]
             selected_ids: List[str] = []
             selected_sims: Dict[str, float] = {}
@@ -1987,6 +2121,8 @@ class KnowledgeStore:
                 if sim < min_cosine:
                     break  # Sorted descending — once below threshold, stop
                 gid = cache["gene_ids"][idx]
+                if allowed_cold is not None and gid not in allowed_cold:
+                    continue
                 selected_ids.append(gid)
                 selected_sims[gid] = sim
                 if len(selected_ids) >= k:
@@ -2009,7 +2145,13 @@ class KnowledgeStore:
             # Fetch full Document objects (content is preserved thanks to C.1)
             genes: List[Gene] = []
             for gid in selected_ids:
-                gene = self.get_doc(gid)
+                # Pass the scope only when set, so unscoped callers keep the
+                # pre-scope get_doc(gid) signature.
+                gene = (
+                    self.get_doc(gid)
+                    if query_scope is None
+                    else self.get_doc(gid, query_scope=query_scope)
+                )
                 if gene is not None:
                     genes.append(gene)
 
@@ -2725,10 +2867,20 @@ class KnowledgeStore:
                     sync_splade_index,
                     resolve_splade_enabled,
                 )
+                _ft_seen = None
+                if self._file_tags and gene.source_id:
+                    if self._ft_source != gene.source_id:
+                        self._ft_source = gene.source_id
+                        self._ft_seen = set()
+                    _ft_seen = self._ft_seen
                 # Bulk-only kwargs are passed only in bulk mode, so the normal
                 # path calls each helper exactly as before.
                 if bulk and prior is None:
-                    rebuild_promoter_index(cur, gene_id, gene, delete_first=False)
+                    rebuild_promoter_index(
+                        cur, gene_id, gene, delete_first=False, seen=_ft_seen,
+                    )
+                elif _ft_seen is not None:
+                    rebuild_promoter_index(cur, gene_id, gene, seen=_ft_seen)
                 else:
                     rebuild_promoter_index(cur, gene_id, gene)
                 sync_fts5(
@@ -3205,6 +3357,7 @@ class KnowledgeStore:
         measurement: Any,
         use_sr: Optional[bool],
         use_entity_graph: Optional[bool],
+        query_scope: Optional[QueryScope] = None,
     ) -> bool:
         """Whether this call may keep the tag tiers in Rust ("compact" mode).
 
@@ -3230,6 +3383,8 @@ class KnowledgeStore:
                 or self._bm25_prefilter_enabled or not self._fts_available):
             return False
         if party_id is not None:
+            return False
+        if query_scope is not None and not query_scope.is_unrestricted:
             return False
         sr_on = self._sr_enabled if use_sr is None else bool(use_sr)
         eg_on = (self._entity_graph_retrieval_enabled if use_entity_graph is None
@@ -3636,6 +3791,11 @@ class KnowledgeStore:
         finally:
             cur.close()
 
+    def _tantivy_boost_kwargs(self) -> Dict[str, float]:
+        """``bm25_search`` field boosts from ``[retrieval] tantivy_*_boost``."""
+        e, s, m = getattr(self, "_tantivy_boosts", (1.0, 1.0, 1.0))
+        return {"exact_boost": e, "stem_boost": s, "meta_boost": m}
+
     def _bm25_candidate_set(self, query_terms: list[str], size: int) -> set[str] | None:
         """Return FTS5 BM25 top-N gene_ids, or None if FTS unavailable/empty. Soft-fails to None."""
         if not self._fts_available:
@@ -3644,13 +3804,10 @@ class KnowledgeStore:
         if not bm25_terms:
             return None
         _nt = self._native_scan_target()
-        if (
-            _nt is not None
-            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
-        ):
-            _tdir = f"{_nt[0]}.tantivy"
-            if os.path.isdir(_tdir):
-                hits = _native.bm25_search(_tdir, bm25_terms, size)
+        if _nt is not None:
+            _tdir = self._tantivy_dir_if_fresh(_nt[0])
+            if _tdir is not None:
+                hits = _native.bm25_search(_tdir, bm25_terms, size, **self._tantivy_boost_kwargs())
                 if hits:
                     return {gid for gid, _ in hits}
                 if hits is not None:
@@ -3913,6 +4070,51 @@ class KnowledgeStore:
             return 0
         return key[2]
 
+    def _tantivy_dir_if_fresh(
+        self,
+        db_path: str,
+        key: Optional[Tuple[int, ...]] = None,
+    ) -> Optional[str]:
+        """Return ``<db_path>.tantivy`` when Tantivy is enabled, present, and fresh.
+
+        Sidecars built by ``storage.sidecars.build_bm25_index`` carry a
+        ``.cymatix_gen`` stamp matching ``tagidx_state(gen, dirty=0)``; any
+        subsequent write flips ``dirty = 1`` via SQLite triggers and queries
+        fall back to live SQLite FTS5 until the sidecar is rebuilt. Legacy
+        unstamped sidecar directories remain usable as-is.
+        """
+        if os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() in ("0", "false", "off", "no"):
+            return None
+        tdir = f"{db_path}.tantivy"
+        if not os.path.isdir(tdir):
+            return None
+        gen_file = os.path.join(tdir, ".cymatix_gen")
+        if not os.path.isfile(gen_file):
+            return tdir
+        try:
+            with open(gen_file, encoding="utf-8") as fh:
+                stamped_gen = int(fh.read().strip())
+        except (OSError, ValueError):
+            return None
+        if stamped_gen <= 0:
+            return None
+        k = key if key is not None else self._tag_clean_key()
+        if k is not None and len(k) >= 4:
+            cur_gen, cur_dirty = k[2], k[3]
+        else:
+            try:
+                row = self.read_conn.execute(
+                    "SELECT gen, dirty FROM tagidx_state WHERE id = 0"
+                ).fetchone()
+            except sqlite3.Error:
+                return None
+            if row is None:
+                return None
+            cur_gen, cur_dirty = int(row[0]), int(row[1])
+        if cur_dirty != 0 or cur_gen != stamped_gen:
+            return None
+        return tdir
+
     def _tag_clean_key(self) -> Optional[Tuple[int, int, int, int]]:
         """Current snapshot key, or None when it cannot be read (caller falls back)."""
         lock = self.__dict__.get("_tag_snap_lock")
@@ -4123,8 +4325,73 @@ class KnowledgeStore:
         """
         return self._rerank_enabled if override is None else bool(override)
 
+    def _rerank_pool_depth(self) -> int:
+        """Candidates the rerank seam may score: the deepest cascade depth when
+        the cascade is active for this model, else ``rerank_depth``."""
+        if self._cascade_active():
+            return int(self._rerank_cascade_depths[-1])
+        return self._rerank_depth
+
+    def _cascade_active(self) -> bool:
+        return bool(self._rerank_cascade_depths) and self._rerank_model != COVERAGE_RERANK_MODEL
+
+    def _rerank_pair_texts(
+        self, query_text: str, docs: "List[Gene]", pass_idx: int = 0
+    ) -> "Optional[List[str]]":
+        """Pair texts for ``rerank_pair_text = "query_window"``; ``None`` = #341 form."""
+        if self._rerank_pair_text != "query_window":
+            return None
+        from .retrieval.xenc_cascade import (
+            cascade_pair_text, query_terms, window_chars_for_pass,
+        )
+        terms = query_terms(query_text)
+        win = window_chars_for_pass(pass_idx)
+        return [cascade_pair_text(d, terms, win) for d in docs]
+
+    def _score_cascade(
+        self, query_text: str, head_ids: "List[str]"
+    ) -> "Tuple[List[Gene], Optional[List[float]], int, int]":
+        """Depth-cascade scoring of ``head_ids`` (already cut to the pool depth).
+
+        Returns ``(scored_docs, scores, scored_prefix_len, passes)``. Bodies are
+        loaded slice by slice, so a confident first pass loads only that slice.
+        Unloadable ids are skipped (they keep their fused slots in the caller).
+        ``scores`` is ``None`` when nothing could be scored.
+        """
+        from .retrieval.xenc_cascade import run_cascade
+
+        docs: List[Gene] = []
+
+        def score_slice(a: int, b: int, pass_idx: int) -> "Optional[List[float]]":
+            try:
+                got = self._load_genes_by_ids(head_ids[a:b])
+            except Exception:
+                log.warning("cascade candidate load failed; stopping cascade", exc_info=True)
+                return None
+            slice_docs = [got[g] for g in head_ids[a:b] if g in got]
+            scores = self._score_rerank(
+                query_text, slice_docs,
+                texts=self._rerank_pair_texts(query_text, slice_docs, pass_idx),
+            ) if slice_docs else []
+            if scores is None:
+                return None
+            docs.extend(slice_docs)
+            # run_cascade wants one score per slice position; unloadable ids
+            # get -inf (they never win the gate and are not reordered).
+            by_id = {d.gene_id: s for d, s in zip(slice_docs, scores)}
+            return [by_id.get(g, float("-inf")) for g in head_ids[a:b]]
+
+        res = run_cascade(
+            len(head_ids), self._rerank_cascade_depths, self._rerank_cascade_tau, score_slice,
+        )
+        if res.scored == 0:
+            return [], None, 0, 0
+        pos = {g: i for i, g in enumerate(head_ids[: res.scored])}
+        scores = [res.scores[pos[d.gene_id]] for d in docs]
+        return docs, scores, res.scored, res.passes
+
     def _score_rerank(
-        self, query_text: str, docs: "List[Gene]"
+        self, query_text: str, docs: "List[Gene]", texts: "Optional[List[str]]" = None,
     ) -> "Optional[List[float]]":
         """Score ``docs`` against ``query_text``. ``None`` = fall back.
 
@@ -4144,7 +4411,8 @@ class KnowledgeStore:
                 # Model-free coverage rerank: full content, docs in fused order.
                 from .retrieval.coverage_rerank import coverage_scores
                 return coverage_scores(query_text, [d.content or "" for d in docs])
-            texts = [_rerank_doc_text(d) for d in docs]
+            if texts is None:
+                texts = [_rerank_doc_text(d) for d in docs]
             if scorer is None:
                 from .backends.rerank_backend import score_pairs
                 scores = score_pairs(query_text, texts, model_name=self._rerank_model)
@@ -4181,6 +4449,7 @@ class KnowledgeStore:
         rerank_combinator: Optional[str] = None,
         query_text: Optional[str] = None,
         rerank_override: Optional[bool] = None,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[Gene]:
         """
         Find documents matching the given tags signals.
@@ -4263,6 +4532,13 @@ class KnowledgeStore:
                 pass
 
         self._refresh_snapshot()  # See latest WAL state (external thinning, deletes)
+        if query_scope is not None and query_scope.deny_all:
+            with self._last_query_scores_lock:
+                self.last_query_scores = {}
+                self.last_tier_contributions = {}
+                self.last_ranked_ids = []
+                self.last_signal_timings = {}
+            return []
         cur = self.read_conn.cursor()  # Read path — avoids WAL lock contention
         limit = max_genes * 2
         # A4 / #205: Tier-3 FTS content-search fetch depth. Override (config
@@ -4326,6 +4602,7 @@ class KnowledgeStore:
         # target and the overlap pool are known.
         _compact = self._compact_tiers_possible(
             party_id, _measurement, use_sr, use_entity_graph,
+            query_scope=query_scope,
         )
         fuser = _Fuser(
             k=self._rrf_k,
@@ -4572,7 +4849,27 @@ class KnowledgeStore:
             # validating join (the sidecar reader excludes them itself).
             join_genes=not (_tag_clean and not _tag_excl),
         )
-        _fts_terms = [t for t in query_terms if len(t) > 2]
+        # Build BM25/FTS terms cleanly from raw query_text when available so
+        # tagger plural expansions ("handlings", "includings", "specifys") and
+        # duplicate tag terms do not distort BM25 IDF weights or drop raw tokens.
+        _fts_terms: List[str] = []
+        if query_text:
+            _fts_stop = frozenset({
+                "the", "and", "for", "that", "this", "with", "from", "have", "are", "was",
+                "were", "not", "but", "can", "all", "one", "has", "had", "you", "your",
+                "they", "their", "will", "would", "could", "should", "about", "into",
+                "than", "then", "them", "these", "those", "which", "when", "where", "what",
+                "who", "how", "why", "also", "been", "being", "some", "such", "only", "more",
+                "does", "did", "any", "its", "out", "our", "his", "her", "she", "him",
+            })
+            _seen_ft: set = set()
+            for _raw_tok in re.findall(r"[A-Za-z0-9_]{3,}", query_text):
+                _tl = _raw_tok.lower()
+                if _tl not in _fts_stop and _tl not in _seen_ft:
+                    _fts_terms.append(_tl)
+                    _seen_ft.add(_tl)
+        if not _fts_terms:
+            _fts_terms = list(dict.fromkeys(t for t in query_terms if len(t) > 2))
         _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()
         if _fts_df_cap_env and _fts_terms:
             try:
@@ -4600,20 +4897,47 @@ class KnowledgeStore:
                 except Exception:
                     pass
         _fts_query = " OR ".join(f'"{t}"' for t in _fts_terms)
+        # Long-query FTS5 escape & optional shortlist rescue switches.
+        _env_rescue_min = os.environ.get("CYMATIX_SHORTLIST_RESCUE_MIN_TERMS")
+        _rescue_min_terms = (
+            int(_env_rescue_min or "0")
+            if _env_rescue_min is not None
+            else (self._long_query_fts5_min_terms if self._long_query_fts5_fallback else 0)
+        )
+        _rescue_tag_cap = int(os.environ.get("CYMATIX_SHORTLIST_RESCUE_TAG_CAP", "0") or "0")
+        _rescue_fts_depth = int(os.environ.get("CYMATIX_SHORTLIST_RESCUE_FTS_DEPTH", "0") or "0")
+        _env_fts5_fb = os.environ.get("CYMATIX_SHORTLIST_RESCUE_FTS5_FALLBACK")
+        _rescue_fts5_fallback = (
+            _env_fts5_fb.strip().lower() in ("1", "true", "on", "yes")
+            if _env_fts5_fb is not None
+            else self._long_query_fts5_fallback
+        )
+        _rescue_triggered = _rescue_min_terms > 0 and len(_fts_terms) >= _rescue_min_terms
+        _eff_shortlist_size = (
+            max(self._bm25_shortlist_size, _rescue_fts_depth)
+            if (_rescue_triggered and _rescue_fts_depth > 0)
+            else self._bm25_shortlist_size
+        )
+        if _rescue_triggered and _rescue_fts_depth > 0:
+            _fts_fetch_depth = max(_fts_fetch_depth, _rescue_fts_depth)
+        if _rescue_triggered and _rescue_tag_cap > 0:
+            # Need materialized pre-shortlist tag scores to rescue top-K tag hits.
+            _compact = False
+
         _fts_sql = _fts_match_sql(_prefilter_bare_clause)
         # #552: when bm25_shortlist is enabled (without prefilter), it runs the
         # exact same unfiltered genes_fts MATCH query as Tier 3. Fetch
-        # max(_fts_fetch_depth, bm25_shortlist_size) rows once in Tier 3 and
+        # max(_fts_fetch_depth, _eff_shortlist_size) rows once in Tier 3 and
         # slice for both consumers, eliminating a duplicate full-corpus FTS5 scan.
         _shortlist_can_reuse = (
             getattr(self, "_bm25_shortlist_enabled", False)
             and not self._bm25_prefilter_enabled
             and self._fts_available
-            and isinstance(self._bm25_shortlist_size, int)
-            and 0 < self._bm25_shortlist_size <= 0x7FFF_FFFF_FFFF_FFFF
+            and isinstance(_eff_shortlist_size, int)
+            and 0 < _eff_shortlist_size <= 0x7FFF_FFFF_FFFF_FFFF
         )
         _fts_sql_limit = (
-            max(_fts_fetch_depth, self._bm25_shortlist_size)
+            max(_fts_fetch_depth, _eff_shortlist_size)
             if _shortlist_can_reuse else _fts_fetch_depth
         )
         _fts_params = (_fts_query, *_prefilter_params, _fts_sql_limit)
@@ -4647,23 +4971,49 @@ class KnowledgeStore:
                 for r in conn_getter().execute(sql, params).fetchall()
             ]
 
-        _tantivy_dir: Optional[str] = None
-        if (
-            _native_target is not None
-            and os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() not in ("0", "false", "off", "no")
-        ):
-            _cand_tdir = f"{_native_target[0]}.tantivy"
-            if os.path.isdir(_cand_tdir):
-                _tantivy_dir = _cand_tdir
+        _tantivy_dir: Optional[str] = (
+            self._tantivy_dir_if_fresh(_native_target[0], _tag_key)
+            if (_native_target is not None and not (_rescue_triggered and _rescue_fts5_fallback))
+            else None
+        )
+
+        _filing_scope_ids: Optional[set] = None
+        _env_fs = os.environ.get("CYMATIX_FILING_SCOPE")
+        _use_filing_scope = (
+            _env_fs.strip().lower() in ("1", "true", "on", "yes")
+            if _env_fs is not None
+            else self._filing_scope_enabled
+        )
+        if query_text and _use_filing_scope:
+            from .scoring.filing_scope import resolve_filing_scope_gene_ids
+            _filing_scope_ids = resolve_filing_scope_gene_ids(self, query_text)
 
         def _run_fts_fetch(conn):
             if _tantivy_dir is not None:
                 _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
-                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n)
+                if _filing_scope_ids is not None:
+                    _fetch_n = max(_fetch_n, 2000)
+                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n, **self._tantivy_boost_kwargs())
                 if hits is not None:
+                    if _filing_scope_ids is not None:
+                        _scoped_hits = [(g, s) for g, s in hits if g in _filing_scope_ids]
+                        if _scoped_hits:
+                            hits = _scoped_hits
                     if _prefilter_set is not None:
                         hits = [(g, s) for g, s in hits if g in _prefilter_set][:_fts_sql_limit]
+                    else:
+                        hits = hits[:_fts_sql_limit]
                     return [{"gene_id": gid, "rank": neg_score} for gid, neg_score in hits]
+            if _filing_scope_ids is not None and len(_filing_scope_ids) <= 2000:
+                _fmarks = ",".join("?" * len(_filing_scope_ids))
+                _scoped_rows = conn.execute(
+                    f"SELECT gene_id, rank FROM genes_fts "
+                    f"WHERE genes_fts MATCH ? AND gene_id IN ({_fmarks}) "
+                    f"ORDER BY rank LIMIT ?",
+                    (_fts_query, *sorted(_filing_scope_ids), _fts_sql_limit),
+                ).fetchall()
+                if _scoped_rows:
+                    return _scoped_rows
             return conn.execute(_fts_sql, _fts_params).fetchall()
 
         _fts_fut = (
@@ -4924,11 +5274,11 @@ class KnowledgeStore:
             _cp_ids = list(dict.fromkeys(
                 list(gene_scores)
                 + [r["gene_id"] for r in (_cp_rows or [])[:max(
-                    _fts_fetch_depth, self._bm25_shortlist_size)]]
+                    _fts_fetch_depth, _eff_shortlist_size)]]
             ))
             if (not _cp_rows
                     or self._shortlist_scope_set(
-                        _cp_rows[:self._bm25_shortlist_size], query_terms) is None
+                        _cp_rows[:_eff_shortlist_size], query_terms) is None
                     or 2 * _cp_union <= _bind_limit
                     or max(self.corpus_size(), 100) < _cp_union + len(_cp_ids)):
                 # The shortlist might not filter, the pool is small enough
@@ -4961,7 +5311,7 @@ class KnowledgeStore:
                             lambda: _run_fts_fetch(cur),
                         )
                     if _shortlist_can_reuse:
-                        _shortlist_fts_rows = _fts_all_rows[:self._bm25_shortlist_size]
+                        _shortlist_fts_rows = _fts_all_rows[:_eff_shortlist_size]
                     fts_rows = _fts_all_rows[:_fts_fetch_depth]
 
                     # Filter by lifecycle tier (batch lookup)
@@ -5652,6 +6002,25 @@ class KnowledgeStore:
             except Exception:
                 log.warning("parent fingerprint aggregation failed", exc_info=True)
 
+        if query_scope is not None and not query_scope.is_unrestricted and gene_scores:
+            _allowed_scope_ids = filter_gene_ids_by_scope(
+                cur, gene_scores.keys(), query_scope,
+            )
+            gene_scores = {g: s for g, s in gene_scores.items() if g in _allowed_scope_ids}
+            tier_contrib = {g: c for g, c in tier_contrib.items() if g in _allowed_scope_ids}
+            rerank_additive = {g: v for g, v in rerank_additive.items() if g in _allowed_scope_ids}
+            rerank_by_class = {
+                cls: {g: v for g, v in members.items() if g in _allowed_scope_ids}
+                for cls, members in rerank_by_class.items()
+            }
+            if not gene_scores:
+                with self._last_query_scores_lock:
+                    self.last_query_scores = {}
+                    self.last_tier_contributions = {}
+                    self.last_ranked_ids = []
+                    self.last_signal_timings = dict(_sig_ms)
+                return []
+
         # Expose scores + per-tier breakdown for score-gated retrieval in
         # context_manager + the activation profiler bench. Both writes
         # need to be under the same lock — concurrent /context calls
@@ -5741,6 +6110,19 @@ class KnowledgeStore:
                                 (bm25_match, self._bm25_shortlist_size),
                             ).fetchall()
                         shortlist = _shortlist_ids(shortlist_rows)
+                    if _rescue_triggered and _rescue_tag_cap > 0 and shortlist:
+                        # Rescue top-K tag-scored candidates outside BM25 top-N.
+                        _tag_rescued = sorted(
+                            (
+                                (s, g)
+                                for g, s in gene_scores.items()
+                                if g not in shortlist
+                                and ("tag_exact" in tier_contrib.get(g, {}) or "lex_anchor" in tier_contrib.get(g, {}))
+                            ),
+                            reverse=True,
+                        )[:_rescue_tag_cap]
+                        if _tag_rescued:
+                            shortlist = set(shortlist) | {g for _, g in _tag_rescued}
                     # Empty shortlist (BM25 found nothing) → don't filter;
                     # the tier-only ranking is better than nothing.
                     if shortlist:
@@ -5791,7 +6173,7 @@ class KnowledgeStore:
         # so the returned count is identical either way. Default-off leaves
         # _fuse_limit == limit, i.e. byte-identical to the pre-#341 branch.
         _rerank_on = self._rerank_effective(rerank_override) and query_text is not None
-        _fuse_limit = max(limit, self._rerank_depth) if _rerank_on else limit
+        _fuse_limit = max(limit, self._rerank_pool_depth()) if _rerank_on else limit
         # W2.1: COVER-walk state — defined for BOTH fusion branches so the
         # append block below is a no-op under additive (the walk only ever
         # runs on the RRF path).
@@ -5964,21 +6346,32 @@ class KnowledgeStore:
         _evidence_ids = list(ranked_ids[:limit])
         if _rerank_on and ranked_ids:
             _xenc_t0 = time.monotonic()
-            depth = min(self._rerank_depth, len(ranked_ids))
+            depth = min(self._rerank_pool_depth(), len(ranked_ids))
             head_ids = ranked_ids[:depth]
-            try:
-                head_docs_map = self._load_genes_by_ids(head_ids)
-                head_docs = [head_docs_map[g] for g in head_ids if g in head_docs_map]
-            except Exception:
-                # Same containment contract as _score_rerank: nothing in this
-                # seam may raise out of retrieval. An empty candidate list
-                # scores to an empty reorder, i.e. the fused order untouched.
-                log.warning(
-                    "rerank candidate load failed; falling back to fused order",
-                    exc_info=True,
+            if self._cascade_active():
+                # Depth cascade: only the scored prefix is reordered; the
+                # unscored remainder of the head keeps its fused order.
+                head_docs, xenc, depth, _passes = self._score_cascade(query_text, head_ids)
+                head_ids = ranked_ids[:depth]
+                head_docs_map = {d.gene_id: d for d in head_docs}
+                _sig_ms["xenc_passes"] = _passes
+            else:
+                try:
+                    head_docs_map = self._load_genes_by_ids(head_ids)
+                    head_docs = [head_docs_map[g] for g in head_ids if g in head_docs_map]
+                except Exception:
+                    # Same containment contract as _score_rerank: nothing in this
+                    # seam may raise out of retrieval. An empty candidate list
+                    # scores to an empty reorder, i.e. the fused order untouched.
+                    log.warning(
+                        "rerank candidate load failed; falling back to fused order",
+                        exc_info=True,
+                    )
+                    head_docs_map, head_docs = {}, []
+                xenc = self._score_rerank(
+                    query_text, head_docs,
+                    texts=self._rerank_pair_texts(query_text, head_docs),
                 )
-                head_docs_map, head_docs = {}, []
-            xenc = self._score_rerank(query_text, head_docs)
             if xenc is not None:
                 # gene_id is the secondary key so equal cross-encoder scores
                 # break deterministically (same contract as the Fuser).
@@ -6008,7 +6401,10 @@ class KnowledgeStore:
                 # top of the published order, so every head value still
                 # outranks the tail.
                 with self._last_query_scores_lock:
-                    _pub = dict(self.last_query_scores or {})
+                    # own_last: THIS thread's publication. The plain attribute
+                    # is whichever thread published last, so a concurrent
+                    # query's map would be permuted and published as ours.
+                    _pub = dict(own_last(self, "last_query_scores") or {})
                     _scored = [g for g in new_head if g in _pub]
                     for _gid, _val in zip(
                         _scored, sorted((_pub[g] for g in _scored), reverse=True)
@@ -6033,6 +6429,10 @@ class KnowledgeStore:
         # snapshot (#342 invariant: edge evidence accrues from the fused
         # order) and BEFORE the last_ranked_ids publication so the final
         # basis and the delivered slice both see rescues.
+        if _cover_mass and query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+            _allowed_cw = filter_gene_ids_by_scope(cur, _cover_mass.keys(), query_scope)
+            _cover_mass = {k: v for k, v in _cover_mass.items() if k in _allowed_cw}
+
         if _cover_mass and self._cover_walk_append_slots > 0 and ranked_ids:
             _cw_K = min(int(max_genes), len(ranked_ids))
             _cw_slots = min(self._cover_walk_append_slots, _cw_K)
@@ -6141,6 +6541,11 @@ class KnowledgeStore:
         # Co-activation pull-forward
         _coact_t0 = time.monotonic()
         expanded = self._expand_coactivated(genes, limit=limit)
+        if query_scope is not None and not query_scope.is_unrestricted and expanded:
+            _allowed_exp = filter_gene_ids_by_scope(
+                cur, (g.gene_id for g in expanded), query_scope,
+            )
+            expanded = [g for g in expanded if g.gene_id in _allowed_exp]
         _sig("coact_expand", _coact_t0)
 
         # Dedupe while preserving order
@@ -6286,14 +6691,15 @@ class KnowledgeStore:
         model is unavailable; the row is stored with a NULL v2 column and a
         WARN is logged.
         """
-        from .backends.bgem3_codec import vec_to_blob
+        if precomputed is None and not self._dense_embed_on_ingest:
+            return None
 
         dim = self._dense_embedding_dim
         try:
+            from .backends.bgem3_codec import vec_to_blob
+
             if precomputed is not None:
                 return vec_to_blob(precomputed, dim)
-            if not self._dense_embed_on_ingest:
-                return None
             text = (content or "").strip()
             if not text:
                 return None
@@ -6403,6 +6809,7 @@ class KnowledgeStore:
         k: int = 500,
         party_id: Optional[str] = None,
         read_only: bool = False,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[tuple[str, float]]:
         """Stage 2 first-class dense recall.
 
@@ -6418,6 +6825,8 @@ class KnowledgeStore:
         (spec §13 punts it to a later release).
         """
         del party_id, read_only  # reserved; spec §13 explicitly defers sharding
+        if query_scope is not None and query_scope.deny_all:
+            return []
         if not self._dense_embedding_enabled:
             return []
         try:
@@ -6450,6 +6859,21 @@ class KnowledgeStore:
         # internally, so cosine values are computed at full precision and only
         # the *stored* matrix is halved. ``query_vec`` is small (1024,).
         sims = matrix @ query_vec
+        if query_scope is not None and not query_scope.is_unrestricted:
+            allowed_dense = filter_gene_ids_by_scope(
+                self.read_conn.cursor(), ids, query_scope,
+            )
+            if not allowed_dense:
+                return []
+            order = np.argsort(-sims)
+            out_hits: List[tuple[str, float]] = []
+            for idx in order:
+                gid = ids[int(idx)]
+                if gid in allowed_dense:
+                    out_hits.append((gid, float(sims[int(idx)])))
+                    if len(out_hits) >= int(k):
+                        break
+            return out_hits
         n = sims.shape[0]
         k_eff = min(int(k), n)
         if k_eff <= 0:
@@ -6477,6 +6901,7 @@ class KnowledgeStore:
         pool_size: int | None = None,
         rerank_combinator: Optional[str] = None,
         rerank_override: Optional[bool] = None,
+        query_scope: Optional[QueryScope] = None,
     ) -> List[Gene]:
         """Stage 2 retrieval: parallel lex + dense recall, union, threshold cut.
 
@@ -6535,6 +6960,7 @@ class KnowledgeStore:
             # dense-ANN path (dense-on default) honors the classifier gate too;
             # the combinator runs inside this internal query_docs call.
             rerank_combinator=rerank_combinator,
+            query_scope=query_scope,
             # Issue #341 — double-rerank suppression: deliberately NO
             # query_text and NO rerank_override here. This call only builds the
             # lex recall pool; reranking it would burn a cross-encoder pass on
@@ -6551,6 +6977,7 @@ class KnowledgeStore:
         _ann_dense_t0 = time.monotonic()
         dense_hits = self.query_docs_dense_recall(
             query, k=pool_size, party_id=party_id, read_only=read_only,
+            query_scope=query_scope,
         )
         _ann_dense_ms = (time.monotonic() - _ann_dense_t0) * 1000.0
 
@@ -7303,17 +7730,35 @@ class KnowledgeStore:
 
     # ── Get single document ─────────────────────────────────────────────
 
-    def get_doc(self, gene_id: str) -> Optional[Gene]:
+    def get_doc(
+        self,
+        gene_id: str,
+        *,
+        query_scope: Optional[QueryScope] = None,
+    ) -> Optional[Gene]:
         # read_conn, not the shared writer: /context calls this while another
         # request's touch_genes holds _write_lock mid-UPDATE on conn, and two
         # threads on one connection hard-deadlock on py3.14 sqlite3.
+        if query_scope is not None and not query_scope.is_unrestricted:
+            if gene_id not in filter_gene_ids_by_scope(
+                self.read_conn.cursor(), [gene_id], query_scope,
+            ):
+                return None
         row = self.read_conn.execute(
             "SELECT * FROM genes WHERE gene_id = ?", (gene_id,)
         ).fetchone()
         return self._row_to_gene(row) if row else None
 
-    def get_source_documents(self, source_ids: List[str], *, party_id: Optional[str] = None) -> List[Gene]:
+    def get_source_documents(
+        self,
+        source_ids: List[str],
+        *,
+        party_id: Optional[str] = None,
+        query_scope: Optional[QueryScope] = None,
+    ) -> List[Gene]:
         """Read complete documents from selected sources using the source index."""
+        if query_scope is not None and query_scope.deny_all:
+            return []
         sources = sorted({source for source in source_ids if source})
         documents = []
         party_filter = ""
@@ -7329,11 +7774,21 @@ class KnowledgeStore:
                 batch + party_params,
             ).fetchall()
             documents.extend(self._row_to_gene(row) for row in rows)
+        if query_scope is not None and not query_scope.is_unrestricted and documents:
+            allowed = filter_gene_ids_by_scope(
+                self.read_conn.cursor(), (d.gene_id for d in documents), query_scope,
+            )
+            documents = [d for d in documents if d.gene_id in allowed]
         return sorted(documents, key=lambda d: (d.source_id, d.promoter.sequence_index or 0, d.gene_id))
 
     # ── Citation lookup (polymorphic with ShardedGenomeAdapter) ─────────
 
-    def get_citation_rows(self, gene_ids: List[str]) -> Dict[str, Dict]:
+    def get_citation_rows(
+        self,
+        gene_ids: List[str],
+        *,
+        query_scope: Optional[QueryScope] = None,
+    ) -> Dict[str, Dict]:
         """Return source_id + parsed promoter tags for a batch of gene_ids.
 
         Used by /context and packet-builder citation construction. Mirrors
@@ -7346,11 +7801,19 @@ class KnowledgeStore:
         """
         if not gene_ids:
             return {}
-        ph = ",".join("?" * len(gene_ids))
+        scoped_ids = list(gene_ids)
+        if query_scope is not None and not query_scope.is_unrestricted:
+            allowed = filter_gene_ids_by_scope(
+                self.read_conn.cursor(), scoped_ids, query_scope,
+            )
+            scoped_ids = [gid for gid in scoped_ids if gid in allowed]
+            if not scoped_ids:
+                return {}
+        ph = ",".join("?" * len(scoped_ids))
         rows = self.read_conn.cursor().execute(
             f"SELECT gene_id, source_id, promoter FROM genes "
             f"WHERE gene_id IN ({ph})",
-            gene_ids,
+            scoped_ids,
         ).fetchall()
         out: Dict[str, Dict] = {}
         for r in rows:

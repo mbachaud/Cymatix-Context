@@ -1573,6 +1573,9 @@ def test_production_bring_up_encode_is_refused_until_ready(monkeypatch):
 
     app = mod.create_encoder_app(batch_window_ms=1.0)
     with TestClient(app) as client:
+        # Let the background bring-up finish first; otherwise it can mark the
+        # registry "ready" after we force "loading" and the encode slips in.
+        assert _await_ready_state(client, "ready").get("ready") is True
         app.state.ready_state.mark("loading")
         assert client.post("/encode/dense", json={"texts": ["a"]}).status_code == 503
 

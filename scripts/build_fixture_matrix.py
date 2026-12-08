@@ -1144,6 +1144,64 @@ PROFILES: dict[str, dict] = {
                          "physics", "programmers", "stats", "tex", "unix",
                          "webmasters", "wordpress")))
     },
+    # ── External public benches (user-approved 2026-12-04, cc-exchange
+    # v013-external-bench-suite) ──────────────────────────────────────────
+    # One file per document under F:\Projects\<bench>\<tag>\corpus, emitted by
+    # scripts/build_bright_corpus.py, build_multihoprag_corpus.py and
+    # build_musique_corpus.py; needles and gold under benchmarks/dogfood/<tag>.
+    # Same emitted-root ruling as the BEIR beds (common skip list replaced,
+    # min_file_bytes 1: BRIGHT passages are short, 15% under 50 bytes).
+    **{
+        f"bright_{domain}": {
+            "label": f"BRIGHT {domain} corpus (xlangai/BRIGHT, CC-BY-4.0; one domain per bed)",
+            "active_roots": 1,
+            "roots": [rf"F:\Projects\bright\bright_{domain}\corpus"],
+            "extra_skip_dirs": set(),
+            "skip_dirs_override": set(),
+            "extra_filename_filters": [],
+            "min_file_bytes": 1,
+        }
+        for domain in ("biology", "earth_science", "economics", "psychology", "robotics",
+                       "stackoverflow", "sustainable_living", "leetcode", "pony", "aops",
+                       "theoremqa_questions", "theoremqa_theorems")
+    },
+    "multihoprag": {
+        "label": "MultiHop-RAG news corpus (609 articles; yixuantt/MultiHopRAG, ODC-BY)",
+        "active_roots": 1,
+        "roots": [r"F:\Projects\multihoprag\corpus"],
+        "extra_skip_dirs": set(),
+        "skip_dirs_override": set(),
+        "extra_filename_filters": [],
+        "min_file_bytes": 1,
+    },
+    # CoIR (BEIR schema; scripts/build_coir_corpus.py -> build_beir_corpus.py,
+    # corpus under F:\Projects\beir\<tag>\corpus). CodeSearchNet and its
+    # code-to-code variant are one bed per language (CoIR reports the mean).
+    **{
+        tag: {
+            "label": f"CoIR {tag[5:]} corpus (CoIR-Retrieval on Hugging Face)",
+            "active_roots": 1,
+            "roots": [rf"F:\Projects\beir\{tag}\corpus"],
+            "extra_skip_dirs": set(),
+            "skip_dirs_override": set(),
+            "extra_filename_filters": [],
+            "min_file_bytes": 1,
+        }
+        for tag in ("coir_stackoverflow_qa", "coir_apps", "coir_synthetic_text2sql",
+                    "coir_codefeedback_st", "coir_codefeedback_mt", "coir_codetrans_contest",
+                    "coir_codetrans_dl",
+                    *(f"coir_csn_{lang}" for lang in ("go", "java", "javascript", "php", "python", "ruby")),
+                    *(f"coir_csnccr_{lang}" for lang in ("go", "java", "javascript", "php", "python", "ruby")))
+    },
+    "musique": {
+        "label": "MuSiQue answerable dev paragraph pool (bdsaglam/musique mirror, CC-BY-4.0)",
+        "active_roots": 1,
+        "roots": [r"F:\Projects\musique\corpus"],
+        "extra_skip_dirs": set(),
+        "skip_dirs_override": set(),
+        "extra_filename_filters": [],
+        "min_file_bytes": 1,
+    },
     "xl": {
         "label": "Projects plus external Steam/game code corpus",
         "active_roots": 13,
@@ -1479,6 +1537,8 @@ def build_profile(
         entity_autolink_hub_cutoff=_env_hub_cutoff(),
         # Lean beds: CYMATIX_BFM_PKI_WRITE=0 skips query-inert PKI rows.
         pki_write=_env_flag("CYMATIX_BFM_PKI_WRITE"),
+        # Lean beds (opt-in): CYMATIX_BFM_FILE_TAGS=1 dedups tags per file.
+        file_tags=_env_flag("CYMATIX_BFM_FILE_TAGS", "0"),
     )
     log.info("entity_autolink_hub_cutoff=%d (CYMATIX_BFM_HUB_CUTOFF)",
              _env_hub_cutoff())
@@ -1512,6 +1572,8 @@ def build_profile(
         stats["chunk_chars"] = _env_chunk_chars()
     if not _env_flag("CYMATIX_BFM_PKI_WRITE"):
         stats["pki_write"] = False
+    if _env_flag("CYMATIX_BFM_FILE_TAGS", "0"):
+        stats["file_tags"] = True
     if os.environ.get("CYMATIX_LEAN_INDEXES", "").strip().lower() in ("1", "true", "yes", "on"):
         stats["lean_indexes"] = True
 
@@ -2001,6 +2063,7 @@ def _build_one_shard(
         entity_autolink_hub_cutoff=_env_hub_cutoff(),
         # Lean beds: CYMATIX_BFM_PKI_WRITE=0 skips query-inert PKI rows.
         pki_write=_env_flag("CYMATIX_BFM_PKI_WRITE"),
+        file_tags=_env_flag("CYMATIX_BFM_FILE_TAGS", "0"),
     )
     s_stats = {
         "files": 0, "genes": 0, "skipped": 0, "errors": 0,
@@ -2691,10 +2754,41 @@ def update_manifest(out_dir: str, profile_stats: dict, mode: str) -> None:
 # ── CLI ───────────────────────────────────────────────────────────────────
 
 
+# LongMemEval-S (xiaowu0162/longmemeval-cleaned, MIT; user-approved 2026-12-04,
+# standard protocol): every question has its own haystack, so each question
+# is its own bed. scripts/build_longmemeval_corpus.py emits question <qid>'s
+# sessions under <LONGMEMEVAL_S_BASE>/<qid>/corpus; the profile
+# ``longmemeval_s_<qid>`` is registered on demand for an emitted question.
+LONGMEMEVAL_S_BASE = Path(r"F:\Projects\longmemeval\s")
+_LONGMEMEVAL_S_RE = re.compile(r"^longmemeval_s_([A-Za-z0-9_]+)$")
+
+
+def _register_longmemeval_profile(name: str) -> bool:
+    m = _LONGMEMEVAL_S_RE.match(name)
+    if not m:
+        return False
+    root = LONGMEMEVAL_S_BASE / m.group(1) / "corpus"
+    if not root.is_dir():
+        return False
+    PROFILES[name] = {
+        "label": f"LongMemEval-S haystack for question {m.group(1)}",
+        "active_roots": 1,
+        "roots": [str(root)],
+        "extra_skip_dirs": set(),
+        "skip_dirs_override": set(),
+        "extra_filename_filters": [],
+        "min_file_bytes": 1,
+    }
+    return True
+
+
 def parse_profile_arg(value: str) -> list[str]:
     if value == "all":
         return ["small", "medium", "large", "xl"]
     parts = [p.strip() for p in value.split(",") if p.strip()]
+    for p in parts:
+        if p not in PROFILES:
+            _register_longmemeval_profile(p)
     unknown = [p for p in parts if p not in PROFILES]
     if unknown:
         raise SystemExit(f"unknown profile(s): {unknown}; choose from {list(PROFILES)} or 'all'")

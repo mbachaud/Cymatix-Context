@@ -109,6 +109,10 @@ _pipeline_events: "_collections.deque[dict]" = _collections.deque(
     maxlen=_PIPELINE_RING_MAX
 )
 
+# TCM drift is kept per session_id (see CymatixContextManager._tcm_for).
+# The oldest session's context is dropped past this many live sessions.
+TCM_SESSION_CAP = 256
+
 
 def _capture_request_signals(signals, pool_total) -> None:
     """Copy the store's last-query signal ms + Tier-5 pool size into the
@@ -1032,12 +1036,16 @@ _ingest_worker_chunker = None
 _ingest_worker_tagger = None
 
 
-def _ingest_worker_init(symbol_graph: bool, synonym_map: Optional[Dict]) -> None:
+def _ingest_worker_init(
+    symbol_graph: bool,
+    synonym_map: Optional[Dict],
+    tagger_impl: Optional[str] = None,
+) -> None:
     """Build the same chunker and CPU tagger the manager uses (``__init__``)."""
     global _ingest_worker_chunker, _ingest_worker_tagger
     from .tagger import CpuTagger
     _ingest_worker_chunker = CodonChunker(max_chars_per_strand=4000, symbol_graph=symbol_graph)
-    _ingest_worker_tagger = CpuTagger(synonym_map=synonym_map)
+    _ingest_worker_tagger = CpuTagger(synonym_map=synonym_map, tagger_impl=tagger_impl)
 
 
 def _ingest_worker_prepare(item: tuple) -> tuple:
@@ -1313,14 +1321,17 @@ class CymatixContextManager:
                 config.ribosome.backend,
             )
 
-        # CPU tagger (Phase 1: spaCy + regex, no LLM calls)
+        # CPU tagger (Phase 1: fast rules or spaCy + regex, no LLM calls)
         self._cpu_tagger = None
         if config.ingestion.backend in ("cpu", "hybrid"):
             try:
                 from .tagger import CpuTagger
-                self._cpu_tagger = CpuTagger(synonym_map=config.synonym_map)
-                log.info("CpuTagger loaded — CPU-native ingestion enabled (backend=%s)",
-                         config.ingestion.backend)
+                self._cpu_tagger = CpuTagger(
+                    synonym_map=config.synonym_map,
+                    tagger_impl=getattr(config.ingestion, "tagger_impl", "rules"),
+                )
+                log.info("CpuTagger loaded — CPU-native ingestion enabled (backend=%s, impl=%s)",
+                         config.ingestion.backend, getattr(config.ingestion, "tagger_impl", "rules"))
             except ImportError:
                 log.warning("spaCy not installed — CpuTagger disabled, falling back to Ollama")
             except Exception:
@@ -1379,14 +1390,17 @@ class CymatixContextManager:
         else:
             self._cymatics_peak_width = 3.0
 
-        # TCM session context (Howard & Kahana 2002 temporal drift)
-        self._tcm_session = None
-        try:
-            from .scoring.tcm import SessionContext
-            self._tcm_session = SessionContext(n_dims=20, beta=0.5)
-            log.info("TCM session context initialized (20D, beta=0.5)")
-        except Exception:
-            log.debug("TCM not available", exc_info=True)
+        # TCM temporal drift (Howard & Kahana 2002), one context per
+        # session_id. A call without a session_id gets no TCM bonus and
+        # drifts nothing, so its packet order is a function of (query,
+        # store) alone. Until 2026-12-04 one manager-wide context drifted
+        # on every call from every caller, so a packet's order depended
+        # on whatever the process had run before (79/400 coir_csn_ruby
+        # needles reordered when the same queries ran reversed).
+        self._tcm_sessions: "_collections.OrderedDict[str, Any]" = (
+            _collections.OrderedDict()
+        )
+        self._tcm_lock = threading.Lock()
 
         # Shadow pool (soft elimination — documents cut from top-k keep
         # residual weight, eligible for Lagrange pull-back if the
@@ -1809,82 +1823,108 @@ class CymatixContextManager:
         self,
         items: Iterable[Tuple[str, str, Optional[Dict]]],
         workers: int = 1,
+        *,
+        defer_indexes: bool = False,
     ) -> List[IngestManyResult]:
         """Ingest many ``(content, content_type, metadata)`` items, tagging in parallel.
 
-        Pass 1 (chunk + tag, ~87% of ingest time, all spaCy) runs for up to
-        ``workers`` documents at once in a process pool; pass 2 (the one
-        write transaction per document) stays in this process, in input
-        order. The CPU tagger is deterministic, so the store is identical to
-        calling ``ingest`` on each item in order (tested: every table, every
-        row, the same row order). ``workers <= 1``, or a setup where
-        ``_parallel_ingest_possible`` is False, is exactly that loop. Each
-        worker loads its own spaCy pipeline (~400 MB).
+        Pass 1 (chunk + tag) runs for up to ``workers`` documents at once in a
+        process pool; pass 2 (the one write transaction per document) stays in
+        this process, in input order. The CPU tagger is deterministic, so the
+        store is identical to calling ``ingest`` on each item in order (tested:
+        every table, every row, the same row order). ``workers <= 1``, or a
+        setup where ``_parallel_ingest_possible`` is False, is exactly that
+        loop. When ``defer_indexes=True``, non-essential secondary SQLite
+        indexes are dropped for the bulk write and rebuilt once at the end.
 
         A failing item is reported in its result and does not stop the rest.
         ``items`` may be a lazy iterator (a directory walk): at most
         ``4 * workers`` documents are held at once.
         """
+        from contextlib import nullcontext
+        from .storage.bulk import deferred_secondary_indexes
+
+        bulk_ctx = deferred_secondary_indexes(self.genome) if defer_indexes else nullcontext()
         results: List[IngestManyResult] = []
-        if workers <= 1 or not self._parallel_ingest_possible():
-            self.last_ingest_many_parallel = False
-            for content, content_type, metadata in items:
-                try:
-                    results.append(IngestManyResult(
-                        list(self.ingest(content, content_type=content_type, metadata=metadata))))
-                except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
-                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
-            return results
-
-        import collections
-        import concurrent.futures
-        import multiprocessing
-
-        self.last_ingest_many_parallel = True
-        window = 4 * workers  # documents in flight: bounds memory on big directories
-        ctx = multiprocessing.get_context("spawn")
-        with concurrent.futures.ProcessPoolExecutor(
-            max_workers=workers, mp_context=ctx, initializer=_ingest_worker_init,
-            initargs=(bool(getattr(self.config.ingestion, "symbol_graph", False)),
-                      self.config.synonym_map),
-        ) as pool:
-            pending: collections.deque = collections.deque()
-            it = iter(items)
-
-            def _fill() -> None:
-                while len(pending) < window:
+        with bulk_ctx:
+            if workers <= 1 or not self._parallel_ingest_possible():
+                self.last_ingest_many_parallel = False
+                for content, content_type, metadata in items:
                     try:
-                        item = next(it)
-                    except StopIteration:
-                        return
-                    pending.append((item, pool.submit(_ingest_worker_prepare, item)))
+                        results.append(IngestManyResult(
+                            list(self.ingest(content, content_type=content_type, metadata=metadata))))
+                    except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                return results
 
-            _fill()
-            while pending:
-                (content, content_type, metadata), fut = pending.popleft()
+            import collections
+            import concurrent.futures
+            import multiprocessing
+
+            self.last_ingest_many_parallel = True
+            window = 4 * workers  # documents in flight: bounds memory on big directories
+            ctx = multiprocessing.get_context("spawn")
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, mp_context=ctx, initializer=_ingest_worker_init,
+                initargs=(
+                    bool(getattr(self.config.ingestion, "symbol_graph", False)),
+                    self.config.synonym_map,
+                    getattr(self.config.ingestion, "tagger_impl", "rules"),
+                ),
+            ) as pool:
+                pending: collections.deque = collections.deque()
+                it = iter(items)
+
+                def _fill() -> None:
+                    while len(pending) < window:
+                        try:
+                            item = next(it)
+                        except StopIteration:
+                            return
+                        pending.append((item, pool.submit(_ingest_worker_prepare, item)))
+
                 _fill()
-                try:
-                    out = fut.result()
-                except Exception as exc:  # noqa: BLE001 - a dead worker fails its item
-                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
-                    continue
-                if out[0] == "err":
-                    results.append(IngestManyResult([], out[1]))
-                    continue
-                _, prepared, chunk_s, tag_s = out
-                source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
-                try:
-                    if _pipeline_ring_enabled():
-                        _pipeline_request_id.set("ing" + _uuid.uuid4().hex[:9])
-                    gids = self._commit_prepared(
-                        content, content_type, source_path, prepared,
-                        chunk_s=chunk_s, encode_s=0.0, tag_s=tag_s,
-                        commit_c0=getattr(self.genome, "commit_count", 0),
-                    )
-                    results.append(IngestManyResult(list(gids)))
-                except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
-                    results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                while pending:
+                    (content, content_type, metadata), fut = pending.popleft()
+                    _fill()
+                    try:
+                        out = fut.result()
+                    except Exception as exc:  # noqa: BLE001 - a dead worker fails its item
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
+                        continue
+                    if out[0] == "err":
+                        results.append(IngestManyResult([], out[1]))
+                        continue
+                    _, prepared, chunk_s, tag_s = out
+                    source_path = (metadata.get("path") or metadata.get("source_id")) if metadata else None
+                    try:
+                        if _pipeline_ring_enabled():
+                            _pipeline_request_id.set("ing" + _uuid.uuid4().hex[:9])
+                        gids = self._commit_prepared(
+                            content, content_type, source_path, prepared,
+                            chunk_s=chunk_s, encode_s=0.0, tag_s=tag_s,
+                            commit_c0=getattr(self.genome, "commit_count", 0),
+                        )
+                        results.append(IngestManyResult(list(gids)))
+                    except Exception as exc:  # noqa: BLE001 - per-item, the rest go on
+                        results.append(IngestManyResult([], f"{type(exc).__name__}: {exc}"))
         return results
+
+    def rebuild_sidecars(
+        self,
+        *,
+        build_tagidx: bool = True,
+        build_tantivy: bool = True,
+    ) -> Dict[str, Any]:
+        """Build or refresh native Rust sidecars (``.tagidx`` + ``.tantivy``)."""
+        from .storage.sidecars import build_all_sidecars
+        db_path = getattr(self.genome, "path", "") or ""
+        return build_all_sidecars(
+            db_path,
+            build_tagidx=build_tagidx,
+            build_tantivy=build_tantivy,
+            tantivy_schema=self.config.retrieval.tantivy_schema,
+        )
 
     async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
         """Async wrapper for ingest -- runs compressor calls in thread pool."""
@@ -1986,6 +2026,7 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """
         Build the active context window for a query.
@@ -2049,6 +2090,7 @@ class CymatixContextManager:
                     caller_model_class=caller_model_class,
                     query_type=query_type,
                     max_genes=max_genes,
+                    query_scope=query_scope,
                 )
         finally:
             _request_timing.reset(_timing_tok)
@@ -2077,6 +2119,7 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """``build_context`` body — see ``build_context`` for the contract."""
         self._maybe_compact()
@@ -2276,6 +2319,7 @@ class CymatixContextManager:
                     query_type=query_type,
                     rerank_combinator=_combinator_override,
                     rerank_override=_rerank_override,
+                    query_scope=query_scope,
                 )
                 with self.genome._last_query_scores_lock:
                     # own_last: what THIS thread's retrieval published. The
@@ -2303,6 +2347,7 @@ class CymatixContextManager:
                         query_type=query_type,
                         rerank_combinator=_combinator_override,
                         rerank_override=_rerank_override,
+                        query_scope=query_scope,
                     )
                     with self.genome._last_query_scores_lock:
                         scores = dict(own_last(self.genome, "last_query_scores") or {})
@@ -2393,6 +2438,7 @@ class CymatixContextManager:
                 use_harmonic_bin=True,
                 use_tcm=True,
                 query_scores=query_scores,
+                session_id=session_id,
             )
 
         if _measurement is not None:
@@ -2444,6 +2490,37 @@ class CymatixContextManager:
         budget_tokens_est = _tier.budget_tokens_est
         self._last_shadow_pool = _tier.shadow_pool
         self._last_shadow_scores = _tier.shadow_scores
+
+        # Opt-in dynamic r@1..2 tight-packet pruning (targets <1 invalid extra doc).
+        _tight_env = os.environ.get("CYMATIX_TIGHT_PACKET")
+        _use_tight_packet = (
+            _tight_env.strip().lower() in ("1", "true", "on", "yes")
+            if _tight_env is not None
+            else bool(getattr(_budget_cfg, "tight_packet_enabled", False))
+        )
+        if _use_tight_packet and candidates:
+            from .retrieval.tight_packet import select_tight_packet
+            _tp = select_tight_packet(
+                query,
+                [g.gene_id for g in candidates],
+                [g.content or "" for g in candidates],
+                [float((query_scores or {}).get(g.gene_id, 0.0)) for g in candidates],
+                [(tier_contribs or {}).get(g.gene_id, {}) for g in candidates],
+            )
+            if _tp.tier == "abstain":
+                _abstain_win = self._build_abstain_window(
+                    query=query,
+                    effective_decoder_prompt=effective_decoder_prompt,
+                    top_score=_tp.top1_cov,
+                    ratio=_tp.top12_sep,
+                    reason="tight_packet_abstain",
+                )
+                _abstain_win.retrieval_scores = query_scores
+                _abstain_win.tier_contributions = tier_contribs
+                return _abstain_win
+            _keep_set = set(_tp.selected_ids)
+            candidates = [g for g in candidates if g.gene_id in _keep_set]
+            budget_tier = "tight"
 
         # Step 3.6: Apply classifier assembly cap.
         # Invariant: classifier can only LOWER the assembled document count.
@@ -2694,6 +2771,7 @@ class CymatixContextManager:
                 query_scores=query_scores,
                 tier_contributions=tier_contribs,
                 party_id=party_id,
+                query_scope=query_scope,
             )
 
         # Annotate window with dynamic budget tier (for telemetry/benchmarks)
@@ -2812,12 +2890,14 @@ class CymatixContextManager:
                     if batch:
                         self.genome.store_relations_batch(batch)
 
-            # Update TCM session context with retrieved documents (in-memory only,
-            # not gated — TCM session is per-process state, not knowledge store state).
-            if self._tcm_session is not None:
+            # Drift this session's TCM context with the retrieved documents
+            # (in-memory only, not gated by read_only — TCM is session
+            # state, not knowledge store state). No session_id, no drift.
+            _tcm = self._tcm_for(session_id, create=True)
+            if _tcm is not None:
                 try:
                     for doc in candidates:
-                        self._tcm_session.update_from_gene(doc)
+                        _tcm.update_from_gene(doc)
                 except Exception:
                     pass  # TCM is diagnostic, not critical
 
@@ -2869,6 +2949,7 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """Async wrapper -- runs the sync pipeline in thread pool."""
         loop = asyncio.get_event_loop()
@@ -2888,42 +2969,32 @@ class CymatixContextManager:
             caller_model_class,
             query_type,
             max_genes,
+            query_scope,
         )
 
-    def reset_session_state(self) -> None:
+    def reset_session_state(self, session_id: Optional[str] = None) -> None:
         """Clear per-session caches and TCM drift between unrelated queries.
 
-        Intended for synthetic benches (N=1000+) where every needle is
-        independent of the previous one — letting TCM drift accumulate
-        across unrelated queries pollutes the temporal context signal,
-        and lets the intent-expansion LRU grow without bound.
-
-        Resets:
+        When ``session_id`` is provided, only that session's TCM state is
+        dropped so concurrent agents/subagents sharing this server are never
+        disturbed. When ``session_id`` is ``None``, clears all ephemeral
+        process-wide session state (benchmark / full-reset mode):
           - _intent_cache (LRU of LLM-expanded queries)
-          - _tcm_session (re-initializes the temporal context to zero)
+          - _tcm_sessions (drops every session's temporal context)
           - genome.last_query_scores (per-call but better cleared)
           - _last_shadow_pool / _last_shadow_scores (Lagrange leftovers)
-
-        Does NOT touch:
-          - knowledge store content (documents, embeddings, attribution)
-          - LRU-cached parse results (those are content-keyed)
-          - lifecycle tier tier state (per-document)
-
-        Safe to call between every /context request when running
-        in synthetic-bench mode. Typical real-user sessions should NOT
-        call this — the TCM drift IS the value-add for related queries.
         """
+        if session_id is not None:
+            with self._tcm_lock:
+                self._tcm_sessions.pop(session_id, None)
+            return
         try:
             if hasattr(self, "_intent_cache"):
                 self._intent_cache.clear()
         except Exception:
             pass
-        try:
-            if self._tcm_session is not None:
-                from .scoring.tcm import SessionContext
-                self._tcm_session = SessionContext(n_dims=20, beta=0.5)
-        except Exception:
-            pass
+        with self._tcm_lock:
+            self._tcm_sessions.clear()
         try:
             self.genome.last_query_scores = {}
         except Exception:
@@ -3347,6 +3418,7 @@ class CymatixContextManager:
         query_type: Optional[str] = None,
         rerank_combinator: Optional[str] = None,
         rerank_override: Optional[bool] = None,
+        query_scope: Optional[Any] = None,
     ) -> List[Gene]:
         """Query knowledge store + pending buffer for matching documents.
 
@@ -3419,6 +3491,7 @@ class CymatixContextManager:
                     read_only=read_only,
                     rerank_combinator=rerank_combinator,
                     rerank_override=rerank_override,
+                    query_scope=query_scope,
                 )
             else:
                 candidates = self.genome.query_docs(
@@ -3434,19 +3507,24 @@ class CymatixContextManager:
                     rerank_combinator=rerank_combinator,
                     query_text=query_text,
                     rerank_override=rerank_override,
+                    query_scope=query_scope,
                 )
         except PromoterMismatch:
             pass
 
-        # Check pending buffer for recently persisted documents not yet committed
-        with self._pending_lock:
-            for doc in self._pending:
-                doc_domains = set(d.lower() for d in doc.promoter.domains)
-                doc_entities = set(e.lower() for e in doc.promoter.entities)
-                query_terms = set(d.lower() for d in domains + entities)
+        # Check pending buffer for recently persisted documents not yet committed.
+        # Fail-closed: when an active QueryScope restricts retrieval, skip uncommitted
+        # buffer items that lack persisted attribution rows.
+        _scope_restricted = query_scope is not None and not getattr(query_scope, "is_unrestricted", True)
+        if not _scope_restricted:
+            with self._pending_lock:
+                for doc in self._pending:
+                    doc_domains = set(d.lower() for d in doc.promoter.domains)
+                    doc_entities = set(e.lower() for e in doc.promoter.entities)
+                    query_terms = set(d.lower() for d in domains + entities)
 
-                if doc_domains & query_terms or doc_entities & query_terms:
-                    candidates.append(doc)
+                    if doc_domains & query_terms or doc_entities & query_terms:
+                        candidates.append(doc)
 
         # Dedupe
         seen: set[str] = set()
@@ -3491,6 +3569,7 @@ class CymatixContextManager:
                         query_text=query_text,
                         k=k,
                         min_cosine=min_cos,
+                        query_scope=query_scope,
                     )
                     for cg in cold_genes:
                         if cg.gene_id not in seen:
@@ -3563,6 +3642,7 @@ class CymatixContextManager:
         use_harmonic_bin: bool = True,
         use_tcm: bool = True,
         query_scores: Optional[Dict[str, float]] = None,
+        session_id: Optional[str] = None,
     ) -> Tuple[List[Gene], Dict[str, Dict[str, float]]]:
         """Apply post-retrieve candidate refiners before assembly or fingerprinting.
 
@@ -3572,6 +3652,9 @@ class CymatixContextManager:
         bugbash, score/result atomicity): when provided, the blend layer
         reads/mutates it instead of the shared ``genome.last_query_scores``
         so a concurrent request cannot cross-wire scores mid-turn.
+
+        ``session_id`` selects the TCM context; ``None`` (or a session
+        with no history yet) applies no TCM bonus.
         """
         from .scoring.blend import apply_candidate_refiners as _blend
         return _blend(
@@ -3586,12 +3669,40 @@ class CymatixContextManager:
             use_cymatics=use_cymatics,
             use_harmonic_bin=use_harmonic_bin,
             use_tcm=use_tcm,
-            tcm_session=self._tcm_session,
+            tcm_session=self._tcm_for(session_id),
             ray_trace_theta=getattr(self.config.retrieval, "ray_trace_theta", False),
             theta_weight=self.config.retrieval.theta_weight,
             blend_mode=self._blend_mode,
             query_scores=query_scores,
         )
+
+    def _tcm_for(self, session_id: Optional[str], create: bool = False):
+        """Return *session_id*'s TCM ``SessionContext``, or ``None``.
+
+        ``None`` session -> ``None`` always, so sessionless calls neither
+        read nor drift temporal context. ``create=True`` makes a context
+        for a new session, dropping the least recently used one past
+        ``TCM_SESSION_CAP``.
+        """
+        if session_id is None:
+            return None
+        with self._tcm_lock:
+            ctx = self._tcm_sessions.get(session_id)
+            if ctx is not None:
+                self._tcm_sessions.move_to_end(session_id)
+                return ctx
+            if not create:
+                return None
+            try:
+                from .scoring.tcm import SessionContext
+                ctx = SessionContext(n_dims=20, beta=0.5)
+            except Exception:
+                log.debug("TCM not available", exc_info=True)
+                return None
+            self._tcm_sessions[session_id] = ctx
+            while len(self._tcm_sessions) > TCM_SESSION_CAP:
+                self._tcm_sessions.popitem(last=False)
+            return ctx
 
     # -- Internal: Step 5 (assemble) -----------------------------------
 
@@ -3609,6 +3720,7 @@ class CymatixContextManager:
         query_scores: Optional[Dict[str, float]] = None,
         tier_contributions: Optional[Dict[str, Dict[str, float]]] = None,
         party_id: Optional[str] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """
         Sort spliced parts, join with dividers, wrap in expressed_context tags.
@@ -3885,7 +3997,16 @@ class CymatixContextManager:
 
             lookup = getattr(self.genome, "get_source_documents", None)
             if sorted_genes and self.config.budget.companion_chunks and callable(lookup):
-                source_docs = lookup([g.source_id for g in sorted_genes if g.source_id], party_id=party_id)
+                try:
+                    source_docs = lookup(
+                        [g.source_id for g in sorted_genes if g.source_id],
+                        party_id=party_id,
+                        query_scope=query_scope,
+                    )
+                except TypeError:
+                    if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                        raise
+                    source_docs = lookup([g.source_id for g in sorted_genes if g.source_id], party_id=party_id)
 
                 def accept_companion(doc):
                     block = render_complete(doc)
@@ -4468,6 +4589,7 @@ class CymatixContextManager:
         *,
         k: int = 3,
         min_cosine: float = 0.4,
+        query_scope: Optional[Any] = None,
     ) -> List[str]:
         """Stage 7 (spec §6) — surface heterochromatin SEMA hits as
         ``refresh_targets`` so the agent can re-ingest archived sources.
@@ -4490,7 +4612,7 @@ class CymatixContextManager:
         """
         try:
             cold_hits = self.genome.query_cold_tier(
-                query, k=k, min_cosine=min_cosine,
+                query, k=k, min_cosine=min_cosine, query_scope=query_scope,
             )
         except Exception:
             log.debug("_cold_tier_peek: query_cold_tier failed", exc_info=True)

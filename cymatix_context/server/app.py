@@ -21,7 +21,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Any, List, Optional
 
 import uvicorn
 from fastapi import FastAPI
@@ -41,6 +41,7 @@ from .helpers import (
 from .routes_context import setup_context_routes
 from .routes_ingest import setup_ingest_routes
 from .routes_admin import setup_admin_routes
+from .security import SecurityRuntime, install_security_middleware
 from .routes_registry import setup_registry_routes
 
 log = logging.getLogger("cymatix.server")
@@ -50,12 +51,31 @@ log = logging.getLogger("cymatix.server")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
-def create_app(config: Optional[CymatixConfig] = None) -> FastAPI:
+def create_app(
+    config: Optional[CymatixConfig] = None,
+    plugins: Optional[List[Any]] = None,
+) -> FastAPI:
     """Factory -- creates the FastAPI app with a CymatixContextManager."""
     from ..bridge import AgentBridge
 
     if config is None:
         config = load_config()
+
+    if plugins is None:
+        if getattr(getattr(config, "plugins", None), "enabled", True):
+            try:
+                from ..plugins.loader import discover_plugins
+                plugins = discover_plugins(config.plugins)
+            except Exception:  # pragma: no cover - plugin discovery must not break core
+                if getattr(getattr(config, "server", None), "require_auth", False):
+                    raise
+                log.warning("plugin discovery failed; continuing without plugins", exc_info=True)
+                plugins = []
+        else:
+            plugins = []
+
+    security_runtime = SecurityRuntime(config, plugins=plugins)
+    security_runtime.validate_startup()
 
     # ---- Hardware init MUST happen BEFORE any backend constructs. ----
     from ..hardware import init_from_config
@@ -99,7 +119,11 @@ def create_app(config: Optional[CymatixConfig] = None) -> FastAPI:
     # /consolidate are reachable by ANYONE on the network. Warning only —
     # the bind is honored unchanged (no behavior change, no refusal).
     _bind_host = (config.server.host or "").strip().lower()
-    if _bind_host not in _LOOPBACK_HOSTS and not config.server.admin_token:
+    if (
+        _bind_host not in _LOOPBACK_HOSTS
+        and not config.server.admin_token
+        and not security_runtime.auth_plugins
+    ):
         log.warning(
             "NETWORK-EXPOSED ADMIN SURFACE: [server] host = %r binds beyond "
             "loopback while [server] admin_token is empty — /admin/* "
@@ -287,6 +311,9 @@ def create_app(config: Optional[CymatixConfig] = None) -> FastAPI:
     from .routes_sync import setup_sync_routes
     app.state.sync_worker = sync_worker
     setup_sync_routes(app, config=config, worker=sync_worker)
+
+    app.state.security = security_runtime
+    install_security_middleware(app, security_runtime, config)
 
     return app
 

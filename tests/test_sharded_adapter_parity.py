@@ -168,9 +168,11 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # used inside query_docs; each shard's store keeps its own.
     "_tag_clean_snapshot", "_tag_clean_key", "_tag_clean_key_locked",
     "_rebuild_tag_snapshot", "_rebuild_tag_snapshot_locked", "_close_tag_snapshot",
-    # Tag index sidecar: per-.db <db>.tagidx generation check and the Tier-2
-    # range helper it shares with the prefix SQL; each shard reads its own.
-    "_tagidx_gen", "_tag_prefix_bounds",
+    # Tag & Tantivy sidecars: per-.db <db>.tagidx / <db>.tantivy freshness
+    # checks and the Tier-2 range helper; each shard reads its own.
+    "_tagidx_gen", "_tag_prefix_bounds", "_tantivy_dir_if_fresh",
+    # v2 Tantivy field boosts, read per shard by its own bm25_search calls.
+    "_tantivy_boost_kwargs",
     # Tag clean fast path: per-.db cold-document exclusion list for a snapshot key.
     "_tag_clean_excluded_for",
     # #552 perf: single-.db Rust scan target and Tier-2/3 SQL overlap pool;
@@ -203,6 +205,9 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # per shard before the router's cross-shard merge. The adapter never
     # scores pairs itself.
     "_rerank_effective", "_score_rerank",
+    # Opt-in cross-encoder depth cascade on the same seam: also called on
+    # `self` inside each per-shard query_docs, never by the adapter.
+    "_rerank_pool_depth", "_cascade_active", "_score_cascade", "_rerank_pair_texts",
     # W2.2 eps_band_coverage (PR #428): distinct-query-term coverage over
     # the fused head. Same shape again — called on `self` inside each
     # per-shard KnowledgeStore.query_docs against that shard's `genes`

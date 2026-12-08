@@ -12,20 +12,23 @@ port, and a chat picks one through its MCP entry's ``CYMATIX_MCP_URL``.
 An existing entry keeps its command, args and any env keys the user added
 (identity fields such as ``CYMATIX_USER``); only the URL and host tags are
 rewritten. The target file is backed up before every write and replaced
-atomically. Only JSON ``mcpServers`` hosts are written; Codex (TOML) keeps
-using ``cymatix-status`` snippets.
+atomically. Supports JSON (``mcpServers`` / VS Code ``servers``) and Codex TOML
+(``mcp_servers``).
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import shutil
 import sys
 import tempfile
-from datetime import datetime
+import tomllib
+from datetime import date, datetime, time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import output
 from .dispatcher import invoked_prog
@@ -33,6 +36,7 @@ from .dispatcher import invoked_prog
 _SERVER_NAME = "cymatix-context"
 _COMMAND = "python"
 _ARGS = ["-m", "cymatix_context.mcp_server"]
+_TOML_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # host -> {scope: path relative to that scope's root}. claude-desktop has no
 # workspace scope; its user path is platform-specific (see target_path).
@@ -41,8 +45,29 @@ _TARGETS: Dict[str, Dict[str, str]] = {
     "cursor": {"workspace": ".cursor/mcp.json", "user": ".cursor/mcp.json"},
     "gemini-cli": {"workspace": ".gemini/settings.json", "user": ".gemini/settings.json"},
     "claude-desktop": {},
+    "antigravity": {
+        "workspace": ".agents/mcp_config.json",
+        "user": ".gemini/config/mcp_config.json",
+    },
+    "codex": {"workspace": ".codex/config.toml", "user": ".codex/config.toml"},
+    "vscode": {"workspace": ".vscode/mcp.json"},
+    "windsurf": {"user": ".codeium/windsurf/mcp_config.json"},
+    "qwen-code": {"workspace": ".qwen/settings.json", "user": ".qwen/settings.json"},
+    "kimi-code": {"user": ".kimi/mcp.json"},
 }
-_DEFAULT_SCOPE = {"claude-desktop": "user", "gemini-cli": "user"}
+_DEFAULT_SCOPE = {
+    "claude-desktop": "user",
+    "gemini-cli": "user",
+    "antigravity": "user",
+    "codex": "user",
+    "windsurf": "user",
+    "qwen-code": "user",
+    "kimi-code": "user",
+}
+_HOST_FORMAT: Dict[str, str] = {"codex": "toml"}
+_CONTAINER_KEY: Dict[str, str] = {"codex": "mcp_servers", "vscode": "servers"}
+_ENTRY_TYPE: Dict[str, str] = {"vscode": "stdio"}
+_AGENT_KIND: Dict[str, str] = {"antigravity": "gemini", "gemini-cli": "gemini"}
 
 
 def supported_hosts() -> list:
@@ -159,10 +184,17 @@ def _cmd_lanes() -> int:
     return output.EXIT_OK
 
 
-def _updated_entry(existing: object, url: str, host: str,
-                   command: Optional[str] = None,
-                   command_args: Optional[list] = None) -> Dict[str, object]:
+def _updated_entry(
+    existing: object,
+    url: str,
+    host: str,
+    command: Optional[str] = None,
+    command_args: Optional[list] = None,
+) -> Dict[str, object]:
     entry: Dict[str, object] = dict(existing) if isinstance(existing, dict) else {}
+    entry_type = _ENTRY_TYPE.get(host)
+    if entry_type:
+        entry["type"] = entry_type
     if command:
         # Explicit server command (the desktop app's bundled engine) wins.
         entry["command"] = command
@@ -174,12 +206,109 @@ def _updated_entry(existing: object, url: str, host: str,
     env = dict(env) if isinstance(env, dict) else {}
     env["CYMATIX_MCP_URL"] = url
     env["CYMATIX_MCP_HOST"] = host
-    env.setdefault("CYMATIX_AGENT_KIND", host)
+    env.setdefault("CYMATIX_AGENT_KIND", _AGENT_KIND.get(host, host))
     entry["env"] = env
     return entry
 
 
-def _write_atomic(path: Path, data: Dict[str, object]) -> Optional[Path]:
+def _toml_key(key: str) -> str:
+    return key if _TOML_BARE_KEY.match(key) else json.dumps(key, ensure_ascii=False)
+
+
+def _toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "nan"
+        if math.isinf(value):
+            return "inf" if value > 0 else "-inf"
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        pairs = ", ".join(f"{_toml_key(str(k))} = {_toml_value(v)}" for k, v in value.items())
+        return "{ " + pairs + " }" if pairs else "{}"
+    raise TypeError(f"Unsupported TOML value type: {type(value).__name__}")
+
+
+def _is_aot(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(x, dict) for x in value)
+
+
+def _emit_toml_table(
+    table: Dict[str, Any],
+    prefix: Tuple[str, ...],
+    lines: List[str],
+    *,
+    emit_header: bool = True,
+) -> None:
+    scalars = []
+    subtables = []
+    aots = []
+    for k, v in table.items():
+        key = str(k)
+        if isinstance(v, dict):
+            subtables.append((key, v))
+        elif _is_aot(v):
+            aots.append((key, v))
+        else:
+            scalars.append((key, v))
+
+    if emit_header and prefix and (scalars or (not subtables and not aots)):
+        if lines:
+            lines.append("")
+        lines.append("[" + ".".join(_toml_key(part) for part in prefix) + "]")
+    for k, v in scalars:
+        lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
+    for k, sub in subtables:
+        _emit_toml_table(sub, (*prefix, k), lines)
+    for k, items in aots:
+        hdr = "[[" + ".".join(_toml_key(part) for part in (*prefix, k)) + "]]"
+        for item in items:
+            if lines:
+                lines.append("")
+            lines.append(hdr)
+            _emit_toml_table(item, (*prefix, k), lines, emit_header=False)
+
+
+def _dump_toml(data: Dict[str, Any]) -> str:
+    lines: List[str] = []
+    _emit_toml_table(data, (), lines)
+    return ("\n".join(lines) + "\n") if lines else ""
+
+
+def _serialize_config(data: Dict[str, Any], fmt: str) -> str:
+    if fmt == "toml":
+        return _dump_toml(data)
+    return json.dumps(data, indent=2) + "\n"
+
+
+def _load_existing(path: Path, fmt: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    if not path.exists():
+        return {}, None
+    try:
+        raw = path.read_text(encoding="utf-8")
+        if fmt == "toml":
+            parsed = tomllib.loads(raw)
+        else:
+            parsed = json.loads(raw or "{}")
+    except (OSError, json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
+        label = "TOML" if fmt == "toml" else "JSON"
+        return None, f"{path} is not readable {label} ({exc}); not modifying it"
+    if not isinstance(parsed, dict):
+        label = "TOML table" if fmt == "toml" else "JSON object"
+        return None, f"{path} is not a {label}; not modifying it"
+    return parsed, None
+
+
+def _write_atomic(path: Path, content: str) -> Optional[Path]:
     """Back up *path* (if present), then replace it atomically. Returns the
     backup path."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,8 +320,7 @@ def _write_atomic(path: Path, data: Dict[str, object]) -> Optional[Path]:
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-            fh.write("\n")
+            fh.write(content)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -219,34 +347,32 @@ def _cmd_install(args: argparse.Namespace) -> int:
         output.eprint(str(exc))
         return output.EXIT_BAD_ARGS
 
-    data: Dict[str, object] = {}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8") or "{}")
-        except (OSError, json.JSONDecodeError) as exc:
-            output.eprint(f"{path} is not readable JSON ({exc}); not modifying it")
-            return output.EXIT_ERROR
-        if not isinstance(data, dict):
-            output.eprint(f"{path} is not a JSON object; not modifying it")
-            return output.EXIT_ERROR
-    servers = data.get("mcpServers", {})
+    fmt = _HOST_FORMAT.get(args.host, "json")
+    container_key = _CONTAINER_KEY.get(args.host, "mcpServers")
+
+    data, err = _load_existing(path, fmt)
+    if err is not None or data is None:
+        output.eprint(err or f"could not read {path}")
+        return output.EXIT_ERROR
+    servers = data.get(container_key, {})
     if not isinstance(servers, dict):
-        output.eprint(f"{path}: mcpServers is not an object; not modifying it")
+        output.eprint(f"{path}: {container_key} is not a table/object; not modifying it")
         return output.EXIT_ERROR
 
     name = entry_name(lane.name)
     url = f"http://127.0.0.1:{lane.port}"
+    servers = dict(servers)
     servers[name] = _updated_entry(servers.get(name), url, args.host,
                                    args.server_command, args.server_arg)
-    data["mcpServers"] = servers
+    data[container_key] = servers
 
     if args.dry_run:
         print(f"# would write {path}")
-        print(json.dumps({"mcpServers": {name: servers[name]}}, indent=2))
+        print(_serialize_config({container_key: {name: servers[name]}}, fmt), end="")
         return output.EXIT_OK
 
     try:
-        backup = _write_atomic(path, data)
+        backup = _write_atomic(path, _serialize_config(data, fmt))
     except OSError as exc:
         output.eprint(f"could not write {path}: {exc}")
         return output.EXIT_ERROR
