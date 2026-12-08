@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..identity.registry import DEFAULT_HEARTBEAT_INTERVAL_S, DEFAULT_TTL_S
-from .security import _PayloadTooLarge, caller_org_constraint
+from .security import NO_ORG_SENTINEL, _PayloadTooLarge, caller_org_constraint
 
 log = logging.getLogger("cymatix.server")
 
@@ -23,6 +23,23 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
 
     def _caller_org_constraint(request: Request) -> Optional[str]:
         return caller_org_constraint(getattr(request.state, "principal", None))
+
+    def _party_org(party_id: str) -> tuple[bool, Optional[str]]:
+        """(party row exists, its org_id or None)."""
+        conn = getattr(getattr(registry, "genome", None), "conn", None)
+        if conn is None:
+            return False, None
+        row = conn.execute("SELECT org_id FROM parties WHERE party_id = ?", (party_id,)).fetchone()
+        return (row is not None), ((row[0] or None) if row is not None else None)
+
+    def _participant_party(participant_id: str) -> Optional[str]:
+        conn = getattr(getattr(registry, "genome", None), "conn", None)
+        if conn is None:
+            return None
+        row = conn.execute(
+            "SELECT party_id FROM participants WHERE participant_id = ?", (participant_id,),
+        ).fetchone()
+        return row[0] if row is not None else None
 
     def _org_party_ids(org_id: str) -> set[str]:
         conn = getattr(getattr(registry, "genome", None), "conn", None)
@@ -84,6 +101,19 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         party_id = party_id_stripped
         handle = handle_stripped
 
+        # An org-bounded caller may register under a party of its own org, or
+        # create a brand-new party that is then linked to its org. It may not
+        # join another org's party or claim an existing party with no org.
+        caller_org = _caller_org_constraint(request)
+        new_party = False
+        if caller_org is not None:
+            if caller_org == NO_ORG_SENTINEL:
+                return JSONResponse({"error": "Authenticated principal lacks org_id"}, status_code=403)
+            exists, party_org = _party_org(party_id)
+            if exists and party_org != caller_org:
+                return JSONResponse({"error": "party_id is not a party of the caller's org"}, status_code=403)
+            new_party = not exists
+
         try:
             participant = registry.register_participant(
                 party_id=party_id,
@@ -99,6 +129,15 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
                 ide_detection_via=data.get("ide_detection_via"),
                 model_id=data.get("model_id"),
             )
+            if new_party:
+                registry.local_org(caller_org)
+                with registry._wlock():
+                    registry.genome.conn.execute(
+                        "UPDATE parties SET org_id = ? WHERE party_id = ? "
+                        "AND (org_id IS NULL OR org_id = '')",
+                        (caller_org, party_id),
+                    )
+                    registry.genome.conn.commit()
         except Exception as exc:
             log.warning("Session register failed: %s", exc, exc_info=True)
             return JSONResponse(
@@ -400,6 +439,22 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
             return JSONResponse(
                 {"error": "pause_type is required"}, status_code=400,
             )
+
+        # Org-bounded callers may only emit for parties (direct, or via the
+        # participant) that already belong to their org.
+        caller_org = _caller_org_constraint(request)
+        if caller_org is not None:
+            parties = []
+            if data.get("participant_id"):
+                parties.append(_participant_party(str(data.get("participant_id"))))
+            if data.get("party_id"):
+                parties.append(str(data.get("party_id")))
+            if not parties or any(
+                p is None or _party_org(p)[1] != caller_org for p in parties
+            ):
+                return JSONResponse(
+                    {"error": "participant/party is not in the caller's org"}, status_code=403,
+                )
 
         try:
             event_id = registry.emit_hitl_event(

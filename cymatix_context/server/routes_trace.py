@@ -27,7 +27,8 @@ class ActionBody(BaseModel):
 
 
 def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
-    _admin_auth = [Depends(build_admin_auth(config))]
+    # Every trace route filters by the caller's org, so org_admin may pass the gate.
+    _admin_auth = [Depends(build_admin_auth(config, org_scoped=True))]
 
     def _tracer():
         t = getattr(app.state, "packet_tracer", None)

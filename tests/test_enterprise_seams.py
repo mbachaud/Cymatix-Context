@@ -555,6 +555,37 @@ class TestEgmSecurityRegressionFixes:
         assert client.get(f"/genes/{gid}", headers={"Authorization": "Bearer alice-orgA"}).status_code == 200
 
 
+class _RoleTokenPlugin:
+    """Auth-only plugin (no authorize hook), so the admin-token gate decides."""
+    name = "role-token"
+    version = "0.1.0"
+    requires_core = ">=0.13.0"
+
+    def authenticate(self, request):
+        auth = request.headers.get("authorization", "")
+        if auth == "Bearer oa-tok":
+            return Principal(subject="oa", org_id="org-a", party_id="party-a",
+                             roles=("org_admin",), auth_method="api_key")
+        if auth == "Bearer ga-tok":
+            return Principal(subject="ga", org_id="org-a", roles=("admin",), auth_method="api_key")
+        return None
+
+
+class TestOrgAdminCannotRunGlobalAdminOps:
+    def test_org_admin_blocked_from_global_admin_routes_but_may_ingest(self):
+        cfg = make_cymatix_config(
+            server=ServerConfig(upstream="http://localhost:11434", admin_token="root-tok")
+        )
+        client = _make_plugin_client(cfg, plugins=[_RoleTokenPlugin()])
+        oa = {"Authorization": "Bearer oa-tok"}
+        for path in ("/admin/refresh", "/admin/checkpoint", "/admin/genes/tombstone"):
+            assert client.post(path, headers=oa, json={}).status_code == 401, path
+        assert client.get("/admin/config-dump", headers=oa).status_code == 401
+        assert client.post("/ingest", headers=oa, json={"content": "org a admin note"}).status_code == 200
+        assert client.post("/admin/refresh", headers={"Authorization": "Bearer ga-tok"}).status_code == 200
+        assert client.post("/admin/refresh", headers={"Authorization": "Bearer root-tok"}).status_code == 200
+
+
 class TestOrgAdminIsBoundedToItsOrg:
     """org_admin administers ONE org; only the global admin role is unrestricted.
     An authenticated principal with no org_id fails closed instead of seeing everything."""
@@ -626,6 +657,38 @@ class TestOrgAdminIsBoundedToItsOrg:
         # its own org's party and its own party stay allowed
         assert client.post("/ingest", headers=hdr,
                            json={"content": "own party note", "party_id": "party-a"}).status_code == 200
+
+    def test_bounded_register_rejects_other_or_orgless_party(self):
+        client = self._client_with_two_orgs()
+        client.app.state.registry.register_participant(party_id="party-orphan", handle="ghost")
+        hdr = {"Authorization": "Bearer orgadmin-orgA"}
+        for party in ("party-b", "party-orphan"):
+            res = client.post("/sessions/register", headers=hdr, json={"party_id": party, "handle": "intruder"})
+            assert res.status_code == 403, party
+        # own-org party and a brand-new party (linked to the caller's org) are fine
+        assert client.post("/sessions/register", headers=hdr,
+                           json={"party_id": "party-a", "handle": "helper"}).status_code == 200
+        assert client.post("/sessions/register", headers=hdr,
+                           json={"party_id": "party-a2", "handle": "helper"}).status_code == 200
+        conn = client.app.state.registry.genome.conn
+        assert conn.execute("SELECT org_id FROM parties WHERE party_id='party-a2'").fetchone()[0] == "org-a"
+        assert client.post("/sessions/register", headers={"Authorization": "Bearer noorg"},
+                           json={"party_id": "party-zz", "handle": "drift"}).status_code == 403
+
+    def test_bounded_hitl_emit_rejects_other_org(self):
+        client = self._client_with_two_orgs()
+        conn = client.app.state.registry.genome.conn
+        bob_pid = conn.execute("SELECT participant_id FROM participants WHERE party_id='party-b'").fetchone()[0]
+        alice_pid = conn.execute("SELECT participant_id FROM participants WHERE party_id='party-a'").fetchone()[0]
+        hdr = {"Authorization": "Bearer orgadmin-orgA"}
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "party_id": "party-b"}).status_code == 403
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "participant_id": bob_pid}).status_code == 403
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "party_id": "party-unknown"}).status_code == 403
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "participant_id": alice_pid}).status_code == 200
 
     def test_org_admin_ingest_lands_in_own_org(self):
         client = self._client_with_two_orgs()
