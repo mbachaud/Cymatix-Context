@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.13.3 (2026-12-08)
+
+- **No retrieval change from 0.13.2.** Shipped defaults are unchanged, and
+  everything new is opt-in library code with no caller in the request path.
+  Release board on the 10 lean beds (7,039 questions, v2 Tantivy sidecar,
+  shipped `cymatix.toml`): lean ERB 947k, CosQA and CodeRAG solutions match
+  the v0.13.2 witness exactly. On the other seven beds, 0.13.3 and the
+  0.13.2 tree match exactly when run on the same sidecar. Against the
+  v0.13.2 receipts they differ only in tie order from rebuilding the sidecar
+  (the 0.13.2 tree rebuilt shows the same differences): at most 2 rank
+  changes per bed and −1 delivered (EnronQA v2). The board also records
+  r@1/3/12/50/200 and latency per bed. BASELINES row
+  `2026-12-08-v0133-release-board`.
+- **EXPERIMENTAL `AdaptiveNeuralPolicy`** (`retrieval/tight_packet.py`,
+  #603): picks a 0–4 document packet from cross-encoder logits plus a BM25
+  rank prior. No config knob and no pipeline caller. The presets were tuned
+  offline on ERB 947k, and no pipeline receipt exists yet.
+- **EXPERIMENTAL `run_depth_cascade`** (`retrieval/depth_cascade.py`, #607):
+  an offline helper. It runs the same 24 → 50 → 200 slices as the pipeline
+  cascade (`[retrieval] rerank_cascade_depths` / `rerank_cascade_tau`, #610)
+  by reusing `run_cascade`, then applies the adaptive packet pick. The
+  `depth_cascade_*` config keys from the original PR were removed because
+  nothing read them.
+- **Rust rerank daemon:** FP16-exported ONNX rerankers that emit f16 logits
+  are now widened to f32 instead of failing the request (#603).
+
 ## 0.13.2 (2026-12-08)
 
 - **Release gate: merged-stack witness against v0.13.1, shipped with two
