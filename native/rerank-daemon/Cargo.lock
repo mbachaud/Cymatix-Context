@@ -263,6 +263,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "half",
  "ndarray",
  "ort",
  "serde",
