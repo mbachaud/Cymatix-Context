@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Changed default: long-query FTS5 escape off.** `[retrieval]
+  long_query_fts5_fallback = false` (was true since #599). On the lean ERB
+  947k bed it sent 452 of 470 questions to SQLite FTS5 and raised p50 from
+  150 ms to 3,119 ms at 10 workers (470 questions in 149 s instead of 17 s).
+  Turning it off moved delivered 0.7319 → 0.7255 (+7/−10 needles). FTS5 here
+  does not stem: it uses SQLite's default tokenizer, and the difference from
+  Tantivy is that its text also holds each document's source path and tags.
+  Set it back to true to opt in. BASELINES row
+  `2026-12-06-long-query-escape-off`.
 - **Changed default: new Tantivy sidecars use the v2 multi-field schema
   (native ABI 10).** `[retrieval] tantivy_schema = "v2"` (default; `"v1"` is
   the legacy single field) builds the `.tantivy` sidecar with three fields: `body_exact` (unicode61, as v1),

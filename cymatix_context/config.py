@@ -1124,10 +1124,14 @@ class RetrievalConfig:
     # Keep false for multi-folder email/chat/code corpora.
     filing_scope_enabled: bool = False
     # Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries
-    # with >= N non-stopword terms fall back to FTS5 Porter stemming + OR
-    # matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp).
+    # with >= N BM25 terms read SQLite FTS5 (OR matching over genes_fts, whose
+    # text is source_id + tags + content; default unicode61 tokenizer, NOT
+    # Porter) instead of Tantivy. Default OFF since 2026-12-06: on the lean
+    # ERB 947k bed it fired on 452/470 queries and took p50 150 -> 3,119 ms
+    # (10 workers) for a net -3 delivered needles when off (+7/-10, 0.7319 ->
+    # 0.7255). Opt in per corpus if a paired receipt shows it pays.
     long_query_fts5_min_terms: int = 10
-    long_query_fts5_fallback: bool = True
+    long_query_fts5_fallback: bool = False
     # Tantivy sidecar schema (native ABI 10). "v2" (default since 2026-12-07) =
     # body_exact (unicode61) + body_stem (split + English Porter) + meta
     # (gene_id + source_id path parts). "v1" = the legacy single body field.

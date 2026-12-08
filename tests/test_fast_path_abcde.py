@@ -116,7 +116,10 @@ def test_shipped_fast_path_retrieval_defaults():
     assert rc.rerank_depth == 50
     assert rc.filing_scope_enabled is False
     assert rc.long_query_fts5_min_terms == 10
-    assert rc.long_query_fts5_fallback is True
+    # Off since the 2026-12-06 lean ERB A/B: 20x p50 for a net -3 delivered needles.
+    assert rc.long_query_fts5_fallback is False
+    import inspect
+    assert inspect.signature(KnowledgeStore.__init__).parameters["long_query_fts5_fallback"].default is False
 
     shipped = load_config(str(Path(__file__).resolve().parents[1] / "cymatix.toml"))
     assert shipped.retrieval.fts5_weight == 12.0
@@ -124,7 +127,7 @@ def test_shipped_fast_path_retrieval_defaults():
     assert shipped.retrieval.rerank_model == "coverage"
     assert shipped.retrieval.filing_scope_enabled is False
     assert shipped.retrieval.long_query_fts5_min_terms == 10
-    assert shipped.retrieval.long_query_fts5_fallback is True
+    assert shipped.retrieval.long_query_fts5_fallback is False
 
 
 def test_filing_scope_resolves_entity_and_period(tmp_path):

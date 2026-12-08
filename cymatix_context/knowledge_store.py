@@ -1138,7 +1138,7 @@ class KnowledgeStore:
         rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
         filing_scope_enabled: bool = False,
         long_query_fts5_min_terms: int = 10,
-        long_query_fts5_fallback: bool = True,
+        long_query_fts5_fallback: bool = False,
         # (exact, stem, meta) field boosts for v2 Tantivy sidecars; v1 ignores them.
         tantivy_boosts: Tuple[float, float, float] = (1.0, 0.35, 0.5),
         # DI seam: a (query, texts) -> scores callable. None (the default)
