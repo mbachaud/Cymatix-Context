@@ -47,7 +47,7 @@ Top-level orchestration modules:
 - `lanes.py` — `[[lanes]]` resolution and validation. `store_settings.py` —
   the per-store sidecar (auto-sync folders, Freeze).
 - `tagger.py` — the CPU ingest tagger. `tagger_rules.py` is its default
-  regex and word-list backend after 0.13.1; spaCy NER + EntityRuler is the
+  regex and word-list backend from 0.13.2; spaCy NER + EntityRuler is the
   `[ingestion] tagger_impl = "spacy"` option. `storage/sidecars.py` builds
   the native `.tagidx` / `.tantivy` sidecars after `cymatix ingest`. The
   chunker and fragment encoder live in `encoding/fragments.py`.
