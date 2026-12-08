@@ -129,6 +129,9 @@ class _MockSecurityPlugin:
                 roles=("org_admin",),
                 auth_method="bearer",
             )
+        if auth == "Bearer default-org":
+            return Principal(subject="dee", org_id="default", party_id="party-d",
+                             roles=("member",), auth_method="bearer")
         if auth == "Bearer noorg":
             return Principal(subject="drifter", roles=("member",), auth_method="bearer")
         return None
@@ -569,6 +572,48 @@ class _RoleTokenPlugin:
         if auth == "Bearer ga-tok":
             return Principal(subject="ga", org_id="org-a", roles=("admin",), auth_method="api_key")
         return None
+
+
+class TestTraceReadsFilterOnStampedOrg:
+    """Trace records carry the emitting caller's org as a field; reads match it
+    exactly instead of trusting a caller-supplied session_id prefix."""
+
+    def _client(self, tmp_path):
+        from cymatix_context.config import TraceConfig
+        cfg = make_cymatix_config(trace=TraceConfig(enabled=True, path=str(tmp_path / "traces")))
+        return _make_plugin_client(cfg, plugins=[_MockSecurityPlugin()])
+
+    def _packet(self, client, token, session_id):
+        res = client.post("/context/packet", headers={"Authorization": f"Bearer {token}"},
+                          json={"query": "quarterly roadmap", "session_id": session_id})
+        assert res.status_code == 200
+        pid = res.headers.get("x-cymatix-packet-id")
+        assert pid
+        return pid
+
+    def test_spoofed_session_prefix_does_not_cross_orgs(self, tmp_path):
+        client = self._client(tmp_path)
+        bob_pid = self._packet(client, "bob-orgB", "org-a:spoof")
+        alice_pid = self._packet(client, "alice-orgA", "s1")
+        alice = {"Authorization": "Bearer alice-orgA"}
+        assert client.get(f"/trace/{bob_pid}", headers=alice).status_code == 404
+        assert client.get(f"/trace/{alice_pid}", headers=alice).status_code == 200
+        seen = {r["packet_id"] for r in client.get("/trace/recent", headers=alice).json()}
+        assert alice_pid in seen and bob_pid not in seen
+        rec = client.get(f"/trace/{alice_pid}", headers=alice).json()
+        assert rec["org_id"] == "org-a"
+        # the global admin sees both; a principal without an org sees nothing
+        admin = {"Authorization": "Bearer admin-orgA"}
+        assert {bob_pid, alice_pid} <= {r["packet_id"] for r in client.get("/trace/recent", headers=admin).json()}
+        assert client.get("/trace/recent", headers={"Authorization": "Bearer noorg"}).json() == []
+        assert client.get(f"/trace/{alice_pid}", headers={"Authorization": "Bearer noorg"}).status_code == 404
+
+    def test_org_named_default_does_not_read_orgless_callers_traces(self, tmp_path):
+        client = self._client(tmp_path)
+        drifter_pid = self._packet(client, "noorg", "s1")
+        dee = {"Authorization": "Bearer default-org"}
+        assert client.get(f"/trace/{drifter_pid}", headers=dee).status_code == 404
+        assert drifter_pid not in {r["packet_id"] for r in client.get("/trace/recent", headers=dee).json()}
 
 
 class TestOrgAdminCannotRunGlobalAdminOps:

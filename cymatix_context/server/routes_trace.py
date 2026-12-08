@@ -53,6 +53,7 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
         rec = tracer.emit_action(
             eff_sid, body.tool_name, body.args, packet_id=body.packet_id,
             traceparent=parse_traceparent(request.headers.get("traceparent")),
+            org_id=caller_org,
         )
         if rec is None:
             return JSONResponse({"error": "action not recorded"}, status_code=500)
@@ -66,11 +67,16 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
         if tracer is None:
             return []
         caller_org = _caller_org_constraint(request)
-        rows = tracer.recent(session_id=session_id, limit=limit, event=event)
-        if caller_org is not None:
-            prefix = f"{caller_org}:"
-            rows = [r for r in rows if str(r.get("session_id") or "").startswith(prefix)]
-        return rows
+        if caller_org is None:
+            return tracer.recent(session_id=session_id, limit=limit, event=event)
+        if caller_org == NO_ORG_SENTINEL:
+            return []
+        # Org-bounded: exact match on the org stamped at emit time (records
+        # without one, e.g. from before scoping or unbounded callers, are not
+        # visible). Scan the newest 500 so filtering does not starve `limit`.
+        rows = tracer.recent(session_id=session_id, limit=500, event=event)
+        rows = [r for r in rows if r.get("org_id") == caller_org]
+        return rows[: max(1, min(int(limit), 500))]
 
     @app.get("/trace/{packet_id}", dependencies=_admin_auth)
     async def trace_get(packet_id: str, request: Request):
@@ -79,8 +85,8 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
         if rec is None:
             return JSONResponse({"error": "trace not found"}, status_code=404)
         caller_org = _caller_org_constraint(request)
-        if caller_org is not None:
-            sid = str(rec.get("session_id") or "")
-            if not sid.startswith(f"{caller_org}:"):
-                return JSONResponse({"error": "trace not found"}, status_code=404)
+        if caller_org is not None and rec.get("org_id") != caller_org:
+            # NO_ORG_SENTINEL is never stamped, so a principal without an org
+            # sees nothing either.
+            return JSONResponse({"error": "trace not found"}, status_code=404)
         return rec

@@ -168,6 +168,15 @@ Phase 4 emits them.
 Both scan the local JSONL; they are for debugging and eval harnesses, not
 for high-volume use.
 
+**Org scoping (enterprise plugins, #613).** When the emitting caller is an
+org-bounded authenticated principal (a member or `org_admin` with an
+`org_id`), `packet` and `action` records carry a top-level `org_id`. For
+such a caller the read endpoints return only records whose `org_id` equals
+theirs exactly; `session_id` text is not trusted for scoping. Records
+without `org_id` (default no-plugin server, anonymous callers, the global
+`admin` role) are visible only to unbounded callers. A principal without
+an `org_id` reads nothing.
+
 ## Writer behaviour
 
 A background thread drains a bounded queue (10,000 records). A full queue
