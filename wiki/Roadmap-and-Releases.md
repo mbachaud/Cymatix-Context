@@ -12,12 +12,47 @@
   [`docs/ROADMAP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROADMAP.md)** —
   the sequencing layer that says which track a piece of work sits under.
 - **Install from PyPI:** `pip install cymatix-context`. Released versions are
-  git-tagged (`v0.12.0`, `v0.11.3`, `v0.11.2`, `v0.11.1`, `v0.11.0`,
-  `v0.10.0`, …) on the repository; pre-releases (`vX.Y.ZbN`, cut from
+  git-tagged (`v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
+  `v0.11.3`, …) on the repository; pre-releases (`vX.Y.ZbN`, cut from
   `beta`) install with `pip install --pre cymatix-context`.
-- This wiki documents **v0.12.0** (2026-11-21), the newest published
+- This wiki documents **v0.13.3** (2026-12-08), the newest published
   release. Each item below carries its PR or issue number. Sections run
   newest first.
+
+## 0.13.3 (2026-12-08) — release contents
+
+Published on PyPI and GitHub, tag `v0.13.3` on `bab78941` (release PR
+[#623](https://github.com/mbachaud/Cymatix-Context/pull/623)). **No
+retrieval change from 0.13.2:** shipped defaults are unchanged, and the new
+code is opt-in library code that nothing in the request path calls.
+
+| Thread | What it is | Default impact |
+|---|---|---|
+| Release gate | Board on the 10 lean beds (7,039 questions, v2 Tantivy sidecar, shipped `cymatix.toml`). Lean ERB 947k, CosQA and CodeRAG solutions match the 0.13.2 witness exactly. On the other seven beds, 0.13.3 and the 0.13.2 tree match exactly on the same sidecar; their differences against the 0.13.2 receipts come from tie order when the sidecar is rebuilt. The board also records pipeline r@1/3/12 and raw Tantivy r@1/3/12/50/200 with latency per bed (means: pipeline r@12 .613, raw r@200 .827). BASELINES row `2026-12-08-v0133-release-board` | None |
+| `AdaptiveNeuralPolicy` ([#603](https://github.com/mbachaud/Cymatix-Context/pull/603)) | EXPERIMENTAL helper in `retrieval/tight_packet.py`: picks a 0 to 4 document packet from cross-encoder logits plus a BM25 rank prior. Presets were tuned offline on ERB 947k; no pipeline receipt yet | None: no knob, no caller |
+| `run_depth_cascade` ([#607](https://github.com/mbachaud/Cymatix-Context/pull/607)) | EXPERIMENTAL offline helper in `retrieval/depth_cascade.py`: the pipeline cascade's 24 → 50 → 200 slices (it reuses `run_cascade`, see `[retrieval] rerank_cascade_depths`) plus the adaptive packet pick. The PR's `depth_cascade_*` config keys were removed before merge because nothing read them | None: no knob, no caller |
+| Rust rerank daemon f16 logits (#603) | FP16-exported ONNX rerankers that emit f16 logits are widened to f32 instead of failing the request | Daemon only |
+
+## 0.13.2 (2026-12-08) — release contents
+
+Published on PyPI and GitHub, tag `v0.13.2` on `691c7968` (release PR
+[#622](https://github.com/mbachaud/Cymatix-Context/pull/622)). It changes
+ingest and retrieval defaults; the
+[CHANGELOG](https://github.com/mbachaud/Cymatix-Context/blob/master/CHANGELOG.md)
+entry carries every receipt.
+
+| Thread | What it is | Default impact |
+|---|---|---|
+| Release gate | Merged-stack witness against 0.13.1. SQLite FTS5 path, 11 beds: delivered +554/−270. Fresh v2 Tantivy sidecar, 10 beds: +587/−221. r@1 rises on every bed. **SWE-bench and MULoc regress on the v2 path**, tracked in [#620](https://github.com/mbachaud/Cymatix-Context/issues/620). BASELINES row `2026-12-07-v0132-merged-stack-witness` | Shipped with two named regressions |
+| Fast-path ingest | Rules tagger, deferred indexes, worker pool, sidecars built at ingest. See [Configuration](Configuration) `[ingestion]` | Changes what ingest writes: stores built before and after are not comparable without a rebuild |
+| v2 Tantivy schema ([#612](https://github.com/mbachaud/Cymatix-Context/pull/612)) | Exact + stemmed + metadata fields, boosts 1.0/1.0/1.0; native ABI 10 | New sidecars are v2; an older native extension is ignored until rebuilt |
+| BM25-dominant fusion and coverage rerank (#599, #602), long-query escape off ([#609](https://github.com/mbachaud/Cymatix-Context/pull/609)) | See [Configuration](Configuration) `[retrieval]` | Changes rankings on every store |
+| Packet trace on by default, org-scoped auth fixes (#613, #619) | See [Observability](Observability) and [HTTP API](HTTP-API) | Trace on at `"metadata"` |
+
+## 0.13.0 (2026-12-02) and 0.13.1 (2026-12-04)
+
+Not summarized on this page; see the
+[CHANGELOG](https://github.com/mbachaud/Cymatix-Context/blob/master/CHANGELOG.md).
 
 ## 0.12.0 (2026-11-21) — release contents
 
