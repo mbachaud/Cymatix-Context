@@ -32,8 +32,17 @@ $env:ORT_DYLIB_PATH = "F:\Projects\cymatix-context\.venv\Lib\site-packages\onnxr
   --model .\models\bge-reranker-v2-m3-onnx\model.onnx `
   --tokenizer .\models\bge-reranker-v2-m3-onnx\tokenizer.json `
   --max-length 1024 `
-  --port 11438
+  --port 11440
 
-# 5. Point cymatix-context at it
-$env:CYMATIX_ENCODER_DAEMON_URL = "http://127.0.0.1:11438"
+# 5. Point cymatix-context at it (or set [encoder_daemon] url in cymatix.toml),
+#    and turn the rerank stage on with [retrieval] rerank_enabled = true
+$env:CYMATIX_ENCODER_URL = "http://127.0.0.1:11440"
 ```
+
+`11440` is the port lanes reserve for the encoder daemon; `11438` is the
+launcher UI. Only the cross-encoder rerank seam uses this daemon: it serves
+`/encode/rerank` and nothing else. Keep dense, SPLADE and SEMA off while it is
+the encoder URL (they are off by default and retired by issue #593): their
+calls to it fail and open the breaker that all seams share, which sends rerank
+back in-process for the cooldown (`CYMATIX_ENCODER_RETRY_COOLDOWN_S`, 30 s).
+`[encoder_daemon] url` itself is not retired.

@@ -6,7 +6,7 @@
 //! - ``POST /encode/rerank`` -> accepts ``{"query": str, "texts": [str, ...]}``
 //!                              returns ``{"scores": [f32, ...], "elapsed_ms": f64}``
 //!
-//! Point ``CYMATIX_ENCODER_DAEMON_URL=http://127.0.0.1:11438`` (or
+//! Point ``CYMATIX_ENCODER_URL=http://127.0.0.1:11440`` (or
 //! ``[encoder_daemon] url``) at this process; ``backends/rerank_backend.py``
 //! and ``backends/encoder_client.py`` use it with zero Python changes.
 
@@ -43,8 +43,9 @@ struct Args {
     #[arg(long, default_value = "127.0.0.1", env = "CYMATIX_RERANK_HOST")]
     host: String,
 
-    /// Bind port (defaults to encoder_daemon port 11438).
-    #[arg(long, default_value_t = 11438, env = "CYMATIX_RERANK_PORT")]
+    /// Bind port (defaults to the encoder-daemon port 11440, which lanes
+    /// reserve for it; 11438 is the launcher UI).
+    #[arg(long, default_value_t = 11440, env = "CYMATIX_RERANK_PORT")]
     port: u16,
 
     /// Max token length per (query, doc) pair. Use 512..2048 for long-context rerankers
@@ -94,35 +95,57 @@ struct HealthResponse {
     families: Vec<&'static str>,
 }
 
+/// ort's builder errors carry the builder back (`ort::Error<SessionBuilder>`),
+/// which is not `Send + Sync`, so they cannot go through `anyhow`'s `?`.
+fn ort_err<E: std::fmt::Display>(e: E) -> anyhow::Error {
+    anyhow::anyhow!("{e}")
+}
+
 fn build_session(args: &Args) -> Result<(Session, String, bool)> {
-    let mut builder = Session::builder()?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(args.intra_threads)?;
+    // ort 2.0.0-rc.15: sessions are built from an explicit Environment (the
+    // session keeps its own handle to it). With `load-dynamic`, `init()` loads
+    // onnxruntime from ORT_DYLIB_PATH.
+    let env = ort::init().build().map_err(ort_err)?;
+    let mut builder = Session::builder(&env)
+        .map_err(ort_err)?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(ort_err)?
+        .with_intra_threads(args.intra_threads)
+        .map_err(ort_err)?;
 
     #[allow(unused_mut)]
     let mut provider = "CPUExecutionProvider".to_string();
 
     #[cfg(feature = "tensorrt")]
     {
-        if let Ok(b) = builder.with_execution_providers([
-            ort::execution_providers::TensorRTExecutionProvider::default()
-                .with_fp16(true)
-                .build(),
-            ort::execution_providers::CUDAExecutionProvider::default().build(),
+        // On failure ort hands the builder back via `recover()`: stay on CPU.
+        builder = match builder.with_execution_providers([
+            ort::ep::TensorRT::default().with_fp16(true).build(),
+            ort::ep::CUDA::default().build(),
         ]) {
-            builder = b;
-            provider = "TensorRT-FP16".to_string();
-        }
+            Ok(b) => {
+                provider = "TensorRT-FP16".to_string();
+                b
+            }
+            Err(e) => {
+                tracing::warn!("TensorRT/CUDA provider unavailable, using CPU: {e}");
+                e.recover()
+            }
+        };
     }
 
     #[cfg(all(feature = "cuda", not(feature = "tensorrt")))]
     {
-        if let Ok(b) = builder.with_execution_providers([
-            ort::execution_providers::CUDAExecutionProvider::default().build(),
-        ]) {
-            builder = b;
-            provider = "CUDAExecutionProvider".to_string();
-        }
+        builder = match builder.with_execution_providers([ort::ep::CUDA::default().build()]) {
+            Ok(b) => {
+                provider = "CUDAExecutionProvider".to_string();
+                b
+            }
+            Err(e) => {
+                tracing::warn!("CUDA provider unavailable, using CPU: {e}");
+                e.recover()
+            }
+        };
     }
 
     let session = builder
