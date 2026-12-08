@@ -64,8 +64,11 @@
   fail-closed `QueryScope` filters every retrieval path, and `/ingest`,
   `/sessions`, `/hitl/recent` and `/trace/*` are bound to the caller's org.
   Only the global `admin` role crosses orgs. `org_admin` is held to its own
-  org: it cannot ingest under another org's `org_id` or a party outside its
-  org. An authenticated principal with no `org_id` sees nothing. Nothing
+  org: it cannot ingest, register a session or emit a HITL event under
+  another org's `org_id` or party, or claim an existing party with no org,
+  and it does not pass the `admin_token` gate on global operations
+  (`/admin/*`, `/consolidate`). An authenticated principal with no `org_id`
+  sees nothing. Nothing
   changes without a plugin and with the shipped config.
   **MCP HTTP forward-auth** (`CYMATIX_MCP_FORWARD_AUTH=1`) accepts any bearer
   token at the MCP layer and leaves validation to the upstream cymatix

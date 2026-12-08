@@ -13,6 +13,7 @@ from typing import Optional
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from .security import NO_ORG_SENTINEL, caller_org_constraint
 from .helpers import (
     _compute_know_or_miss_block,
     _compute_plr_confidence,
@@ -210,6 +211,11 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             timing_kw = (
                 _trace_chunks.window_timing(window) if window is not None else {}
             )
+            # Stamp the org of an org-bounded caller; trace reads match it
+            # exactly rather than trusting the session_id string.
+            org = caller_org_constraint(getattr(request.state, "principal", None))
+            if org is not None and org != NO_ORG_SENTINEL:
+                timing_kw["org_id"] = org
             tracer.emit(
                 **timing_kw,
                 genome=cymatix.genome, config=config,

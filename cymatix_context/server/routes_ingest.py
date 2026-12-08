@@ -29,8 +29,10 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
     # /ingest and /consolidate mutate the store, so they share the token.
     # Inert while [server] admin_token = "" (the default).
     _admin_auth = [Depends(build_admin_auth(config))]
+    # /ingest bounds an org_admin to its own org below, so org_admin may pass the gate.
+    _org_auth = [Depends(build_admin_auth(config, org_scoped=True))]
 
-    @app.post("/ingest", dependencies=_admin_auth)
+    @app.post("/ingest", dependencies=_org_auth)
     async def ingest_endpoint(request: Request):
         import time as _time
         cymatix._last_activity_ts = _time.time()

@@ -129,6 +129,9 @@ class _MockSecurityPlugin:
                 roles=("org_admin",),
                 auth_method="bearer",
             )
+        if auth == "Bearer default-org":
+            return Principal(subject="dee", org_id="default", party_id="party-d",
+                             roles=("member",), auth_method="bearer")
         if auth == "Bearer noorg":
             return Principal(subject="drifter", roles=("member",), auth_method="bearer")
         return None
@@ -555,6 +558,79 @@ class TestEgmSecurityRegressionFixes:
         assert client.get(f"/genes/{gid}", headers={"Authorization": "Bearer alice-orgA"}).status_code == 200
 
 
+class _RoleTokenPlugin:
+    """Auth-only plugin (no authorize hook), so the admin-token gate decides."""
+    name = "role-token"
+    version = "0.1.0"
+    requires_core = ">=0.13.0"
+
+    def authenticate(self, request):
+        auth = request.headers.get("authorization", "")
+        if auth == "Bearer oa-tok":
+            return Principal(subject="oa", org_id="org-a", party_id="party-a",
+                             roles=("org_admin",), auth_method="api_key")
+        if auth == "Bearer ga-tok":
+            return Principal(subject="ga", org_id="org-a", roles=("admin",), auth_method="api_key")
+        return None
+
+
+class TestTraceReadsFilterOnStampedOrg:
+    """Trace records carry the emitting caller's org as a field; reads match it
+    exactly instead of trusting a caller-supplied session_id prefix."""
+
+    def _client(self, tmp_path):
+        from cymatix_context.config import TraceConfig
+        cfg = make_cymatix_config(trace=TraceConfig(enabled=True, path=str(tmp_path / "traces")))
+        return _make_plugin_client(cfg, plugins=[_MockSecurityPlugin()])
+
+    def _packet(self, client, token, session_id):
+        res = client.post("/context/packet", headers={"Authorization": f"Bearer {token}"},
+                          json={"query": "quarterly roadmap", "session_id": session_id})
+        assert res.status_code == 200
+        pid = res.headers.get("x-cymatix-packet-id")
+        assert pid
+        return pid
+
+    def test_spoofed_session_prefix_does_not_cross_orgs(self, tmp_path):
+        client = self._client(tmp_path)
+        bob_pid = self._packet(client, "bob-orgB", "org-a:spoof")
+        alice_pid = self._packet(client, "alice-orgA", "s1")
+        alice = {"Authorization": "Bearer alice-orgA"}
+        assert client.get(f"/trace/{bob_pid}", headers=alice).status_code == 404
+        assert client.get(f"/trace/{alice_pid}", headers=alice).status_code == 200
+        seen = {r["packet_id"] for r in client.get("/trace/recent", headers=alice).json()}
+        assert alice_pid in seen and bob_pid not in seen
+        rec = client.get(f"/trace/{alice_pid}", headers=alice).json()
+        assert rec["org_id"] == "org-a"
+        # the global admin sees both; a principal without an org sees nothing
+        admin = {"Authorization": "Bearer admin-orgA"}
+        assert {bob_pid, alice_pid} <= {r["packet_id"] for r in client.get("/trace/recent", headers=admin).json()}
+        assert client.get("/trace/recent", headers={"Authorization": "Bearer noorg"}).json() == []
+        assert client.get(f"/trace/{alice_pid}", headers={"Authorization": "Bearer noorg"}).status_code == 404
+
+    def test_org_named_default_does_not_read_orgless_callers_traces(self, tmp_path):
+        client = self._client(tmp_path)
+        drifter_pid = self._packet(client, "noorg", "s1")
+        dee = {"Authorization": "Bearer default-org"}
+        assert client.get(f"/trace/{drifter_pid}", headers=dee).status_code == 404
+        assert drifter_pid not in {r["packet_id"] for r in client.get("/trace/recent", headers=dee).json()}
+
+
+class TestOrgAdminCannotRunGlobalAdminOps:
+    def test_org_admin_blocked_from_global_admin_routes_but_may_ingest(self):
+        cfg = make_cymatix_config(
+            server=ServerConfig(upstream="http://localhost:11434", admin_token="root-tok")
+        )
+        client = _make_plugin_client(cfg, plugins=[_RoleTokenPlugin()])
+        oa = {"Authorization": "Bearer oa-tok"}
+        for path in ("/admin/refresh", "/admin/checkpoint", "/admin/genes/tombstone"):
+            assert client.post(path, headers=oa, json={}).status_code == 401, path
+        assert client.get("/admin/config-dump", headers=oa).status_code == 401
+        assert client.post("/ingest", headers=oa, json={"content": "org a admin note"}).status_code == 200
+        assert client.post("/admin/refresh", headers={"Authorization": "Bearer ga-tok"}).status_code == 200
+        assert client.post("/admin/refresh", headers={"Authorization": "Bearer root-tok"}).status_code == 200
+
+
 class TestOrgAdminIsBoundedToItsOrg:
     """org_admin administers ONE org; only the global admin role is unrestricted.
     An authenticated principal with no org_id fails closed instead of seeing everything."""
@@ -626,6 +702,38 @@ class TestOrgAdminIsBoundedToItsOrg:
         # its own org's party and its own party stay allowed
         assert client.post("/ingest", headers=hdr,
                            json={"content": "own party note", "party_id": "party-a"}).status_code == 200
+
+    def test_bounded_register_rejects_other_or_orgless_party(self):
+        client = self._client_with_two_orgs()
+        client.app.state.registry.register_participant(party_id="party-orphan", handle="ghost")
+        hdr = {"Authorization": "Bearer orgadmin-orgA"}
+        for party in ("party-b", "party-orphan"):
+            res = client.post("/sessions/register", headers=hdr, json={"party_id": party, "handle": "intruder"})
+            assert res.status_code == 403, party
+        # own-org party and a brand-new party (linked to the caller's org) are fine
+        assert client.post("/sessions/register", headers=hdr,
+                           json={"party_id": "party-a", "handle": "helper"}).status_code == 200
+        assert client.post("/sessions/register", headers=hdr,
+                           json={"party_id": "party-a2", "handle": "helper"}).status_code == 200
+        conn = client.app.state.registry.genome.conn
+        assert conn.execute("SELECT org_id FROM parties WHERE party_id='party-a2'").fetchone()[0] == "org-a"
+        assert client.post("/sessions/register", headers={"Authorization": "Bearer noorg"},
+                           json={"party_id": "party-zz", "handle": "drift"}).status_code == 403
+
+    def test_bounded_hitl_emit_rejects_other_org(self):
+        client = self._client_with_two_orgs()
+        conn = client.app.state.registry.genome.conn
+        bob_pid = conn.execute("SELECT participant_id FROM participants WHERE party_id='party-b'").fetchone()[0]
+        alice_pid = conn.execute("SELECT participant_id FROM participants WHERE party_id='party-a'").fetchone()[0]
+        hdr = {"Authorization": "Bearer orgadmin-orgA"}
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "party_id": "party-b"}).status_code == 403
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "participant_id": bob_pid}).status_code == 403
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "party_id": "party-unknown"}).status_code == 403
+        assert client.post("/hitl/emit", headers=hdr,
+                           json={"pause_type": "permission", "participant_id": alice_pid}).status_code == 200
 
     def test_org_admin_ingest_lands_in_own_org(self):
         client = self._client_with_two_orgs()
