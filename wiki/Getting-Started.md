@@ -42,7 +42,7 @@ install two or three extras, not `[all]`.
 | Extra | Enables | Install when |
 |---|---|---|
 | *(core)* | HTTP server, `/context`, `/context/packet`, FTS5 retrieval | Always — it is the base wheel |
-| `cpu` | The spaCy NER ingest tagger | You set `[ingestion] tagger_impl = "spacy"`. On 0.13.1 and earlier spaCy is the only tagger, so it is needed for any ingest; after 0.13.1 the default rules tagger needs no extra |
+| `cpu` | The spaCy NER ingest tagger | You set `[ingestion] tagger_impl = "spacy"`. On 0.13.1 and earlier spaCy is the only tagger, so it is needed for any ingest; from 0.13.2 the default rules tagger needs no extra |
 | `embeddings` | `numpy` + `sentence-transformers`: the SEMA codec and the BGE-M3 dense recall path | You opt in to dense recall or cold-tier retrieval (both default-off) |
 | `mcp` | `python -m cymatix_context.mcp_server` | Claude Code, Codex, Gemini CLI, Antigravity, or any MCP host |
 | `ast` | Tree-sitter chunking for Python / Rust / JS / TS | You ingest source code, not just prose |
@@ -82,7 +82,7 @@ pip install "cymatix-context[embeddings,cpu,mcp]"
 # pip install --pre "cymatix-context[embeddings,cpu,mcp]"
 
 # 2. On 0.13.1 and earlier only: install the spaCy pipeline. pip never pulls
-#    it, and ingest fails without it. After 0.13.1 the default rules tagger
+#    it, and ingest fails without it. From 0.13.2 the default rules tagger
 #    needs no model (skip this step unless you set tagger_impl = "spacy").
 python -m spacy download en_core_web_sm
 
@@ -98,7 +98,7 @@ For a headless proxy instead of the CLI, the lean set is
 
 ## First ingest
 
-- **Which tagger runs at ingest.** After 0.13.1 the default
+- **Which tagger runs at ingest.** From 0.13.2 the default
   `[ingestion] tagger_impl = "rules"` needs no spaCy. On 0.13.1 and earlier,
   or with `tagger_impl = "spacy"`, the spaCy pipeline is a hard requirement:
   the `cpu` extra installs the spaCy *library*, `en_core_web_sm` is a
@@ -109,7 +109,7 @@ For a headless proxy instead of the CLI, the lean set is
   `python -m spacy download en_core_web_sm-3.8.0 --direct`. The two taggers
   build different stores, so re-ingest after switching
   ([Configuration](Configuration#ingestion-fast-path-ingest-after-0131)).
-- **Multi-file ingest (after 0.13.1)** runs a worker pool sized to the
+- **Multi-file ingest (0.13.2)** runs a worker pool sized to the
   machine. A parallel run of 50 or more files defers secondary indexes to the
   end, and the run then builds the native `.tagidx` / `.tantivy` sidecars if
   `cymatix_native` is installed. Flags: [CLI](CLI).

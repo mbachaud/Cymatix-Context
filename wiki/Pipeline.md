@@ -51,7 +51,7 @@
 ## Stage 1 — Extract
 
 - Heuristic keyword, domain, and entity extraction from the query — the same
-  CPU tagger that runs at ingest: rules-based by default after 0.13.1
+  CPU tagger that runs at ingest: rules-based by default from 0.13.2
   (regex and word lists); spaCy NER + EntityRuler + regex with
   `[ingestion] tagger_impl = "spacy"`, the only tagger on 0.13.1 and earlier.
   **Algorithmic.**
@@ -111,7 +111,7 @@
 
 - **Model-free by default.** Two different things are called "rerank" here:
   1. **Pre-cap rerank** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341))
-     — rescores the head of the fused list before the cap. After 0.13.1 it
+     — rescores the head of the fused list before the cap. From 0.13.2 it
      ships on (`[retrieval] rerank_enabled = true`) with the model-free,
      experimental `rerank_model = "coverage"` scorer: IDF-weighted query
      coverage over each candidate's full text plus its fused position, in
@@ -233,7 +233,7 @@
 - Every `/context` and `/context/packet` response carries a ULID `packet_id`
   (body field and `X-Cymatix-Packet-Id` header) since 0.11.2, whether tracing
   is on or not.
-- With `[trace] enabled = true` (default **true** after 0.13.1, opt-in before;
+- With `[trace] enabled = true` (default **true** from 0.13.2, opt-in before;
   [#493](https://github.com/mbachaud/Cymatix-Context/issues/493)), the HTTP
   route writes one record per request **after** assembly and the know/miss
   decision: delivered chunk ids, keyed hashes, ranks, scores, the verdict,

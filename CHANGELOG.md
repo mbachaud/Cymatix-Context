@@ -112,6 +112,16 @@
   `test_caller_model_class`'s pre-Stage-5 archive records the one archived
   miss that delivers since #602 (idx 10, two JWT documents for "Sum all
   jwt-related expenses calculated last month.").
+  **Receipt (release witness, BASELINES `2026-12-07-v0132-merged-stack-witness`):**
+  paired per question against the v0.13.1 witness on its 11 beds, the 0.13.2
+  stack delivers +554/−270 on the SQLite FTS5 path. With a fresh v2 Tantivy
+  sidecar, the path `cymatix ingest` now builds, it delivers +587/−221 over 10
+  beds; r@1 rises on all of them. **Two code beds lose:** SWE-bench
+  .638 → .585 and MULoc .484 → .409 on the v2 path (.616 and .416 on FTS5). A
+  diagnostic traced the losses to these changes: reverting them reproduces
+  v0.13.1 exactly on both beds. Reverting the BM25-terms change alone does not
+  recover them on the v2 path and costs other beds (+122/−154 over 10 beds).
+  Tracked in #620.
 
 - **Deprecated: retired encoder paths and killed retrieval arms (#593).**
   Eight knobs turn on paths that are off by default, each switched off by a

@@ -17,7 +17,7 @@
   inline, so navigation stays one step. The bidirectional index is
   [Lexicon](Lexicon).
 - Seven Grafana dashboards ship with the repo and are auto-provisioned.
-- Separate from OTel, a **packet trace** (0.11.2; on by default after 0.13.1)
+- Separate from OTel, a **packet trace** (0.11.2; on by default from 0.13.2)
   writes one local JSONL record per `/context` or `/context/packet` request:
   what was delivered, as keyed hashes, ranks and scores, plus the verdict.
   [See below](#packet-trace).
@@ -266,7 +266,7 @@ Names below are **verbatim** — they are the query contract.
 ## Packet trace
 
 - **Experimental, on by default** at the `metadata` level since the release
-  after 0.13.1; opt-in on 0.13.1 and earlier
+  from 0.13.2; opt-in on 0.13.1 and earlier
   ([#493](https://github.com/mbachaud/Cymatix-Context/issues/493), still
   open). Set `[trace] enabled = false` to write nothing. It is not part of the
   OTel stack: records go to a local

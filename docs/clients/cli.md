@@ -178,7 +178,7 @@ to add more. Single-file inputs are also filtered by extension —
 
 `--workers N` tags N files at once in worker processes (`0` sizes it to the
 machine). Without the flag the count comes from `[ingestion] ingest_workers`,
-which defaults to `0` after 0.13.1 (it was serial before); `1` forces the
+which defaults to `0` from 0.13.2 (it was serial before); `1` forces the
 serial path. The writes stay in one process, in file order, so the store is
 identical to a one-file-at-a-time ingest. Single-file inputs always ingest
 in-process. With `tagger_impl = "spacy"` each worker loads its own spaCy
@@ -187,12 +187,12 @@ ingests one file at a time.
 
 On a parallel run of 50 or more files, the secondary SQLite indexes are
 dropped for the run and rebuilt once at the end (`[ingestion] defer_indexes`,
-default `true` after 0.13.1; `CYMATIX_DEFER_INDEXES=0` or
+default `true` from 0.13.2; `CYMATIX_DEFER_INDEXES=0` or
 `--no-defer-indexes` turns it off). The rows written are the same.
 
 After a successful ingest, when the `cymatix_native` extension is installed,
 the command builds the `<db>.tagidx` and `<db>.tantivy` sidecars
-(`[ingestion] build_sidecars_on_ingest`, default `true` after 0.13.1;
+(`[ingestion] build_sidecars_on_ingest`, default `true` from 0.13.2;
 `CYMATIX_BUILD_SIDECARS=0` or `--no-sidecars` skips it). Without the
 extension, or on a `:memory:` store, it skips them and says why. While the
 `.tantivy` sidecar is fresh, query-time BM25 reads it instead of SQLite FTS5;
