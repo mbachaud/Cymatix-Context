@@ -125,6 +125,7 @@ from typing import Any, Dict, List, Optional
 # submodule so the test guards (`importorskip("mcp.server.mcpserver")`) track
 # exactly what this module needs. See docs/design/2026-08-16-mcp-2x-migration.md.
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 from ..schemas import CALLER_MODEL_CLASS_DEFAULT, CallerModelClass
 
@@ -503,12 +504,47 @@ def _default_ingest_identity() -> Dict[str, Any]:
     return payload
 
 
+_READ_ONLY_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+# cymatix_context / cymatix_document_query are safe user reads (no delete/write
+# intent), but stdio session delivery elision + access telemetry make repeated
+# invocations non-idempotent.
+_RETRIEVAL_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+_WRITE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+_IDEMPOTENT_WRITE_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_ADMIN_SWAP_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+
+
 # ── Tool: cymatix_context ──────────────────────────────────────────────
 # The main retrieval path — MCP hosts call this to get a compressed
 # context window for a query. Returns the same shape as /context,
 # minus streaming (MCP tools are one-shot).
 
-@mcp.tool()
+@mcp.tool(annotations=_RETRIEVAL_ANNOTATIONS)
 def cymatix_context(
     query: str,
     decoder_mode: Optional[str] = None,
@@ -560,7 +596,7 @@ def cymatix_context(
 # Use this when the agent needs to decide whether to act on retrieved
 # evidence OR reread the source first.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_context_packet(
     query: str,
     task_type: str = "explain",
@@ -594,7 +630,7 @@ def cymatix_context_packet(
 
 # ── Tool: cymatix_refresh_targets ──────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_refresh_targets(
     query: str,
     task_type: str = "edit",
@@ -619,7 +655,7 @@ def cymatix_refresh_targets(
 
 # ── Tool: cymatix_stats ────────────────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_stats() -> Dict[str, Any]:
     """Return knowledge store health + size stats.
 
@@ -632,7 +668,7 @@ def cymatix_stats() -> Dict[str, Any]:
 
 # ── Tool: cymatix_ingest ───────────────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_ANNOTATIONS)
 def cymatix_ingest(
     content: str,
     content_type: str = "text",
@@ -666,7 +702,7 @@ def cymatix_ingest(
 
 # ── Tool: cymatix_resonance ────────────────────────────────────────────
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_resonance(query: str, k: int = 10, downsample: int = 64) -> Dict[str, Any]:
     """Four-primitive introspection view for `query`.
 
@@ -688,7 +724,7 @@ def cymatix_resonance(query: str, k: int = 10, downsample: int = 64) -> Dict[str
 # this surface lets Claude Code / Desktop / Antigravity emit events
 # without HTTP client boilerplate on their side.
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_ANNOTATIONS)
 def cymatix_hitl_emit(
     pause_type: str,
     task_context: Optional[str] = None,
@@ -757,7 +793,7 @@ def cymatix_hitl_emit(
 # clients ask "has this operator been flagging events recently?"
 # without a separate HTTP client.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_hitl_recent(
     party_id: Optional[str] = None,
     pause_type: Optional[str] = None,
@@ -793,7 +829,7 @@ def cymatix_hitl_recent(
 # List active participants in the session registry. Lets MCP clients
 # see peers -- "who else is working under this party right now?"
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_sessions_list(
     party_id: Optional[str] = None,
     status: str = "active",
@@ -825,7 +861,7 @@ def cymatix_sessions_list(
 # reliable broadcast channel -- short notes surface here regardless of
 # how much code/spec material lives in the knowledge store.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_session_recent(
     handle: str,
     limit: int = 10,
@@ -855,7 +891,7 @@ def cymatix_session_recent(
 # Trigger session memory consolidation. Distills the session buffer
 # into consolidated knowledge documents.
 
-@mcp.tool()
+@mcp.tool(annotations=_WRITE_ANNOTATIONS)
 def cymatix_consolidate() -> Dict[str, Any]:
     """Consolidate the current session buffer into long-term knowledge documents.
 
@@ -874,7 +910,7 @@ def cymatix_consolidate() -> Dict[str, Any]:
 # heavier) -- useful for "is the server reachable / compressor configured?"
 # checks without pulling full knowledge store aggregates.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_health() -> Dict[str, Any]:
     """Compressor model, document count, upstream URL, and overall status.
 
@@ -889,7 +925,7 @@ def cymatix_health() -> Dict[str, Any]:
 # Hot-swap the knowledge store .db file without restarting the server.
 # Useful for bench runs and multi-tenant exploration.
 
-@mcp.tool()
+@mcp.tool(annotations=_ADMIN_SWAP_ANNOTATIONS)
 def cymatix_swap_db(
     path: str,
     read_only: bool = False,
@@ -919,7 +955,7 @@ def cymatix_swap_db(
 # session after cymatix_health so the dashboard can display the model
 # in the agent badge tooltip.
 
-@mcp.tool()
+@mcp.tool(annotations=_IDEMPOTENT_WRITE_ANNOTATIONS)
 def cymatix_announce(
     model_id: str,
     ide_override: Optional[str] = None,
@@ -959,7 +995,7 @@ def cymatix_announce(
 # Session + lifetime token counters, exact-from-upstream when possible,
 # char-estimate fallback. Surfaces cymatix's cost/savings story.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_metrics_tokens() -> Dict[str, Any]:
     """Token counters for the current session and lifetime.
 
@@ -977,7 +1013,7 @@ def cymatix_metrics_tokens() -> Dict[str, Any]:
 # which remain server-side only (writes are better done via cymatix_ingest
 # or direct HTTP from a privileged client).
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_bridge_status() -> Dict[str, Any]:
     """Federation bridge status: shared_dir, inbox count, signal list.
 
@@ -993,7 +1029,7 @@ def cymatix_bridge_status() -> Dict[str, Any]:
 # Fetch a single document by ID. Indispensable for debugging retrieval
 # results -- "what were this document's tags? what's the content?"
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_gene_get(gene_id: str) -> Dict[str, Any]:
     """Fetch a single document by ID (legacy name — prefer cymatix_document_get).
 
@@ -1014,7 +1050,7 @@ def cymatix_gene_get(gene_id: str) -> Dict[str, Any]:
 # the caller only wants "what's near this query in SEMA space?" without
 # the cymatic spectrum / harmonic edges.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
     """Top-k SEMA neighbors for a query (light version of cymatix_resonance) (legacy name — prefer cymatix_document_neighbors).
 
@@ -1035,7 +1071,7 @@ def cymatix_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
 # SKIPS the expensive splice step. Answers "what WOULD be in the context
 # window?" without paying full /context cost (no compressor calls).
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_splice_preview(query: str, max_genes: int = 12) -> Dict[str, Any]:
     """Preview which documents WOULD be selected for a query's context window (legacy name — prefer cymatix_document_preview).
 
@@ -1059,7 +1095,7 @@ def cymatix_splice_preview(query: str, max_genes: int = 12) -> Dict[str, Any]:
     return _http("GET", path)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_fingerprint(
     query: str,
     max_results: Optional[int] = None,
@@ -1082,7 +1118,7 @@ def cymatix_fingerprint(
 #
 # Lexicon: see docs/ROSETTA.md for the full biology<->software map.
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_get(document_id: str) -> Dict[str, Any]:
     """Fetch a single document by ID. Canonical alias for ``cymatix_gene_get``.
 
@@ -1095,7 +1131,7 @@ def cymatix_document_get(document_id: str) -> Dict[str, Any]:
     return _http("GET", f"/genes/{urllib.request.quote(document_id)}")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_RETRIEVAL_ANNOTATIONS)
 def cymatix_document_query(
     query: str,
     decoder_mode: Optional[str] = None,
@@ -1140,7 +1176,7 @@ def cymatix_document_query(
     return _unwrap_context_list(_http("POST", "/context", body))
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_preview(query: str, max_docs: int = 12) -> Dict[str, Any]:
     """Preview which documents WOULD be selected for a query. Canonical
     alias for ``cymatix_splice_preview``.
@@ -1159,7 +1195,7 @@ def cymatix_document_preview(query: str, max_docs: int = 12) -> Dict[str, Any]:
     return _http("GET", path)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_fingerprint(
     query: str,
     max_results: Optional[int] = None,
@@ -1174,7 +1210,7 @@ def cymatix_document_fingerprint(
     return _http("POST", "/fingerprint", body)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
     """Top-k co-activation neighbors for a query. Canonical alias for
     ``cymatix_neighbors``.
