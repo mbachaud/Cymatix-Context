@@ -121,6 +121,16 @@ class _MockSecurityPlugin:
                 roles=("admin",),
                 auth_method="bearer",
             )
+        if auth == "Bearer orgadmin-orgA":
+            return Principal(
+                subject="orgadmin-a",
+                org_id="org-a",
+                party_id="party-a",
+                roles=("org_admin",),
+                auth_method="bearer",
+            )
+        if auth == "Bearer noorg":
+            return Principal(subject="drifter", roles=("member",), auth_method="bearer")
         return None
 
     def authorize(self, principal, action, resource):
@@ -541,5 +551,72 @@ class TestEgmSecurityRegressionFixes:
         assert res.status_code == 200
         gid = res.json()["gene_ids"][0]
         # Bob (org-b) still cannot read Alice's doc despite local_federation=False and spoofed org_id
+        assert client.get(f"/genes/{gid}", headers={"Authorization": "Bearer bob-orgB"}).status_code == 404
+        assert client.get(f"/genes/{gid}", headers={"Authorization": "Bearer alice-orgA"}).status_code == 200
+
+
+class TestOrgAdminIsBoundedToItsOrg:
+    """org_admin administers ONE org; only the global admin role is unrestricted.
+    An authenticated principal with no org_id fails closed instead of seeing everything."""
+
+    def _client_with_two_orgs(self):
+        client = _make_plugin_client(plugins=[_MockSecurityPlugin()])
+        registry = client.app.state.registry
+        registry.local_participant("alice", "party-a", org_id="org-a")
+        registry.local_participant("bob", "party-b", org_id="org-b")
+        return client
+
+    def _listed_parties(self, client, token):
+        res = client.get("/sessions", headers={"Authorization": f"Bearer {token}"})
+        assert res.status_code == 200
+        return {p["party_id"] for p in res.json()["participants"]}
+
+    def test_constraint_helper(self):
+        from cymatix_context.server.security import NO_ORG_SENTINEL, caller_org_constraint
+
+        assert caller_org_constraint(None) is None
+        assert caller_org_constraint(Principal(subject="anon", auth_method="anonymous")) is None
+        assert caller_org_constraint(
+            Principal(subject="root", roles=("admin", "org_admin"), auth_method="bearer_admin")
+        ) is None
+        assert caller_org_constraint(
+            Principal(subject="oa", org_id="org-a", roles=("org_admin",), auth_method="bearer")
+        ) == "org-a"
+        assert caller_org_constraint(
+            Principal(subject="m", org_id="org-b", roles=("member",), auth_method="bearer")
+        ) == "org-b"
+        assert caller_org_constraint(
+            Principal(subject="x", roles=("member",), auth_method="bearer")
+        ) == NO_ORG_SENTINEL
+        assert caller_org_constraint(
+            Principal(subject="y", roles=("org_admin",), auth_method="bearer")
+        ) == NO_ORG_SENTINEL
+
+    def test_org_admin_session_list_is_bounded_to_own_org(self):
+        client = self._client_with_two_orgs()
+        assert self._listed_parties(client, "orgadmin-orgA") == {"party-a"}
+
+    def test_global_admin_session_list_is_unbounded(self):
+        client = self._client_with_two_orgs()
+        assert {"party-a", "party-b"} <= self._listed_parties(client, "admin-orgA")
+
+    def test_authenticated_principal_without_org_sees_nothing(self):
+        client = self._client_with_two_orgs()
+        assert self._listed_parties(client, "noorg") == set()
+
+    def test_org_admin_cannot_ingest_into_another_org(self):
+        client = self._client_with_two_orgs()
+        hdr = {"Authorization": "Bearer orgadmin-orgA"}
+        assert client.post("/ingest", headers=hdr,
+                           json={"content": "cross org write", "org_id": "org-b"}).status_code == 403
+        assert client.post("/ingest", headers=hdr,
+                           json={"content": "cross party write", "party_id": "party-b"}).status_code == 403
+
+    def test_org_admin_ingest_lands_in_own_org(self):
+        client = self._client_with_two_orgs()
+        res = client.post("/ingest", headers={"Authorization": "Bearer orgadmin-orgA"},
+                          json={"content": "org a admin note about quarterly plans", "org_id": "org-a"})
+        assert res.status_code == 200
+        gid = res.json()["gene_ids"][0]
         assert client.get(f"/genes/{gid}", headers={"Authorization": "Bearer bob-orgB"}).status_code == 404
         assert client.get(f"/genes/{gid}", headers={"Authorization": "Bearer alice-orgA"}).status_code == 200

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .helpers import build_admin_auth
+from .security import NO_ORG_SENTINEL, caller_org_constraint
 
 
 class ActionBody(BaseModel):
@@ -33,13 +34,7 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
         return t if t is not None and t.enabled else None
 
     def _caller_org_constraint(request: Request) -> Optional[str]:
-        principal = getattr(request.state, "principal", None)
-        if principal is None or getattr(principal, "auth_method", "anonymous") == "anonymous":
-            return None
-        roles = set(getattr(principal, "roles", ()) or ())
-        if "org_admin" in roles or "admin" in roles:
-            return None
-        return getattr(principal, "org_id", None)
+        return caller_org_constraint(getattr(request.state, "principal", None))
 
     @app.post("/trace/action", dependencies=_admin_auth)
     async def trace_action(body: ActionBody, request: Request):
@@ -49,6 +44,8 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
         from ..telemetry.trace import parse_traceparent
         eff_sid = body.session_id
         caller_org = _caller_org_constraint(request)
+        if caller_org == NO_ORG_SENTINEL:
+            return JSONResponse({"error": "Authenticated principal lacks org_id"}, status_code=403)
         if caller_org and eff_sid and not eff_sid.startswith(f"{caller_org}:"):
             principal = request.state.principal
             eff_sid = f"{caller_org}:{principal.subject}:{eff_sid}"
