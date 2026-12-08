@@ -42,6 +42,28 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _REQ_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
+#: Org constraint for an authenticated principal that carries no org_id. It matches
+#: no party's org and no trace-session prefix, so every org-scoped filter denies.
+NO_ORG_SENTINEL = "\x00no-org"
+
+
+def caller_org_constraint(principal: Optional[Principal]) -> Optional[str]:
+    """The org that bounds what *principal* may list, read or write.
+
+    ``None`` means unrestricted: no principal or an anonymous one (route auth
+    decides; this is the default no-plugin server), or the global ``admin`` role.
+    ``org_admin`` administers one org and is bounded to its own ``org_id``.
+    An authenticated principal without an ``org_id`` fails closed with
+    :data:`NO_ORG_SENTINEL` rather than seeing every org.
+    """
+    if principal is None or getattr(principal, "auth_method", "anonymous") == "anonymous":
+        return None
+    roles = set(getattr(principal, "roles", ()) or ())
+    if "admin" in roles:
+        return None
+    return getattr(principal, "org_id", None) or NO_ORG_SENTINEL
+
+
 class _SecurityError(Exception):
     def __init__(self, status_code: int, detail: str) -> None:
         super().__init__(detail)

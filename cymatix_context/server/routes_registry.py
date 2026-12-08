@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..identity.registry import DEFAULT_HEARTBEAT_INTERVAL_S, DEFAULT_TTL_S
-from .security import _PayloadTooLarge
+from .security import _PayloadTooLarge, caller_org_constraint
 
 log = logging.getLogger("cymatix.server")
 
@@ -22,13 +22,7 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
     """Register session registry and HITL routes on *app*."""
 
     def _caller_org_constraint(request: Request) -> Optional[str]:
-        principal = getattr(request.state, "principal", None)
-        if principal is None or getattr(principal, "auth_method", "anonymous") == "anonymous":
-            return None
-        roles = set(getattr(principal, "roles", ()) or ())
-        if "org_admin" in roles or "admin" in roles:
-            return None
-        return getattr(principal, "org_id", None)
+        return caller_org_constraint(getattr(request.state, "principal", None))
 
     def _org_party_ids(org_id: str) -> set[str]:
         conn = getattr(getattr(registry, "genome", None), "conn", None)
