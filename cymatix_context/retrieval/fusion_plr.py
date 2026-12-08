@@ -1,6 +1,7 @@
 """Stacked PLR fuser — query-quality confidence head.
 
-Loads the GradientBoostingClassifier trained by `scripts/pwpc/sprint3.py` and
+Loads the GradientBoostingClassifier trained by `scripts/pwpc/sprint3.py`
+(stored as plain tree arrays since schema v2, scored by `PortableGBDT`) and
 exposes a single scoring API: given the per-query tier totals + window
 correlations + cos(query, top_candidate) that /context already computes, return
 the log-odds that the user will re-query within 60s (bucket B) under the
@@ -47,7 +48,16 @@ log = logging.getLogger("cymatix.fusion_plr")
 # Must match `scripts/pwpc/sprint3.py::MODEL_SCHEMA_VERSION`. Bumping the
 # trainer schema rejects older artifacts at load time instead of silently
 # scoring against the wrong feature layout.
-EXPECTED_SCHEMA_VERSION = 1
+#
+# v1 pickled the fitted sklearn GradientBoostingClassifier itself, which ties
+# the artifact to the scikit-learn release that wrote it (the shipped v1 file,
+# written under 1.8.0, raised `No module named '_loss'` on 1.9.0). v2 stores
+# the fitted trees as plain Python lists/floats under "model" (see
+# `gbdt_to_portable`) and scores them with `PortableGBDT` here, so loading
+# needs neither scikit-learn nor any pickled class.
+EXPECTED_SCHEMA_VERSION = 2
+
+PORTABLE_MODEL_KIND = "sklearn_gbdt_binary_logloss"
 
 # Keep in sync with the trainer. Tier keys first (9), then any window
 # correlation keys the artifact provides, then cos_q_c as the last column.
@@ -59,6 +69,119 @@ TIER_KEYS = [
 
 class PLRLoadError(RuntimeError):
     """Raised when a model artifact cannot be loaded or trusted."""
+
+
+def gbdt_to_portable(clf: Any) -> dict:
+    """Convert a fitted binary sklearn GradientBoostingClassifier to plain data.
+
+    The result holds only builtin types (str/int/float/list), so pickling it
+    references no scikit-learn or numpy class. `PortableGBDT` reproduces the
+    classifier's `predict_proba` from it. Needs scikit-learn only here, at
+    export time.
+    """
+    if getattr(clf, "_loss", None) is None or type(clf._loss).__name__ != "HalfBinomialLoss":
+        raise ValueError("only binary log_loss GradientBoostingClassifier is supported")
+    if list(clf.classes_) != [0, 1]:
+        raise ValueError(f"expected classes [0, 1], got {list(clf.classes_)}")
+    n_features = int(clf.n_features_in_)
+    # The init estimator's raw score is constant over X; take it from sklearn
+    # so the prior-to-logit conversion is exactly the one predict_proba uses.
+    init_raw = float(clf._raw_predict_init(np.zeros((1, n_features)))[0, 0])
+    trees = []
+    for est in clf.estimators_[:, 0]:
+        t = est.tree_
+        trees.append({
+            "left": [int(v) for v in t.children_left],
+            "right": [int(v) for v in t.children_right],
+            "feature": [int(v) for v in t.feature],
+            "threshold": [float(v) for v in t.threshold],
+            "value": [float(v) for v in t.value[:, 0, 0]],
+        })
+    return {
+        "kind": PORTABLE_MODEL_KIND,
+        "n_features": n_features,
+        "init_raw": init_raw,
+        "learning_rate": float(clf.learning_rate),
+        "trees": trees,
+    }
+
+
+class PortableGBDT:
+    """Scores a `gbdt_to_portable` dict the way sklearn's predict_proba does.
+
+    Matches sklearn's arithmetic: X is cast to float32 before the
+    `x <= threshold` split test (sklearn trees predict on float32), stage
+    values accumulate in tree order as `raw += learning_rate * leaf_value`
+    starting from `init_raw`, and non-finite input raises ValueError as
+    GradientBoostingClassifier's input validation does.
+    """
+
+    __slots__ = ("n_features", "_init_raw", "_lr", "_trees")
+
+    def __init__(self, model: dict) -> None:
+        if not isinstance(model, dict) or model.get("kind") != PORTABLE_MODEL_KIND:
+            raise PLRLoadError(
+                f"model kind {model.get('kind') if isinstance(model, dict) else None!r} "
+                f"is not {PORTABLE_MODEL_KIND!r}"
+            )
+        try:
+            self.n_features = int(model["n_features"])
+            self._init_raw = float(model["init_raw"])
+            self._lr = float(model["learning_rate"])
+            trees = []
+            for t in model["trees"]:
+                arrs = (
+                    np.asarray(t["left"], dtype=np.int64),
+                    np.asarray(t["right"], dtype=np.int64),
+                    np.asarray(t["feature"], dtype=np.int64),
+                    np.asarray(t["threshold"], dtype=np.float64),
+                    np.asarray(t["value"], dtype=np.float64),
+                )
+                n = len(arrs[0])
+                if n == 0 or any(len(a) != n for a in arrs):
+                    raise ValueError("tree arrays empty or of unequal length")
+                internal = arrs[0] >= 0
+                if np.any(arrs[2][internal] >= self.n_features) or np.any(arrs[2][internal] < 0):
+                    raise ValueError("split feature index out of range")
+                if np.any(arrs[0][internal] >= n) or np.any(arrs[1][internal] >= n):
+                    raise ValueError("child index out of range")
+                trees.append(arrs)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PLRLoadError(f"malformed portable model: {exc}") from exc
+        if not trees:
+            raise PLRLoadError("portable model has no trees")
+        self._trees = tuple(trees)
+
+    def _leaf_value(self, tree: tuple, x32: np.ndarray) -> float:
+        left, right, feature, threshold, value = tree
+        node = 0
+        while left[node] >= 0:
+            if float(x32[feature[node]]) <= threshold[node]:
+                node = left[node]
+            else:
+                node = right[node]
+        return float(value[node])
+
+    def decision_function(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        if X.ndim != 2 or X.shape[1] != self.n_features:
+            raise ValueError(f"expected shape (n, {self.n_features}), got {X.shape}")
+        X32 = X.astype(np.float32)
+        if not np.all(np.isfinite(X32)):
+            raise ValueError("Input X contains NaN or infinity")
+        out = np.empty(X.shape[0], dtype=np.float64)
+        for i in range(X.shape[0]):
+            raw = self._init_raw
+            for tree in self._trees:
+                raw += self._lr * self._leaf_value(tree, X32[i])
+            out[i] = raw
+        return out
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        raw = self.decision_function(X)
+        with np.errstate(over="ignore"):
+            p1 = 1.0 / (1.0 + np.exp(-raw))
+        return np.column_stack([1.0 - p1, p1])
 
 
 class StackedPLRFuser:
@@ -113,6 +236,9 @@ class StackedPLRFuser:
             )
 
         try:
+            # First-party trust: the bytes were just checked against the
+            # sidecar / [plr] expected_sha256 pin, and a v2 payload holds
+            # builtin types only (no class is pickled).
             payload = joblib.load(p)
         except Exception as exc:
             raise PLRLoadError(f"joblib.load failed for {p}: {exc}") from exc
@@ -124,10 +250,16 @@ class StackedPLRFuser:
             raise PLRLoadError(
                 f"schema_version mismatch: artifact={schema}, expected={EXPECTED_SCHEMA_VERSION}"
             )
-        clf = payload.get("classifier")
+        model = payload.get("model")
         feat_names = payload.get("feat_names")
-        if clf is None or not feat_names:
-            raise PLRLoadError(f"artifact {p} missing classifier or feat_names")
+        if model is None or not feat_names:
+            raise PLRLoadError(f"artifact {p} missing model or feat_names")
+        clf = PortableGBDT(model)
+        if clf.n_features != len(feat_names):
+            raise PLRLoadError(
+                f"artifact {p}: model has {clf.n_features} features, "
+                f"feat_names has {len(feat_names)}"
+            )
         meta = {
             k: payload.get(k) for k in (
                 "label_set", "cos_threshold", "auc_mean", "auc_std",

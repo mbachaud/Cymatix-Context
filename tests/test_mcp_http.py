@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -77,6 +81,73 @@ def test_remote_read_profile_exact_set(restore_tools):
     mcp_server._apply_mcp_profile(mcp_server.mcp, "remote-read")
     assert set(mcp_server.mcp._tool_manager._tools) == mcp_server._REMOTE_READ_TOOLS
     assert mcp_server._REMOTE_READ_TOOLS == _REMOTE_READ
+
+
+def test_tool_annotations_serialized_across_profiles(restore_tools):
+    mcp_server._apply_mcp_profile(mcp_server.mcp, "remote-read")
+    app = mcp_server.build_http_app()
+    listed = _rpc(app, "tools/list")
+    tools = {t["name"]: t for t in listed["result"]["tools"]}
+    assert set(tools) == _REMOTE_READ
+    non_idempotent = {"cymatix_context", "cymatix_document_query"}
+    for name, tool in tools.items():
+        ann = tool.get("annotations")
+        assert ann is not None, f"missing annotations on {name}"
+        assert ann["readOnlyHint"] is True, name
+        assert ann["destructiveHint"] is False, name
+        assert ann["idempotentHint"] is (name not in non_idempotent), name
+        assert ann["openWorldHint"] is False, name
+
+
+def test_core_tool_annotations_hints():
+    app = mcp_server.build_http_app()
+    listed = _rpc(app, "tools/list")
+    tools = {t["name"]: t for t in listed["result"]["tools"]}
+    assert set(tools) == mcp_server._MCP_CORE_TOOLS
+    assert tools["cymatix_context"]["annotations"]["readOnlyHint"] is True
+    assert tools["cymatix_context"]["annotations"]["idempotentHint"] is False
+    assert tools["cymatix_ingest"]["annotations"]["readOnlyHint"] is False
+    assert tools["cymatix_ingest"]["annotations"]["destructiveHint"] is False
+    assert tools["cymatix_ingest"]["annotations"]["idempotentHint"] is False
+    assert tools["cymatix_announce"]["annotations"]["idempotentHint"] is True
+    assert tools["cymatix_sessions_list"]["annotations"]["readOnlyHint"] is True
+
+
+def test_full_surface_tool_annotations_in_subprocess():
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    env = dict(os.environ)
+    env["CYMATIX_MCP_FULL"] = "1"
+    env["PYTHONPATH"] = (
+        f"{repo_root}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else repo_root
+    )
+    script = (
+        "import asyncio, json, httpx\n"
+        "from cymatix_context.mcp import mcp_server\n"
+        "app = mcp_server.build_http_app()\n"
+        "headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}\n"
+        "async def run():\n"
+        "    async with app.router.lifespan_context(app):\n"
+        "        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:11441') as client:\n"
+        "            r = await client.post('/mcp', json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}, headers=headers)\n"
+        "            return r.json()['result']['tools']\n"
+        "print(json.dumps(asyncio.run(run())))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    tools = {t["name"]: t for t in json.loads(proc.stdout)}
+    assert len(tools) == 25
+    assert all(t.get("annotations") is not None for t in tools.values())
+    assert tools["cymatix_swap_db"]["annotations"]["destructiveHint"] is True
+    assert tools["cymatix_hitl_emit"]["annotations"]["readOnlyHint"] is False
+    assert tools["cymatix_consolidate"]["annotations"]["readOnlyHint"] is False
+    assert tools["cymatix_ingest"]["annotations"]["readOnlyHint"] is False
+    assert tools["cymatix_announce"]["annotations"]["idempotentHint"] is True
 
 
 def test_remote_read_rejects_ingest_call(restore_tools, monkeypatch):

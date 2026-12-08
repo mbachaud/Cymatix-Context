@@ -79,7 +79,7 @@ block, lines 39–113.
 |---|---|---|
 | `accel` ([`pyproject.toml:43`](../pyproject.toml)) | `orjson` fast-path for JSON encode/decode on the `/context` and `/ingest` paths. | Optional perf boost — small but always-on. |
 | `embeddings` ([`pyproject.toml:44`](../pyproject.toml)) | `numpy` + `sentence-transformers`. Powers the SEMA codec (MiniLM 20-dim sparse projection used for cold-tier retrieval) and the BGE-M3 dense recall path. | Semantic retrieval enabled — required for Tier 7 (`ΣĒMA cosine`) and Stage 2 dense recall. |
-| `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.7` for ingest-time NER. | `[ingestion] backend = "cpu"` — this is the **default** ingest backend. If you are doing any ingestion at all, install this extra. |
+| `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. After 0.13.1 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
 | `mcp` ([`pyproject.toml:49`](../pyproject.toml)) | `mcp>=2,<3` Python SDK for the MCP shim. Required for `python -m cymatix_context.mcp_server`. | You are integrating with Claude Code, Codex, Gemini CLI, Antigravity, or another MCP host. |
 | `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. If you have `embeddings` already, sentence-transformers transitively pulls torch — you only need this extra for the standalone deberta-only path. |
 | `otel` ([`pyproject.toml:57`](../pyproject.toml)) | OpenTelemetry SDK + OTLP gRPC exporter + FastAPI instrumentation. Emits metrics, traces, and logs to the OTel collector at `localhost:4317`. | **Silently required by `start-cymatix-tray.bat`**, which sets `CYMATIX_OTEL_ENABLED=1` unconditionally. Without this extra the cymatix server starts and serves `/context`, but emits no telemetry — Grafana dashboards will be empty. See section 5. |
@@ -110,6 +110,7 @@ backend on `:11437`, and the system-tray icon.
 
 ```bash
 pip install -e ".[all,launcher,launcher-tray,otel]"
+# Only for tagger_impl = "spacy" (and on 0.13.1 and earlier):
 python -m spacy download en_core_web_sm-3.8.0 --direct
 ```
 
@@ -117,10 +118,13 @@ python -m spacy download en_core_web_sm-3.8.0 --direct
 explicitly documents intent and makes the line copy-paste safe even if
 the `all` bundle composition changes.
 
-The `spacy download` line is required: the extras install the spaCy
-library, but the `en_core_web_sm` pipeline is a separate artifact that
-pip never pulls in, and ingest fails outright without it (see
-[Implicit requirements](#implicit-requirements), issue #313).
+After 0.13.1 the `spacy download` line is optional: the default rules
+tagger needs no model. It is required if you set
+`[ingestion] tagger_impl = "spacy"`, and on 0.13.1 and earlier, because the
+extras install the spaCy library but the `en_core_web_sm` pipeline is a
+separate artifact that pip never pulls in, and spaCy-tagged ingest fails
+outright without it (see [Implicit requirements](#implicit-requirements),
+issue #313).
 
 Then run the one-time setup (creates desktop / start-menu shortcuts and
 optionally brings up the observability stack):
@@ -403,7 +407,12 @@ The following are silent-failure modes — cymatix starts, `/context`
 returns 200, but quality is degraded or telemetry is missing. Each one
 has bitten at least one operator.
 
-### spaCy NER model
+### spaCy NER model (only with `tagger_impl = "spacy"`)
+
+After 0.13.1 the default `[ingestion] tagger_impl = "rules"` needs neither
+spaCy nor this model; this section applies only if you opt back into
+`tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). On 0.13.1 and
+earlier it applies to every install.
 
 The `[cpu]` extra installs the spaCy *library*, not the *pipeline*. After
 installing `[cpu]`:
@@ -425,8 +434,9 @@ python -m spacy download en_core_web_sm
 ```
 
 Unlike the other entries in this section, this one is not a silent
-degradation: without the pipeline the `CpuTagger` ingest path fails
-outright. `_get_nlp()` raises at first ingest, every `/ingest` POST
+degradation: with the spaCy tagger and no pipeline, the `CpuTagger` ingest
+path fails outright. Without the spaCy library itself, the first ingest
+raises an `ImportError` that names `pip install 'cymatix-context[cpu]'`. `_get_nlp()` raises at first ingest, every `/ingest` POST
 returns 422 with an error body naming the unpinned form of this command,
 and nothing is ingested until the pipeline is installed (issue #313). The
 test suite skips its ingest-path tests with the same message.

@@ -416,6 +416,12 @@ OpenAI-compatible upstream) at `127.0.0.1:11437` by default.
 | `upstream_timeout` | `float` | `180.0` | Timeout for proxied requests to Ollama. Bumped from 120s on 2026-05-02 — observed Proxy 500s on slow gemma4:e4b GPQA queries at ~125s; 180s gives long-tail generation room without letting truly stuck requests hang. Override per-deployment via [server] in cymatix.toml. |
 | `admin_token` | `str` | `""` | Opt-in bearer token for the admin surface (/admin/*, /ingest, /consolidate). Default "" = no auth — byte-identical to pre-knob behavior. When set, those routes demand "Authorization: Bearer <token>" and 401 otherwise. Loopback bind is NOT auth: any same-host process can reach the port (2026-08-08 audit). |
 | `swap_db_roots` | `List[str]` | `[]` | Opt-in allowlist of directory roots /admin/swap-db may open. Default [] = unrestricted (today's behavior). When non-empty, a swap target resolving (os.path.realpath) outside every root is rejected 403 via os.path.commonpath; a root on a different drive never matches (2026-08-08 audit). |
+| `require_auth` | `bool` | `false` | Fail-closed server auth toggle. When true, every route except /health requires a valid credential (plugin auth or admin_token), and non-loopback bind without auth refuses startup. |
+| `max_request_bytes` | `int` | `0` | Hard HTTP request body limit in bytes (0 = unlimited). Requests exceeding this limit are rejected with 413. |
+| `rate_limit_rpm` | `int` | `0` | Sliding-window per-principal/IP HTTP rate limit in requests per minute (0 = disabled). Exceeding returns 429 with Retry-After. |
+| `cors_allowed_origins` | `List[str]` | `[]` | Explicit CORS allowed origins ([] = no CORS middleware). |
+| `trusted_hosts` | `List[str]` | `[]` | Explicit Host-header allowlist ([] = unrestricted). |
+| `trust_proxy_headers` | `bool` | `false` | Honor X-Forwarded-For / X-Forwarded-Proto / proxy identity headers when running behind a trusted TLS reverse proxy. |
 <!-- END GENERATED -->
 
 `bench_enabled` / `bench_port` / `bench_genome_path` are the v0.7.0
@@ -425,28 +431,39 @@ main knowledge store while a subagent drives the bench harness against
 the bench port. Default off; flip via `cymatix.toml`, `--bench`, or
 `CYMATIX_BENCH_ENABLED=1`.
 
-**Security (opt-in, 2026-08-08 audit).** The default loopback bind is
-*not* authentication — any process on the same host can reach the port.
-Two default-inert knobs harden the mutating surface without changing
-untouched configs:
+**Security & hardening (opt-in, default-inert).** The default loopback bind
+is *not* authentication — any process on the same host can reach the port.
+All HTTP hardening knobs are opt-in and leave untouched local configs unchanged:
 
-- `admin_token`: when non-empty, every `/admin/*` route plus `/ingest`
-  and `/consolidate` demands `Authorization: Bearer <token>` and returns
-  401 otherwise. Read-only routes (`/stats`, `/health`, `/context`, ...)
-  stay open.
-- `swap_db_roots`: when non-empty, `POST /admin/swap-db` only opens
-  `.db` paths that resolve (`os.path.realpath`) under one of the listed
-  roots; anything else is rejected 403 before a store is opened. Roots
-  on a different drive than the target never match (Windows
-  `os.path.commonpath` semantics).
+- `admin_token` (`CYMATIX_ADMIN_TOKEN`): when non-empty, `/admin/*`,
+  `/ingest`, and `/consolidate` demand `Authorization: Bearer <token>` and
+  return `401` otherwise (deferred to `authz` / admin-role plugins when
+  active). Read-only routes stay open unless `require_auth = true`.
+- `require_auth` (`CYMATIX_SERVER_REQUIRE_AUTH`): when `true`, demands
+  authenticated principals on all routes except `GET /health` (which returns a
+  minimal `{"status": "ok"}` payload unauthenticated). Non-loopback binds
+  fail closed at startup unless `admin_token` or an auth plugin is active.
+- `swap_db_roots`: when non-empty, `POST /admin/swap-db` only opens `.db`
+  paths under one of the listed roots (validated before existence checks,
+  returning `403` otherwise; required when `require_auth = true`).
+- `max_request_bytes` (`CYMATIX_SERVER_MAX_REQUEST_BYTES`): request body byte
+  cap (Content-Length + streaming counter); returns `413` when exceeded.
+- `rate_limit_rpm` (`CYMATIX_SERVER_RATE_LIMIT_RPM`): sliding-window requests
+  per minute per principal or IP (returns `429` with `Retry-After`).
+- `cors_allowed_origins` (`CYMATIX_SERVER_CORS_ALLOWED_ORIGINS`): explicit
+  allowed CORS origins (`"*"` is rejected when `require_auth = true`).
+- `trusted_hosts` (`CYMATIX_SERVER_TRUSTED_HOSTS`): HTTP `Host` header
+  allowlist.
+- `trust_proxy_headers` (`CYMATIX_SERVER_TRUST_PROXY_HEADERS`): when `true`
+  on loopback/trusted-proxy peers, resolves `client_ip` from the rightmost
+  `X-Forwarded-For` entry.
 
-**Startup warning (2026-08-19, #351 decision 1).** When `host` is
-non-loopback (not `127.0.0.1` / `localhost` / `::1`) while
-`admin_token` is empty, the app logs a prominent
-`NETWORK-EXPOSED ADMIN SURFACE` warning at startup: that configuration
-leaves `/admin/*` (including `/admin/shutdown` and `/admin/swap-db`),
-`/ingest` and `/consolidate` reachable by anyone on the network with no
-authentication. Warning only — the bind is honored unchanged.
+**Startup behavior on non-loopback binds.** When `host` is non-loopback (not
+`127.0.0.1` / `localhost` / `::1`):
+- If `require_auth = true` with neither `admin_token` nor an auth plugin,
+  `create_app` refuses to start (`RuntimeError`, fail-closed).
+- If `require_auth = false` and `admin_token` is empty, the app logs a
+  `NETWORK-EXPOSED ADMIN SURFACE` warning.
 
 **Example.**
 
@@ -456,7 +473,12 @@ host = "127.0.0.1"
 port = 11437
 upstream = "http://localhost:11434"
 # upstream_timeout = 180
-# admin_token = "your-secret"              # 401s /admin/*, /ingest, /consolidate without the bearer
+# require_auth = true                      # demand auth on all routes except minimal /health
+# admin_token = "your-secret"              # break-glass / admin bearer token
+# max_request_bytes = 2097152              # 413 over 2 MiB
+# rate_limit_rpm = 600                     # 429 per minute cap
+# cors_allowed_origins = ["https://app.cymatix.tech"]
+# trusted_hosts = ["api.cymatix.tech", "127.0.0.1"]
 # swap_db_roots = ["F:/cymatix/genomes"]   # 403s /admin/swap-db targets outside these roots
 ```
 
@@ -533,7 +555,7 @@ levels: `docs/specs/packet-trace-v0.md`.
 <!-- BEGIN GENERATED: config-tables:trace -->
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | `bool` | `false` | Master switch (CYMATIX_TRACE_ENABLED) |
+| `enabled` | `bool` | `true` | Master switch (CYMATIX_TRACE_ENABLED) |
 | `level` | `str` | `"metadata"` | "off" \| "metadata" \| "full" (CYMATIX_TRACE_LEVEL) |
 | `path` | `str` | `""` | Trace dir (CYMATIX_TRACE_PATH). "" = <genome dir>/traces |
 | `hash_chain` | `bool` | `false` | Each record carries sha256 of the previous line |
@@ -891,9 +913,16 @@ which stay additive) lives in
 | `rerank_enabled` | `bool` | `true` | Master switch; true with model-free "coverage" rerank by default |
 | `rerank_depth` | `int` | `50` | Candidates fed through the reranker before the pool is cut back to max_genes. Must be >= 1 (enforced in __post_init__) — rerank over zero candidates is a config error, not a silent no-op. |
 | `rerank_model` | `str` | `"coverage"` | Model-free Rust/Python coverage rerank by default (no neural model loaded) |
+| `rerank_cascade_depths` | `List[int]` | `[]` | EXPERIMENTAL opt-in cross-encoder depth cascade (retrieval/xenc_cascade.py). Empty list = off (the single-shot rerank_depth pass above, unchanged). e.g. [24, 50, 200]: score fused ranks 1-24, widen to 25-50 and then 51-200 only while the best score is below rerank_cascade_tau; the deepest depth replaces rerank_depth as the pool width. Ignored for rerank_model "coverage". |
+| `rerank_cascade_tau` | `float` | `3.6` | In the scorer's own units: raw logits from the Rust rerank daemon (3.6 = the #607 harness value for bge-reranker-v2-m3), sigmoid probabilities from the in-process rerank_backend. |
+| `rerank_pair_text` | `str` | `"summary"` | Pair text the cross-encoder scores: "summary" = summary [domains] (#341 form) or "query_window" = [source_id] + query-centred body snippet. |
 | `filing_scope_enabled` | `bool` | `false` | Opt-in profile-specific parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench: 0.133 -> 0.327 r@12). Keep false for multi-folder email/chat/code corpora. |
-| `long_query_fts5_min_terms` | `int` | `10` | Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries with >= N non-stopword terms fall back to FTS5 Porter stemming + OR matching (Arm E 10-bed receipt: ERB +8.0pp, MULoc +9.3pp, SWE-bench +7.3pp). |
-| `long_query_fts5_fallback` | `bool` | `true` |  |
+| `long_query_fts5_min_terms` | `int` | `10` | Long-query SQLite FTS5 escape when Tantivy sidecar is active: queries with >= N BM25 terms read SQLite FTS5 (OR matching over genes_fts, whose text is source_id + tags + content; default unicode61 tokenizer, NOT Porter) instead of Tantivy. Default OFF since 2026-12-06: on the lean ERB 947k bed it fired on 452/470 queries and took p50 150 -> 3,119 ms (10 workers) for a net -3 delivered needles when off (+7/-10, 0.7319 -> 0.7255). Opt in per corpus if a paired receipt shows it pays. |
+| `long_query_fts5_fallback` | `bool` | `false` |  |
+| `tantivy_schema` | `str` | `"v2"` | Tantivy sidecar schema (native ABI 10). "v2" (default since 2026-12-07) = body_exact (unicode61) + body_stem (split + English Porter) + meta (gene_id + source_id path parts). "v1" = the legacy single body field. Read when a sidecar is BUILT (rebuild_sidecars / build_bm25_index); at query time the schema comes from the index itself, so an existing v1 sidecar keeps serving v1 until it is rebuilt. The three boosts weight the v2 fields at query time (0 drops a field) and are ignored by v1 sidecars. v1 -> v2 at e=1.0 s=0.35 m=0.5 (escape off): delivered +160/-42 over 7,039 needles on the 10-bed board (BASELINES 2026-12-07-tantivy-v2-board). Equal weights e=s=m=1.0 since the per-bed boost sweep on the same beds: delivered +122/-33 vs 0.35/0.5, no bed net-negative, lean ERB +9/-5; raw search latency unchanged (BASELINES 2026-12-07-tantivy-v2-boosts). Meta alone above 1.0 helps code/path beds but costs ERB (meta 2.0: -36). |
+| `tantivy_exact_boost` | `float` | `1.0` |  |
+| `tantivy_stem_boost` | `float` | `1.0` |  |
+| `tantivy_meta_boost` | `float` | `1.0` |  |
 | `rerank_enabled_by_class` | `Dict[str, bool]` | `{}` | Per-query-class override, same resolution contract as rerank_combinator_by_class above (see resolve_class_flag in retrieval/rerank_combinators.py): an explicit class key wins, else "default", else None (fall back to the global rerank_enabled). Empty map (the default) is a no-op — every class uses the global flag. Validated at load: an unknown class key or non-bool value is a hard config error (fail loud at load, not silently at query time). |
 <!-- END GENERATED -->
 

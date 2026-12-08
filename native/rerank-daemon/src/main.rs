@@ -6,7 +6,7 @@
 //! - ``POST /encode/rerank`` -> accepts ``{"query": str, "texts": [str, ...]}``
 //!                              returns ``{"scores": [f32, ...], "elapsed_ms": f64}``
 //!
-//! Point ``CYMATIX_ENCODER_DAEMON_URL=http://127.0.0.1:11438`` (or
+//! Point ``CYMATIX_ENCODER_URL=http://127.0.0.1:11440`` (or
 //! ``[encoder_daemon] url``) at this process; ``backends/rerank_backend.py``
 //! and ``backends/encoder_client.py`` use it with zero Python changes.
 
@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -43,8 +43,9 @@ struct Args {
     #[arg(long, default_value = "127.0.0.1", env = "CYMATIX_RERANK_HOST")]
     host: String,
 
-    /// Bind port (defaults to encoder_daemon port 11438).
-    #[arg(long, default_value_t = 11438, env = "CYMATIX_RERANK_PORT")]
+    /// Bind port (defaults to the encoder-daemon port 11440, which lanes
+    /// reserve for it; 11438 is the launcher UI).
+    #[arg(long, default_value_t = 11440, env = "CYMATIX_RERANK_PORT")]
     port: u16,
 
     /// Max token length per (query, doc) pair. Use 512..2048 for long-context rerankers
@@ -94,58 +95,62 @@ struct HealthResponse {
     families: Vec<&'static str>,
 }
 
+/// ort's builder errors carry the builder back (`ort::Error<SessionBuilder>`),
+/// which is not `Send + Sync`, so they cannot go through `anyhow`'s `?`.
+fn ort_err<E: std::fmt::Display>(e: E) -> anyhow::Error {
+    anyhow::anyhow!("{e}")
+}
+
 fn build_session(args: &Args) -> Result<(Session, String, bool)> {
-    let env_builder = if let Ok(dylib) = std::env::var("ORT_DYLIB_PATH") {
-        ort::init_from(&dylib)
-            .map_err(|e| anyhow::anyhow!("failed to load ORT_DYLIB_PATH={dylib}: {e}"))?
-    } else {
-        ort::init()
-    };
-    let env = env_builder
-        .build()
-        .map_err(|e| anyhow::anyhow!("ort env init failed: {e}"))?;
+    // ort 2.0.0-rc.15: sessions are built from an explicit Environment (the
+    // session keeps its own handle to it). With `load-dynamic`, `init()` loads
+    // onnxruntime from ORT_DYLIB_PATH.
+    let env = ort::init().build().map_err(ort_err)?;
     let mut builder = Session::builder(&env)
-        .map_err(|e| anyhow::anyhow!("session builder failed: {e}"))?
+        .map_err(ort_err)?
         .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| anyhow::anyhow!("opt level failed: {e}"))?
+        .map_err(ort_err)?
         .with_intra_threads(args.intra_threads)
-        .map_err(|e| anyhow::anyhow!("intra threads failed: {e}"))?;
+        .map_err(ort_err)?;
 
     #[allow(unused_mut)]
     let mut provider = "CPUExecutionProvider".to_string();
 
     #[cfg(feature = "tensorrt")]
     {
-        match builder.with_execution_providers([
+        // On failure ort hands the builder back via `recover()`: stay on CPU.
+        builder = match builder.with_execution_providers([
             ort::ep::TensorRT::default().with_fp16(true).build(),
             ort::ep::CUDA::default().build(),
         ]) {
             Ok(b) => {
-                builder = b;
                 provider = "TensorRT-FP16".to_string();
+                b
             }
             Err(e) => {
-                builder = e.recover();
+                tracing::warn!("TensorRT/CUDA provider unavailable, using CPU: {e}");
+                e.recover()
             }
-        }
+        };
     }
 
     #[cfg(all(feature = "cuda", not(feature = "tensorrt")))]
     {
-        match builder.with_execution_providers([ort::ep::CUDA::default().build()]) {
+        builder = match builder.with_execution_providers([ort::ep::CUDA::default().build()]) {
             Ok(b) => {
-                builder = b;
                 provider = "CUDAExecutionProvider".to_string();
+                b
             }
             Err(e) => {
-                builder = e.recover();
+                tracing::warn!("CUDA provider unavailable, using CPU: {e}");
+                e.recover()
             }
-        }
+        };
     }
 
     let session = builder
         .commit_from_file(&args.model)
-        .map_err(|e| anyhow::anyhow!("failed to load ONNX model {}: {e}", args.model.display()))?;
+        .with_context(|| format!("failed to load ONNX model: {}", args.model.display()))?;
 
     let has_token_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
     Ok((session, provider, has_token_type_ids))
@@ -250,6 +255,7 @@ async fn encode_rerank(
         }
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("ort run error: {e}")))?;
 
+        // FP16-exported models (e.g. optimum O4) emit f16 logits; widen them.
         if let Ok((shape, data)) = outputs[0].try_extract_tensor::<f32>() {
             if shape.len() == 2 && shape[1] >= 1 {
                 let cols = shape[1] as usize;

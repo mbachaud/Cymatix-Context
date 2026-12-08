@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -105,10 +106,137 @@ def test_dry_run_writes_nothing(tmp_path, capsys):
     ("cursor", "workspace", "ws/.cursor/mcp.json"),
     ("cursor", "user", "home/.cursor/mcp.json"),
     ("gemini-cli", "user", "home/.gemini/settings.json"),
+    ("antigravity", "workspace", "ws/.agents/mcp_config.json"),
+    ("antigravity", "user", "home/.gemini/config/mcp_config.json"),
+    ("codex", "workspace", "ws/.codex/config.toml"),
+    ("codex", "user", "home/.codex/config.toml"),
+    ("vscode", "workspace", "ws/.vscode/mcp.json"),
+    ("windsurf", "user", "home/.codeium/windsurf/mcp_config.json"),
+    ("qwen-code", "workspace", "ws/.qwen/settings.json"),
+    ("qwen-code", "user", "home/.qwen/settings.json"),
+    ("kimi-code", "user", "home/.kimi/mcp.json"),
 ])
 def test_target_paths(tmp_path, host, scope, expected):
     got = cmd_mcp.target_path(host, scope, workspace=tmp_path / "ws", home=tmp_path / "home")
     assert got == tmp_path / expected
+
+
+def test_install_antigravity_windsurf_qwen_kimi_canonical(tmp_path):
+    assert _run(tmp_path, "--host", "antigravity") == output.EXIT_OK
+    ag_target = tmp_path / "home" / ".gemini" / "config" / "mcp_config.json"
+    assert parse_host_config(ag_target, get_profile("antigravity")).configuration == "canonical"
+    assert _servers(ag_target)["cymatix-context"]["env"]["CYMATIX_AGENT_KIND"] == "gemini"
+
+    assert _run(tmp_path, "--host", "gemini-cli") == output.EXIT_OK
+    gcli_target = tmp_path / "home" / ".gemini" / "settings.json"
+    assert parse_host_config(gcli_target, get_profile("gemini-cli")).configuration == "canonical"
+    assert _servers(gcli_target)["cymatix-context"]["env"]["CYMATIX_AGENT_KIND"] == "gemini"
+
+    for host, rel in [
+        ("windsurf", ".codeium/windsurf/mcp_config.json"),
+        ("qwen-code", ".qwen/settings.json"),
+        ("kimi-code", ".kimi/mcp.json"),
+    ]:
+        assert _run(tmp_path, "--host", host) == output.EXIT_OK
+        target = tmp_path / "home" / rel
+        entry = _servers(target)["cymatix-context"]
+        assert entry["env"]["CYMATIX_MCP_HOST"] == host
+        assert entry["env"]["CYMATIX_MCP_URL"] == "http://127.0.0.1:11437"
+
+
+def test_install_vscode_uses_servers_and_stdio_type(tmp_path):
+    assert _run(tmp_path, "--host", "vscode") == output.EXIT_OK
+    target = tmp_path / "ws" / ".vscode" / "mcp.json"
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert "mcpServers" not in data
+    entry = data["servers"]["cymatix-context"]
+    assert entry["type"] == "stdio"
+    assert entry["command"] == "python"
+    assert entry["env"]["CYMATIX_MCP_HOST"] == "vscode"
+
+
+def test_install_codex_fresh_is_canonical(tmp_path):
+    assert _run(tmp_path, "--host", "codex") == output.EXIT_OK
+    target = tmp_path / "home" / ".codex" / "config.toml"
+    parsed = tomllib.loads(target.read_text(encoding="utf-8"))
+    entry = parsed["mcp_servers"]["cymatix-context"]
+    assert entry["command"] == "python"
+    assert entry["args"] == ["-m", "cymatix_context.mcp_server"]
+    assert entry["env"]["CYMATIX_MCP_URL"] == "http://127.0.0.1:11437"
+    assert entry["env"]["CYMATIX_MCP_HOST"] == "codex"
+
+
+def test_install_codex_toml_preserves_unicode_and_windows_paths(tmp_path):
+    target = tmp_path / "home" / ".codex" / "config.toml"
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        'model = "gpt-5"\n'
+        'note = "Ship fast 🚀"\n'
+        '[projects."C:\\\\Users\\\\dev\\\\proj"]\n'
+        'trust_level = "trusted"\n',
+        encoding="utf-8",
+    )
+    assert _run(tmp_path, "--host", "codex") == output.EXIT_OK
+    parsed = tomllib.loads(target.read_text(encoding="utf-8"))
+    assert parsed["note"] == "Ship fast 🚀"
+    assert parsed["projects"][r"C:\Users\dev\proj"]["trust_level"] == "trusted"
+    assert parsed["mcp_servers"]["cymatix-context"]["env"]["CYMATIX_MCP_URL"] == "http://127.0.0.1:11437"
+    assert parse_host_config(target, get_profile("codex")).configuration == "canonical"
+
+
+def test_install_codex_toml_preserves_unrelated_keys_and_user_env(tmp_path):
+    target = tmp_path / "home" / ".codex" / "config.toml"
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        'model = "gpt-5"\n'
+        '[features]\n'
+        'shell_tool = true\n\n'
+        '[mcp_servers.other]\n'
+        'command = "other-bin"\n\n'
+        '[mcp_servers."cymatix-context"]\n'
+        'command = "custom-py"\n'
+        'args = ["-m", "custom"]\n\n'
+        '[mcp_servers."cymatix-context".env]\n'
+        'CYMATIX_MCP_URL = "http://127.0.0.1:9999"\n'
+        'CYMATIX_USER = "max"\n',
+        encoding="utf-8",
+    )
+    assert _run(tmp_path, "--host", "codex") == output.EXIT_OK
+    parsed = tomllib.loads(target.read_text(encoding="utf-8"))
+    assert parsed["model"] == "gpt-5"
+    assert parsed["features"] == {"shell_tool": True}
+    assert parsed["mcp_servers"]["other"] == {"command": "other-bin"}
+    entry = parsed["mcp_servers"]["cymatix-context"]
+    assert entry["command"] == "custom-py"
+    assert entry["args"] == ["-m", "custom"]
+    assert entry["env"]["CYMATIX_USER"] == "max"
+    assert entry["env"]["CYMATIX_MCP_URL"] == "http://127.0.0.1:11437"
+    assert entry["env"]["CYMATIX_MCP_HOST"] == "codex"
+
+
+def test_install_codex_toml_preserves_unicode_and_windows_paths(tmp_path):
+    target = tmp_path / "home" / ".codex" / "config.toml"
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        'model = "gpt-5"\n'
+        'note = "Ship fast 🚀"\n'
+        '[projects."C:\\\\Users\\\\dev\\\\proj"]\n'
+        'trust_level = "trusted"\n',
+        encoding="utf-8",
+    )
+    assert _run(tmp_path, "--host", "codex") == output.EXIT_OK
+    parsed = tomllib.loads(target.read_text(encoding="utf-8"))
+    assert parsed["note"] == "Ship fast 🚀"
+    assert parsed["projects"][r"C:\Users\dev\proj"]["trust_level"] == "trusted"
+    assert parsed["mcp_servers"]["cymatix-context"]["env"]["CYMATIX_MCP_URL"] == "http://127.0.0.1:11437"
+
+
+def test_invalid_codex_toml_is_left_alone(tmp_path):
+    target = tmp_path / "home" / ".codex" / "config.toml"
+    target.parent.mkdir(parents=True)
+    target.write_text("[mcp_servers\nbroken =", encoding="utf-8")
+    assert _run(tmp_path, "--host", "codex") == output.EXIT_ERROR
+    assert target.read_text(encoding="utf-8") == "[mcp_servers\nbroken ="
 
 
 def test_claude_desktop_path_per_platform(tmp_path):

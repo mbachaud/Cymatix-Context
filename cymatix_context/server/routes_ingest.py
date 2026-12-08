@@ -17,6 +17,7 @@ from .helpers import (
     _normalize_identity_token,
     build_admin_auth,
 )
+from .security import _PayloadTooLarge
 
 log = logging.getLogger("cymatix.server")
 
@@ -28,8 +29,10 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
     # /ingest and /consolidate mutate the store, so they share the token.
     # Inert while [server] admin_token = "" (the default).
     _admin_auth = [Depends(build_admin_auth(config))]
+    # /ingest bounds an org_admin to its own org below, so org_admin may pass the gate.
+    _org_auth = [Depends(build_admin_auth(config, org_scoped=True))]
 
-    @app.post("/ingest", dependencies=_admin_auth)
+    @app.post("/ingest", dependencies=_org_auth)
     async def ingest_endpoint(request: Request):
         import time as _time
         cymatix._last_activity_ts = _time.time()
@@ -45,6 +48,8 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
 
         try:
             data = await request.json()
+        except _PayloadTooLarge:
+            raise
         except Exception:
             return JSONResponse(
                 {"error": "Request body must be valid JSON"},
@@ -92,6 +97,81 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 status_code=400,
             )
 
+        principal = getattr(request.state, "principal", None)
+        is_authed = principal is not None and getattr(principal, "auth_method", "anonymous") != "anonymous"
+        sec_runtime = getattr(getattr(app, "state", None), "security", None)
+        if is_authed:
+            roles = set(getattr(principal, "roles", ()) or ())
+            p_org = _normalize_identity_token(getattr(principal, "org_id", None))
+            if "admin" not in roles and "org_admin" in roles and p_org:
+                # org_admin may attribute within its own org only (never another org's
+                # org_id, party or participant); only the global admin role is unbounded.
+                body_org = _normalize_identity_token(org_id)
+                body_party = _normalize_identity_token(party_id)
+                if body_org and body_org != p_org:
+                    return JSONResponse(
+                        {"error": "org_admin may only ingest into its own org"}, status_code=403,
+                    )
+                own_party = _normalize_identity_token(getattr(principal, "party_id", None))
+                if body_party and body_party != own_party:
+                    # Fail closed: the party must already exist AND be linked to this
+                    # org. An unknown or org-less party would otherwise be claimed into
+                    # this org by local_participant (only the global admin may do that).
+                    conn = getattr(cymatix.genome, "conn", None)
+                    row = conn.execute(
+                        "SELECT org_id FROM parties WHERE party_id = ?", (body_party,),
+                    ).fetchone() if conn is not None else None
+                    if row is None or not row[0] or row[0] != p_org:
+                        return JSONResponse(
+                            {"error": "party_id is not a party of the caller's org"}, status_code=403,
+                        )
+                org_id = p_org
+                party_id = body_party or _normalize_identity_token(getattr(principal, "party_id", None))
+                participant_id = getattr(principal, "participant_id", None)
+                agent_id = getattr(principal, "agent_id", None)
+                if not participant_handle and getattr(principal, "subject", None):
+                    participant_handle = _normalize_identity_token(principal.subject)
+            elif "admin" not in roles:
+                # Verified non-global principal unconditionally controls attribution identity
+                # (an org_admin without an org_id lands here and is held to its own identity).
+                org_id = p_org
+                party_id = _normalize_identity_token(getattr(principal, "party_id", None))
+                participant_id = getattr(principal, "participant_id", None)
+                agent_id = getattr(principal, "agent_id", None)
+                if not participant_handle and getattr(principal, "subject", None):
+                    participant_handle = _normalize_identity_token(principal.subject)
+            else:
+                if getattr(principal, "org_id", None) and not org_id:
+                    org_id = _normalize_identity_token(principal.org_id)
+                if getattr(principal, "party_id", None) and not party_id:
+                    party_id = _normalize_identity_token(principal.party_id)
+            if sec_runtime is not None and getattr(sec_runtime, "scope_plugins", None):
+                if not org_id:
+                    return JSONResponse(
+                        {"error": "Authenticated principal lacks org_id for scoped ingest"},
+                        status_code=403,
+                    )
+                local_federation = True
+                if not party_id and not participant_id:
+                    party_id = f"org:{org_id}"
+
+        if sec_runtime is not None and getattr(sec_runtime, "ingest_plugins", None):
+            decision = sec_runtime.evaluate_ingest_policy(
+                content, str(content_type or "text"), metadata if isinstance(metadata, dict) else None, principal,
+            )
+            if not decision.allowed:
+                request.state.audit_reason = decision.reason or "ingest_policy_denied"
+                return JSONResponse(
+                    {"error": decision.reason or "Ingest blocked by policy"},
+                    status_code=403,
+                )
+            if decision.content is not None:
+                content = decision.content
+            if decision.metadata_patch:
+                merged_meta = dict(metadata) if isinstance(metadata, dict) else {}
+                merged_meta.update(decision.metadata_patch)
+                metadata = merged_meta
+
         if local_federation and not participant_id:
             user_handle, default_device, default_org, agent_handle = (
                 _local_attribution_defaults()
@@ -136,15 +216,18 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 status_code=422,
             )
 
+        request.state.audit_resource_ids = tuple(gene_ids)
+
         # Attribution -- additive, never fails the ingest.
         attributed = 0
-        if participant_id or party_id:
+        if participant_id or party_id or org_id:
+            attr_party = party_id or (f"org:{org_id}" if org_id and not participant_id else None)
             for gid in gene_ids:
                 try:
                     result = registry.attribute_gene(
                         gene_id=gid,
                         participant_id=participant_id,
-                        party_id=party_id,
+                        party_id=attr_party,
                         org_id=org_id,
                         agent_id=agent_id,
                         authored_tz=authored_tz,
@@ -158,7 +241,7 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                     )
 
         response = {"gene_ids": gene_ids, "count": len(gene_ids)}
-        if participant_id or party_id:
+        if participant_id or party_id or org_id:
             response["attributed"] = attributed
         return response
 

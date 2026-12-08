@@ -23,7 +23,9 @@ pub mod tier;
 /// 8: adds Tantivy Block-Max WAND BM25 sidecar (`bm25_build_from_sqlite`, `bm25_search`, `clear_bm25_pool`).
 /// 9: adds Rust-held tier handles (`NativeTier`, `tag_exact_and_lex_scan_h`,
 ///    `tag_prefix_scan_h`, `tier_union_len`) and `NativeLazyRrf`.
-pub const ABI_VERSION: u32 = 9;
+/// 10: opt-in v2 multi-field Tantivy schema (`bm25_build_from_sqlite(schema=)`)
+///     and per-field boosts on `bm25_search(exact_boost=, stem_boost=, meta_boost=)`.
+pub const ABI_VERSION: u32 = 10;
 
 #[cfg(feature = "python")]
 mod py {
@@ -556,30 +558,40 @@ mod py {
 
     /// Build a Tantivy Block-Max WAND BM25 sidecar index from SQLite `genes`.
     #[pyfunction]
-    #[pyo3(signature = (db_path, index_dir, num_threads=4, heap_mb=512))]
+    #[pyo3(signature = (db_path, index_dir, num_threads=4, heap_mb=512, schema="v1"))]
     fn bm25_build_from_sqlite(
         py: Python<'_>,
         db_path: String,
         index_dir: String,
         num_threads: usize,
         heap_mb: usize,
+        schema: &str,
     ) -> PyResult<(usize, f64)> {
+        let version = crate::bm25::SchemaVersion::parse(schema)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
         let res = py.detach(|| {
-            crate::bm25::build_from_sqlite(&db_path, &index_dir, num_threads, heap_mb)
+            crate::bm25::build_from_sqlite(&db_path, &index_dir, num_threads, heap_mb, version)
         });
         res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
     }
 
     /// Search a Tantivy Block-Max WAND BM25 sidecar index with OR-joined terms.
     /// Returns `[(gene_id, -bm25_score), ...]` matching SQLite FTS5 `rank` sign.
+    /// `exact_boost` / `stem_boost` / `meta_boost` weight the fields of a v2
+    /// index (0 drops a field); v1 indexes ignore them.
     #[pyfunction]
+    #[pyo3(signature = (index_dir, terms, limit, exact_boost=1.0, stem_boost=1.0, meta_boost=1.0))]
     fn bm25_search(
         py: Python<'_>,
         index_dir: String,
         terms: Vec<String>,
         limit: usize,
+        exact_boost: f32,
+        stem_boost: f32,
+        meta_boost: f32,
     ) -> PyResult<Vec<(String, f64)>> {
-        let res = py.detach(|| crate::bm25::search(&index_dir, &terms, limit));
+        let boosts = crate::bm25::Boosts { exact: exact_boost, stem: stem_boost, meta: meta_boost };
+        let res = py.detach(|| crate::bm25::search(&index_dir, &terms, limit, boosts));
         res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
     }
 

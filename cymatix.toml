@@ -269,7 +269,7 @@ logs_enabled = true                     # Ship Python logs to the collector -> L
 logs_level = "INFO"                     # Min level forwarded: DEBUG/INFO/WARNING/ERROR/CRITICAL (CYMATIX_OTEL_LOGS_LEVEL)
 
 # ----------------------------------------------------------------------
-# [trace] - OPT-IN PACKET TRACE (issue #493, schema v0; off by default).
+# [trace] - PACKET TRACE (issue #493, schema v0; ON by default since 2026-10-18, metadata level).
 #
 # Append-only JSONL of what each /context call delivered, keyed by the
 # packet_id every response already carries. Precedence per knob:
@@ -278,7 +278,7 @@ logs_level = "INFO"                     # Min level forwarded: DEBUG/INFO/WARNIN
 # or chunk text); "full" adds both and is local-only.
 # ----------------------------------------------------------------------
 # [trace]
-# enabled = false
+# enabled = true                  # set false (or CYMATIX_TRACE_ENABLED=0) to write nothing
 # level = "metadata"              # "off" | "metadata" | "full"
 # path = ""                       # "" = <genome dir>/traces
 # hash_chain = false              # tamper-evident prev_hash chain
@@ -649,7 +649,7 @@ rerank_depth = 50                       # Candidates fed through the reranker be
 rerank_model = "coverage"               # Model-free Rust/Python coverage rerank by default (no neural model loaded)
 filing_scope_enabled = false            # Opt-in parent-folder entity+period pre-filter for filing/tabular corpora (e.g. FinanceBench)
 long_query_fts5_min_terms = 10          # Min query terms to trigger Tantivy -> SQLite FTS5 long-query escape
-long_query_fts5_fallback = true         # Escape long queries (>=10 terms) from Tantivy to SQLite FTS5 Porter stemming
+long_query_fts5_fallback = false        # Opt-in: long queries (>=10 terms) read SQLite FTS5 instead of Tantivy; off since 2026-12-06 (lean ERB: p50 150 -> 3,119 ms for net -3 delivered needles when off)
 # rerank_enabled_by_class = {}            # Per-query-class override map; explicit class key wins, else "default", else the global flag above
 #
 # EXPERIMENTAL model-free variant: rerank_model = "coverage" scores the head
