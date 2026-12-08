@@ -1136,6 +1136,10 @@ class KnowledgeStore:
         rerank_enabled: bool = False,
         rerank_depth: int = 50,
         rerank_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        # Opt-in depth cascade (retrieval/xenc_cascade.py); () = off.
+        rerank_cascade_depths: Tuple[int, ...] = (),
+        rerank_cascade_tau: float = 3.6,
+        rerank_pair_text: str = "summary",
         filing_scope_enabled: bool = False,
         long_query_fts5_min_terms: int = 10,
         long_query_fts5_fallback: bool = False,
@@ -1355,6 +1359,9 @@ class KnowledgeStore:
         self._rerank_enabled: bool = bool(rerank_enabled)
         self._rerank_depth: int = int(rerank_depth)
         self._rerank_model: str = str(rerank_model)
+        self._rerank_cascade_depths: Tuple[int, ...] = tuple(int(d) for d in rerank_cascade_depths)
+        self._rerank_cascade_tau: float = float(rerank_cascade_tau)
+        self._rerank_pair_text: str = str(rerank_pair_text)
         self._filing_scope_enabled: bool = bool(filing_scope_enabled)
         self._long_query_fts5_min_terms: int = int(long_query_fts5_min_terms)
         self._long_query_fts5_fallback: bool = bool(long_query_fts5_fallback)
@@ -4197,8 +4204,73 @@ class KnowledgeStore:
         """
         return self._rerank_enabled if override is None else bool(override)
 
+    def _rerank_pool_depth(self) -> int:
+        """Candidates the rerank seam may score: the deepest cascade depth when
+        the cascade is active for this model, else ``rerank_depth``."""
+        if self._cascade_active():
+            return int(self._rerank_cascade_depths[-1])
+        return self._rerank_depth
+
+    def _cascade_active(self) -> bool:
+        return bool(self._rerank_cascade_depths) and self._rerank_model != COVERAGE_RERANK_MODEL
+
+    def _rerank_pair_texts(
+        self, query_text: str, docs: "List[Gene]", pass_idx: int = 0
+    ) -> "Optional[List[str]]":
+        """Pair texts for ``rerank_pair_text = "query_window"``; ``None`` = #341 form."""
+        if self._rerank_pair_text != "query_window":
+            return None
+        from .retrieval.xenc_cascade import (
+            cascade_pair_text, query_terms, window_chars_for_pass,
+        )
+        terms = query_terms(query_text)
+        win = window_chars_for_pass(pass_idx)
+        return [cascade_pair_text(d, terms, win) for d in docs]
+
+    def _score_cascade(
+        self, query_text: str, head_ids: "List[str]"
+    ) -> "Tuple[List[Gene], Optional[List[float]], int, int]":
+        """Depth-cascade scoring of ``head_ids`` (already cut to the pool depth).
+
+        Returns ``(scored_docs, scores, scored_prefix_len, passes)``. Bodies are
+        loaded slice by slice, so a confident first pass loads only that slice.
+        Unloadable ids are skipped (they keep their fused slots in the caller).
+        ``scores`` is ``None`` when nothing could be scored.
+        """
+        from .retrieval.xenc_cascade import run_cascade
+
+        docs: List[Gene] = []
+
+        def score_slice(a: int, b: int, pass_idx: int) -> "Optional[List[float]]":
+            try:
+                got = self._load_genes_by_ids(head_ids[a:b])
+            except Exception:
+                log.warning("cascade candidate load failed; stopping cascade", exc_info=True)
+                return None
+            slice_docs = [got[g] for g in head_ids[a:b] if g in got]
+            scores = self._score_rerank(
+                query_text, slice_docs,
+                texts=self._rerank_pair_texts(query_text, slice_docs, pass_idx),
+            ) if slice_docs else []
+            if scores is None:
+                return None
+            docs.extend(slice_docs)
+            # run_cascade wants one score per slice position; unloadable ids
+            # get -inf (they never win the gate and are not reordered).
+            by_id = {d.gene_id: s for d, s in zip(slice_docs, scores)}
+            return [by_id.get(g, float("-inf")) for g in head_ids[a:b]]
+
+        res = run_cascade(
+            len(head_ids), self._rerank_cascade_depths, self._rerank_cascade_tau, score_slice,
+        )
+        if res.scored == 0:
+            return [], None, 0, 0
+        pos = {g: i for i, g in enumerate(head_ids[: res.scored])}
+        scores = [res.scores[pos[d.gene_id]] for d in docs]
+        return docs, scores, res.scored, res.passes
+
     def _score_rerank(
-        self, query_text: str, docs: "List[Gene]"
+        self, query_text: str, docs: "List[Gene]", texts: "Optional[List[str]]" = None,
     ) -> "Optional[List[float]]":
         """Score ``docs`` against ``query_text``. ``None`` = fall back.
 
@@ -4218,7 +4290,8 @@ class KnowledgeStore:
                 # Model-free coverage rerank: full content, docs in fused order.
                 from .retrieval.coverage_rerank import coverage_scores
                 return coverage_scores(query_text, [d.content or "" for d in docs])
-            texts = [_rerank_doc_text(d) for d in docs]
+            if texts is None:
+                texts = [_rerank_doc_text(d) for d in docs]
             if scorer is None:
                 from .backends.rerank_backend import score_pairs
                 scores = score_pairs(query_text, texts, model_name=self._rerank_model)
@@ -5951,7 +6024,7 @@ class KnowledgeStore:
         # so the returned count is identical either way. Default-off leaves
         # _fuse_limit == limit, i.e. byte-identical to the pre-#341 branch.
         _rerank_on = self._rerank_effective(rerank_override) and query_text is not None
-        _fuse_limit = max(limit, self._rerank_depth) if _rerank_on else limit
+        _fuse_limit = max(limit, self._rerank_pool_depth()) if _rerank_on else limit
         # W2.1: COVER-walk state — defined for BOTH fusion branches so the
         # append block below is a no-op under additive (the walk only ever
         # runs on the RRF path).
@@ -6124,21 +6197,32 @@ class KnowledgeStore:
         _evidence_ids = list(ranked_ids[:limit])
         if _rerank_on and ranked_ids:
             _xenc_t0 = time.monotonic()
-            depth = min(self._rerank_depth, len(ranked_ids))
+            depth = min(self._rerank_pool_depth(), len(ranked_ids))
             head_ids = ranked_ids[:depth]
-            try:
-                head_docs_map = self._load_genes_by_ids(head_ids)
-                head_docs = [head_docs_map[g] for g in head_ids if g in head_docs_map]
-            except Exception:
-                # Same containment contract as _score_rerank: nothing in this
-                # seam may raise out of retrieval. An empty candidate list
-                # scores to an empty reorder, i.e. the fused order untouched.
-                log.warning(
-                    "rerank candidate load failed; falling back to fused order",
-                    exc_info=True,
+            if self._cascade_active():
+                # Depth cascade: only the scored prefix is reordered; the
+                # unscored remainder of the head keeps its fused order.
+                head_docs, xenc, depth, _passes = self._score_cascade(query_text, head_ids)
+                head_ids = ranked_ids[:depth]
+                head_docs_map = {d.gene_id: d for d in head_docs}
+                _sig_ms["xenc_passes"] = _passes
+            else:
+                try:
+                    head_docs_map = self._load_genes_by_ids(head_ids)
+                    head_docs = [head_docs_map[g] for g in head_ids if g in head_docs_map]
+                except Exception:
+                    # Same containment contract as _score_rerank: nothing in this
+                    # seam may raise out of retrieval. An empty candidate list
+                    # scores to an empty reorder, i.e. the fused order untouched.
+                    log.warning(
+                        "rerank candidate load failed; falling back to fused order",
+                        exc_info=True,
+                    )
+                    head_docs_map, head_docs = {}, []
+                xenc = self._score_rerank(
+                    query_text, head_docs,
+                    texts=self._rerank_pair_texts(query_text, head_docs),
                 )
-                head_docs_map, head_docs = {}, []
-            xenc = self._score_rerank(query_text, head_docs)
             if xenc is not None:
                 # gene_id is the secondary key so equal cross-encoder scores
                 # break deterministically (same contract as the Fuser).

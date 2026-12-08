@@ -39,6 +39,19 @@
   the swap of the finished sidecar into place raised `WinError 5` (EnronQA
   padded, 596,707 documents, failed every time). The build now waits for
   merges before returning.
+- **EXPERIMENTAL opt-in: cross-encoder depth cascade.** `[retrieval]
+  rerank_cascade_depths` (default `[]` = off), `rerank_cascade_tau` (3.6) and
+  `rerank_pair_text` (`"summary"` default, or `"query_window"`). With a
+  cross-encoder named in `rerank_model`, the rerank stage scores fused ranks
+  1–24, then 25–50 and 51–200 only while the best score is below tau; only the
+  scored prefix is reordered. Ignored for `rerank_model = "coverage"`.
+  Defaults leave retrieval unchanged (beta vs this branch: 0 differences on
+  delivered, ranked and packet text over the 470 lean ERB questions).
+  Measured on lean ERB 947k with bge-reranker-v2-m3 through the Rust rerank
+  daemon (`CYMATIX_ENCODER_URL`), one worker: delivered 0.732 → 0.791
+  (+33/−5), r@1 0.494 → 0.615, p50 +317 ms, with `rerank_pair_text =
+  "query_window"`. With the default `"summary"` text the same model loses
+  (delivered 0.647, r@1 0.226), so set both. No BASELINES row yet; ERB only.
 
 - **Changed defaults: BM25-dominant fusion and model-free coverage rerank
   (#599, #602).** `[retrieval] fts5_weight = 12.0` (was 3.0),
