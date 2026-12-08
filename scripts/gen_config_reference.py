@@ -92,6 +92,9 @@ SECTION_TO_CLASS: Dict[str, Optional[str]] = {
     "sync": "SyncConfig",  # Phase 3: in-process delta sync of tracked folders
     "plugins": "PluginsConfig",  # optional add-ons: entry-point + directory discovery
     "lanes": "LaneConfig",  # [[lanes]] array of tables; one row set describes each entry
+    # Named tables of allowlisted [retrieval]/[budget] keys (retrieval/profiles.py);
+    # free-form per profile, documented in wiki/Configuration.md.
+    "retrieval_profiles": None,
 }
 
 # Extra named sub-tables for nested-dataclass fields, keyed by the marker

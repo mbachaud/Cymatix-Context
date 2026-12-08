@@ -52,6 +52,12 @@ from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Tuple
 
 DEFAULT_PROFILE = "default"
 DESCRIPTION_KEY = "description"
+DEFAULT_DESCRIPTION = "shipped defaults (no override)"
+
+
+def default_profiles() -> Dict[str, Dict[str, Any]]:
+    """The table every config starts with: just ``default``, no knobs."""
+    return {DEFAULT_PROFILE: {DESCRIPTION_KEY: DEFAULT_DESCRIPTION}}
 
 # ``[retrieval]`` key -> the KnowledgeStore attribute that reads it per query
 # (None: read only by ContextManager via ``self.config.retrieval``). The three
@@ -224,7 +230,7 @@ def parse_retrieval_profiles(raw: Mapping[str, Any], base_cfg) -> Dict[str, Dict
     """Validate the ``[retrieval_profiles]`` table. ``default`` is always present."""
     if not isinstance(raw, Mapping):
         raise ProfileError("[retrieval_profiles] must be a table of tables")
-    parsed: Dict[str, Dict[str, Any]] = {DEFAULT_PROFILE: {}}
+    parsed: Dict[str, Dict[str, Any]] = default_profiles()
     for name, body in raw.items():
         parsed[name] = validate_profile(name, body, base_cfg)
     return parsed
@@ -331,16 +337,7 @@ def resolve_profile(cfg, name: Optional[str]) -> Optional[RetrievalOverride]:
 
 def _profiles_of(cfg) -> Dict[str, Dict[str, Any]]:
     table = getattr(cfg, "retrieval_profiles", None) or {}
-    return {DEFAULT_PROFILE: {}, **table}
-
-
-def describe_profiles(cfg) -> Dict[str, str]:
-    """``{name: description}`` for every configured profile."""
-    return {
-        name: str(body.get(DESCRIPTION_KEY, "")) if name != DEFAULT_PROFILE
-        else str(body.get(DESCRIPTION_KEY, "shipped defaults (no override)"))
-        for name, body in sorted(_profiles_of(cfg).items())
-    }
+    return {**default_profiles(), **table}
 
 
 # ── Activation ────────────────────────────────────────────────────────

@@ -45,7 +45,9 @@ from cymatix_context.schemas import (
 
 def test_default_profile_always_present_and_empty():
     parsed = parse_retrieval_profiles({}, CymatixConfig())
-    assert parsed == {"default": {}}
+    assert parsed == {"default": {"description": "shipped defaults (no override)"}}
+    assert CymatixConfig().retrieval_profiles == parsed
+    assert resolve_profile(CymatixConfig(), "default") is None
     assert resolve_profile(CymatixConfig(), None) is None
     assert resolve_profile(CymatixConfig(), "") is None
     assert resolve_profile(CymatixConfig(), "default") is None
@@ -116,6 +118,7 @@ def test_load_config_reads_profiles_table(tmp_path):
         encoding="utf-8",
     )
     cfg = load_config(str(p))
+    assert cfg.retrieval_profiles["default"] == {"description": "shipped defaults (no override)"}
     assert set(cfg.retrieval_profiles) == {"default", "code"}
     ov = resolve_profile(cfg, "code")
     assert isinstance(ov, RetrievalOverride)

@@ -1687,7 +1687,7 @@ class CymatixConfig:
     # flat {key: value} tables of allowlisted query-time [retrieval]/[budget]
     # knobs (retrieval/profiles.py). "default" is always present and empty.
     retrieval_profiles: Dict[str, Dict[str, Any]] = field(
-        default_factory=lambda: {"default": {}}
+        default_factory=lambda: {"default": {"description": "shipped defaults (no override)"}}
     )
 
 
