@@ -612,6 +612,21 @@ class TestOrgAdminIsBoundedToItsOrg:
         assert client.post("/ingest", headers=hdr,
                            json={"content": "cross party write", "party_id": "party-b"}).status_code == 403
 
+    def test_org_admin_cannot_claim_unknown_or_orgless_party(self):
+        client = self._client_with_two_orgs()
+        # a party registered without an org link (legacy / trust-on-first-use row)
+        client.app.state.registry.register_participant(party_id="party-orphan", handle="ghost")
+        hdr = {"Authorization": "Bearer orgadmin-orgA"}
+        for party in ("party-orphan", "party-never-registered"):
+            res = client.post("/ingest", headers=hdr, json={"content": f"claim {party}", "party_id": party})
+            assert res.status_code == 403, party
+        conn = client.app.state.registry.genome.conn
+        row = conn.execute("SELECT org_id FROM parties WHERE party_id = 'party-orphan'").fetchone()
+        assert not row[0]
+        # its own org's party and its own party stay allowed
+        assert client.post("/ingest", headers=hdr,
+                           json={"content": "own party note", "party_id": "party-a"}).status_code == 200
+
     def test_org_admin_ingest_lands_in_own_org(self):
         client = self._client_with_two_orgs()
         res = client.post("/ingest", headers={"Authorization": "Bearer orgadmin-orgA"},

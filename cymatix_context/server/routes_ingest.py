@@ -110,14 +110,18 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                     return JSONResponse(
                         {"error": "org_admin may only ingest into its own org"}, status_code=403,
                     )
-                if body_party:
+                own_party = _normalize_identity_token(getattr(principal, "party_id", None))
+                if body_party and body_party != own_party:
+                    # Fail closed: the party must already exist AND be linked to this
+                    # org. An unknown or org-less party would otherwise be claimed into
+                    # this org by local_participant (only the global admin may do that).
                     conn = getattr(cymatix.genome, "conn", None)
                     row = conn.execute(
                         "SELECT org_id FROM parties WHERE party_id = ?", (body_party,),
                     ).fetchone() if conn is not None else None
-                    if row is not None and row[0] and row[0] != p_org:
+                    if row is None or not row[0] or row[0] != p_org:
                         return JSONResponse(
-                            {"error": "party_id belongs to another org"}, status_code=403,
+                            {"error": "party_id is not a party of the caller's org"}, status_code=403,
                         )
                 org_id = p_org
                 party_id = body_party or _normalize_identity_token(getattr(principal, "party_id", None))
