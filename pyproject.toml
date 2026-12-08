@@ -17,7 +17,7 @@ exclude = [
 
 [project]
 name = "cymatix-context"
-version = "0.13.2"
+version = "0.13.3"
 description = "Same query, same answer: deterministic RAG for agents"
 readme = "README.md"
 requires-python = ">=3.11"
