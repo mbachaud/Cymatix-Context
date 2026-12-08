@@ -116,6 +116,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[synonyms]` | Query-keyword → tag expansion. Flat `key = [values]` map; read once at start. | Ships ~40 rows (`cache`, `auth`, `db`, `api`, …). **Add your own project vocabulary here** — see the note below |
 | `[abstain]` | Confidence floors for the ABSTAIN tier. | `mode = "global"` (legacy hard-coded floors, byte-for-byte), `ratio_threshold = 1.8` (additive), `ratio_threshold_rrf_norm = 1.5` (RRF). `"per_classifier"` requires an `[abstain.default]` sub-table |
 | `[vault]` | Obsidian-style read-only export plus diagnostic `/context` traces. Shipped commented out. | `enabled = false`, `path = "~/.cymatix/vault"`, `redact_body = false`, `[vault.traces] retention_hours = 48` |
+| `[retrieval_profiles.<name>]` | Named bundles of query-time `[retrieval]` / `[budget]` knobs a caller can pick per request (EXPERIMENTAL). See below. | Ships only `[retrieval_profiles.default]` (the shipped defaults, no knobs). No tuned profiles ship |
 | `[encoder_daemon]` | Route the cross-encoder rerank stage (and, until #593 removes them, dense / SPLADE / SEMA) through one shared process instead of loading weights per seam. `native/rerank-daemon` is a Rust server for the rerank part. Absent from the shipped file. | `url = ""` (off — every seam encodes in-process, byte-identical). Set e.g. `"http://127.0.0.1:11440"`; `CYMATIX_ENCODER_URL` wins over the TOML value. Not deprecated: the dense, SPLADE and SEMA routing goes away with those encoders, the rerank routing stays |
 
 **The synonym map earns its own warning.** Retrieval matches query keywords
@@ -559,6 +560,57 @@ dir = ""           # "" = <user data dir>/cymatix/plugins
 - Both trays (Python and Electron) show plugin menu items. A loaded plugin
   that reports a warn or error status turns a green tray icon amber, never
   red.
+
+### `[retrieval_profiles.<name>]`: per-request retrieval profiles (experimental)
+
+```toml
+[retrieval_profiles.default]           # shipped; always exists, sets nothing
+description = "shipped defaults (no override)"
+
+[retrieval_profiles.mine]               # your own (none tuned ship yet)
+description = "when to use it"
+# <allowlisted key> = <value>
+```
+
+- A caller names a profile with `retrieval_profile` on `POST /context`,
+  `POST /context/packet` (see [HTTP API](HTTP-API)) or the MCP tools
+  `cymatix_context`, `cymatix_document_query` and `cymatix_context_packet`.
+  That one request runs with the profile's values on the same store and
+  Tantivy sidecar: no re-ingest, no restart. Every other request, including
+  one running at the same moment, keeps the configured values. Naming
+  nothing, `""` or `"default"` takes the unchanged path; an unknown name
+  returns 400 with the allowed names.
+- Keys are flat. Only query-time keys are accepted:
+  - `[retrieval]`: `rrf_k`, `fts5_weight`, `tag_exact_weight`,
+    `tag_prefix_weight`, `lex_anchor_weight`, `harmonic_weight`, `pki_weight`,
+    `sema_boost_weight`, `entity_graph_weight`, `dense_weight`,
+    `fts5_candidate_depth`, `filing_scope_enabled`,
+    `long_query_fts5_fallback`, `long_query_fts5_min_terms`,
+    `rerank_enabled`, `rerank_depth`, `rerank_model`, `rerank_pair_text`,
+    `rerank_cascade_depths`, `rerank_cascade_tau`, `rerank_combinator`,
+    `rerank_band_delta`, `rerank_tier_weight`, `rerank_enabled_by_class`,
+    `rerank_combinator_by_class`, `tantivy_exact_boost`,
+    `tantivy_stem_boost`, `tantivy_meta_boost`.
+  - `[budget]`: `max_genes_per_turn`, `expression_tokens`,
+    `min_delivered_docs`, `tier_seat_floor_enabled`, `tight_packet_enabled`.
+- Anything else fails the config load: unknown keys, `[ingestion]` keys,
+  `tantivy_schema` (read when the sidecar is built), and `[retrieval]` keys
+  bound once when the store opens (dense, SPLADE, `fusion_mode`, ...).
+  Values are type-checked and run through the same validation as their
+  section. `default` cannot set knobs.
+- The rerank `*_by_class` maps win over `rerank_enabled` /
+  `rerank_combinator` for the classes they name (the shipped
+  `rerank_combinator_by_class` names all five), so a profile that wants a
+  different combinator sets `rerank_combinator_by_class`.
+- Session delivery: documents delivered under a named profile are elided only
+  against that profile's own earlier deliveries (the register key is
+  `<session_id>@profile:<name>`). A retry under another profile therefore
+  gets its documents in full, and `GET /session/{id}/manifest` lists only the
+  untagged deliveries.
+- How it works: the profile is held in a per-thread context variable; the
+  store and the context manager read their query-time values through it, so
+  no shared state is written. Responses echo `retrieval_profile` when one was
+  named.
 
 ## Security knobs
 

@@ -275,7 +275,12 @@ class ShardedGenomeAdapter:
         ``query_genes`` name; bridge to it here so renaming the router
         and renaming the adapter can ship independently.
         """
-        genes = self._router.query_genes(*args, **kwargs)
+        # A per-request retrieval_profile is activated here for the whole
+        # fan-out (every per-shard store reads it), not forwarded.
+        from .retrieval.profiles import use_retrieval_profile
+
+        with use_retrieval_profile(kwargs.pop("retrieval_profile", None)):
+            genes = self._router.query_genes(*args, **kwargs)
         # Snapshot router state under both locks (router's writes are
         # held inside ShardRouter.query_genes; ours guards readers on
         # the adapter itself). Without this, concurrent /context calls

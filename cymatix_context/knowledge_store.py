@@ -53,6 +53,13 @@ from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .backends.sema_codec import decode_embedding, sema_vec_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_capture, current_retrieval, trace_retrieval
+from .retrieval.profiles import (
+    RetrievalOverride,
+    active_profile,
+    bind_active_profile,
+    install_profiled_knobs,
+    use_retrieval_profile,
+)
 
 log = logging.getLogger(__name__)
 
@@ -3966,7 +3973,7 @@ class KnowledgeStore:
         if pool is None:
             return None
         try:
-            return pool.submit(lambda: fn(self.read_conn, *args))
+            return pool.submit(bind_active_profile(lambda: fn(self.read_conn, *args)))
         except RuntimeError:  # pool shut down by a concurrent close()
             return None
 
@@ -4450,9 +4457,16 @@ class KnowledgeStore:
         query_text: Optional[str] = None,
         rerank_override: Optional[bool] = None,
         query_scope: Optional[QueryScope] = None,
+        retrieval_profile: Optional[RetrievalOverride] = None,
     ) -> List[Gene]:
         """
         Find documents matching the given tags signals.
+
+        ``retrieval_profile`` (per-request profile, retrieval/profiles.py):
+        run THIS call with the override's query-time knobs. ``None`` (the
+        default) leaves the call on whatever profile is already active in
+        this thread (``build_context`` activates one for the whole turn),
+        which with no profile anywhere is the construction-time values.
 
         ``query_text`` / ``rerank_override`` (issue #341, pre-cap
         cross-encoder rerank): when rerank is effective for this call AND
@@ -4503,6 +4517,17 @@ class KnowledgeStore:
         Results are merged with weighted scoring, then expanded via
         co-activation pull-forward. Returns up to max_genes * 2 candidates.
         """
+        if retrieval_profile is not None and active_profile() is not retrieval_profile:
+            # Re-enter the undecorated body: trace_retrieval already ran once.
+            with use_retrieval_profile(retrieval_profile):
+                return KnowledgeStore.query_docs.__wrapped__(
+                    self, domains, entities, max_genes=max_genes, party_id=party_id,
+                    use_harmonic=use_harmonic, use_sr=use_sr,
+                    use_entity_graph=use_entity_graph, read_only=read_only,
+                    query_type=query_type, rerank_combinator=rerank_combinator,
+                    query_text=query_text, rerank_override=rerank_override,
+                    query_scope=query_scope,
+                )
         _measurement = current_retrieval()
         domains = self._expand_terms(domains)
         entities = self._expand_terms(entities)
@@ -5023,7 +5048,8 @@ class KnowledgeStore:
         _tp_fut = None
         if _tier_pool is not None:
             try:
-                _tp_fut = _tier_pool.submit(_fetch_tag_prefix, lambda: self.read_conn)
+                _tp_fut = _tier_pool.submit(
+                    bind_active_profile(_fetch_tag_prefix), lambda: self.read_conn)
             except RuntimeError:
                 _tp_fut = None
 
@@ -8688,6 +8714,13 @@ class KnowledgeStore:
     query_genes_ann          = query_docs_ann
     query_genes_dense_recall = query_docs_dense_recall
     get_gene                 = get_doc
+
+
+# Per-request retrieval profiles: every allowlisted query-time attribute
+# (``_fts5_weight``, ``_tantivy_boosts``, ...) reads through the active
+# profile, if any, without the store ever being written. See
+# retrieval/profiles.py.
+install_profiled_knobs(KnowledgeStore)
 
 
 # R3 legacy alias — pre-R3 callers still import Genome. Identity preserved:

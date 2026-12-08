@@ -47,6 +47,15 @@
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.
+- `retrieval_profile` (experimental, on `/context`, its packet shortcut and
+  `/context/packet`) runs this one request with a named
+  `[retrieval_profiles.<name>]` bundle of query-time knobs (see
+  [Configuration](Configuration)). Omitted, `""` or `"default"` is the
+  unchanged path. An unknown name returns **400** with
+  `{"error": ..., "allowed": [...]}`. A named profile is echoed as
+  `metadata.retrieval_profile` on `/context` and `retrieval_profile` on the
+  packet routes, and its deliveries are elided only against that profile's
+  own earlier deliveries.
 
 ## Ingestion and maintenance
 

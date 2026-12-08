@@ -174,6 +174,23 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         # later rows in the same run.
         return bool(data.get("clean", False))
 
+    # -- Per-request retrieval profile -----------------------------------
+
+    def _profile_base_config():
+        """The manager's configured (un-overlaid) config, else the app's."""
+        return getattr(cymatix, "_base_config", None) or getattr(cymatix, "config", config)
+
+    def _request_profile(data: dict):
+        """``(override_or_None, error_response_or_None)`` for ``retrieval_profile``."""
+        from ..retrieval.profiles import ProfileError, resolve_profile
+        try:
+            return resolve_profile(_profile_base_config(), data.get("retrieval_profile")), None
+        except ProfileError as exc:
+            return None, JSONResponse(
+                {"error": str(exc), "allowed": list(exc.allowed or ())},
+                status_code=400,
+            )
+
     # -- Packet trace (opt-in, issue #493) -------------------------------
 
     def _begin_packet(request: Request, fastapi_response: Response):
@@ -319,24 +336,30 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 {"error": "Invalid response_mode", "allowed": ["continue", "packet"]},
                 status_code=400,
             )
+        profile, profile_error = _request_profile(data)
+        if profile_error is not None:
+            return profile_error
 
         if response_mode == "packet":
+            from ..retrieval.profiles import use_retrieval_profile
+            _budget = profile.overlay(config).budget if profile is not None else config.budget
             try:
-                max_genes = int(data.get("max_genes", config.budget.max_genes_per_turn))
+                max_genes = int(data.get("max_genes", _budget.max_genes_per_turn))
             except (TypeError, ValueError):
-                max_genes = config.budget.max_genes_per_turn
+                max_genes = _budget.max_genes_per_turn
             max_genes = max(1, min(max_genes, 32))
-            packet = build_context_packet(
-                str(query),
-                task_type=str(data.get("task_type", "explain") or "explain"),
-                genome=cymatix.genome,
-                max_genes=max_genes,
-                now_ts=t0,
-                read_only=read_only,
-                budget_config=config.budget,
-                freshness_basis=config.context.freshness_basis,
-                query_scope=query_scope,
-            )
+            with use_retrieval_profile(profile):
+                packet = build_context_packet(
+                    str(query),
+                    task_type=str(data.get("task_type", "explain") or "explain"),
+                    genome=cymatix.genome,
+                    max_genes=max_genes,
+                    now_ts=t0,
+                    read_only=read_only,
+                    budget_config=_budget,
+                    freshness_basis=config.context.freshness_basis,
+                    query_scope=query_scope,
+                )
             request.state.audit_resource_ids = tuple(
                 item.gene_id
                 for item in (*packet.verified, *packet.stale_risk, *packet.companions)
@@ -345,6 +368,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             payload = packet.model_dump()
             payload["response_mode"] = "packet"
             payload["packet_id"] = packet_id
+            if profile is not None:
+                payload["retrieval_profile"] = profile.name
             _emit_trace(
                 request, packet_id=packet_id, traceparent=traceparent,
                 query=query, session_id=cwola_session_id,
@@ -410,12 +435,16 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             caller_model_class=caller_model_class,
             query_type=query_type,
             query_scope=query_scope,
+            # Only when named: test doubles and older managers keep working.
+            **({"retrieval_profile": profile} if profile is not None else {}),
         )
         request.state.audit_resource_ids = tuple(window.expressed_gene_ids or ())
 
         # Stage 5 section 3: echo caller_model_class on response.metadata
         if window.metadata is not None:
             window.metadata["caller_model_class"] = caller_model_class
+            if profile is not None:
+                window.metadata["retrieval_profile"] = profile.name
 
         health = window.context_health
         latency_ms = round((_time.time() - t0) * 1000, 1)
@@ -806,20 +835,28 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             max_genes = 8
         max_genes = max(1, min(max_genes, 32))
 
+        profile, profile_error = _request_profile(data)
+        if profile_error is not None:
+            return profile_error
+        from ..retrieval.profiles import use_retrieval_profile
+
         pkt_scope = getattr(request.state, "query_scope", None)
-        packet = build_context_packet(
-            str(query),
-            task_type=str(task_type or "explain"),
-            genome=cymatix.genome,
-            max_genes=max_genes,
-            now_ts=t0,
-            read_only=read_only,
-            include_raw=include_raw,
-            max_item_chars=max_item_chars,
-            budget_config=config.budget,
-            freshness_basis=config.context.freshness_basis,
-            query_scope=pkt_scope,
-        )
+        with use_retrieval_profile(profile):
+            packet = build_context_packet(
+                str(query),
+                task_type=str(task_type or "explain"),
+                genome=cymatix.genome,
+                max_genes=max_genes,
+                now_ts=t0,
+                read_only=read_only,
+                include_raw=include_raw,
+                max_item_chars=max_item_chars,
+                budget_config=(
+                    profile.overlay(config).budget if profile is not None else config.budget
+                ),
+                freshness_basis=config.context.freshness_basis,
+                query_scope=pkt_scope,
+            )
         packet_dict = packet.model_dump()
         request.state.audit_resource_ids = tuple(
             item.gene_id
@@ -839,6 +876,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             payload[k] = v
         payload["response_mode"] = "packet"
         payload["packet_id"] = packet_id
+        if profile is not None:
+            payload["retrieval_profile"] = profile.name
         _emit_trace(
             request, packet_id=packet_id, traceparent=traceparent,
             query=query, session_id=_pkt_sid,
