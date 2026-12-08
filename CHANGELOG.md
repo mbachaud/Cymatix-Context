@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.13.2 (2026-12-08)
+
+- **Release gate: merged-stack witness against v0.13.1, shipped with two
+  named regressions.** The merged stack (`ba2caa02`; this release adds only
+  #619's route auth and #621's docs on top) was graded with its shipped
+  `cymatix.toml` and a native extension built from the same tree (ABI 10).
+  It was paired per question against the v0.13.1 release witness on the same
+  bed files. **SQLite FTS5 path, 11 beds:** delivered +554/−270 over 7,509
+  questions. **Fresh v2 Tantivy sidecar, 10 beds** (what `cymatix ingest` now
+  builds): +587/−221 over 7,039. r@1 rises on every bed, for example LoCoMo
+  .068 → .314, EnronQA v2 .246 → .662, lean ERB 947k .311 → .526. **SWE-bench
+  (.638 → .585) and MULoc (.484 → .409) regress on the v2 path.** Reverting
+  #602's BM25 terms plus #599's rerank and fusion weights reproduces v0.13.1
+  exactly on both beds, but reverting the terms change alone nets −32 over
+  the board on the v2 path. The owner shipped as is; the regressions are
+  tracked in #620. BASELINES row `2026-12-07-v0132-merged-stack-witness`.
+- **Needs a native rebuild:** `cymatix_native` moves to ABI 10 (v2 Tantivy
+  schema). An older extension is ignored with a warning (`native.status()`
+  reports the ABI mismatch). Until it is rebuilt, retrieval uses the Python
+  paths and SQLite FTS5 instead of the Tantivy sidecar.
+- **MCP HTTP forward-auth** (`CYMATIX_MCP_FORWARD_AUTH=1`, #613) leaves token
+  checks to the upstream cymatix server. Use it on a non-loopback address
+  only when that server requires auth (#618).
+
 - **Changed default: long-query FTS5 escape off.** `[retrieval]
   long_query_fts5_fallback = false` (was true since #599). On the lean ERB
   947k bed it sent 452 of 470 questions to SQLite FTS5 and raised p50 from
