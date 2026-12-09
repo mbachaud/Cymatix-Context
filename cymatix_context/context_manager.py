@@ -43,6 +43,14 @@ from .ribosome import DisabledBackend, LiteLLMBackend, Ribosome, OllamaBackend
 from .identity.provenance import apply_metadata_hints, apply_provenance
 from .retrieval.query_classifier import ClassifierResult, classify_query
 from .retrieval.measurement import current_capture
+from .retrieval.profiles import (
+    RetrievalOverride,
+    bind_active_profile as _bind_active_profile,
+    delivery_session_id as _delivery_session_id,
+    overlaid_config as _overlaid_config,
+    resolve_profile as _resolve_profile,
+    use_retrieval_profile as _use_retrieval_profile,
+)
 from .schemas import (
     ChromatinState,
     ContextHealth,
@@ -1085,6 +1093,18 @@ class CymatixContextManager:
         cymatix.learn("user query", "assistant response")
     """
 
+    # Per-request retrieval profiles: while build_context runs a named
+    # profile in this thread, ``self.config`` reads return the overlaid copy
+    # (retrieval/profiles.py). The configured object itself is never mutated,
+    # so a concurrent request on another thread sees the configured values.
+    @property
+    def config(self) -> CymatixConfig:
+        return _overlaid_config(self._base_config)
+
+    @config.setter
+    def config(self, value: CymatixConfig) -> None:
+        self._base_config = value
+
     def __init__(self, config: CymatixConfig):
         self.config = config
 
@@ -2027,12 +2047,19 @@ class CymatixContextManager:
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
         query_scope: Optional[Any] = None,
+        retrieval_profile: "Optional[str | RetrievalOverride]" = None,
     ) -> ContextWindow:
         """
         Build the active context window for a query.
         Runs the 5-step retrieval pipeline (Steps 1-5).
 
         Args:
+            retrieval_profile: a ``[retrieval_profiles.<name>]`` name (or a
+                resolved ``RetrievalOverride``). The whole turn runs with
+                that profile's query-time knobs, in this thread only; session
+                delivery elision is namespaced by the profile name. ``None``,
+                ``""`` and ``"default"`` are the untouched path. An unknown
+                name raises ``ProfileError``.
             downstream_model: optional model name from the proxy request,
                 used for per-request MoE/small-model detection.
             include_cold: per-request override for cold-tier retrieval.
@@ -2072,10 +2099,15 @@ class CymatixContextManager:
         # span open across every return path (normal, empty-genome,
         # abstain). Span-only — stage durations are recorded exactly once,
         # by _stage_timer.
+        _override = (
+            retrieval_profile if isinstance(retrieval_profile, RetrievalOverride)
+            else _resolve_profile(self._base_config, retrieval_profile)
+        )
         _timing = {"stages": {}, "signals": {}, "pool_total": None}
         _timing_tok = _request_timing.set(_timing)
         try:
-            with _pipeline_stage_span("build_context"):
+            with _use_retrieval_profile(_override, base_config=self._base_config), \
+                    _pipeline_stage_span("build_context"):
                 window = self._build_context_impl(
                     query,
                     downstream_model=downstream_model,
@@ -2363,7 +2395,7 @@ class CymatixContextManager:
                 with concurrent.futures.ThreadPoolExecutor(
                     max_workers=len(_sub_queries)
                 ) as pool:
-                    triples = list(pool.map(_run_sub, _sub_queries))
+                    triples = list(pool.map(_bind_active_profile(_run_sub), _sub_queries))
 
                 sub_results = [t[0] for t in triples]
                 base_scores: dict = {}
@@ -2950,8 +2982,13 @@ class CymatixContextManager:
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
         query_scope: Optional[Any] = None,
+        retrieval_profile: "Optional[str | RetrievalOverride]" = None,
     ) -> ContextWindow:
-        """Async wrapper -- runs the sync pipeline in thread pool."""
+        """Async wrapper -- runs the sync pipeline in thread pool.
+
+        ``retrieval_profile`` is passed as an argument, not via a context
+        variable: ``run_in_executor`` does not carry the caller's context.
+        """
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             _get_executor(),
@@ -2970,6 +3007,7 @@ class CymatixContextManager:
             query_type,
             max_genes,
             query_scope,
+            retrieval_profile,
         )
 
     def reset_session_state(self, session_id: Optional[str] = None) -> None:
@@ -3755,6 +3793,11 @@ class CymatixContextManager:
                         evidence at the top of the prompt under long-context
                         attention.
         """
+        # Per-request retrieval profile: every session_id use below is the
+        # delivery register (lookup, elision stub, log). Under a named
+        # profile it is "<id>@profile:<name>", so a retry under another
+        # profile is not elided by earlier deliveries; unchanged otherwise.
+        session_id = _delivery_session_id(session_id)
         use_slate = answer_slate is not None
         wire_format = self.config.budget.wire_format
         canonical_wire = wire_format == "canonical"

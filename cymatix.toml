@@ -663,6 +663,25 @@ long_query_fts5_fallback = false        # Opt-in: long queries (>=10 terms) read
 # delivered gold on LoCoMo, CosQA and CodeRAG docs. Receipt:
 # benchmarks/native/receipts/coverage_rerank_width50_board10_2026-12-03.json.
 
+# Per-request retrieval profiles (EXPERIMENTAL). A caller names one with
+# "retrieval_profile" on POST /context, POST /context/packet or the MCP
+# context tools; that one request runs with the profile's query-time knobs on
+# the same store and sidecar (no re-ingest, no restart, other requests keep
+# the values above). Keys are flat and must be allowlisted query-time
+# [retrieval] or [budget] keys; anything read at ingest, store construction
+# or sidecar build (tantivy_schema, dense/SPLADE, [ingestion] keys) is
+# refused at load. Deliveries under a named profile are elided only against
+# that profile's own earlier deliveries. Full key list: wiki Configuration.
+#
+# "default" is the shipped defaults: it always exists, carries no knobs, and
+# naming it is the same as naming no profile. No tuned profiles ship yet; the
+# per-corpus evidence is still being measured. Syntax for your own:
+#   [retrieval_profiles.<name>]
+#   description = "<when to use it>"
+#   <allowlisted key> = <value>
+[retrieval_profiles.default]
+description = "shipped defaults (no override)"
+
 [plr]
 # Stacked PLR query-confidence head (STATISTICAL_FUSION.md §C3).
 #

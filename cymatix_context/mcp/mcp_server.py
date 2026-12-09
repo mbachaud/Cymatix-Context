@@ -551,6 +551,7 @@ def cymatix_context(
     model: Optional[str] = None,
     caller_model_class: Optional[str] = None,
     session_id: Optional[str] = None,
+    retrieval_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a compressed context window for `query` from the cymatix knowledge store.
 
@@ -565,6 +566,11 @@ def cymatix_context(
         omitted, defaults to MCP_SESSION_ID (CYMATIX_MCP_HANDLE or
         mcp-<pid>) so every call from this MCP subprocess is attributed
         to the same session. Pass a fresh value to isolate benches.
+    retrieval_profile: optional name of a server-side
+        ``[retrieval_profiles.<name>]`` bundle of query-time retrieval
+        knobs to run THIS search with (e.g. retry a miss under another
+        profile). Omit, or pass "default", for the shipped defaults. An
+        unknown name returns an error listing the allowed names.
     """
     body: Dict[str, Any] = {
         "query": query,
@@ -579,6 +585,8 @@ def cymatix_context(
         body["decoder_mode"] = decoder_mode
     if model is not None:
         body["model"] = model
+    if retrieval_profile:
+        body["retrieval_profile"] = retrieval_profile
     _apply_http_session_policy(body, session_id)
     agent_handle = _request_identity()["agent"]
     if agent_handle:
@@ -601,6 +609,7 @@ def cymatix_context_packet(
     query: str,
     task_type: str = "explain",
     max_genes: int = 8,
+    retrieval_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Freshness-labeled evidence packet for agent-safe actions.
 
@@ -619,12 +628,17 @@ def cymatix_context_packet(
     live_truth; coordinate_confidence gates for "did we resolve to the
     right place." Notes include coordinate_confidence warnings when
     the retrieval may be off-target.
+
+    retrieval_profile: optional server-side ``[retrieval_profiles.<name>]``
+        to run this search with; omit or "default" for the shipped defaults.
     """
     body: Dict[str, Any] = {
         "query": query,
         "task_type": task_type,
         "max_genes": max_genes,
     }
+    if retrieval_profile:
+        body["retrieval_profile"] = retrieval_profile
     return _http("POST", "/context/packet", body)
 
 
@@ -1138,6 +1152,7 @@ def cymatix_document_query(
     model: Optional[str] = None,
     caller_model_class: Optional[str] = None,
     session_id: Optional[str] = None,
+    retrieval_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a compressed context window for ``query``. Canonical alias
     for ``cymatix_context``.
@@ -1152,6 +1167,10 @@ def cymatix_document_query(
     session_id: explicit session id for the working-set register. When
         omitted, defaults to MCP_SESSION_ID so repeated calls within
         this MCP subprocess elide already-delivered documents.
+    retrieval_profile: optional server-side ``[retrieval_profiles.<name>]``
+        to run this search with; omit or "default" for the shipped defaults.
+        Deliveries under a named profile are elided only against that
+        profile's earlier deliveries, so a retry is not hidden.
     """
     body: Dict[str, Any] = {
         "query": query,
@@ -1166,6 +1185,8 @@ def cymatix_document_query(
         body["decoder_mode"] = decoder_mode
     if model is not None:
         body["model"] = model
+    if retrieval_profile:
+        body["retrieval_profile"] = retrieval_profile
     _apply_http_session_policy(body, session_id)
     agent_handle = _request_identity()["agent"]
     if agent_handle:

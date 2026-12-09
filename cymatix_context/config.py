@@ -1683,6 +1683,12 @@ class CymatixConfig:
     lanes: List[LaneConfig] = field(default_factory=list)
     # Optional add-ons ([plugins]).
     plugins: PluginsConfig = field(default_factory=PluginsConfig)
+    # Per-request retrieval profiles ([retrieval_profiles.<name>]): validated
+    # flat {key: value} tables of allowlisted query-time [retrieval]/[budget]
+    # knobs (retrieval/profiles.py). "default" is always present and empty.
+    retrieval_profiles: Dict[str, Dict[str, Any]] = field(
+        default_factory=lambda: {"default": {"description": "shipped defaults (no override)"}}
+    )
 
 
 def _warn_unknown(section: str, raw_section: Dict[str, Any], dataclass_type: type) -> None:
@@ -1740,6 +1746,7 @@ _KNOWN_TOP_LEVEL_SECTIONS = {
     "mem_sync",
     "sync",
     "plugins",
+    "retrieval_profiles",
     *_ARRAY_SECTIONS,
     *_SECTION_ALIASES.keys(),
 }
@@ -2842,6 +2849,14 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             cfg.ingestion.backend,
         )
         cfg.ingestion.backend = "cpu"
+
+    # Per-request retrieval profiles. Validated last, against the fully
+    # loaded [retrieval]/[budget] sections; a bad profile fails the load
+    # loudly (ProfileError) rather than surfacing as a 400 on a request.
+    if "retrieval_profiles" in raw:
+        from .retrieval.profiles import parse_retrieval_profiles
+
+        cfg.retrieval_profiles = parse_retrieval_profiles(raw["retrieval_profiles"], cfg)
 
     log.info("Config loaded from %s", config_path)
     return _warn_retired_knobs(cfg)

@@ -468,9 +468,17 @@ def test_adapter_covers_full_knowledgestore_surface(adapter):
     ``last_query_scores``, ...) that never show up in
     ``dir(KnowledgeStore)`` (the class) — check 2 alone would miss them.
     """
+    # Per-request retrieval-profile knobs (retrieval/profiles.py) are
+    # per-store instance state declared as class-level descriptors so a
+    # profile can override them; they were instance-only (absent from
+    # dir(KnowledgeStore)) before. The adapter never reads them: each
+    # per-shard KnowledgeStore does, under the same active profile.
+    from cymatix_context.retrieval.profiles import ProfiledKnob
+
     ks_surface = {
         name for name in dir(KnowledgeStore)
         if not name.startswith("__")
+        and not isinstance(getattr(KnowledgeStore, name, None), ProfiledKnob)
     }
     full_surface = ks_surface | REQUIRED_CALLER_SURFACE
     adapter_surface = {

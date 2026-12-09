@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .genome import Genome
 from .hardware import sqlite_memory_budget
+from .retrieval.profiles import bind_active_profile
 from .schemas import Gene
 from .shard_schema import list_shards, open_main_db
 
@@ -1132,7 +1133,9 @@ class ShardRouter:
                     max_workers=min(_workers, len(shard_names)),
                     thread_name_prefix="cymatix-shard",
                 ) as _ex:
-                    fetched = list(_ex.map(_fetch, shard_names))
+                    # Carry a per-request retrieval profile into the shard
+                    # workers (identity when none is active).
+                    fetched = list(_ex.map(bind_active_profile(_fetch), shard_names))
         else:
             fetched = [_fetch(sn) for sn in shard_names]
 

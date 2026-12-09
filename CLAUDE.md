@@ -118,6 +118,7 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 | `[know]` | KnowBlock confidence logistic: emit_floor, betas, s_ref, g_ref, stale_after_days (+ calibrated_at / calibrated_on_n written by scripts/calibrate_know_confidence.py) |
 | `[sync]` | enabled (default false), roots, include, exclude, interval_s, max_delete_fraction, max_files_per_pass, max_file_bytes. In-process delta sync of tracked folders: changed files are re-ingested and their stale chunks tombstoned (soft) and so are the chunks of deleted files; a missing root or a mass delete touches nothing. Supersedes `[mem_sync]` for repo folders |
 | `[plugins]` | enabled (**true**; false = no discovery, nothing imported), disabled (`[]`), dir (`""` = `<user data dir>/cymatix/plugins`). Optional add-ons; core works with none. Directory plugins must be signed unless `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`; `cymatix plugins list` shows status |
+| `[retrieval_profiles.<name>]` | EXPERIMENTAL per-request profiles: a caller names one (`retrieval_profile` on `/context`, `/context/packet`, MCP context tools) and that request runs with its allowlisted query-time `[retrieval]`/`[budget]` keys (`retrieval/profiles.py`); ingest/sidecar/construction keys are refused at load. Only `default` (no knobs) ships; deliveries are elided per profile |
 | `[mem_sync]` | Auto-memory-to-cymatix sync: watch_dirs, sync_interval_s |
 | `[synonyms]` | Lightweight query expansion (e.g., "cache" -> ["redis", "ttl", "invalidation"]) |
 | `[abstain]` | Abstention thresholds for low-confidence responses |
