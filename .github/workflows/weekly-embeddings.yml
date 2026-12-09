@@ -56,7 +56,7 @@ jobs:
       # the actual model dependency) and nli (transformers — its tests are
       # fully mocked, so installing it is free).
       - name: Install package + test deps + embeddings and nli extras
-        run: pip install -e ".[dev,ast,mcp,embeddings,nli]" psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+        run: pip install -e ".[dev,ast,mcp,embeddings,nli]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
 
       # Keep the job honest: if the extras install ever silently breaks, the
       # gated tests would skip and the job would go green while proving
