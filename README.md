@@ -42,6 +42,7 @@ Three numbers, each with a receipt:
 - *Delivered* means the gold document is inside the delivered window. This is not leaderboard nDCG@10.
 - *Shipped*: retrieval runs entirely on the CPU (AMD Ryzen 7 5800X, 48 GB DDR4, Samsung 980 Pro NVMe), one question at a time.
 - *Best profile* is the opt-in config that delivered the most gold on that bed in the [2026-12-08 sweep](docs/benchmarks/2026-12-08-retrieval-config-sweep.md). It was chosen on the same questions it is scored on, and most profiles add a cross-encoder running on an RTX 3080 Ti.
+- **The shipped defaults stay the default:** the fast path, on CPU only, with no model. For accuracy-over-speed testing, the bge-m3 cascade is saved as [`accuracy_bge_m3_qw_cascade.toml`](benchmarks/dogfood/erb/configs/accuracy_bge_m3_qw_cascade.toml). Load it with `--config` or `CYMATIX_CONFIG`; it needs the GPU rerank daemon at `CYMATIX_ENCODER_URL`.
 
 | Benchmark | Lane | n | Delivered, shipped | Latency p50 / p95 / p99 | Best profile: delivered (p50) |
 |---|---|---:|---:|---:|---|

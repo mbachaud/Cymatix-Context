@@ -173,6 +173,8 @@ The one EnronQA padded difference between the solo run (0.886) and the sweep (0.
 | EnronQA v2 | nothing significant | 0.948 | 0.662 | — | 22 / 95 / 114 | same as shipped |
 | EnronQA padded | nothing significant | 0.886 | 0.510 | — | 87 / 677 / 840 | same as shipped |
 
+**The shipped defaults stay the default.** The bge-m3 `query_window` cascade (the ERB, CosQA, LoCoMo and MULoc profile) is saved for accuracy-over-speed testing as [`benchmarks/dogfood/erb/configs/accuracy_bge_m3_qw_cascade.toml`](../../benchmarks/dogfood/erb/configs/accuracy_bge_m3_qw_cascade.toml). Its body is byte-identical to the measured arm file (sha256 `35bd7200…`), under a header that lists its four changed keys, its results and its daemon requirements. Load the whole file with `--config` or `CYMATIX_CONFIG`, and set `CYMATIX_ENCODER_URL` to the GPU rerank daemon.
+
 Read these with care:
 
 - **Each profile is tuned to its own bed.** `filing_scope` is FinanceBench's biggest single gain (+38/−7), but it cuts EnronQA v2 from 0.948 to 0.498 and ERB from 0.770 to 0.504. There is no one profile for all ten beds.
