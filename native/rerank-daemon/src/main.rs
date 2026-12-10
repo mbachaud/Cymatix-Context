@@ -60,6 +60,11 @@ struct Args {
     /// CPU intra-op threads (used when CUDA/TensorRT EP is not active).
     #[arg(long, default_value_t = 8, env = "CYMATIX_RERANK_THREADS")]
     intra_threads: usize,
+
+    /// Score each request's pairs in ascending length order so each forward
+    /// batch pads less (scores are returned in request order either way).
+    #[arg(long, default_value_t = false, env = "CYMATIX_RERANK_LENGTH_SORT")]
+    length_sort: bool,
 }
 
 struct AppState {
@@ -70,6 +75,7 @@ struct AppState {
     max_length: usize,
     batch_size: usize,
     has_token_type_ids: bool,
+    length_sort: bool,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +99,29 @@ struct HealthResponse {
     provider: String,
     max_length: usize,
     families: Vec<&'static str>,
+}
+
+/// Order in which to score `texts`: by ascending char length (stable) when
+/// `sort` is on, else request order. Batches are padded to their longest pair,
+/// so grouping similar lengths cuts padded tokens without changing any pair.
+fn length_order(texts: &[String], sort: bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..texts.len()).collect();
+    if sort {
+        order.sort_by_key(|&i| texts[i].chars().count());
+    }
+    order
+}
+
+/// Write `scores` (one per index in `idx`, same sequence) back to their
+/// request positions in `out`.
+fn scatter_scores(idx: &[usize], scores: &[f32], out: &mut [f32]) -> std::result::Result<(), String> {
+    if idx.len() != scores.len() {
+        return Err(format!("scorer returned {} scores for {} pairs", scores.len(), idx.len()));
+    }
+    for (&i, &s) in idx.iter().zip(scores) {
+        out[i] = s;
+    }
+    Ok(())
 }
 
 /// ort's builder errors carry the builder back (`ort::Error<SessionBuilder>`),
@@ -195,12 +224,14 @@ async fn encode_rerank(
         }));
     }
 
-    let mut all_scores: Vec<f32> = Vec::with_capacity(req.texts.len());
-    for chunk in req.texts.chunks(st.batch_size) {
-        let pairs: Vec<(String, String)> = chunk
+    let order = length_order(&req.texts, st.length_sort);
+    let mut all_scores: Vec<f32> = vec![0.0; req.texts.len()];
+    for idx_chunk in order.chunks(st.batch_size) {
+        let pairs: Vec<(String, String)> = idx_chunk
             .iter()
-            .map(|doc| (req.query.clone(), doc.clone()))
+            .map(|&i| (req.query.clone(), req.texts[i].clone()))
             .collect();
+        let mut chunk_scores: Vec<f32> = Vec::with_capacity(idx_chunk.len());
 
         let encodings = st
             .tokenizer
@@ -261,10 +292,10 @@ async fn encode_rerank(
                 let cols = shape[1] as usize;
                 let rows = shape[0] as usize;
                 for b in 0..rows {
-                    all_scores.push(data[b * cols + (cols - 1)]);
+                    chunk_scores.push(data[b * cols + (cols - 1)]);
                 }
             } else {
-                all_scores.extend_from_slice(data);
+                chunk_scores.extend_from_slice(data);
             }
         } else {
             let (shape, data) = outputs[0]
@@ -274,12 +305,14 @@ async fn encode_rerank(
                 let cols = shape[1] as usize;
                 let rows = shape[0] as usize;
                 for b in 0..rows {
-                    all_scores.push(data[b * cols + (cols - 1)].to_f32());
+                    chunk_scores.push(data[b * cols + (cols - 1)].to_f32());
                 }
             } else {
-                all_scores.extend(data.iter().map(|v| v.to_f32()));
+                chunk_scores.extend(data.iter().map(|v| v.to_f32()));
             }
         }
+        scatter_scores(idx_chunk, &chunk_scores, &mut all_scores)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     }
 
     Ok(Json(RerankResponse {
@@ -287,6 +320,39 @@ async fn encode_rerank(
         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
         provider: st.provider.clone(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn length_order_sorts_indices_by_char_length_stably() {
+        let texts: Vec<String> = ["ccc", "a", "bb", "x", "dddd"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(length_order(&texts, true), vec![1, 3, 2, 0, 4]);
+    }
+
+    #[test]
+    fn length_order_off_is_identity() {
+        let texts: Vec<String> = ["ccc", "a", "bb"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(length_order(&texts, false), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn scatter_scores_restores_request_order() {
+        let order = vec![1usize, 3, 2, 0];
+        let mut out = vec![f32::NAN; 4];
+        // scores arrive in `order` sequence, split across two chunks
+        scatter_scores(&order[..2], &[10.0, 30.0], &mut out).unwrap();
+        scatter_scores(&order[2..], &[20.0, 0.0], &mut out).unwrap();
+        assert_eq!(out, vec![0.0, 10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn scatter_scores_rejects_count_mismatch() {
+        let mut out = vec![0.0f32; 2];
+        assert!(scatter_scores(&[0, 1], &[1.0], &mut out).is_err());
+    }
 }
 
 #[tokio::main]
@@ -303,12 +369,13 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|| "unknown.onnx".to_string());
 
     tracing::info!(
-        "Loaded {} on {} (max_length={}, batch_size={}, token_type_ids={})",
+        "Loaded {} on {} (max_length={}, batch_size={}, token_type_ids={}, length_sort={})",
         model_name,
         provider,
         args.max_length,
         args.batch_size,
-        has_token_type_ids
+        has_token_type_ids,
+        args.length_sort
     );
 
     let state = Arc::new(AppState {
@@ -319,6 +386,7 @@ async fn main() -> Result<()> {
         max_length: args.max_length,
         batch_size: args.batch_size,
         has_token_type_ids,
+        length_sort: args.length_sort,
     });
 
     let app = Router::new()
