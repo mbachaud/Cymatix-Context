@@ -10,6 +10,16 @@
   /stats` to the upstream first and refuses to start unless it gets 401 or
   403; an unreachable upstream also refuses. Loopback binds, and listeners
   that set a local token, are unchanged and send no probe.
+- **Fixed: long queries could return different results from one process to
+  the next.** The filename anchor uses at most 64 distinct query terms and
+  picked them in set order, which follows Python's per-process hash seed. It
+  now keeps the first 64 in the caller's order. Results for shorter queries
+  do not change.
+  **Receipt (BASELINES row `2026-12-09-filename-anchor-hashseed`, 10 lean
+  beds, 7,039 questions, two hash seeds):** before, the two seeds disagreed
+  on the first-gold rank of 120 questions and the delivered ids of 386; now
+  0 and 0. Delivered gold moves +10/−6 against either old seed, which is not
+  significant (p = 0.45).
 
 ## 0.14.0 (2026-12-09)
 
