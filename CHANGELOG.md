@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Removed: the Headroom Kompress splice compressors.** The splice stage
+  sent any over-budget document to Headroom's Kompress model (or its log,
+  diff and code compressors) whenever `headroom-ai` was importable, which
+  the `codec` and `all` extras install. Every published board ran with them
+  off (`CYMATIX_DISABLE_HEADROOM=1`), so the shipped path and the measured
+  path could differ. The splice stage now always runs the model-free
+  query-aware trim, moved unchanged to `encoding/splice_trim.py`;
+  `encoding/headroom_bridge.py` re-exports it for old imports.
+  `CYMATIX_DISABLE_HEADROOM` is no longer read, and `/admin/components` no
+  longer lists a `headroom` decoder. The launcher's optional Headroom proxy
+  (`[headroom]`) is unchanged, and the `codec` extra still installs it.
+  **Receipt (BASELINES row `2026-12-10-remove-kompress`):** with
+  `headroom-ai` installed and `CYMATIX_DISABLE_HEADROOM` unset, all 10 board
+  beds (7,039 questions) are EXACT against beta run with Kompress off: 0
+  differences in first-gold rank, delivered ids, delivered characters and
+  delivered gold.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
