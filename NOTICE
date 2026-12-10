@@ -27,10 +27,12 @@ License:   Apache License 2.0
 
     This product includes software developed by the Headroom Contributors.
 
-Cymatix Context uses Headroom's KompressCompressor, LogCompressor,
-DiffCompressor, and CodeAwareCompressor as CPU-resident semantic
-compression backends for gene content at the retrieval seam. See
-cymatix_context/encoding/headroom_bridge.py for the integration layer.
+Cymatix Context's optional launcher can supervise a Headroom proxy process
+(`python -m headroom.cli proxy`) and route upstream chat requests through
+it; see cymatix_context/launcher/headroom_supervisor.py. Retrieval does not
+use Headroom. Earlier versions called Headroom's KompressCompressor,
+LogCompressor, DiffCompressor and CodeAwareCompressor in the splice stage;
+those calls were removed.
 
 Headroom itself depends on tiktoken (MIT), Pydantic (MIT), FastAPI (MIT),
 onnxruntime (MIT), transformers (Apache-2.0), and magika (Apache-2.0),

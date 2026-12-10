@@ -36,7 +36,7 @@ from .config import CymatixConfig
 from .exceptions import PromoterMismatch
 from .genome import Genome
 from .budget_zone import is_enabled as _budget_zone_is_enabled, zone_cap as _budget_zone_cap
-from .encoding.headroom_bridge import compress_text
+from .encoding.splice_trim import compress_text
 from .encoding import legibility
 from .identity import session_delivery as _session_delivery
 from .ribosome import DisabledBackend, LiteLLMBackend, Ribosome, OllamaBackend
@@ -2534,7 +2534,7 @@ class CymatixContextManager:
         # Splice-floor fix (J-space council kill-switch #1): the uniform
         # per-document target is budget-proportional by default instead of
         # the query-agnostic 1000-char literal, and the truncation keeps
-        # query-term lines (see encoding/headroom_bridge._query_aware_trim).
+        # query-term lines (see encoding/splice_trim._query_aware_trim).
         # domains + entities are the Stage-1 keyword extraction for this
         # query (stopword-filtered, morphology-expanded) — the same signals
         # assembly receives as query_signals.
@@ -2567,12 +2567,10 @@ class CymatixContextManager:
                         for kv in g.key_values[:5]:
                             answer_slate_lines.append(kv)
                 src_attr = f' src="{short}"' if short else ""
-                # Semantic compression via Headroom (by Tejas Chopra, Apache-2.0).
-                # Dispatches by tags domain: log→LogCompressor,
-                # diff→DiffCompressor, else→Kompress (ModernBERT).
-                # CodeCompressor disabled (40% invalid syntax — see 2f518dc).
-                # Falls back to a query-aware trim when headroom is unavailable
-                # (the shipped path — headroom_ai is not installed).
+                # Model-free query-aware trim (encoding/splice_trim.py). The
+                # Headroom/Kompress compressors that used to run here when
+                # headroom-ai was importable were removed; every published
+                # board ran this trim.
                 #
                 # Foveated path overrides the uniform target with a
                 # rank-proportional cap per document. When foveated_caps is None
@@ -3658,7 +3656,7 @@ class CymatixContextManager:
 
         for g in sorted_genes:
             # Prefer compressor-spliced text; fall back to complement summary;
-            # last resort is Headroom semantic compression (was content[:500]).
+            # last resort is the splice trim (was content[:500]).
             spliced_text = g.content if full_text else spliced_map.get(g.gene_id) or g.complement or compress_text(
                 g.content,
                 target_chars=500,
