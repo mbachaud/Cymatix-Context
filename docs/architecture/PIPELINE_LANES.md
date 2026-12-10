@@ -221,7 +221,7 @@ client POST /context (query, session_context)
   ├─► Step 3.20: harmonic bin boost (overtone series read)
   ├─► Step 3.25: TCM session re-sort
   │
-  ├─► Step 4: Ribosome compress (Kompress/Headroom)
+  ├─► Step 4: Splice (query-aware trim; opt-in LLM compressor)
   │
   ├─► Weighing surface (Step 1b-iter2, 2026-04-18):
   │     coordinate_crispness, neighborhood_density
