@@ -263,7 +263,7 @@ def test_rrf_fused_score_recorded_at_query_genes_call_site(tmp_path, monkeypatch
     """query_genes under fusion_mode=rrf records one point per ranked doc."""
     from cymatix_context.genome import Genome
 
-    genome = Genome(str(tmp_path / "genome.db"), fusion_mode="rrf")
+    genome = Genome(str(tmp_path / "genome.db"))
     try:
         gene = make_gene("auth uses jwt tokens", domains=["auth"])
         genome.upsert_gene(gene, apply_gate=False)

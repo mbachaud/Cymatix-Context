@@ -7,7 +7,7 @@ context like a knowledge store instead of a flat text buffer.
 
 # Single source of truth is pyproject.toml; tests/test_version.py pins
 # this string to it so the two can't drift.
-__version__ = "0.13.3"
+__version__ = "0.14.0"
 
 # GB10 / Grace+Blackwell (aarch64, sm_121) platform handshake — default-OFF.
 # When CYMATIX_CUDA_LAUNCH_BLOCKING=1, force synchronous CUDA launches BEFORE any
@@ -42,14 +42,8 @@ except ImportError:
 
 from .replication import ReplicationManager
 
-# ΣĒMA is optional (requires sentence-transformers)
-try:
-    from .backends.sema import SemaCodec, SemaPrime, PRIMES, PRIME_COUNT
-except ImportError:
-    SemaCodec = None
-    SemaPrime = None
-    PRIMES = None
-    PRIME_COUNT = None
+# SemaCodec / SemaPrime / PRIMES / PRIME_COUNT were removed with SEMA in #593
+# (last tree with them: tag tombstone/encoders-v0.13.1).
 
 
 def create_app(*args, **kwargs):
@@ -85,9 +79,5 @@ __all__ = [
     "FoldingError",
     "TranscriptionError",
     "GenomeFullError",
-    "SemaCodec",
-    "SemaPrime",
-    "PRIMES",
-    "PRIME_COUNT",
     "CpuTagger",
 ]

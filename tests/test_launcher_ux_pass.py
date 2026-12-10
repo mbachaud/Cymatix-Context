@@ -144,11 +144,11 @@ def test_component_rows_carry_a_description_tooltip():
 
 def test_glossary_fills_in_a_missing_description():
     c = StateCollector(supervisor=MagicMock())
-    filled = c._with_description({"name": "splade", "kind": "encoder"})
-    assert "Opt-in" in filled["description"]
+    filled = c._with_description({"name": "ribosome", "kind": "encoder"})
+    assert "Off by default" in filled["description"]
     assert "description" not in c._with_description({"name": "nope", "kind": "x"})
     # the server's own text wins
-    assert c._with_description({"name": "splade", "description": "mine"})["description"] == "mine"
+    assert c._with_description({"name": "ribosome", "description": "mine"})["description"] == "mine"
 
 
 # ── compact switchboard ─────────────────────────────────────────────────
@@ -159,7 +159,8 @@ def test_switchboard_marks_off_flags_inactive():
     by = {e["label"]: e for e in s["settings"]}
     assert by["fusion_mode"]["active"] is True          # enums always show
     assert by["expression_tokens"]["active"] is True    # numbers always show
-    assert by["pki_enabled"]["active"] is False         # default-off flag
+    assert "pki_enabled" not in by                      # removed, #593 PR E
+    assert StateCollector._is_active_value("off") is False  # off flags fold
     assert by["session_delivery_enabled"]["active"] is True
     for empty in ("", "—"):
         assert StateCollector._is_active_value(empty) is False
@@ -169,7 +170,7 @@ def test_switchboard_template_folds_inactive_settings():
     state = {**STOPPED, "switchboard": {"summary": "s", "settings": [
         {"label": "fusion_mode", "value": "rrf", "description": "d1", "active": True},
         {"label": "pki_enabled", "value": "off", "description": "d2", "active": False},
-        {"label": "splade_enabled", "value": "off", "description": "d3", "active": False},
+        {"label": "cover_walk_enabled", "value": "off", "description": "d3", "active": False},
     ]}}
     with _client(state) as c:
         html = c.get("/api/state/panels").text

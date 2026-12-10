@@ -263,3 +263,33 @@ def test_main_returns_nonzero_and_prints_error_on_gate_failure(tmp_path, capsys)
     assert not out_path.exists()
     captured = capsys.readouterr()
     assert "ERROR" in captured.err
+
+
+def test_main_sklearn_fit_uses_no_deprecated_logistic_arguments(tmp_path):
+    """scikit-learn 1.8 deprecated ``penalty`` and 1.10 removed it (and
+    deprecated ``C``). The sklearn fit path must stay warning-free so the
+    next removal cannot break calibration silently."""
+    pytest.importorskip("sklearn")
+    import json as _json
+    import warnings
+    from scripts.calibrate_know_confidence import main as cli_main
+
+    input_path = tmp_path / "bench.jsonl"
+    rows = [{
+        "top_score": 0.9 if i % 2 else 0.1,
+        "score_gap": 0.3 if i % 2 else 0.01,
+        "lexical_dense_agree": bool(i % 2),
+        "coordinate_confidence": 0.8 if i % 2 else 0.2,
+        "freshness_min": 0.5,
+        "label": bool(i % 2),
+    } for i in range(60)]
+    input_path.write_text("\n".join(_json.dumps(r) for r in rows), encoding="utf-8")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error", DeprecationWarning)
+        cli_main([
+            "--input", str(input_path),
+            "--out", str(tmp_path / "cymatix.toml"),
+            "--seed", "42",
+        ])

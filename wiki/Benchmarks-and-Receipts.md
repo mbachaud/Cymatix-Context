@@ -475,10 +475,10 @@ receipt.
   slice is `delivered_gold_rate`. The correction addendum republishes the tables
   on the delivered basis. Dense's harm and the lexical-floor finding **hold**;
   SPLADE's one apparent win **inverts**.
-- **Opting back in is one config line per store.** Existing beds keep their
-  vectors and expansion tables — unused until you set the flag. If a bed was
-  built while the ingest-side knobs were off, re-enabling retrieval also needs
-  `scripts/backfill_bgem3_v2.py` (dense) or `scripts/backfill_sema.py` (SEMA).
+- **None of these can be re-enabled from 0.14.0.** Dense, SPLADE and SEMA
+  were removed ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593));
+  existing beds keep their vectors and expansion tables and open unchanged.
+  Reproduce these receipts from tag `tombstone/encoders-v0.13.1`.
 - Full receipt:
   [`docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md).
 
@@ -505,8 +505,9 @@ receipt.
 
 - **Fusion.** Reciprocal Rank Fusion has been the default ranker since
   2026-07-06 — **+12pp gold-document delivery** over the legacy additive
-  accumulator on the hardest internal bed (**0.74 vs 0.62**). Mechanism and the
-  `"additive"` deprecation status: [Retrieval Dimensions](Retrieval-Dimensions).
+  accumulator on the hardest internal bed (**0.74 vs 0.62**). Mechanism: [Retrieval
+  Dimensions](Retrieval-Dimensions). The additive accumulator was removed in
+  0.14.0 (#593).
 - **Cross-encoder rerank** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341))
   ships default-off deliberately: it pays only on populations with near-cutoff
   rerank headroom, and costs ~270–560 ms/query on a GPU daemon at 829k documents
@@ -588,12 +589,14 @@ From the 2026-08-09 receipt invalidations onward, the ledger enforces:
   external-content, vacuum. Retrieval-signal impact is nil by design (a
   byte-identity receipt covers it, and PKI is read-gated off at shipped defaults),
   but **bed-bytes and storage numbers from †-rows are not comparable to post-ops
-  measurements**, and reproducing a PKI-on arm against the post-ops beds requires
-  `scripts/backfill_path_key_index.py` first.
+  measurements**, and a PKI-on arm can only be reproduced from tag
+  `tombstone/encoders-v0.13.1` (with its `scripts/backfill_path_key_index.py`).
 - **Release receipts run shipped defaults by construction** — daemon off, workers
   2 — because they certify what an untouched install does. The standard bench
   profile (encoder daemon on, per-box worker counts) is for *comparative* work and
-  is a documented exception, not the release path.
+  is a documented exception, not the release path. (The Python encoder daemon
+  was removed in 0.14.0, #593; receipts that ran it reproduce from tag
+  `tombstone/encoders-v0.13.1`.)
 
 Receipts live in a private receipts archive kept by the maintainer. It stays
 private while its bed contents are audited; ask the maintainer for access. Since 0.11.1

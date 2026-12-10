@@ -81,7 +81,7 @@
 
 Auxiliary tiers not counted as separate D-lanes:
 
-- `path_key_index` Tier 0 compound retrieval runs before D1/D2 fusion when enabled; `[retrieval] pki_enabled = false` by default.
+- The `path_key_index` Tier 0 compound retrieval (off by default since 2026-08-17) was removed in 0.14.0 (#593).
 - `filename_anchor` is a lexical boost enabled by default (`[retrieval] filename_anchor_enabled = true`).
 - SR is an optional graph-expansion path under D8, disabled by default (`[retrieval] sr_enabled = false`).
 
@@ -109,7 +109,6 @@ paths; their activation follows the configuration reference linked above.
 
 Related adjuncts, not counted as separate dimensions:
 
-- optional `path_key_index` Tier 0 compound retrieval (`path_token` + `kv_key`; disabled by default)
 - `filename_anchor` lexical boost (enabled by default)
 
 ### D2 — Tagging (tag index; legacy: promoter index)

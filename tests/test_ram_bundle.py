@@ -1,6 +1,6 @@
-"""RAM-reduction bundle (A2/A3/A4) unit tests.
+"""RAM-reduction bundle (A3/A4) unit tests.
 
-A2 — dense matrix dtype flag (default fp32, opt-in fp16).
+A2 (the dense matrix dtype flag) went with BGE-M3 dense retrieval (#593).
 A3 — explicit per-connection SQLite cache_size cap.
 A4 — explicit PRAGMA mmap_size=0 (fan-out commit guard).
 
@@ -16,29 +16,9 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from cymatix_context.genome import Genome
-from cymatix_context.knowledge_store import _dense_matrix_dtype
-
-
-# ── A2: dense matrix dtype ──────────────────────────────────────────────
-
-def test_dense_matrix_dtype_default_is_float32(monkeypatch):
-    monkeypatch.delenv("CYMATIX_DENSE_MATRIX_DTYPE", raising=False)
-    assert _dense_matrix_dtype() is np.float32
-
-
-def test_dense_matrix_dtype_float16_opt_in(monkeypatch):
-    for val in ("float16", "fp16", "half", "FLOAT16"):
-        monkeypatch.setenv("CYMATIX_DENSE_MATRIX_DTYPE", val)
-        assert _dense_matrix_dtype() is np.float16, val
-
-
-def test_dense_matrix_dtype_unknown_falls_back_to_float32(monkeypatch):
-    monkeypatch.setenv("CYMATIX_DENSE_MATRIX_DTYPE", "bananas")
-    assert _dense_matrix_dtype() is np.float32
 
 
 # ── A3/A4: SQLite pragmas ───────────────────────────────────────────────

@@ -28,8 +28,8 @@ from tests.conftest import make_gene
 
 
 def _store(path) -> Genome:
-    return Genome(path=str(path), synonym_map={}, splade_enabled=False, entity_graph=True,
-                  entity_autolink=False, pki_write=False)
+    return Genome(path=str(path), synonym_map={}, entity_graph=True,
+                  entity_autolink=False)
 
 
 def _index_sql(conn: sqlite3.Connection) -> dict:

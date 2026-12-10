@@ -29,9 +29,6 @@ def _make_store(tmp_path, coact=False, **kw) -> KnowledgeStore:
     kw.setdefault("bm25_shortlist_enabled", True)
     kw.setdefault("bm25_shortlist_size", 5)
     kw.setdefault("bm25_prefilter_enabled", False)
-    # Shipped config has PKI off ([retrieval] pki_enabled, #370); the bare
-    # constructor default is still on, and PKI reads the pool.
-    kw.setdefault("pki_enabled", False)
     store = KnowledgeStore(str(tmp_path / "compact.db"), cover_index_autobuild=False, **kw)
     for i in range(60):
         body = (
@@ -170,14 +167,6 @@ def test_compact_off_with_shortlist_disabled(tmp_path, monkeypatch):
         store.close()
     assert not res["compact_used"]
 
-
-def test_compact_off_with_pki(tmp_path, monkeypatch):
-    store = _make_store(tmp_path, pki_enabled=True)
-    try:
-        res = _run(store, monkeypatch, compact=True)
-    finally:
-        store.close()
-    assert not res["compact_used"]
 
 
 def test_compact_gates(tmp_path, monkeypatch):

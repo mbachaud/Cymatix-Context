@@ -258,7 +258,7 @@ def main(argv=None) -> int:
 
         genome = bfm.Genome(
             path=str(copy), synonym_map={},
-            splade_enabled=False, entity_graph=True,
+            entity_graph=True,
         )
         stats = {
             "files": 0, "genes": 0, "skipped": 0, "errors": 0,

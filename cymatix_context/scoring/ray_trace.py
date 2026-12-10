@@ -130,36 +130,15 @@ def _build_direction_scores(
     gene_ids,
     velocity_vector: List[float],
 ) -> Dict[str, float]:
-    """Cosine(sema(g), velocity) per document. Reads the pre-materialized
-    ΣĒMA cache so we don't JSON-parse per ray. Documents missing from the
-    cache score 0 (neutral — falls back to uniform sampling)."""
-    scores: Dict[str, float] = {}
-    cache = getattr(genome, "_sema_cache", None)
-    if not cache or cache.get("matrix") is None:
-        return scores
-    try:
-        import numpy as np
-    except ImportError:
-        return scores
-    v = np.asarray(velocity_vector, dtype=np.float64)
-    v_norm = float(np.linalg.norm(v))
-    if v_norm < 1e-12:
-        return scores
-    gid_to_idx = cache.get("_id_index")
-    if gid_to_idx is None:
-        gid_to_idx = {g: i for i, g in enumerate(cache["gene_ids"])}
-        cache["_id_index"] = gid_to_idx  # memoise on the cache dict
-    matrix = cache["matrix"]
-    for gid in gene_ids:
-        idx = gid_to_idx.get(gid)
-        if idx is None:
-            continue
-        emb = matrix[idx]
-        e_norm = float(np.linalg.norm(emb))
-        if e_norm < 1e-12:
-            continue
-        scores[gid] = float(np.dot(emb, v)) / (v_norm * e_norm)
-    return scores
+    """Per-document direction score for the theta bias: always empty now.
+
+    This was cosine(SEMA(g), velocity) over the store's pre-materialized
+    SEMA cache. SEMA and that cache were removed in #593, so every document
+    scores neutral and ``_theta_choice`` falls back to uniform sampling,
+    which is what it already did whenever the cache was unbuilt (every
+    store at defaults since SEMA went default-off on 2026-08-19).
+    """
+    return {}
 
 
 def _theta_choice(

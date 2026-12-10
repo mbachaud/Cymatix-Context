@@ -515,7 +515,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             import numpy as np  # noqa: F401  (sklearn pulls it in transitively)
         except ImportError:
             np = None  # type: ignore
-        clf = SkLR(penalty="l2", C=1.0, max_iter=1000, solver="lbfgs")
+        # L2 at strength 1.0 (C=1.0 / alpha=1.0) is the default on every
+        # scikit-learn version. Passing it explicitly breaks: 1.10 removed
+        # ``penalty`` and deprecated ``C``.
+        clf = SkLR(max_iter=1000, solver="lbfgs")
         clf.fit(f_train, l_train)
         # sklearn returns intercept[0] + coef_[0][i] for feature i.
         coef = clf.coef_[0]

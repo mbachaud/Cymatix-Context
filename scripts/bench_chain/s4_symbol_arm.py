@@ -349,7 +349,8 @@ def main(argv: list[str] | None = None) -> int:
                     default=str(_REPO_ROOT / "docs/benchmarks/cymatix_probe_symbol.toml"))
     ap.add_argument("--caps", default="0,8",
                     help="Comma-separated symbol_expansion_cap values.")
-    ap.add_argument("--fusions", default="rrf,additive")
+    ap.add_argument("--fusions", default="rrf",
+                    help="Only rrf remains: additive was removed in #593.")
     ap.add_argument("--depth", type=int, default=48,
                     help="fts5_candidate_depth, pinned (Run-2 reference depth).")
     ap.add_argument("--port", type=int, default=11453)

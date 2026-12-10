@@ -129,7 +129,7 @@ cymatix mcp serve --http --profile remote-read   # read tools only
 | `cymatix_document_get` | Fetch one document by id | `GET /genes/{id}` |
 | `cymatix_document_preview` | Which documents *would* be selected — retrieval through candidate selection, no compression. Takes `max_docs` | `GET /debug/preview` |
 | `cymatix_document_fingerprint` | Scores and pointers, no content. Takes `max_results`, `profile` | `POST /fingerprint` |
-| `cymatix_document_neighbors` | Top-k neighbors for a query. Takes `k` (default 10) | `GET /debug/neighbors` |
+| `cymatix_document_neighbors` | Kept for compatibility: returns no neighbors from 0.14.0 (it was a SEMA vector search; SEMA was removed, #593). Takes `k` (default 10) | `GET /debug/neighbors` |
 | `cymatix_ingest` | Contribute content to the knowledge store | `POST /ingest` |
 | `cymatix_health` | Readiness probe — compressor, document count, upstream | `GET /health` |
 | `cymatix_sessions_list` | Sibling-agent awareness: who else is registered | `GET /sessions` |
@@ -138,6 +138,14 @@ cymatix mcp serve --http --profile remote-read   # read tools only
 `cymatix_document_query` defaults its `session_id` to the MCP subprocess's own
 session, so repeated calls within one host session elide already-delivered
 documents automatically. (Over the HTTP transport, elision is off.)
+
+`cymatix_document_query`, `cymatix_context` and `cymatix_context_packet` take
+an optional `retrieval_profile` (experimental): the name of a server-side
+`[retrieval_profiles.<name>]` bundle to run that one search with, for example
+to retry a miss under another profile. Omit it (or pass `"default"`) for the
+shipped defaults; an unknown name returns an error listing the allowed names.
+Deliveries under a named profile are elided only against that profile's own
+earlier deliveries, so a retry is not hidden. See [Configuration](Configuration).
 
 **Canonical and legacy names.** The five `document_*` tools are thin
 pass-throughs to existing handlers — identical behavior, better names.

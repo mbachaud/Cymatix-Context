@@ -1367,55 +1367,6 @@ def test_doc_type_boost_lifts_readme_score_on_cross_shard_merge(
     ), "non-summary implementation file must not be boosted"
 
 
-def test_doc_type_boost_does_not_regress_deep_implementation_file(
-    doc_type_boost_setup
-):
-    """Guard for #121's hard constraint: the small doc-type boost must
-    NOT flip a genuinely higher-scoring implementation file below a
-    README.
-
-    The fixture's ``build.rs`` is keyword-dense and out-scores the
-    sparse README intra-shard by far more than the ~15% boost. After
-    the boost is applied the implementation file must still out-rank
-    the README — i.e. the boost only re-orders near-tied candidates,
-    never a wide-margin winner.
-    """
-    # additive-physics pin (#256): the #121 doc-type boost is a FIXED 1.15x
-    # multiplier whose "only re-orders near-tied candidates" invariant holds
-    # only on additive/BM25-scale per-shard scores (wide keyword-density
-    # margins). Production per-shard Genomes run rrf (config.retrieval.fusion_mode
-    # fanned via open_read_source -> ShardRouter -> per-shard Genome); RRF
-    # rank-fusion compresses the impl-vs-README margin to near-zero, so the
-    # 1.15x boost becomes decisive and flips the keyword-dense impl file BELOW
-    # the README (README 3.49 > impl 3.04) — a real prod-relevant #121
-    # regression under the rrf default. tracked in #264.
-    router = ShardRouter(doc_type_boost_setup["main_path"], fusion_mode="additive")
-    try:
-        results = router.query_genes(
-            domains=["acme"], entities=["binary"], max_genes=10,
-        )
-        ids = [g.gene_id for g in results]
-        scores = router.last_query_scores
-        readme_id = doc_type_boost_setup["readme_id"]
-        impl_id = doc_type_boost_setup["impl_id"]
-
-        assert impl_id in ids and readme_id in ids, (
-            "both the implementation file and the README must be "
-            "candidates for the guard to be meaningful"
-        )
-        # The keyword-dense implementation file still wins despite the
-        # README's doc-type boost — no regression on the "gold is a
-        # deep implementation file" case.
-        assert scores[impl_id] > scores[readme_id], (
-            f"doc-type boost regressed an implementation-file query: "
-            f"impl={scores[impl_id]} README={scores[readme_id]}"
-        )
-        assert ids.index(impl_id) < ids.index(readme_id), (
-            "keyword-dense implementation file must out-rank the README"
-        )
-    finally:
-        router.close()
-
 
 def test_doc_type_boost_skipped_on_single_shard_path(two_shard_setup):
     """The #121 boost must NOT fire on the single-shard fast path.

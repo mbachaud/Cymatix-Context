@@ -14,8 +14,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from cymatix_context.api import CymatixSession
 from cymatix_context.schemas import (
     ChromatinState,
@@ -150,55 +148,13 @@ def test_refresh_targets_default_task_type_is_edit():
 # ── neighbors ────────────────────────────────────────────────────────
 
 
-def test_neighbors_empty_when_codec_missing():
-    """If the SEMA codec didn't initialize (e.g. `embeddings` extra not
-    installed), we return [] rather than raise — the CLI surface relies
-    on this so a fresh install doesn't crash on `cymatix neighbors`."""
+def test_neighbors_is_always_empty_and_touches_nothing():
+    """SEMA neighbor search was removed (#593): the method stays for API
+    compatibility, returns [] and never reads the store."""
     mgr = MagicMock()
-    mgr._sema_codec = None
-    sess = _make_session(mgr)
-    assert sess.neighbors("test") == []
-
-
-def test_neighbors_empty_when_no_embeddings_in_genome():
-    mgr = MagicMock()
-    mgr._sema_codec = MagicMock()
-    mgr.genome.read_conn.execute.return_value.fetchall.return_value = []
     sess = _make_session(mgr)
     assert sess.neighbors("test", k=5) == []
-
-
-def test_neighbors_sorts_by_similarity_desc():
-    """The cosine-similarity tuple is sorted descending; top-k truncates."""
-    mgr = MagicMock()
-    codec = MagicMock()
-    codec.encode.return_value = [1.0, 0.0]
-    # Three genes — manager's similarity returns a different score per call.
-    codec.similarity.side_effect = [0.3, 0.9, 0.6]
-    mgr._sema_codec = codec
-
-    # sqlite rows are dict-indexable; emulate with a list of dicts.
-    class Row(dict):
-        def __getitem__(self, k):
-            return super().__getitem__(k)
-
-    rows = [
-        Row(gene_id="gene-A", embedding="[1.0, 0.1]"),
-        Row(gene_id="gene-B", embedding="[1.0, 0.2]"),
-        Row(gene_id="gene-C", embedding="[1.0, 0.3]"),
-    ]
-    mgr.genome.read_conn.execute.return_value.fetchall.return_value = rows
-
-    def _get_gene(gid):
-        return _make_gene(gene_id=gid, content=f"content of {gid}")
-
-    mgr.genome.get_doc.side_effect = _get_gene  # R3 Stage C canonical
-
-    sess = _make_session(mgr)
-    out = sess.neighbors("query", k=2)
-    assert [n["gene_id"] for n in out] == ["gene-B", "gene-C"]
-    assert out[0]["sema_cos_sim"] == pytest.approx(0.9)
-    assert out[0]["path"] == "cymatix_context/splice.py"
+    mgr.genome.read_conn.execute.assert_not_called()
 
 
 def test_open_session_honors_cymatix_config_env(monkeypatch, tmp_path):
@@ -245,26 +201,3 @@ def test_open_session_honors_cymatix_config_env(monkeypatch, tmp_path):
     api._DEFAULT_MANAGER = None
 
 
-def test_neighbors_skips_malformed_embedding_row():
-    """A row whose embedding column is non-JSON gets logged + skipped;
-    the rest of the result still comes back."""
-    mgr = MagicMock()
-    codec = MagicMock()
-    codec.encode.return_value = [1.0]
-    codec.similarity.return_value = 0.5
-    mgr._sema_codec = codec
-
-    class Row(dict):
-        def __getitem__(self, k):
-            return super().__getitem__(k)
-
-    rows = [
-        Row(gene_id="gene-A", embedding="this is not json"),
-        Row(gene_id="gene-B", embedding="[1.0, 0.0]"),
-    ]
-    mgr.genome.read_conn.execute.return_value.fetchall.return_value = rows
-    mgr.genome.get_doc.side_effect = lambda gid: _make_gene(gene_id=gid)  # R3 Stage C canonical
-
-    sess = _make_session(mgr)
-    out = sess.neighbors("q", k=10)
-    assert [n["gene_id"] for n in out] == ["gene-B"]

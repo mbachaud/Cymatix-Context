@@ -12,8 +12,7 @@ real definition in ``knowledge_store.py``; ``Genome`` is the legacy
 alias declared there in R3 Stage A).
 
 The shim re-exports every non-dunder name, which covers historically-
-imported private helpers like ``_kv_keys_from_list`` (used by
-``scripts/backfill_path_key_index.py``).
+imported private (underscore) helpers.
 
 SQL table and column names (``genes``, ``gene_id``, ``gene_attribution``,
 ``harmonic_links``, ``chromatin``, ``promoter``, ``epigenetics``,

@@ -228,7 +228,7 @@ def _order(genes):
 def test_default_no_override_still_inverts_like_global():
     """No override (None) is byte-identical to the store's global combinator:
     the DEFECT-1 authority inversion still fires (auth_b outranks auth_a)."""
-    g = _new_store(_defect1_corpus(), fusion_mode="rrf")  # global == "additive"
+    g = _new_store(_defect1_corpus())  # global == "additive"
     try:
         ids = _order(g.query_genes(
             domains=["alpha"], entities=[], max_genes=12, read_only=True,
@@ -247,7 +247,7 @@ def test_per_query_override_off_reaches_combine_rerank():
     """An ``off`` override for THIS call flips to pure fused — the inversion
     disappears (auth_a outranks auth_b) — while the store's global stays
     additive (a second default call still inverts)."""
-    g = _new_store(_defect1_corpus(), fusion_mode="rrf")
+    g = _new_store(_defect1_corpus())
     try:
         off_ids = _order(g.query_genes(
             domains=["alpha"], entities=[], max_genes=12, read_only=True,
@@ -265,7 +265,7 @@ def test_per_query_override_off_reaches_combine_rerank():
 
 
 def test_per_query_override_eps_band_also_reaches_store():
-    g = _new_store(_defect1_corpus(), fusion_mode="rrf")
+    g = _new_store(_defect1_corpus())
     try:
         ids = _order(g.query_genes(
             domains=["alpha"], entities=[], max_genes=12, read_only=True,
@@ -390,7 +390,6 @@ def _seeded_manager(rerank_map: dict, classifier_enabled: bool = True):
         genome=GenomeConfig(path=":memory:", cold_start_threshold=5),
         classifier=ClassifierConfig(enabled=classifier_enabled),
         retrieval=RetrievalConfig(
-            fusion_mode="rrf",
             dense_embedding_enabled=False,   # force the plain query_docs seam
             rerank_combinator_by_class=rerank_map,
         ),

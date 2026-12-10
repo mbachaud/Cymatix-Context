@@ -62,8 +62,6 @@ REQUIRED_CALLER_SURFACE = frozenset({
 
     # Retrieval API
     "query_docs",
-    "query_docs_ann",
-    "query_cold_tier",
     "get_doc",
     "get_source_documents",
     "get_gene",  # back-compat alias for get_doc; helpers.py reads via this name
@@ -73,19 +71,10 @@ REQUIRED_CALLER_SURFACE = frozenset({
     "last_query_scores",
 
     # Internal flags read by context_manager._retrieve
-    "_dense_embedding_enabled",
     "_entity_graph_retrieval_enabled",
     "_last_query_scores_lock",
 
-    # SEMA cache (admin + invalidation paths)
-    "_sema_cache",
-    "_build_sema_cache",
-    "invalidate_sema_cache",
-    # #339 rider: /admin/sema/rebuild and /admin/reload now invalidate the
-    # cold-tier cache beside the hot one, so the adapter must expose it
-    # (no-op — cold-tier state is per-shard in V1).
-    "invalidate_cold_sema_cache",
-    "_invalidate_dense_matrix",
+    # (The SEMA cache and cold-tier surface went with SEMA, #593.)
 
     # Document write surface (no-ops on adapter, but must exist)
     "upsert_doc",
@@ -107,7 +96,6 @@ REQUIRED_CALLER_SURFACE = frozenset({
     "stats",
     "health_summary",
     "health_history",
-    "get_calibration_provenance",
 })
 
 
@@ -135,11 +123,10 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
 
     # KnowledgeStore-internal constructor parameters / config snapshots —
     # the adapter holds these on its per-shard Genomes instead.
-    "synonym_map", "sema_codec", "splade_enabled", "entity_graph",
+    "synonym_map", "splade_enabled", "entity_graph",
     "sr_enabled", "sr_gamma", "sr_k_steps", "sr_weight", "sr_cap",
-    "seeded_edges_enabled", "read_only", "_threshold_dim_warned",
-    "_dense_pool_size", "_dense_recall_enabled", "ann_similarity_threshold",
-    "_reader", "_fusion_mode", "_calibration_provenance",
+    "seeded_edges_enabled", "read_only",
+    "_reader", "_fusion_mode",
 
     # Perf slice 1 (W0.3): writer-connection commit trace hook + its
     # (re)installer — the V1 adapter has no single writer connection to
@@ -184,7 +171,7 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
 
     # Internal builders / loaders that only make sense on a single .db.
     "make_gene_id", "_load_genes_by_ids", "_score_query",
-    "_apply_promoter_tier", "_apply_dense_recall", "_apply_entity_graph",
+    "_apply_promoter_tier", "_apply_entity_graph",
     "_apply_co_activation_lift", "_apply_seeded_edges_lift",
     "_apply_tcm_bonus", "_apply_freshness_gate", "_pack_codons",
     "_open_reader", "_close_reader", "_path_to_kv",
@@ -194,14 +181,13 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "_shortlist_scope_set", "_backfill_scoped_contribs", "_compact_tiers_possible",
     "_auto_link_by_entity", "_bm25_candidate_set", "_compact_row_to_gene",
     "_expand_by_entity_graph", "_expand_coactivated", "_expand_terms",
-    "_get_dense_codec", "_get_effective_ann_threshold",
     # Issue #260: per-shard RRF gate resolver. Called on `self` inside each
     # per-shard KnowledgeStore.query_genes; the adapter's read path fuses via
     # the ShardRouter's own (ungated) Fuser, so it never resolves this.
     "_rrf_gate_params",
     # Issue #341: pre-cap cross-encoder rerank helpers. Same shape as
     # _rrf_gate_params above — called on `self` inside each per-shard
-    # KnowledgeStore's query_docs / query_docs_ann, so the rerank happens
+    # KnowledgeStore's query_docs, so the rerank happens
     # per shard before the router's cross-shard merge. The adapter never
     # scores pairs itself.
     "_rerank_effective", "_score_rerank",
@@ -225,11 +211,6 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # FTS / KV / indexing helpers that operate on a single .db file's
     # internal tables.
     "rebuild_fts", "rebuild_path_kv_index", "rebuild_entity_graph",
-    "rebuild_dense_matrix", "_dense_matrix", "_ensure_dense_matrix",
-    # Tier-0 PR-1 (2026-05-16): inline dense-vector encode at ingest.
-    # Write-path helper on the per-shard Genome only — the adapter's
-    # upsert_doc is a no-op, so it never encodes.
-    "_encode_dense_v2_blob",
 
     # #182 cross-shard global-IDF lexical re-score. Per-shard helpers the
     # ShardRouter calls DIRECTLY on each Genome (not through the adapter):
@@ -237,15 +218,6 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # to recompute its candidates' BM25 lexical sub-score with the injected
     # global IDF. No adapter fan-out — they operate on one .db's FTS index.
     "rescore_lexical_global_idf", "_ensure_fts_vocab",
-
-    # Dense recall — per-shard, no cross-shard fan-out in V1.
-    "query_docs_dense_recall", "query_genes_dense_recall",
-
-    # Cold-tier internals — adapter exposes query_cold_tier as a no-op
-    # but the underlying state is per-shard. (invalidate_cold_sema_cache
-    # moved to REQUIRED_CALLER_SURFACE — #339 rider: routes_admin calls it.)
-    "_cold_tier_enabled", "_cold_tier_k", "_cold_tier_min_cosine",
-    "_build_cold_sema_cache",
 
     # Schema / DDL — handled at shard creation time, not at adapter time.
     "_ensure_schema", "_apply_indexes", "ddl_version",
@@ -258,7 +230,7 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "apply_density_gate", "compute_density_score", "corpus_size",
     "_invalidate_corpus_size",  # corpus_size's own write-path invalidator
     "emit_wal_health_gauges", "get_relations", "store_relation",
-    "mark_verified", "upsert_calibration", "reassemble",
+    "mark_verified", "reassemble",
 })
 
 
@@ -293,11 +265,11 @@ def test_adapter_path_property_returns_main_path(adapter, empty_main_db):
     assert adapter.path == empty_main_db
 
 
-def test_adapter_dense_and_entity_graph_flags_default_off(adapter):
-    """``context_manager._retrieve`` gates ANN-dense + entity-graph paths
-    on these flags. Adapter defaults them off so the legacy non-ANN
-    branch runs (which is what the router actually supports in V1)."""
-    assert adapter._dense_embedding_enabled is False
+def test_adapter_entity_graph_flag_default_off(adapter):
+    """``context_manager._retrieve`` reads the entity-graph flag off the
+    genome. The adapter defaults it off (what the router supports in V1).
+    The dense flag it used to mirror went with BGE-M3 (#593)."""
+    assert not hasattr(adapter, "_dense_embedding_enabled")
     assert adapter._entity_graph_retrieval_enabled is False
 
 
@@ -468,9 +440,17 @@ def test_adapter_covers_full_knowledgestore_surface(adapter):
     ``last_query_scores``, ...) that never show up in
     ``dir(KnowledgeStore)`` (the class) — check 2 alone would miss them.
     """
+    # Per-request retrieval-profile knobs (retrieval/profiles.py) are
+    # per-store instance state declared as class-level descriptors so a
+    # profile can override them; they were instance-only (absent from
+    # dir(KnowledgeStore)) before. The adapter never reads them: each
+    # per-shard KnowledgeStore does, under the same active profile.
+    from cymatix_context.retrieval.profiles import ProfiledKnob
+
     ks_surface = {
         name for name in dir(KnowledgeStore)
         if not name.startswith("__")
+        and not isinstance(getattr(KnowledgeStore, name, None), ProfiledKnob)
     }
     full_surface = ks_surface | REQUIRED_CALLER_SURFACE
     adapter_surface = {

@@ -64,7 +64,6 @@ if TYPE_CHECKING:  # the manager module stays a late import (see open_session)
     from .context_manager import IngestManyResult
 
 from .config import CymatixConfig
-from .backends.sema_codec import decode_embedding
 from .schemas import (
     ContextItem,
     ContextPacket,
@@ -249,7 +248,8 @@ class CymatixSession:
                maps to ``"condensed"``. ``None`` = let the classifier pick.
             downstream_model: Hint for MoE/small-model detection at the
                compression layer. Pass-through to ``build_context``.
-            include_cold: Per-call override for cold-tier retrieval.
+            include_cold: Accepted for compatibility and ignored (the cold
+               tier was removed with SEMA in #593).
             caller_model_class: Render-branch selector (Stage 5).
                One of {"generic", "small_moe", "frontier"}.
             ignore_delivered: Skip the "already delivered this session"
@@ -268,7 +268,6 @@ class CymatixSession:
         cw: ContextWindow = self._manager.build_context(
             query=text,
             downstream_model=downstream_model,
-            include_cold=include_cold,
             session_id=self.session_id,
             ignore_delivered=ignore_delivered,
             read_only=not learn,
@@ -470,63 +469,14 @@ class CymatixSession:
         ).refresh_targets)
 
     def neighbors(self, query: str, *, k: int = 10) -> List[Dict[str, Any]]:
-        """Top-k SEMA neighbors for ``query``.
+        """Kept for compatibility: always ``[]``.
 
-        Returns a list of ``{gene_id, sema_cos_sim, preview, path}``
-        dicts — the same shape the ``/debug/neighbors`` HTTP endpoint
-        and the ``cymatix_neighbors`` MCP tool emit. Read-only.
-
-        Returns an empty list when the SEMA codec is unavailable
-        (e.g. the ``embeddings`` extra is not installed, or no genes
-        have embeddings yet). Callers can distinguish "no neighbors"
-        from "codec missing" by checking ``stats().total_genes``.
+        This was a top-k SEMA vector search (the ``/debug/neighbors``
+        endpoint and the ``cymatix_neighbors`` MCP tool share it). SEMA was
+        removed in #593 (last tree with it: tag tombstone/encoders-v0.13.1).
         """
-        import json as _json
-
-        codec = getattr(self._manager, "_sema_codec", None)
-        if codec is None:
-            return []
-
-        rows = self._manager.genome.read_conn.execute(
-            "SELECT gene_id, embedding FROM genes "
-            "WHERE embedding IS NOT NULL AND chromatin < 2 "
-            "LIMIT 20000"
-        ).fetchall()
-        if not rows:
-            return []
-
-        q_vec = codec.encode(query)
-        scored: List[tuple] = []
-        for r in rows:
-            try:
-                vec = decode_embedding(r["embedding"])
-            except (TypeError, ValueError, _json.JSONDecodeError):
-                # Skip rows whose embedding column is malformed; never
-                # silent — log once at warning so the operator can
-                # spot a corrupted ingest.
-                log.warning(
-                    "neighbors: skipping gene %s with malformed embedding",
-                    r["gene_id"],
-                )
-                continue
-            scored.append((codec.similarity(q_vec, vec), r["gene_id"]))
-        scored.sort(key=lambda x: x[0], reverse=True)
-
-        out: List[Dict[str, Any]] = []
-        for sim, gid in scored[:k]:
-            g = self._manager.genome.get_doc(gid)
-            if g is None:
-                continue
-            path = None
-            if g.promoter and g.promoter.metadata:
-                path = g.promoter.metadata.get("path")
-            out.append({
-                "gene_id": gid,
-                "sema_cos_sim": round(float(sim), 4),
-                "preview": (g.content or "")[:160],
-                "path": path,
-            })
-        return out
+        del query, k
+        return []
 
     # ── Replication surface (v1.1) ──────────────────────────────────
 
@@ -715,7 +665,7 @@ def refresh_targets(
 
 
 def neighbors(query_text: str, *, k: int = 10) -> List[Dict[str, Any]]:
-    """One-shot module-level SEMA neighbors lookup."""
+    """One-shot neighbors lookup; always ``[]`` since SEMA was removed (#593)."""
     return open_session().neighbors(query_text, k=k)
 
 

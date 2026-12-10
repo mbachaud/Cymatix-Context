@@ -128,7 +128,7 @@ def test_rerank_seam_republishes_this_threads_scores_not_a_foreign_map():
         return [float(len(texts) - i) for i in range(len(texts))][::-1]
 
     store = KnowledgeStore(
-        path=":memory:", fusion_mode="rrf", rerank_enabled=True, rerank_depth=20,
+        path=":memory:", rerank_enabled=True, rerank_depth=20,
         rerank_scorer=scorer,
     )
     holder["store"] = store

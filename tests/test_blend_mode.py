@@ -4,15 +4,15 @@ The blend layer (``cymatix_context/scoring/blend.py``) runs three post-fusion
 refiners — cymatics (``* 0.5``), harmonic_bin (``* 1.5``), TCM
 (``BONUS_WEIGHT = 0.3``) — that mutate ``genome.last_query_scores`` on an
 unspecified score scale (audit §2d, class d) and contaminate the ``[know]``
-logistic that reads the mutated map. ``[retrieval] blend_mode`` exposes three
+logistic that reads the mutated map. ``[retrieval] blend_mode`` exposes two
 modes. GRADUATED 2026-07-13 (serving-profile receipt,
 ``docs/research/2026-07-12-blend-serving-receipt.md``): the default is now
-``"scale_relative"``. ``"legacy"`` remains available and BYTE-IDENTICAL to the
-pre-knob additive blend for anyone who sets it explicitly.
+``"scale_relative"``. The additive ``"legacy"`` blend was removed in #593
+PR F (a config that names it runs scale_relative and warns once).
 
 Test families:
   1. ``_scale_relative_multiplier`` unit correctness (the exact mapping),
-  2. legacy byte-identity (golden == the additive formula master runs),
+  2. (legacy byte-identity went with the legacy blend, #593 PR F),
   3. off leaves ``last_query_scores`` untouched + candidates pure-fused,
      and the non-scoring truncation side effect still runs,
   4. scale_relative is order-preserving under uniform rescale of inputs
@@ -130,37 +130,10 @@ def test_scale_relative_preserves_signal_ratios():
     assert cy == pytest.approx((0.5 / 0.3) * tc)
 
 
-# ═══ 2. legacy byte-identity ══════════════════════════════════════════
-
-
-def test_legacy_is_byte_identical_additive_blend(monkeypatch):
-    """legacy reproduces master's inline formula exactly:
-        scores[g] = scores.get(g, 0) + flux(g) * 0.5
-    Golden is computed with the SAME arithmetic, so equality is byte-level.
-    """
-    base = {"a": 10.0, "b": 8.0, "c": 6.0}
-    flux_map = {"a": 1.0, "b": 0.4, "c": 0.8}
-    _patch_cymatics(monkeypatch, flux_map)
-
-    genome = _FakeGenome(base)
-    cands = [_FakeGene("a"), _FakeGene("b"), _FakeGene("c")]
-    out, contrib = _cymatics_only(genome, cands, blend_mode="legacy")
-
-    expected = {g: base[g] + flux_map[g] * 0.5 for g in base}
-    assert genome.last_query_scores == expected            # bitwise dict equality
-    # sorted desc by the blended score.
-    assert [g.gene_id for g in out] == sorted(expected, key=lambda g: -expected[g])
-    # refiner_contrib records the raw bonus per gene.
-    for g in base:
-        assert contrib[g]["cymatics"] == pytest.approx(flux_map[g] * 0.5)
-
-
 def test_default_blend_mode_is_scale_relative_on_missing_kwarg(monkeypatch):
     """Omitting blend_mode entirely == scale_relative, the shipped default
     path since the 2026-07-13 graduation (serving-profile receipt,
-    docs/research/2026-07-12-blend-serving-receipt.md). Pass
-    blend_mode="legacy" explicitly to get the pre-graduation additive
-    behavior back (see test_legacy_is_byte_identical_additive_blend above).
+    docs/research/2026-07-12-blend-serving-receipt.md).
     """
     base = {"a": 5.0, "b": 5.0}
     flux_map = {"a": 1.0, "b": 0.0}          # bonus a=0.5 -> multiplier 1.05
@@ -212,14 +185,10 @@ def test_off_still_truncates_to_max_genes(monkeypatch):
 # ═══ 4. scale_relative order-invariance under uniform rescale ═════════
 
 
-@pytest.mark.parametrize("mode,should_be_stable", [
-    ("scale_relative", True),
-    ("legacy", False),
-])
-def test_uniform_rescale_order_stability(monkeypatch, mode, should_be_stable):
+def test_uniform_rescale_order_stability(monkeypatch):
     """scale_relative preserves the emitted order under uniform rescale of the
-    input scores; legacy (fixed additive bonus) does NOT — it flips as the
-    score scale shifts. This is the invariance that motivates the mode.
+    input scores (a fixed additive bonus, the removed legacy blend, flipped as
+    the score scale shifted). This is the invariance that motivates the mode.
     """
     # a: max cymatics signal but slightly lower base; b: no signal, higher base.
     flux_map = {"a": 1.0, "b": 0.0}          # bonus a=0.5, b=0.0
@@ -229,14 +198,11 @@ def test_uniform_rescale_order_stability(monkeypatch, mode, should_be_stable):
     for c in (1.0, 10.0, 100.0):
         genome = _FakeGenome({"a": 1.0 * c, "b": 1.3 * c})
         cands = [_FakeGene("a"), _FakeGene("b")]
-        out, _ = _cymatics_only(genome, cands, blend_mode=mode)
+        out, _ = _cymatics_only(genome, cands, blend_mode="scale_relative")
         orders.add(tuple(g.gene_id for g in out))
 
-    if should_be_stable:
-        assert len(orders) == 1                          # order invariant
-        assert orders == {("b", "a")}                    # b's higher base wins at every scale
-    else:
-        assert len(orders) > 1                           # legacy flips across scales
+    assert len(orders) == 1                          # order invariant
+    assert orders == {("b", "a")}                    # b's higher base wins at every scale
 
 
 def test_scale_relative_multiplies_rather_than_adds(monkeypatch):
@@ -263,7 +229,7 @@ def test_config_default_blend_mode_is_scale_relative():
     delivery inverts on all 6 serving cells despite zeroing inversions.
     """
     assert RetrievalConfig().blend_mode == "scale_relative"
-    assert VALID_BLEND_MODES == ("legacy", "scale_relative", "off")
+    assert VALID_BLEND_MODES == ("scale_relative", "off")
 
 
 def test_blend_mode_layer_defaults_agree():
@@ -310,26 +276,14 @@ def test_unknown_blend_mode_raises_in_pure_function():
         )
 
 
-def test_legacy_blend_mode_emits_deprecation_warning(caplog):
-    """``blend_mode="legacy"`` is DEPRECATED-FOR-REMOVAL (2026-07-13 council
-    3/3 CONCUR, follow-up to the PR #282 serving-profile default flip to
-    scale_relative). Explicit selection warns once at construction
-    (``RetrievalConfig.__post_init__`` — the config-load seam; mirrors the
-    ``[ribosome] device`` shim pattern in
-    ``tests/test_config.py::test_ribosome_device_deprecation_warning``).
-    The shipped default (``scale_relative``) stays silent.
-    """
-    with caplog.at_level("WARNING", logger="cymatix_context.config"):
-        RetrievalConfig(blend_mode="legacy")
-    assert any(
-        "blend_mode" in rec.message.lower() and "deprecated" in rec.message.lower()
-        for rec in caplog.records
-    )
-
-    caplog.clear()
-    with caplog.at_level("WARNING", logger="cymatix_context.config"):
-        RetrievalConfig()  # default: scale_relative
-    assert not any("blend_mode" in rec.message.lower() for rec in caplog.records)
+def test_legacy_blend_mode_is_refused_by_the_pure_function():
+    """#593 PR F: "legacy" is no longer a blend mode. Config load maps it
+    to scale_relative (tests/test_retired_knobs.py); a direct caller that
+    still passes it gets the unknown-mode ValueError."""
+    with pytest.raises(ValueError, match="blend_mode"):
+        apply_candidate_refiners(
+            "q", [], 4, genome=_FakeGenome({}), blend_mode="legacy",
+        )
 
 
 def test_unknown_blend_mode_raises_at_manager_construction(tmp_path):

@@ -17,7 +17,7 @@ exclude = [
 
 [project]
 name = "cymatix-context"
-version = "0.13.3"
+version = "0.14.0"
 description = "Same query, same answer: deterministic RAG for agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -67,11 +67,20 @@ Issues = "https://github.com/mbachaud/Cymatix-Context/issues"
 # + /context/packet with genome-local retrieval. Add extras as you turn
 # on specific features.
 accel = ["orjson>=3.9"]
-embeddings = ["numpy", "sentence-transformers"]
-# EmbeddingGemma 2 as the dense model (`[retrieval] dense_model =
-# "google/embeddinggemma-2"`): its checkpoint needs these floors, and its
-# processor imports torchvision even for the text-only load.
-gemma = ["numpy", "sentence-transformers>=6.1.0", "transformers>=5.19.0", "torchvision"]
+# PLR query-confidence head ([plr] enabled = true ships on): fusion_plr
+# imports numpy + joblib, and the pickled model needs scikit-learn to load.
+# Without these the head turns itself off and /context/packet carries no
+# plr_confidence.
+plr = ["numpy", "joblib", "scikit-learn"]
+# In-process cross-encoder rerank ([retrieval] rerank_enabled with a neural
+# rerank_model, backends/rerank_backend.py). The shipped model-free
+# "coverage" rerank needs neither. Same libraries as [nli].
+rerank = ["torch>=2.0", "transformers>=4.30"]
+# DEPRECATED alias, kept for one release (#593). It used to pull
+# sentence-transformers for the BGE-M3 / SEMA encoders, which were removed
+# from 0.14.0; it now installs [plr] + [rerank], i.e. what it gave you
+# minus the retired encoder library. Use those extras by name instead.
+embeddings = ["numpy", "joblib", "scikit-learn", "torch>=2.0", "transformers>=4.30"]
 # spacy floor tracks the en_core_web_sm pipeline build the docs and setup
 # script install (3.8.0, see docs/SETUP.md). The pipeline itself is a
 # separate artifact that pip never pulls in (#313).
@@ -83,10 +92,8 @@ cpu = ["spacy>=3.8", "preshed!=3.0.14"]
 # Codex, Gemini CLI, and Antigravity integration). Core install does NOT pull
 # this; add the extra if you are an MCP host operator.
 mcp = ["mcp>=2,<3"]
-# NLI / DeBERTa cross-encoder backends — only needed when
-# `[ribosome] backend = "deberta"` or relation-graph NLI is enabled.
-# `embeddings` already transitively pulls torch via sentence-transformers,
-# so this is just the standalone path.
+# NLI / DeBERTa backends: only needed when `[ribosome] backend = "deberta"`
+# or relation-graph NLI is enabled. Same libraries as [rerank].
 nli = ["torch>=2.0", "transformers>=4.30"]
 # OpenTelemetry observability — traces + metrics + logs via OTLP gRPC.
 # Required only when `CYMATIX_OTEL_ENABLED=1`; core cymatix runs without them.
@@ -138,11 +145,12 @@ dev = [
 ]
 # `all` covers the full feature surface minus contributor-only extras
 # (dev) and the LGPL launcher-tray variant. Dep bulk dominated by
-# sentence-transformers + torch + spacy + tree-sitter + headroom-ai.
+# torch + spacy + tree-sitter + headroom-ai.
 all = [
     "orjson>=3.9",
     "numpy",
-    "sentence-transformers",
+    "joblib",
+    "scikit-learn",
     "spacy>=3.8",
     "preshed!=3.0.14",  # see the cpu extra
     "mcp>=2,<3",
@@ -186,7 +194,7 @@ markers = [
     "requires_rocm: opt-in test that needs ROCm-capable hardware (gated by CYMATIX_TEST_ROCM=1)",
     "requires_real_cuda: opt-in test that needs real CUDA hardware (gated by CYMATIX_TEST_CUDA=1)",
     "requires_mps: test that runs only on macOS with MPS-capable hardware",
-    "slow: end-to-end test that loads SPLADE / spaCy and takes 10+ seconds",
+    "slow: end-to-end test that loads spaCy and takes 10+ seconds",
     "concurrency: multi-thread/process correctness test (liveness + no torn writes; never asserts absolute latency)",
     "perf: dev-box perf measurement; excluded from default CI runs (receipts + ratio gates live in benchmarks/dogfood)",
 ]

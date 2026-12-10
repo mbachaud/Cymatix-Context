@@ -108,15 +108,14 @@ def test_one_bad_item_does_not_stop_the_rest(tmp_path, monkeypatch):
 
 
 @requires_spacy_model
-def test_encoders_on_falls_back_to_serial(tmp_path, monkeypatch):
-    """Encoders are per-process models; with one on, ingest_many stays serial (same results)."""
+def test_no_ingest_encoder_blocks_parallel_tagging(tmp_path, monkeypatch):
+    """The last ingest-time encoder (SEMA) was removed in #593, so the CPU
+    tagger backend alone decides whether ingest_many may run workers."""
     monkeypatch.setenv("CYMATIX_DISABLE_LEARN", "1")
-    items = _items(tmp_path / "docs")[:3]
     m = _manager(tmp_path, "p")
     try:
-        monkeypatch.setattr(m, "_get_dense_codec", lambda: object())
-        monkeypatch.setattr(m, "_parallel_ingest_possible", m._parallel_ingest_possible)
-        assert m._parallel_ingest_possible() is False
+        assert not hasattr(m, "_sema_codec")
+        assert m._parallel_ingest_possible() is True
     finally:
         m.close()
 

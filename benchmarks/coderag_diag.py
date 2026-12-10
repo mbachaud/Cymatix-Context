@@ -147,7 +147,7 @@ def cymatix_scores(cymatix, query, n_corpus):
     )
     cands = cymatix._retrieve(
         dom, ent, n_corpus,
-        query_text=query, include_cold=None,
+        query_text=query,
         party_id="default", use_harmonic=False, use_sr=False,
     )
     cands, _ = cymatix._apply_candidate_refiners(

@@ -270,33 +270,6 @@ def test_shard_router_records_fanout_and_discrimination(tmp_path, monkeypatch):
     assert [v for v, _ in discrimination.calls] == [1.0, 0.0]
 
 
-def test_dense_cosine_recorded_on_hot_merge(tmp_path, monkeypatch):
-    from cymatix_context.genome import Genome
-    from tests.conftest import make_gene
-
-    genome = Genome(str(tmp_path / "genome.db"))
-    try:
-        gene = make_gene("auth uses jwt tokens", domains=["auth"])
-        genome.upsert_gene(gene, apply_gate=False)
-
-        rec = _CounterRecorder()
-        monkeypatch.setattr(
-            "cymatix_context.telemetry.dense_cosine_histogram", lambda: rec
-        )
-        monkeypatch.setattr(genome, "_dense_embedding_enabled", True)
-        monkeypatch.setattr(
-            genome,
-            "query_docs_dense_recall",
-            lambda *a, **kw: [(gene.gene_id, 0.42)],
-        )
-
-        genome.query_docs(domains=["auth"], entities=[])
-    finally:
-        genome.close()
-
-    assert (0.42, {"arm": "hot"}) in rec.calls
-
-
 # ---------------------------------------------------------------------------
 # 3. Dashboards reference only real instruments (phantom killer)
 # ---------------------------------------------------------------------------

@@ -47,6 +47,15 @@
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.
+- `retrieval_profile` (experimental, on `/context`, its packet shortcut and
+  `/context/packet`) runs this one request with a named
+  `[retrieval_profiles.<name>]` bundle of query-time knobs (see
+  [Configuration](Configuration)). Omitted, `""` or `"default"` is the
+  unchanged path. An unknown name returns **400** with
+  `{"error": ..., "allowed": [...]}`. A named profile is echoed as
+  `metadata.retrieval_profile` on `/context` and `retrieval_profile` on the
+  packet routes, and its deliveries are elided only against that profile's
+  own earlier deliveries.
 
 ## Ingestion and maintenance
 
@@ -62,7 +71,7 @@
 | `POST /admin/reload` / `POST /admin/shutdown` | Reload config / stop the process |
 | `GET /admin/components` | Per-component load state — `idle (not loaded)` vs loaded, which is how you confirm `[hardware] lazy_encoders` is doing its job |
 | `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`) and `genome` (`path`, `total_genes`). What a benchmark or `cymatix compare` receipt cites (0.11.0) |
-| `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, cold tier) |
+| `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, demoted out of default retrieval) |
 | `POST /sync/rescan` | Run one delta-sync pass now and return its report. Body `{"allow_mass_delete": true}` confirms a bulk delete the mass-delete guard held back. `{"enabled": false}` when `[sync]` is off (0.11.0) |
 
 - Every route in this group is behind the admin dependency: with
@@ -95,11 +104,11 @@
 
 | Endpoint | What it does |
 |---|---|
-| `GET /health` | Readiness and provenance: `status` (`ok` / `degraded`), package `version`, `pid`, compressor model and backend, cost class, document count, upstream URL with `upstream_reachable` and `upstream_state` (`ok` / `unreachable` / `inactive` — not probed while the compressor is off), a `hardware` block, a `calibration` block (`ann_threshold_mode`, `abstain_mode`, `abstain_classes`), and a `know_calibration` block (`calibrated_at`, `calibrated_on_n`, `stale`) |
+| `GET /health` | Readiness and provenance: `status` (`ok` / `degraded`), package `version`, `pid`, compressor model and backend, cost class, document count, upstream URL with `upstream_reachable` and `upstream_state` (`ok` / `unreachable` / `inactive` — not probed while the compressor is off), a `hardware` block, a `calibration` block (`ann_threshold_mode` — always `"absolute"` from 0.14.0, deprecated, #593 — `abstain_mode`, `abstain_classes`), and a `know_calibration` block (`calibrated_at`, `calibrated_on_n`, `stale`) |
 | `GET /stats` | Corpus metrics — see the key list below. Cheap synchronous read; safe to poll |
 | `GET /genes/{gene_id}` | Single document detail |
 | `GET /documents/{gene_id}` | **Canonical alias of the route above.** Same handler, same response, its own OpenAPI operation id. Added by [#419](https://github.com/mbachaud/Cymatix-Context/pull/419) after the 0.9.1 tag — not on a 0.9.1 wheel |
-| `GET /debug/neighbors` | Top-k SEMA neighbors for a query |
+| `GET /debug/neighbors` | Kept for compatibility: always `{neighbors: [], count: 0}` from 0.14.0 (it was a SEMA vector search; SEMA was removed, [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression |
 | `GET /debug/resonance` | Tier activation profile |
 | `GET /debug/pipeline/recent` | Recent pipeline traces |

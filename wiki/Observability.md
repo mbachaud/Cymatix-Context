@@ -156,8 +156,6 @@ Names below are **verbatim** — they are the query contract.
 | `cymatix_tier_contribution` | histogram | `tier` — score magnitude that signal added |
 | `cymatix_rrf_fused_score` | histogram | none — attribute-less by design; a per-document label would explode cardinality |
 | `cymatix_dense_cosine` | histogram | `arm` ∈ {hot, cold} |
-| `cymatix_pki_candidates` | histogram | none — documents hit by at least one path-key pair |
-| `cymatix_pki_pairs_skipped_total` | counter | none — pairs over the noise cutoff |
 | `cymatix_fingerprint_filtered_total` | counter | `cause` ∈ {floor, cap} |
 | `cymatix_shard_fanout` | histogram | none — shards consulted per routed query |
 | `cymatix_shard_discrimination` | histogram | none — fraction of healthy shards hit |

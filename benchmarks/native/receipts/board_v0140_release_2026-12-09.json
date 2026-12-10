@@ -1,0 +1,1674 @@
+{
+ "row": "2026-12-09-v0140-release-board",
+ "phase1": {
+  "label": "beta after #626/#627, before the #593 removals (fast default only)",
+  "head": "c2fb3f5424d0",
+  "shipped_toml_sha256": "6ac856e66ee5b08cb454a6dd33d84583c49f45f0578cb04864c3a60d19ed29d3",
+  "arm_readback_sha256": "bf72ec2069f846766771960bc428d2476e0e0561505c2697dd10ac33f31b5e9f",
+  "beds": {
+   "locomo": {
+    "baseline": {
+     "metrics": {
+      "n": 2378,
+      "delivered": 0.5630782169890665,
+      "r@1": 0.3137089991589571,
+      "r@3": 0.43860386879730867,
+      "r@12": 0.5634987384356602,
+      "p50_ms": 7.27,
+      "p95_ms": 9.747,
+      "p99_ms": 14.133,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\locomo\\sweep_locomo_baseline_2026-12-09-p1.json",
+      "sha256": "bef8c1ebb4e349615c10aae135d19a265922adacb49697e35bd13fe003b7f419"
+     },
+     "vs 12-08 sweep": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 13,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\locomo\\sweep_locomo_baseline_2026-12-08.json",
+      "ref_sha256": "fc48e40d3ed927d143750d91fbe7b0688c7dfa24e3a0931cb3134dc3b1018ba6"
+     }
+    }
+   },
+   "coderag_solutions": {
+    "baseline": {
+     "metrics": {
+      "n": 663,
+      "delivered": 1.0,
+      "r@1": 0.975867269984917,
+      "r@3": 1.0,
+      "r@12": 1.0,
+      "p50_ms": 6.83,
+      "p95_ms": 8.693,
+      "p99_ms": 10.939,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-09-p1.json",
+      "sha256": "a9ec9c8ebb033c74a9681690b14685b76163c7b79209e86856622e9c5a9ea219"
+     },
+     "vs 12-08 sweep": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-08.json",
+      "ref_sha256": "90de5156b9af2cc8ef74b0140f682750eede2b797ce0af5ba0aec975adf1d9e2"
+     }
+    }
+   },
+   "cosqa": {
+    "baseline": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.496,
+      "r@1": 0.18,
+      "r@3": 0.322,
+      "r@12": 0.498,
+      "p50_ms": 7.981,
+      "p95_ms": 10.871,
+      "p99_ms": 14.665,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-09-p1.json",
+      "sha256": "d121cc135aceab7e7e0cf94efd46d4f21f1b36129d207d3eee2e16e87f0a6b66"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-08.json",
+      "ref_sha256": "6327ebf94463f3ec35f537fa49a89d04bea22976f21ccfce822498dbe9a9d1dc"
+     }
+    }
+   },
+   "coderag_docs": {
+    "baseline": {
+     "metrics": {
+      "n": 709,
+      "delivered": 0.30888575458392104,
+      "r@1": 0.09732016925246827,
+      "r@3": 0.16643159379407615,
+      "r@12": 0.30888575458392104,
+      "p50_ms": 50.544,
+      "p95_ms": 115.387,
+      "p99_ms": 133.949,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-09-p1.json",
+      "sha256": "18c7cd74df7e8584f77801fd627f142b43db133b4ca26c37368517c6a12f6af8"
+     },
+     "vs 12-08 sweep": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 7,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-08.json",
+      "ref_sha256": "13b72033da9d0da25f3b7205fe009e52d272c1ac42d84c9281307e318ae9d865"
+     }
+    }
+   },
+   "financebench": {
+    "baseline": {
+     "metrics": {
+      "n": 150,
+      "delivered": 0.16,
+      "r@1": 0.06,
+      "r@3": 0.08,
+      "r@12": 0.16,
+      "p50_ms": 50.41,
+      "p95_ms": 115.602,
+      "p99_ms": 130.466,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\financebench\\sweep_financebench_baseline_2026-12-09-p1.json",
+      "sha256": "c3c5732488bb5bab45001bd97cf45e2919c513ab3ce763e4b407c064b3c0d284"
+     },
+     "vs 12-08 sweep": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 4,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\financebench\\sweep_financebench_baseline_2026-12-08.json",
+      "ref_sha256": "6f63ad5b1905d3fdabdac8653ecf91e6d80b0fb07603fbfba7970397ded4bb67"
+     }
+    }
+   },
+   "enronqa_v2": {
+    "baseline": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.948,
+      "r@1": 0.662,
+      "r@3": 0.844,
+      "r@12": 0.948,
+      "p50_ms": 35.149,
+      "p95_ms": 152.164,
+      "p99_ms": 185.721,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-09-p1.json",
+      "sha256": "abf663ae837b7a47f2310c0f618b0e59c05f6802506853308b955f8443529796"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 1,
+      "ids_diffs": 9,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-08.json",
+      "ref_sha256": "6f457cf3b12aee1e31845e8cadecc09ad66d42c810b50679703d402b4a36ce49"
+     }
+    }
+   },
+   "swebench": {
+    "baseline": {
+     "metrics": {
+      "n": 489,
+      "delivered": 0.5848670756646217,
+      "r@1": 0.2147239263803681,
+      "r@3": 0.37014314928425357,
+      "r@12": 0.5848670756646217,
+      "p50_ms": 92.259,
+      "p95_ms": 156.542,
+      "p99_ms": 180.508,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\swebench\\sweep_swebench_baseline_2026-12-09-p1.json",
+      "sha256": "1cbc520b763288b0a31c8d300ee0441ae266144685587730ff228c02c65b4f67"
+     },
+     "vs 12-08 sweep": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 2,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\swebench\\sweep_swebench_baseline_2026-12-08.json",
+      "ref_sha256": "c4dcef965638e5a94fdfd71a3302b9a8b27b7c135ff7d4be1d29c08e34f841ae"
+     }
+    }
+   },
+   "muloc": {
+    "baseline": {
+     "metrics": {
+      "n": 680,
+      "delivered": 0.4088235294117647,
+      "r@1": 0.14411764705882352,
+      "r@3": 0.2529411764705882,
+      "r@12": 0.4088235294117647,
+      "p50_ms": 188.3,
+      "p95_ms": 397.205,
+      "p99_ms": 514.308,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\muloc\\sweep_muloc_baseline_2026-12-09-p1.json",
+      "sha256": "70914b69bee2fdd7c9b4853a426a547b27562de6d955d659f25909cb8821f373"
+     },
+     "vs 12-08 sweep": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 3,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\muloc\\sweep_muloc_baseline_2026-12-08.json",
+      "ref_sha256": "15255ec557bf8b0e8aee65ae347e5aa12f155f632175538136a0c030a1bea0b5"
+     }
+    }
+   },
+   "enronqa_padded": {
+    "baseline": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.886,
+      "r@1": 0.51,
+      "r@3": 0.724,
+      "r@12": 0.888,
+      "p50_ms": 106.615,
+      "p95_ms": 835.344,
+      "p99_ms": 1039.43,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-09-p1.json",
+      "sha256": "be685798588550e13b1a1a038aa71cf7f904402b36c1449c67e7f46e0b0d38c9"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 1,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 20,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-08.json",
+      "ref_sha256": "f39127b9356d8b0f3b6a7417ddf2ad9e4eafebcdef1331cb7edd6c6faeb2b748"
+     }
+    }
+   },
+   "erb947k_lean": {
+    "baseline": {
+     "metrics": {
+      "n": 470,
+      "delivered": 0.7702127659574468,
+      "r@1": 0.5255319148936171,
+      "r@3": 0.6680851063829787,
+      "r@12": 0.7702127659574468,
+      "p50_ms": 857.484,
+      "p95_ms": 2125.422,
+      "p99_ms": 2872.331,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-09-p1.json",
+      "sha256": "af9c4de221480fda59c767a88a0e063c3e3d80e237060873046340caaf124124"
+     },
+     "vs 12-08 sweep": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-08.json",
+      "ref_sha256": "6f70411ba92a4048afd0a0ff4a659e1a73cdc7e7f0a68a9dee111a3339842c2f"
+     }
+    }
+   }
+  }
+ },
+ "phase2": {
+  "label": "v0.14.0 candidate: beta after #595-#616 (= beta b4a9d0db tree)",
+  "head": "cd58be34",
+  "shipped_toml_sha256": "f59dfc89ccc777a89a4463eff56bb9bc2b41382fba62b0487e99885ea310b693",
+  "arm_readback_sha256": "92d78c377061757765d4b5ccdd99e7cfaf6164f2e2a202d916815ac7a5fab919",
+  "beds": {
+   "locomo": {
+    "baseline": {
+     "metrics": {
+      "n": 2378,
+      "delivered": 0.5630782169890665,
+      "r@1": 0.3137089991589571,
+      "r@3": 0.43860386879730867,
+      "r@12": 0.5634987384356602,
+      "p50_ms": 7.902,
+      "p95_ms": 11.474,
+      "p99_ms": 14.44,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\locomo\\sweep_locomo_baseline_2026-12-09-p2.json",
+      "sha256": "b36aab3efe3191119459062561deb49efd75c6fc5995ce36133c45daec8eca74"
+     },
+     "vs p1 baseline": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\locomo\\sweep_locomo_baseline_2026-12-09-p1.json",
+      "ref_sha256": "bef8c1ebb4e349615c10aae135d19a265922adacb49697e35bd13fe003b7f419"
+     },
+     "vs 12-08 sweep": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 13,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\locomo\\sweep_locomo_baseline_2026-12-08.json",
+      "ref_sha256": "fc48e40d3ed927d143750d91fbe7b0688c7dfa24e3a0931cb3134dc3b1018ba6"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 2378,
+      "delivered": 0.6375105130361648,
+      "r@1": 0.4621530698065601,
+      "r@3": 0.5744322960470984,
+      "r@12": 0.6379310344827587,
+      "p50_ms": 110.595,
+      "p95_ms": 134.724,
+      "p99_ms": 150.941,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\locomo\\sweep_locomo_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "c2ed855b6a3a346f5393bba24c616802a53ea057f0c578e275b1b55887ed829e"
+     },
+     "vs p1 baseline": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 193,
+      "loss": 16,
+      "p": 0.0,
+      "rank_diffs": 829,
+      "ids_diffs": 2376,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\locomo\\sweep_locomo_baseline_2026-12-09-p1.json",
+      "ref_sha256": "bef8c1ebb4e349615c10aae135d19a265922adacb49697e35bd13fe003b7f419"
+     },
+     "vs 12-08 sweep": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 1,
+      "ids_diffs": 67,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\locomo\\sweep_locomo_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "d63bcff1f08202ec3ec45d2f2b290dea371c90dfd7df8b21adee974d75214d17"
+     },
+     "vs fast default": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 193,
+      "loss": 16,
+      "p": 0.0,
+      "rank_diffs": 829,
+      "ids_diffs": 2376,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 2378,
+      "delivered": 0.6459209419680404,
+      "r@1": 0.4613120269133726,
+      "r@3": 0.5777964676198486,
+      "r@12": 0.6467619848612279,
+      "p50_ms": 148.325,
+      "p95_ms": 609.671,
+      "p99_ms": 756.376,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\locomo\\sweep_locomo_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "8504209036dba93a33eb944d83ba1ca9c1cdbf303ce3415b4d5647692fc53d8b"
+     },
+     "vs p1 baseline": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 223,
+      "loss": 26,
+      "p": 0.0,
+      "rank_diffs": 875,
+      "ids_diffs": 2376,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\locomo\\sweep_locomo_baseline_2026-12-09-p1.json",
+      "ref_sha256": "bef8c1ebb4e349615c10aae135d19a265922adacb49697e35bd13fe003b7f419"
+     },
+     "vs 12-08 sweep": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 1,
+      "loss": 1,
+      "p": 1.0,
+      "rank_diffs": 5,
+      "ids_diffs": 54,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\locomo\\sweep_locomo_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "919df00fc608afaa5b4e2ce996a2217ca9b0741be0e588594e80890687e66278"
+     },
+     "vs fast default": {
+      "n": 2378,
+      "same_needles": true,
+      "gain": 223,
+      "loss": 26,
+      "p": 0.0,
+      "rank_diffs": 875,
+      "ids_diffs": 2376,
+      "exact": false
+     }
+    }
+   },
+   "coderag_solutions": {
+    "baseline": {
+     "metrics": {
+      "n": 663,
+      "delivered": 1.0,
+      "r@1": 0.975867269984917,
+      "r@3": 1.0,
+      "r@12": 1.0,
+      "p50_ms": 7.198,
+      "p95_ms": 9.493,
+      "p99_ms": 10.933,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-09-p2.json",
+      "sha256": "0d9f33691752f6ca136f10becb321b4810f18cc0b763ba9dc3cff31241d65d70"
+     },
+     "vs p1 baseline": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-09-p1.json",
+      "ref_sha256": "a9ec9c8ebb033c74a9681690b14685b76163c7b79209e86856622e9c5a9ea219"
+     },
+     "vs 12-08 sweep": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-08.json",
+      "ref_sha256": "90de5156b9af2cc8ef74b0140f682750eede2b797ce0af5ba0aec975adf1d9e2"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 663,
+      "delivered": 1.0,
+      "r@1": 0.9894419306184012,
+      "r@3": 1.0,
+      "r@12": 1.0,
+      "p50_ms": 246.26,
+      "p95_ms": 660.543,
+      "p99_ms": 777.81,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_solutions\\sweep_coderag_solutions_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "96cf88b3cfa1a4e0ae18db9b48ff76f7ddee1a7de7e916f55d61fe5d043ef0ab"
+     },
+     "vs p1 baseline": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 21,
+      "ids_diffs": 663,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-09-p1.json",
+      "ref_sha256": "a9ec9c8ebb033c74a9681690b14685b76163c7b79209e86856622e9c5a9ea219"
+     },
+     "vs 12-08 sweep": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 3,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_solutions\\sweep_coderag_solutions_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "68b98bc85a446b283693deea1ea84ff0e0a9d4e66e775bdc75eb050614052dbb"
+     },
+     "vs fast default": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 21,
+      "ids_diffs": 663,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 663,
+      "delivered": 1.0,
+      "r@1": 0.9879336349924586,
+      "r@3": 1.0,
+      "r@12": 1.0,
+      "p50_ms": 118.789,
+      "p95_ms": 649.231,
+      "p99_ms": 1055.345,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_solutions\\sweep_coderag_solutions_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "1a1feee6ff05a64fd14c545210d301ddc12e1c257403a70a31f783766f16cc00"
+     },
+     "vs p1 baseline": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 22,
+      "ids_diffs": 663,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-09-p1.json",
+      "ref_sha256": "a9ec9c8ebb033c74a9681690b14685b76163c7b79209e86856622e9c5a9ea219"
+     },
+     "vs 12-08 sweep": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_solutions\\sweep_coderag_solutions_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "5f8314cb27e2c7a0454cbc7f0367ce7451428f572d760c10e26a757ca7447861"
+     },
+     "vs fast default": {
+      "n": 663,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 22,
+      "ids_diffs": 663,
+      "exact": false
+     }
+    }
+   },
+   "cosqa": {
+    "baseline": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.496,
+      "r@1": 0.18,
+      "r@3": 0.322,
+      "r@12": 0.498,
+      "p50_ms": 7.7,
+      "p95_ms": 9.15,
+      "p99_ms": 14.527,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-09-p2.json",
+      "sha256": "9328dd7581be262e92ae395e7efb451a56be5389151ebdde2423aadc4986329b"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-09-p1.json",
+      "ref_sha256": "d121cc135aceab7e7e0cf94efd46d4f21f1b36129d207d3eee2e16e87f0a6b66"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-08.json",
+      "ref_sha256": "6327ebf94463f3ec35f537fa49a89d04bea22976f21ccfce822498dbe9a9d1dc"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.644,
+      "r@1": 0.332,
+      "r@3": 0.498,
+      "r@12": 0.648,
+      "p50_ms": 220.094,
+      "p95_ms": 619.042,
+      "p99_ms": 705.3,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\cosqa\\sweep_cosqa_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "cb5de0704bccf681396718e97c11f97883374f12db839ee1b4d96a4f10bcfdb6"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 80,
+      "loss": 6,
+      "p": 0.0,
+      "rank_diffs": 267,
+      "ids_diffs": 500,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-09-p1.json",
+      "ref_sha256": "d121cc135aceab7e7e0cf94efd46d4f21f1b36129d207d3eee2e16e87f0a6b66"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\cosqa\\sweep_cosqa_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "0b47a35e8e24b33785275f6460937fe4db3ddc5455ff2048f311747db55e8fa1"
+     },
+     "vs fast default": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 80,
+      "loss": 6,
+      "p": 0.0,
+      "rank_diffs": 267,
+      "ids_diffs": 500,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.648,
+      "r@1": 0.328,
+      "r@3": 0.502,
+      "r@12": 0.652,
+      "p50_ms": 617.319,
+      "p95_ms": 1399.364,
+      "p99_ms": 1670.268,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\cosqa\\sweep_cosqa_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "6f44b3932f738c13aef99e55228eb7278d6d04cb022002e98e412adee89d6e0b"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 84,
+      "loss": 8,
+      "p": 0.0,
+      "rank_diffs": 271,
+      "ids_diffs": 500,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-09-p1.json",
+      "ref_sha256": "d121cc135aceab7e7e0cf94efd46d4f21f1b36129d207d3eee2e16e87f0a6b66"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\cosqa\\sweep_cosqa_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "10bbeedb3c55b074e78f3f51cc846a44992994905662b1ba6fe6df005795d71f"
+     },
+     "vs fast default": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 84,
+      "loss": 8,
+      "p": 0.0,
+      "rank_diffs": 271,
+      "ids_diffs": 500,
+      "exact": false
+     }
+    }
+   },
+   "coderag_docs": {
+    "baseline": {
+     "metrics": {
+      "n": 709,
+      "delivered": 0.30888575458392104,
+      "r@1": 0.09732016925246827,
+      "r@3": 0.16643159379407615,
+      "r@12": 0.30888575458392104,
+      "p50_ms": 45.697,
+      "p95_ms": 94.364,
+      "p99_ms": 111.301,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-09-p2.json",
+      "sha256": "5dfe1ad26657855df425d0c81e1b8fcd108f5be0d1ad66c353084c1905c2eeea"
+     },
+     "vs p1 baseline": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-09-p1.json",
+      "ref_sha256": "18c7cd74df7e8584f77801fd627f142b43db133b4ca26c37368517c6a12f6af8"
+     },
+     "vs 12-08 sweep": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 7,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-08.json",
+      "ref_sha256": "13b72033da9d0da25f3b7205fe009e52d272c1ac42d84c9281307e318ae9d865"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 709,
+      "delivered": 0.25105782792665726,
+      "r@1": 0.07334273624823695,
+      "r@3": 0.1325811001410437,
+      "r@12": 0.25105782792665726,
+      "p50_ms": 636.241,
+      "p95_ms": 985.391,
+      "p99_ms": 1023.923,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_docs\\sweep_coderag_docs_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "41a4f6b606860d155e7665134975a4ebbe1b70505588a2a6149b9ebbb46285e6"
+     },
+     "vs p1 baseline": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 49,
+      "loss": 90,
+      "p": 0.0006,
+      "rank_diffs": 287,
+      "ids_diffs": 709,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-09-p1.json",
+      "ref_sha256": "18c7cd74df7e8584f77801fd627f142b43db133b4ca26c37368517c6a12f6af8"
+     },
+     "vs 12-08 sweep": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 2,
+      "ids_diffs": 6,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_docs\\sweep_coderag_docs_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "2b17cf0724d97b4f9d9af76f39ef9d7d66db7fc9c66489141f6560a7ddff4e6e"
+     },
+     "vs fast default": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 49,
+      "loss": 90,
+      "p": 0.0006,
+      "rank_diffs": 287,
+      "ids_diffs": 709,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 709,
+      "delivered": 0.2623413258110014,
+      "r@1": 0.06488011283497884,
+      "r@3": 0.12129760225669958,
+      "r@12": 0.2623413258110014,
+      "p50_ms": 1547.363,
+      "p95_ms": 2061.641,
+      "p99_ms": 2197.349,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_docs\\sweep_coderag_docs_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "af6c1806040feab41e2ff036e96adad497fbb202dd39fc0e32ac1815af41b3c2"
+     },
+     "vs p1 baseline": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 58,
+      "loss": 91,
+      "p": 0.0085,
+      "rank_diffs": 313,
+      "ids_diffs": 709,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-09-p1.json",
+      "ref_sha256": "18c7cd74df7e8584f77801fd627f142b43db133b4ca26c37368517c6a12f6af8"
+     },
+     "vs 12-08 sweep": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 4,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\coderag_docs\\sweep_coderag_docs_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "004e472880ab0ece85c21540fe78f4c1a06364466949bff5c5492b82d59b6bbd"
+     },
+     "vs fast default": {
+      "n": 709,
+      "same_needles": true,
+      "gain": 58,
+      "loss": 91,
+      "p": 0.0085,
+      "rank_diffs": 313,
+      "ids_diffs": 709,
+      "exact": false
+     }
+    }
+   },
+   "financebench": {
+    "baseline": {
+     "metrics": {
+      "n": 150,
+      "delivered": 0.16,
+      "r@1": 0.06,
+      "r@3": 0.08,
+      "r@12": 0.16,
+      "p50_ms": 35.65,
+      "p95_ms": 75.95,
+      "p99_ms": 92.441,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\financebench\\sweep_financebench_baseline_2026-12-09-p2.json",
+      "sha256": "7a5b60dcb1e949bffd9c5c114e6be25fc35234086926c61e1204de43b9bbf001"
+     },
+     "vs p1 baseline": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\financebench\\sweep_financebench_baseline_2026-12-09-p1.json",
+      "ref_sha256": "c3c5732488bb5bab45001bd97cf45e2919c513ab3ce763e4b407c064b3c0d284"
+     },
+     "vs 12-08 sweep": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 4,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\financebench\\sweep_financebench_baseline_2026-12-08.json",
+      "ref_sha256": "6f63ad5b1905d3fdabdac8653ecf91e6d80b0fb07603fbfba7970397ded4bb67"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 150,
+      "delivered": 0.25333333333333335,
+      "r@1": 0.15333333333333332,
+      "r@3": 0.19333333333333333,
+      "r@12": 0.25333333333333335,
+      "p50_ms": 393.098,
+      "p95_ms": 453.761,
+      "p99_ms": 474.117,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\financebench\\sweep_financebench_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "c7b30916713ae0c054f8d27ba1169fa075c79a6721f444e45e3331820e7b5c0f"
+     },
+     "vs p1 baseline": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 15,
+      "loss": 1,
+      "p": 0.0005,
+      "rank_diffs": 31,
+      "ids_diffs": 150,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\financebench\\sweep_financebench_baseline_2026-12-09-p1.json",
+      "ref_sha256": "c3c5732488bb5bab45001bd97cf45e2919c513ab3ce763e4b407c064b3c0d284"
+     },
+     "vs 12-08 sweep": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 1,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\financebench\\sweep_financebench_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "1ba5428ef791507a32d045e93817848eec2cc8cdc924e82fd6e286d183953917"
+     },
+     "vs fast default": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 15,
+      "loss": 1,
+      "p": 0.0005,
+      "rank_diffs": 31,
+      "ids_diffs": 150,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 150,
+      "delivered": 0.36666666666666664,
+      "r@1": 0.17333333333333334,
+      "r@3": 0.22666666666666666,
+      "r@12": 0.36666666666666664,
+      "p50_ms": 785.876,
+      "p95_ms": 1094.168,
+      "p99_ms": 1220.345,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\financebench\\sweep_financebench_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "4947dc70db887530d62f83c1d7f658001b28f2d3320ecadbcc3b5a0d5240595e"
+     },
+     "vs p1 baseline": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 32,
+      "loss": 1,
+      "p": 0.0,
+      "rank_diffs": 48,
+      "ids_diffs": 150,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\financebench\\sweep_financebench_baseline_2026-12-09-p1.json",
+      "ref_sha256": "c3c5732488bb5bab45001bd97cf45e2919c513ab3ce763e4b407c064b3c0d284"
+     },
+     "vs 12-08 sweep": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 1,
+      "ids_diffs": 2,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\financebench\\sweep_financebench_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "223ebe4973e4457ae4c1b53ce16b88cc6e572cfa16e22575e78f4f7c43820692"
+     },
+     "vs fast default": {
+      "n": 150,
+      "same_needles": true,
+      "gain": 32,
+      "loss": 1,
+      "p": 0.0,
+      "rank_diffs": 48,
+      "ids_diffs": 150,
+      "exact": false
+     }
+    }
+   },
+   "enronqa_v2": {
+    "baseline": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.948,
+      "r@1": 0.662,
+      "r@3": 0.844,
+      "r@12": 0.948,
+      "p50_ms": 25.561,
+      "p95_ms": 97.091,
+      "p99_ms": 120.812,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-09-p2.json",
+      "sha256": "df8ddf797f126404d6011eb0d5a44e6e620f73d71a0c1ae1c9b7ca38077a8477"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-09-p1.json",
+      "ref_sha256": "abf663ae837b7a47f2310c0f618b0e59c05f6802506853308b955f8443529796"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 1,
+      "ids_diffs": 9,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-08.json",
+      "ref_sha256": "6f457cf3b12aee1e31845e8cadecc09ad66d42c810b50679703d402b4a36ce49"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.952,
+      "r@1": 0.736,
+      "r@3": 0.904,
+      "r@12": 0.952,
+      "p50_ms": 399.55,
+      "p95_ms": 485.152,
+      "p99_ms": 547.971,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_v2\\sweep_enronqa_v2_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "b7e0864bf60b2ec2a4a1dd589e78b453c1386bacfd3c146db1db8893d0111a86"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 13,
+      "loss": 11,
+      "p": 0.8388,
+      "rank_diffs": 172,
+      "ids_diffs": 500,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-09-p1.json",
+      "ref_sha256": "abf663ae837b7a47f2310c0f618b0e59c05f6802506853308b955f8443529796"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 3,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_v2\\sweep_enronqa_v2_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "b9e2390c093a77e1c953066d33328c6a064bb5c80bb2fc08a192fc21723b1cea"
+     },
+     "vs fast default": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 13,
+      "loss": 11,
+      "p": 0.8388,
+      "rank_diffs": 172,
+      "ids_diffs": 500,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.958,
+      "r@1": 0.736,
+      "r@3": 0.902,
+      "r@12": 0.958,
+      "p50_ms": 279.352,
+      "p95_ms": 1086.465,
+      "p99_ms": 1273.431,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_v2\\sweep_enronqa_v2_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "8b425284265e5f8995b451af7e8897c779b8c04230ad8415636590d13c6e7204"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 14,
+      "loss": 9,
+      "p": 0.4049,
+      "rank_diffs": 172,
+      "ids_diffs": 500,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-09-p1.json",
+      "ref_sha256": "abf663ae837b7a47f2310c0f618b0e59c05f6802506853308b955f8443529796"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 2,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_v2\\sweep_enronqa_v2_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "c13684afb72b740337a33f66e77c066b2e0df61404d59f6527fd206112d0c702"
+     },
+     "vs fast default": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 14,
+      "loss": 9,
+      "p": 0.4049,
+      "rank_diffs": 172,
+      "ids_diffs": 500,
+      "exact": false
+     }
+    }
+   },
+   "swebench": {
+    "baseline": {
+     "metrics": {
+      "n": 489,
+      "delivered": 0.5848670756646217,
+      "r@1": 0.2147239263803681,
+      "r@3": 0.37014314928425357,
+      "r@12": 0.5848670756646217,
+      "p50_ms": 80.666,
+      "p95_ms": 126.906,
+      "p99_ms": 142.571,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\swebench\\sweep_swebench_baseline_2026-12-09-p2.json",
+      "sha256": "c6e2457df98ad758c67d928deccf1243e24f1ae5861b6dcd60fca8c19b1f1963"
+     },
+     "vs p1 baseline": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\swebench\\sweep_swebench_baseline_2026-12-09-p1.json",
+      "ref_sha256": "1cbc520b763288b0a31c8d300ee0441ae266144685587730ff228c02c65b4f67"
+     },
+     "vs 12-08 sweep": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 2,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\swebench\\sweep_swebench_baseline_2026-12-08.json",
+      "ref_sha256": "c4dcef965638e5a94fdfd71a3302b9a8b27b7c135ff7d4be1d29c08e34f841ae"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 489,
+      "delivered": 0.6339468302658486,
+      "r@1": 0.16155419222903886,
+      "r@3": 0.37014314928425357,
+      "r@12": 0.6298568507157464,
+      "p50_ms": 608.094,
+      "p95_ms": 666.573,
+      "p99_ms": 691.516,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\swebench\\sweep_swebench_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "e14e426f89fab3e834bd42c9980f92f37cf0bb3cf603aa6f280acc4f49f58554"
+     },
+     "vs p1 baseline": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 63,
+      "loss": 39,
+      "p": 0.0223,
+      "rank_diffs": 311,
+      "ids_diffs": 489,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\swebench\\sweep_swebench_baseline_2026-12-09-p1.json",
+      "ref_sha256": "1cbc520b763288b0a31c8d300ee0441ae266144685587730ff228c02c65b4f67"
+     },
+     "vs 12-08 sweep": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\swebench\\sweep_swebench_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "d8146ace0418538ab290989edf30dd647479ac793bf0819b69067573d6d84522"
+     },
+     "vs fast default": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 63,
+      "loss": 39,
+      "p": 0.0223,
+      "rank_diffs": 311,
+      "ids_diffs": 489,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 489,
+      "delivered": 0.6175869120654397,
+      "r@1": 0.14519427402862986,
+      "r@3": 0.3149284253578732,
+      "r@12": 0.6175869120654397,
+      "p50_ms": 1807.424,
+      "p95_ms": 2247.269,
+      "p99_ms": 2292.845,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\swebench\\sweep_swebench_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "bf05cfb11471cd213cc594630b3722549d8d8d3df3b14e1f272fd441a73fda0a"
+     },
+     "vs p1 baseline": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 72,
+      "loss": 56,
+      "p": 0.1847,
+      "rank_diffs": 349,
+      "ids_diffs": 489,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\swebench\\sweep_swebench_baseline_2026-12-09-p1.json",
+      "ref_sha256": "1cbc520b763288b0a31c8d300ee0441ae266144685587730ff228c02c65b4f67"
+     },
+     "vs 12-08 sweep": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\swebench\\sweep_swebench_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "00f3fb6b9fa353319d6a65e79e8288aa395556071d46c36e78fa2307314d3f63"
+     },
+     "vs fast default": {
+      "n": 489,
+      "same_needles": true,
+      "gain": 72,
+      "loss": 56,
+      "p": 0.1847,
+      "rank_diffs": 349,
+      "ids_diffs": 489,
+      "exact": false
+     }
+    }
+   },
+   "muloc": {
+    "baseline": {
+     "metrics": {
+      "n": 680,
+      "delivered": 0.4088235294117647,
+      "r@1": 0.14411764705882352,
+      "r@3": 0.2529411764705882,
+      "r@12": 0.4088235294117647,
+      "p50_ms": 157.695,
+      "p95_ms": 331.98,
+      "p99_ms": 390.993,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\muloc\\sweep_muloc_baseline_2026-12-09-p2.json",
+      "sha256": "1430ecc147e3e6f038caeeebcce1839e86b7f86a09913b8a0cba85a7ce25b448"
+     },
+     "vs p1 baseline": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\muloc\\sweep_muloc_baseline_2026-12-09-p1.json",
+      "ref_sha256": "70914b69bee2fdd7c9b4853a426a547b27562de6d955d659f25909cb8821f373"
+     },
+     "vs 12-08 sweep": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 3,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\muloc\\sweep_muloc_baseline_2026-12-08.json",
+      "ref_sha256": "15255ec557bf8b0e8aee65ae347e5aa12f155f632175538136a0c030a1bea0b5"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 680,
+      "delivered": 0.4485294117647059,
+      "r@1": 0.15735294117647058,
+      "r@3": 0.2985294117647059,
+      "r@12": 0.4485294117647059,
+      "p50_ms": 684.768,
+      "p95_ms": 866.326,
+      "p99_ms": 942.61,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\muloc\\sweep_muloc_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "13c57d63c9173a39443e972c91a421d48b937a9d81a9c38368fbf05c4ea72f12"
+     },
+     "vs p1 baseline": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 59,
+      "loss": 32,
+      "p": 0.0061,
+      "rank_diffs": 320,
+      "ids_diffs": 677,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\muloc\\sweep_muloc_baseline_2026-12-09-p1.json",
+      "ref_sha256": "70914b69bee2fdd7c9b4853a426a547b27562de6d955d659f25909cb8821f373"
+     },
+     "vs 12-08 sweep": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 5,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\muloc\\sweep_muloc_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "b85b4b8d08a2b9d9afb4f632e6d20f2dfbaf22e03d391adb7dc4c5458309312e"
+     },
+     "vs fast default": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 59,
+      "loss": 32,
+      "p": 0.0061,
+      "rank_diffs": 320,
+      "ids_diffs": 677,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 680,
+      "delivered": 0.475,
+      "r@1": 0.14705882352941177,
+      "r@3": 0.2911764705882353,
+      "r@12": 0.475,
+      "p50_ms": 1857.748,
+      "p95_ms": 2434.347,
+      "p99_ms": 2541.899,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\muloc\\sweep_muloc_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "d4bf188e67d6c9beadc3910dfecd1f11371f30bb042b6860caa2b8d35b45c72b"
+     },
+     "vs p1 baseline": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 95,
+      "loss": 50,
+      "p": 0.0002,
+      "rank_diffs": 348,
+      "ids_diffs": 677,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\muloc\\sweep_muloc_baseline_2026-12-09-p1.json",
+      "ref_sha256": "70914b69bee2fdd7c9b4853a426a547b27562de6d955d659f25909cb8821f373"
+     },
+     "vs 12-08 sweep": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 2,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\muloc\\sweep_muloc_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "1566f14559f46350312aae27c3e4e921fe8f254782ea677c4efb009e0ef892e1"
+     },
+     "vs fast default": {
+      "n": 680,
+      "same_needles": true,
+      "gain": 95,
+      "loss": 50,
+      "p": 0.0002,
+      "rank_diffs": 348,
+      "ids_diffs": 677,
+      "exact": false
+     }
+    }
+   },
+   "enronqa_padded": {
+    "baseline": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.886,
+      "r@1": 0.51,
+      "r@3": 0.724,
+      "r@12": 0.888,
+      "p50_ms": 87.731,
+      "p95_ms": 696.986,
+      "p99_ms": 814.901,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-09-p2.json",
+      "sha256": "a2a96e619bba3dbaf5a5dffef2c53254b766a64aa0c48f4549cbd33e77c5f83f"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-09-p1.json",
+      "ref_sha256": "be685798588550e13b1a1a038aa71cf7f904402b36c1449c67e7f46e0b0d38c9"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 1,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 20,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-08.json",
+      "ref_sha256": "f39127b9356d8b0f3b6a7417ddf2ad9e4eafebcdef1331cb7edd6c6faeb2b748"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.906,
+      "r@1": 0.514,
+      "r@3": 0.758,
+      "r@12": 0.908,
+      "p50_ms": 504.854,
+      "p95_ms": 1129.843,
+      "p99_ms": 1301.994,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_padded\\sweep_enronqa_padded_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "50e404b50ea5e49f2d4de11271af74a212fd02c4d8a243454a4bbe0a1a4f4ef7"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 24,
+      "loss": 14,
+      "p": 0.1433,
+      "rank_diffs": 272,
+      "ids_diffs": 500,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-09-p1.json",
+      "ref_sha256": "be685798588550e13b1a1a038aa71cf7f904402b36c1449c67e7f46e0b0d38c9"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 1,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 1,
+      "ids_diffs": 13,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_padded\\sweep_enronqa_padded_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "f13f69f5ba0ae6ac03c5519d293cf166f9ab2bdaf6239eab06d3615e65fbee58"
+     },
+     "vs fast default": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 24,
+      "loss": 14,
+      "p": 0.1433,
+      "rank_diffs": 272,
+      "ids_diffs": 500,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 500,
+      "delivered": 0.912,
+      "r@1": 0.518,
+      "r@3": 0.76,
+      "r@12": 0.914,
+      "p50_ms": 531.092,
+      "p95_ms": 1523.374,
+      "p99_ms": 2143.52,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_padded\\sweep_enronqa_padded_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "f0da622a558d6f979a1cfc4a6bf5abba15f6050b064b3e1c14ac8f0b80353ff4"
+     },
+     "vs p1 baseline": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 25,
+      "loss": 12,
+      "p": 0.047,
+      "rank_diffs": 276,
+      "ids_diffs": 500,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-09-p1.json",
+      "ref_sha256": "be685798588550e13b1a1a038aa71cf7f904402b36c1449c67e7f46e0b0d38c9"
+     },
+     "vs 12-08 sweep": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 6,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\enronqa_padded\\sweep_enronqa_padded_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "7c98dbe02b2f6500f7d10134520619d2796da269eb8be57c984d63d12010552a"
+     },
+     "vs fast default": {
+      "n": 500,
+      "same_needles": true,
+      "gain": 25,
+      "loss": 12,
+      "p": 0.047,
+      "rank_diffs": 276,
+      "ids_diffs": 500,
+      "exact": false
+     }
+    }
+   },
+   "erb947k_lean": {
+    "baseline": {
+     "metrics": {
+      "n": 470,
+      "delivered": 0.7702127659574468,
+      "r@1": 0.5255319148936171,
+      "r@3": 0.6680851063829787,
+      "r@12": 0.7702127659574468,
+      "p50_ms": 790.192,
+      "p95_ms": 1956.126,
+      "p99_ms": 2753.48,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-09-p2.json",
+      "sha256": "973398d43b3fbda7323435216660e894cbff6c283f224b1a69379f61146bfe2f"
+     },
+     "vs p1 baseline": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-09-p1.json",
+      "ref_sha256": "af9c4de221480fda59c767a88a0e063c3e3d80e237060873046340caaf124124"
+     },
+     "vs 12-08 sweep": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-08.json",
+      "ref_sha256": "6f70411ba92a4048afd0a0ff4a659e1a73cdc7e7f0a68a9dee111a3339842c2f"
+     }
+    },
+    "rerank_bge_m3_qw": {
+     "metrics": {
+      "n": 470,
+      "delivered": 0.8042553191489362,
+      "r@1": 0.6212765957446809,
+      "r@3": 0.723404255319149,
+      "r@12": 0.8042553191489362,
+      "p50_ms": 1368.505,
+      "p95_ms": 2584.738,
+      "p99_ms": 3365.954,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\erb947k_lean\\sweep_erb947k_lean_rerank_bge_m3_qw_2026-12-09-p2.json",
+      "sha256": "f6add747f139662f51575376b095dfae4109487dd178c0b599b4a4072b0dee67"
+     },
+     "vs p1 baseline": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 31,
+      "loss": 15,
+      "p": 0.0259,
+      "rank_diffs": 184,
+      "ids_diffs": 470,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-09-p1.json",
+      "ref_sha256": "af9c4de221480fda59c767a88a0e063c3e3d80e237060873046340caaf124124"
+     },
+     "vs 12-08 sweep": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\erb947k_lean\\sweep_erb947k_lean_rerank_bge_m3_qw_2026-12-08.json",
+      "ref_sha256": "0e6160ca067a17bc3e25aff98452a5f51f99169dcbf1dda119848acb580b5205"
+     },
+     "vs fast default": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 31,
+      "loss": 15,
+      "p": 0.0259,
+      "rank_diffs": 184,
+      "ids_diffs": 470,
+      "exact": false
+     }
+    },
+    "rerank_bge_m3_cascade_qw": {
+     "metrics": {
+      "n": 470,
+      "delivered": 0.825531914893617,
+      "r@1": 0.6212765957446809,
+      "r@3": 0.7404255319148936,
+      "r@12": 0.825531914893617,
+      "p50_ms": 1912.03,
+      "p95_ms": 3846.135,
+      "p99_ms": 4802.701,
+      "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\erb947k_lean\\sweep_erb947k_lean_rerank_bge_m3_cascade_qw_2026-12-09-p2.json",
+      "sha256": "03d4ae2430420355809ef26ba3817948fad3a13f05f4205a47704e15b6420baa"
+     },
+     "vs p1 baseline": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 40,
+      "loss": 14,
+      "p": 0.0005,
+      "rank_diffs": 186,
+      "ids_diffs": 470,
+      "exact": false,
+      "ref_receipt": "F:\\tmp\\v014-board-2026-12-09\\p1\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-09-p1.json",
+      "ref_sha256": "af9c4de221480fda59c767a88a0e063c3e3d80e237060873046340caaf124124"
+     },
+     "vs 12-08 sweep": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 0,
+      "loss": 0,
+      "p": 1.0,
+      "rank_diffs": 0,
+      "ids_diffs": 0,
+      "exact": true,
+      "ref_receipt": "F:\\tmp\\sweep-2026-12-08\\receipts\\erb947k_lean\\sweep_erb947k_lean_rerank_bge_m3_cascade_qw_2026-12-08.json",
+      "ref_sha256": "b22b246298f447aaf33c1c6f808954197981c0cac0165129fa85cb148f9191ae"
+     },
+     "vs fast default": {
+      "n": 470,
+      "same_needles": true,
+      "gain": 40,
+      "loss": 14,
+      "p": 0.0005,
+      "rank_diffs": 186,
+      "ids_diffs": 470,
+      "exact": false
+     }
+    }
+   }
+  }
+ },
+ "all_phase2_baseline_exact_vs_phase1": true,
+ "accurate_totals_over_10_beds": {
+  "rerank_bge_m3_qw": {
+   "delivered_gain_vs_fast": 527,
+   "delivered_loss_vs_fast": 224
+  },
+  "rerank_bge_m3_cascade_qw": {
+   "delivered_gain_vs_fast": 643,
+   "delivered_loss_vs_fast": 267
+  }
+ },
+ "native_site": "F:\\tmp\\witness-v0132-2026-12-07\\native_site (ABI 10)",
+ "daemon": "native/rerank-daemon (PR #603 build), bge-reranker-v2-m3 fp16 ONNX, ORT 1.32 CUDA, RTX 3080 Ti, :11461, --max-length 768 --batch-size 24, no --length-sort",
+ "run": "ablation_ladder.py --arms baseline --limit 0 --k 12 --per-query --cover-index prebuild, 1 worker, PYTHONHASHSEED=0, CYMATIX_DISABLE_LEARN=1, two co-loaded streams (9 small beds | lean ERB)",
+ "full_receipts": "F:\\tmp\\v014-board-2026-12-09\\{p1,p2}\\receipts (to the private receipts archive)"
+}

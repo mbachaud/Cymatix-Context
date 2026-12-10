@@ -1,11 +1,9 @@
-"""`cymatix neighbors` — top-k SEMA neighbors for a query.
+"""`cymatix neighbors` — kept for compatibility; always empty.
 
-Read-only, cheap. Mirrors the ``/debug/neighbors`` HTTP endpoint and
-the ``cymatix_neighbors`` MCP tool. Returns an empty list (exit 0) when
-the SEMA codec is unavailable or no embeddings are populated — the
-``--json`` shape includes a ``count: 0`` so consumers don't have to
-distinguish "no codec" from "no matches" structurally; check
-``cymatix status`` or ``cymatix diag corpus`` for that.
+This was a top-k SEMA vector search. SEMA was removed in #593 (last tree
+with it: tag tombstone/encoders-v0.13.1), so it returns no neighbors
+(exit 0). It mirrors the ``/debug/neighbors`` HTTP endpoint and the
+``cymatix_neighbors`` MCP tool, and keeps their ``--json`` shape.
 """
 from __future__ import annotations
 
@@ -21,7 +19,8 @@ from cymatix_context.api import open_session
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"{invoked_prog()} neighbors",
-        description="Top-k SEMA neighbors for a query (semantic graph walk).",
+        description="Kept for compatibility: always empty (SEMA neighbor "
+                    "search was removed in #593).",
     )
     parser.add_argument("text", help="The query string.")
     parser.add_argument(
@@ -49,7 +48,7 @@ def _render_text(payload: Dict[str, Any]) -> list[str]:
     if not neighbors:
         return [
             f"query: {payload['query']}",
-            "neighbors: (none — SEMA codec missing or no embeddings yet)",
+            "neighbors: (none — SEMA neighbor search was removed, #593)",
         ]
     lines = [f"query: {payload['query']}", f"k: {payload['k']}", "neighbors:"]
     for n in neighbors:

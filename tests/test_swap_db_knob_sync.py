@@ -63,7 +63,6 @@ def _make_app(db_a: str, **section_overrides):
 # dropped kwarg reverts to that default, which is what the test catches.
 KNOBS = [
     # ── ingestion-side write knobs (matter for read_only=False swaps) ──
-    ("ingestion", "dense_embed_on_ingest", True, "_dense_embed_on_ingest"),
     ("ingestion", "entity_autolink_hub_cutoff", 200, "_entity_autolink_hub_cutoff"),
     # ── Tier 0.5 filename anchor + BM25 (the 2026-08-09 receipt class) ──
     ("retrieval", "filename_anchor_enabled", True, "_filename_anchor_enabled"),
@@ -90,27 +89,14 @@ KNOBS = [
     ("retrieval", "rerank_model", "test/dummy-rerank-model", "_rerank_model"),
     # ── per-tier weights (#202: bind in BOTH fusion modes) ──
     ("retrieval", "fts5_weight", 9.0, "_fts5_weight"),
-    ("retrieval", "splade_weight", 9.5, "_splade_weight"),
     ("retrieval", "tag_exact_weight", 8.0, "_tag_exact_weight"),
     ("retrieval", "tag_prefix_weight", 4.5, "_tag_prefix_weight"),
-    ("retrieval", "sema_boost_weight", 5.5, "_sema_boost_weight"),
-    ("retrieval", "sema_cold_weight", 6.5, "_sema_cold_weight"),
     ("retrieval", "lex_anchor_weight", 2.75, "_lex_anchor_weight"),
     ("retrieval", "harmonic_weight", 3.25, "_harmonic_weight"),
     ("retrieval", "entity_graph_weight", 1.25, "_entity_graph_weight"),
-    ("retrieval", "pki_weight", 0.0, "_pki_weight"),
-    # ── tag/SPLADE IDF discipline (#327 + 2026-08-03 ERB fix) ──
+    # ── tag IDF discipline (#327) ──
     ("retrieval", "tag_idf_enabled", True, "_tag_idf_enabled"),
     ("retrieval", "tag_df_cap", 0.33, "_tag_df_cap"),
-    ("retrieval", "splade_df_cap_fraction", 0.25, "_splade_df_cap_fraction"),
-    # ── semantic-wiring arm (2026-06-02) ──
-    (
-        "retrieval",
-        "semantic_dense_additive_weight",
-        32.0,
-        "_semantic_dense_additive_weight",
-    ),
-    ("retrieval", "semantic_broaden_routing", False, "_semantic_broaden_routing"),
     # ── source-authority selectivity scaling (#327) ──
     (
         "retrieval",
@@ -214,10 +200,6 @@ def test_shared_builder_covers_every_config_driven_ctor_knob():
         # stores must keep the default (True), so it is deliberately not
         # threaded through cymatix.toml.
         "entity_autolink",
-        # Lean bench-bed writes (2026-10-16, PR #514): bed builders skip
-        # query-inert PKI rows; config-driven stores keep the default (True)
-        # so pki_enabled=true still has rows to read.
-        "pki_write",
         # #552: env-gated Tier-2/3 SQL overlap (CYMATIX_TIER_SQL_OVERLAP),
         # not a cymatix.toml config knob.
         "tier_sql_overlap",

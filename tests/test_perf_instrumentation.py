@@ -10,8 +10,6 @@ receipt can be trusted (docs ref: PERF campaign plan, A.1 item 1 / W0.2-W0.3):
     per-query {signal: ms} map covering the existing seven tier signals
     plus the previously-untimed lex_anchor / hebbian / body_fetch /
     coact_expand regions.
-  - ``query_docs_ann`` merges its own leg timings (ann_dense_leg /
-    ann_body_fetch) into the same map.
   - ``KnowledgeStore.commit_count`` counts every COMMIT on the writer
     connection — including raw ``conn.commit()`` calls from "unlocked
     committer" call sites (Registry, session_delivery, cwola) that
@@ -26,7 +24,6 @@ receipt can be trusted (docs ref: PERF campaign plan, A.1 item 1 / W0.2-W0.3):
 
 from __future__ import annotations
 
-import sqlite3
 import sys
 import threading
 from pathlib import Path
@@ -45,7 +42,7 @@ import cymatix_context.telemetry as telemetry_mod
 from cymatix_context.context_manager import _stage_timer
 from cymatix_context.genome import Genome
 
-from tests.conftest import FakeBGEM3Codec, hash_vec, make_client, make_gene
+from tests.conftest import make_client, make_gene
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -57,17 +54,6 @@ class _RecordingInstrument:
 
     def record(self, value: float, attributes: dict | None = None):
         self.observations.append((value, attributes or {}))
-
-
-def _populate_v2(genome: Genome, gene_id: str, vec) -> None:
-    """Write a v2 dense BLOB directly, bypassing the codec (test seam)."""
-    blob = vec.astype("<f4").tobytes()
-    genome.conn.execute(
-        "UPDATE genes SET embedding_dense_v2 = ? WHERE gene_id = ?",
-        (sqlite3.Binary(blob), gene_id),
-    )
-    genome.conn.commit()
-    genome._invalidate_dense_matrix()
 
 
 def _ring_entries_since(mark: int) -> list[dict]:
@@ -142,42 +128,6 @@ def test_query_docs_publishes_signal_timings(genome):
     # Existing tier signals are mirrored into the same map.
     assert "tag_exact" in timings
     assert all(v >= 0.0 for v in timings.values())
-
-
-def test_query_docs_ann_merges_leg_timings():
-    g = Genome(
-        path=":memory:",
-        dense_embedding_enabled=True,
-        dense_embedding_dim=1024,
-        dense_pool_size=50,
-    )
-    try:
-        for i in range(5):
-            gid = f"lex-{i}"
-            g.upsert_gene(
-                make_gene(f"alpha lex body {i}", domains=["alpha"], gene_id=gid),
-                apply_gate=False,
-            )
-            _populate_v2(g, gid, hash_vec(f"vec {gid}", 1024))
-        # Dense-only needle: no lex overlap with the query domains, so it
-        # reaches the union as a missing id and exercises ann_body_fetch.
-        g.upsert_gene(
-            make_gene("needle body text", domains=["zeta"], gene_id="needle-1"),
-            apply_gate=False,
-        )
-        _populate_v2(g, "needle-1", hash_vec("needle target", 1024))
-        g._dense_codec = FakeBGEM3Codec(dim=1024, query_target="needle target")
-
-        g.query_docs_ann("what is the needle", domains=["alpha"], entities=[],
-                         max_genes=6)
-
-        timings = g.last_signal_timings
-        assert "ann_dense_leg" in timings
-        assert "ann_body_fetch" in timings
-        # The inner query_docs signal map must survive the merge.
-        assert "body_fetch" in timings
-    finally:
-        g.close()
 
 
 def test_signal_timings_reset_on_raising_query(genome):
@@ -268,55 +218,6 @@ def test_record_model_load_accumulates(monkeypatch):
     assert telemetry_mod.model_load_ms()["dense"] == pytest.approx(2000.0)
 
 
-def test_bgem3_weight_load_records_model_load(monkeypatch):
-    """The real ~2 GB weight load happens lazily inside BGEM3Codec._load(),
-    NOT at codec construction — model_load_ms must capture it there or
-    cold-start receipts subtract nothing (review finding, perf slice 1)."""
-    import types
-
-    from cymatix_context.backends.bgem3_codec import BGEM3Codec
-    from cymatix_context.telemetry import otel as otel_mod
-
-    monkeypatch.setattr(otel_mod, "_MODEL_LOAD_MS", {})
-    fake_mod = types.ModuleType("FlagEmbedding")
-    fake_mod.BGEM3FlagModel = lambda name, use_fp16: object()
-    monkeypatch.setitem(sys.modules, "FlagEmbedding", fake_mod)
-
-    codec = BGEM3Codec(dim=1024)
-    codec._load()
-
-    assert "dense" in otel_mod.model_load_ms(), (
-        "BGEM3Codec._load must record the weight load under 'dense'"
-    )
-    # Idempotent: a second _load is the lock-free fast path, no re-record.
-    n_before = otel_mod.model_load_ms()["dense"]
-    codec._load()
-    assert otel_mod.model_load_ms()["dense"] == n_before
-
-
-def test_splade_load_records_model_load(monkeypatch):
-    # The fakes below are monkeypatched onto the real module object, so the
-    # package must be importable even though no model is ever downloaded.
-    transformers = pytest.importorskip("transformers")
-    from cymatix_context.backends import splade_backend
-    from cymatix_context.telemetry import otel as otel_mod
-
-    monkeypatch.setattr(otel_mod, "_MODEL_LOAD_MS", {})
-    monkeypatch.setattr(splade_backend, "_model", None)
-    monkeypatch.setattr(splade_backend, "_tokenizer", None)
-    monkeypatch.setattr(splade_backend, "_device", None)
-    monkeypatch.setattr(transformers, "AutoTokenizer",
-                        types_simple_namespace_factory())
-    monkeypatch.setattr(transformers, "AutoModelForMaskedLM",
-                        types_simple_namespace_factory())
-
-    splade_backend._ensure_loaded()
-
-    assert "splade" in otel_mod.model_load_ms(), (
-        "_ensure_loaded must record the SPLADE load under 'splade'"
-    )
-
-
 def types_simple_namespace_factory():
     """Stand-in for AutoTokenizer/AutoModelForMaskedLM: from_pretrained
     returns an object whose .to(device) returns itself and .eval() no-ops."""
@@ -333,64 +234,6 @@ def types_simple_namespace_factory():
                     return self
             return _M()
     return _Fake
-
-
-def test_sema_codec_load_records_model_load(monkeypatch):
-    """SemaCodec.__init__ loads MiniLM + builds the projection — the second
-    biggest cold sink after BGE-M3; must land in model_load_ms (cold-start
-    smoke showed 8.1s unattributed without it)."""
-    import numpy as np
-
-    sentence_transformers = pytest.importorskip("sentence_transformers")
-    from cymatix_context.telemetry import otel as otel_mod
-
-    monkeypatch.setattr(otel_mod, "_MODEL_LOAD_MS", {})
-
-    class _FakeST:
-        def __init__(self, name, device=None):
-            pass
-
-        def get_sentence_embedding_dimension(self):
-            return 384
-
-        def encode(self, texts, **kw):
-            return np.zeros((len(texts), 384), dtype=np.float32)
-
-    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", _FakeST)
-
-    from cymatix_context.backends.sema import SemaCodec
-    SemaCodec(device="cpu")
-
-    assert "sema" in otel_mod.model_load_ms()
-
-
-def test_dense_matrix_build_records_model_load(monkeypatch):
-    """First _ensure_dense_matrix builds the full hot-tier matrix — a cold
-    cost that must not be silently attributed to express."""
-    from cymatix_context.telemetry import otel as otel_mod
-
-    monkeypatch.setattr(otel_mod, "_MODEL_LOAD_MS", {})
-
-    g = Genome(path=":memory:", dense_embedding_enabled=True,
-               dense_embedding_dim=1024)
-    try:
-        g.upsert_doc(make_gene("matrix body", domains=["mx"],
-                               gene_id="mx-1"), apply_gate=False)
-        _populate_v2(g, "mx-1", hash_vec("mx vec", 1024))
-
-        matrix, ids = g._ensure_dense_matrix()
-        assert matrix is not None and list(ids) == ["mx-1"]
-        assert "dense_matrix" in otel_mod.model_load_ms()
-
-        # Cached second call must not re-record.
-        before = otel_mod.model_load_ms()["dense_matrix"]
-        g._ensure_dense_matrix()
-        assert otel_mod.model_load_ms()["dense_matrix"] == before
-    finally:
-        g.close()
-
-
-# ── 5. _stage_receipts: bench-side ring aggregation ──────────────────
 
 
 def test_stage_receipts_aggregate():

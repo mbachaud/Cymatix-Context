@@ -88,8 +88,9 @@ def test_okf_flags_require_okf(tmp_path):
         assert "--okf" in json.loads(out)["error"]
 
 
-def test_okf_deterministic_profile_flips_ingest_flags(real_session):
-    """--deterministic loads config with SEMA/dense/SPLADE ingest off."""
+def test_okf_deterministic_flag_is_accepted_and_inert(real_session):
+    """--deterministic still parses and is reported, but changes nothing:
+    ingest writes no float embeddings since SEMA was removed (#593)."""
     captured = {}
 
     def fake_open_session(*, config=None, **kwargs):
@@ -98,8 +99,6 @@ def test_okf_deterministic_profile_flips_ingest_flags(real_session):
 
     with patch(
         "cymatix_context.cli.cmd_ingest.open_session", side_effect=fake_open_session
-    ), patch(
-        "cymatix_context.config.load_config", return_value=make_cymatix_config()
     ):
         rc, out, err = _run(
             [
@@ -108,11 +107,7 @@ def test_okf_deterministic_profile_flips_ingest_flags(real_session):
             ]
         )
     assert rc == 0, err
-    cfg = captured["config"]
-    assert cfg is not None
-    assert cfg.ingestion.sema_embed_on_ingest is False
-    assert cfg.ingestion.dense_embed_on_ingest is False
-    assert cfg.ingestion.splade_enabled is False
+    assert captured["config"] is None
     assert json.loads(out)["deterministic_profile"] is True
 
 

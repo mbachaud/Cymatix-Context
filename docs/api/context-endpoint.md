@@ -70,7 +70,7 @@ fields documented from `_request_read_only` are at
 | `prompt_tokens` | `int \| null` | `null` | Budget-zone hint. The `/context` route has no `messages[]`, so callers must supply the prompt-token count explicitly to enable zone-cap behavior. Missing => treated as clean/no-cap (`server.py:1147-1152`). |
 | `decoder_mode` | `"full" \| "condensed" \| "minimal" \| "none" \| null` | resolved | Per-request decoder override. Other values are ignored and the classifier-resolved mode wins (`server.py:1116-1120`). |
 | `verbose` | `bool` | `false` | When true, citations gain `domains` / `entities` and `agent` gains `tier_contributions` / `tier_totals` (`server.py:1264-1273`, `1358-1379`). |
-| `session_context` | `dict \| null` | `null` | Editor context: `{"active_project": str, "active_files": list[str], "active_projects": list[str]}`. Plumbed through to the path_key_index tier so PKI can fire on `(project, key)` pairs even when the query string itself is short. |
+| `session_context` | `dict \| null` | `null` | Editor context: `{"active_project": str, "active_files": list[str], "active_projects": list[str]}`. Adds implicit path tokens to the query. |
 | `task_type` | `str` | `"explain"` | Only consumed when `response_mode == "packet"`; selects the packet builder's task profile (`server.py:1103`). |
 | `max_genes` | `int` | `config.budget.max_genes_per_turn` | Only consumed when `response_mode == "packet"`. Clamped to `[1, 32]` (`server.py:1095`). |
 | `ignore_delivered` | `bool` | `false` | Bypasses the session working-set elision so already-delivered documents can re-fire (used by benches and smoke tests, `server.py:1157`). |

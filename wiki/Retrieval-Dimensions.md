@@ -18,28 +18,30 @@
 
 | Dimension | Signal | Cost | Default state (v0.12.0) |
 |---|---|---|---|
-| **D1** Semantic content | FTS5 BM25 over document text; SPLADE sparse term expansion; SEMA 20-dim cosine as a cold fallthrough | A primary query cost — the lexical backbone the best-scoring arms lean on | **FTS5 on.** SPLADE **off** since 2026-08-16. SEMA cold tier **off** (`[context] cold_tier_enabled`) |
+| **D1** Semantic content | FTS5 BM25 over document text (SPLADE sparse term expansion and the SEMA 20-dim cold fallthrough were removed in 0.14.0) | A primary query cost — the lexical backbone the best-scoring arms lean on | **FTS5 on.** SPLADE off since 2026-08-16 and **removed** in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). SEMA cold tier off, then **removed** in 0.14.0 (#593) |
 | **D2** Tagging | Exact and prefix lookup against the ingest-time tag index, with query terms expanded through `[synonyms]` | ms-scale at 100k; a substantial per-query cost at 829k in the dated ledger | **on**; since 0.11.2 the prefix tier no longer errors on queries over 500 terms ([#483](https://github.com/mbachaud/Cymatix-Context/pull/483)) |
 | **D3** Source provenance | `source_id` deny-list gate at the storage boundary, plus a per-source authority weight in fusion | negligible | **on** — provenance fields auto-populate at ingest |
 | **D4** Working-set access rate | Sliding-window access-rate over a ring buffer of recent accesses, applied as a capped tiebreaker | negligible | **on** (tiebreaker only) |
 | **D5** Lifecycle tier | Three-tier accessibility — hot / warm / cold (legacy: open / euchromatin / heterochromatin) — filtering which documents are even queried | negligible (a filter) | **on**; hot + warm queried, cold excluded unless opted in |
 | **D6** Cymatics | MD5-hashed 256-bin term spectrum: resonance overlap, flux integral, harmonic-bin boost | microseconds, LRU-cached | **on** — blended as a capped bonus, not used to re-sort |
 | **D7** Document attribution | `party_id` scoping gate over attributed documents; citation enrichment with the authoring party and handle | negligible | **on** where identity is known; authorship-class scoring is **not** live |
-| **D8** Co-activation graph | Harmonic spectral edges (Tier 5); shared-entity edges (Tier 5b); SR graph expansion; seeded edges; COVER-edge walk | harmonic small; the gated reads cost nothing while off | harmonic **on**, but skipped on candidate pools over SQLite's bind limit unless `harmonic_batching_enabled` (opt-in, 0.10.0, [#431](https://github.com/mbachaud/Cymatix-Context/issues/431)); entity-graph *retrieval* **off**; SR **off**; seeded edges **off**; COVER walk **off** (`cover_walk_enabled`) |
+| **D8** Co-activation graph | Harmonic spectral edges (Tier 5); shared-entity edges (Tier 5b); SR graph expansion; seeded edges | harmonic small; the gated reads cost nothing while off | harmonic **on**, but skipped on candidate pools over SQLite's bind limit unless `harmonic_batching_enabled` (opt-in, 0.10.0, [#431](https://github.com/mbachaud/Cymatix-Context/issues/431)); entity-graph *retrieval* **off**; SR **off**; seeded edges **off**. The COVER-edge walk was removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | **D9** Temporal context (TCM) | Per-session drift vector that lightly re-sorts already-retrieved candidates | negligible | **on** as a tiebreaker; theta-biased ray tracing **off** |
 
 Auxiliary tiers that fire but are not numbered dimensions:
 
 - **Path-key index (Tier 0)** — compound `(path_token, key)` lookup.
-  `[retrieval] pki_enabled` **off** since 2026-08-17
-  ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)).
+  Off since 2026-08-17
+  ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) and
+  removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
 - **Filename anchor** — a lexical boost on filename matches, on since
   2026-04-22.
 - **Lexical IDF anchor** — an inverse-document-frequency anchor over the tag
   index. It issues its own probes *outside* the D2 tag gate, so disabling the
   tag tiers does not stop the tag table being read.
-- **Stage-2 dense recall (BGE-M3)** — `[retrieval] dense_embedding_enabled`
-  **off** since 2026-08-15.
+- **Stage-2 dense recall (BGE-M3)** — off since 2026-08-15 and **removed**
+  in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593));
+  `[retrieval] dense_embedding_enabled` is ignored.
 
 ## Fusion: how the signals become one ranking
 
@@ -50,12 +52,11 @@ Auxiliary tiers that fire but are not numbered dimensions:
   additive accumulator on the hardest internal bed — **0.74 vs 0.62**. The
   additive path mis-scales dense against the FTS5 BM25 cap, which is what the
   rank-level fusion removes.
-- **`fusion_mode = "additive"`** restores the pre-Stage-3 accumulator
-  byte-identically. It is DEPRECATED-FOR-REMOVAL on a *condition* gate, not a
-  calendar — v(N+2) at the earliest.
-- The per-tier weights in `[retrieval]` bind in **both** modes: under
-  `"additive"` they are the tier coefficients and caps themselves; under
-  `"rrf"` they are rank post-multipliers.
+- **The additive accumulator is gone in 0.14.0** ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
+  `fusion_mode = "additive"` still parses so old configs load, but it is
+  ignored and warns once; tag `tombstone/encoders-v0.13.1` is the last tree
+  with it.
+- The per-tier weights in `[retrieval]` are rank post-multipliers.
 - Under RRF the abstain gates run **ratio-only** — the absolute score floors
   were calibrated against additive fusion and do not transfer.
 
@@ -112,13 +113,13 @@ of current shipped state**, and several defaults have moved since.
 | Layer | Ledger verdict (dated) | What happened since |
 |---|---|---|
 | FTS5 | KEEP-LOAD-BEARING | Still the default backbone |
-| SPLADE | REMOVE for ERB-class serving — four scales, recall never crosses zero | Shipped default-off 2026-08-16 |
-| Path-key index | REMOVE-CANDIDATE — neutral-to-positive to remove at both 100k and 829k, zero delivery flips | Shipped default-off 2026-08-17 ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)) |
+| SPLADE | REMOVE for ERB-class serving — four scales, recall never crosses zero | Shipped default-off 2026-08-16; removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
+| Path-key index | REMOVE-CANDIDATE — neutral-to-positive to remove at both 100k and 829k, zero delivery flips | Shipped default-off 2026-08-17 ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)); removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | Tags (D2) | **SPLIT** — the delivered-gold gain at 100k did **not** replicate at 829k; the storage half is unmeasured | Still on; a `no_lex_anchor` arm ([#355](https://github.com/mbachaud/Cymatix-Context/issues/355)) is owed before any storage action |
 | Cymatics | KEEP-CHEAP, now measured — indistinguishable from random binning | Still on, still labelled experimental |
 | Co-activation / harmonic | TRIM-CANDIDATE — a post-rank pull-forward, invisible to rank-based recall@12 by construction | Still on; the delivered-basis metric it needs is now armed. On pools over SQLite's bind limit the tier is skipped unless the opt-in `harmonic_batching_enabled` is set |
 | Entity graph | REMOVE-CANDIDATE, plus a read-path flag leak the ledger found | Flag leak fixed; ingest-side edge building still ships **on** and has **never been ablated on the delivered basis** — deferred in the [#377](https://github.com/mbachaud/Cymatix-Context/issues/377) ledger |
-| SEMA (query-side) | REMOVE-CANDIDATE — null even after backfilling every vector | Ingest-side SEMA embedding default-off since 2026-08-19 |
+| SEMA (query-side) | REMOVE-CANDIDATE — null even after backfilling every vector | Ingest-side SEMA embedding default-off since 2026-08-19; SEMA **removed** in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | Synonyms | TRIM-CANDIDATE — the shipped map netted zero-to-negative on that bed: one entry load-bearing, two pool-bloating | Feature kept, map retune still open |
 | Classifier | KEEP-CHEAP — recall-identical, and its cap shrinks splice input for free | Unchanged |
 

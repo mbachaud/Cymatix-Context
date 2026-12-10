@@ -36,7 +36,7 @@ Tools exposed:
 
     Introspection / debugging:
       cymatix_gene_get        — fetch a single document by ID
-      cymatix_neighbors       — top-k SEMA neighbors for a query (light)
+      cymatix_neighbors       — kept for compatibility; always empty (SEMA removed, #593)
       cymatix_splice_preview  — dry-run retrieval pipeline (skip splice)
 
     Software-vocabulary aliases (per docs/ROSETTA.md; R4/#87 core-set
@@ -551,6 +551,7 @@ def cymatix_context(
     model: Optional[str] = None,
     caller_model_class: Optional[str] = None,
     session_id: Optional[str] = None,
+    retrieval_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a compressed context window for `query` from the cymatix knowledge store.
 
@@ -565,6 +566,11 @@ def cymatix_context(
         omitted, defaults to MCP_SESSION_ID (CYMATIX_MCP_HANDLE or
         mcp-<pid>) so every call from this MCP subprocess is attributed
         to the same session. Pass a fresh value to isolate benches.
+    retrieval_profile: optional name of a server-side
+        ``[retrieval_profiles.<name>]`` bundle of query-time retrieval
+        knobs to run THIS search with (e.g. retry a miss under another
+        profile). Omit, or pass "default", for the shipped defaults. An
+        unknown name returns an error listing the allowed names.
     """
     body: Dict[str, Any] = {
         "query": query,
@@ -579,6 +585,8 @@ def cymatix_context(
         body["decoder_mode"] = decoder_mode
     if model is not None:
         body["model"] = model
+    if retrieval_profile:
+        body["retrieval_profile"] = retrieval_profile
     _apply_http_session_policy(body, session_id)
     agent_handle = _request_identity()["agent"]
     if agent_handle:
@@ -601,6 +609,7 @@ def cymatix_context_packet(
     query: str,
     task_type: str = "explain",
     max_genes: int = 8,
+    retrieval_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Freshness-labeled evidence packet for agent-safe actions.
 
@@ -619,12 +628,17 @@ def cymatix_context_packet(
     live_truth; coordinate_confidence gates for "did we resolve to the
     right place." Notes include coordinate_confidence warnings when
     the retrieval may be off-target.
+
+    retrieval_profile: optional server-side ``[retrieval_profiles.<name>]``
+        to run this search with; omit or "default" for the shipped defaults.
     """
     body: Dict[str, Any] = {
         "query": query,
         "task_type": task_type,
         "max_genes": max_genes,
     }
+    if retrieval_profile:
+        body["retrieval_profile"] = retrieval_profile
     return _http("POST", "/context/packet", body)
 
 
@@ -706,9 +720,10 @@ def cymatix_ingest(
 def cymatix_resonance(query: str, k: int = 10, downsample: int = 64) -> Dict[str, Any]:
     """Four-primitive introspection view for `query`.
 
-    Returns SEMA prime vector, cymatic spectrum (256 -> `downsample` bins),
-    top-k SEMA neighbors with per-neighbor cymatic similarity, and the
-    co-activation edges (legacy: harmonic_links) among those neighbors.
+    Returns the cymatic spectrum (256 -> `downsample` bins). The SEMA prime
+    vector, the top-k SEMA neighbors and the
+    co-activation edges (legacy: harmonic_links) among them were removed
+    with SEMA in #593: those fields stay in the response, always null/empty.
     Read-only; safe to call anytime without affecting retrieval state.
 
     Use this when you want to debug *why* a query is retrieving what it
@@ -1046,21 +1061,15 @@ def cymatix_gene_get(gene_id: str) -> Dict[str, Any]:
 
 
 # ── Tool: cymatix_neighbors ────────────────────────────────────────────
-# Lightweight top-k SEMA neighbors. Cheaper than cymatix_resonance when
-# the caller only wants "what's near this query in SEMA space?" without
-# the cymatic spectrum / harmonic edges.
+# Was a lightweight top-k SEMA neighbor search; SEMA was removed in #593.
 
 @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
-    """Top-k SEMA neighbors for a query (light version of cymatix_resonance) (legacy name — prefer cymatix_document_neighbors).
+    """Kept for compatibility: always returns no neighbors (legacy name — prefer cymatix_document_neighbors).
 
-    Returns {query, k, neighbors: [{gene_id, sema_cos_sim, preview,
-    path}], count}. No cymatic spectrum, no harmonic edges, no query
-    SEMA vector -- just the neighbor list.
-
-    Use this when debugging "which documents are semantically closest to X?"
-    and you don't need the full four-primitive introspection of
-    cymatix_resonance.
+    This was a top-k SEMA vector search. SEMA was removed in #593, so the
+    response is {query, k, neighbors: [], count: 0, note}. Use
+    cymatix_context or cymatix_document_preview to find related documents.
     """
     path = f"/debug/neighbors?query={urllib.request.quote(query)}&k={int(k)}"
     return _http("GET", path)
@@ -1076,7 +1085,7 @@ def cymatix_splice_preview(query: str, max_genes: int = 12) -> Dict[str, Any]:
     """Preview which documents WOULD be selected for a query's context window (legacy name — prefer cymatix_document_preview).
 
     Runs the cheap half of the /context pipeline: query keyword
-    extraction + multi-tier retrieve (tags, FTS, SEMA,
+    extraction + multi-tier retrieve (tags, FTS,
     harmonic boost, TCM tiebreaker, access-rate tiebreaker), then
     STOPS before the splice step.
 
@@ -1138,6 +1147,7 @@ def cymatix_document_query(
     model: Optional[str] = None,
     caller_model_class: Optional[str] = None,
     session_id: Optional[str] = None,
+    retrieval_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a compressed context window for ``query``. Canonical alias
     for ``cymatix_context``.
@@ -1152,6 +1162,10 @@ def cymatix_document_query(
     session_id: explicit session id for the working-set register. When
         omitted, defaults to MCP_SESSION_ID so repeated calls within
         this MCP subprocess elide already-delivered documents.
+    retrieval_profile: optional server-side ``[retrieval_profiles.<name>]``
+        to run this search with; omit or "default" for the shipped defaults.
+        Deliveries under a named profile are elided only against that
+        profile's earlier deliveries, so a retry is not hidden.
     """
     body: Dict[str, Any] = {
         "query": query,
@@ -1166,6 +1180,8 @@ def cymatix_document_query(
         body["decoder_mode"] = decoder_mode
     if model is not None:
         body["model"] = model
+    if retrieval_profile:
+        body["retrieval_profile"] = retrieval_profile
     _apply_http_session_policy(body, session_id)
     agent_handle = _request_identity()["agent"]
     if agent_handle:
@@ -1212,12 +1228,12 @@ def cymatix_document_fingerprint(
 
 @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
-    """Top-k co-activation neighbors for a query. Canonical alias for
-    ``cymatix_neighbors``.
+    """Kept for compatibility: always returns no neighbors. Canonical alias
+    for ``cymatix_neighbors``.
 
-    Returns {query, k, neighbors: [{gene_id, sema_cos_sim, preview,
-    path}], count}. Identical behavior to ``cymatix_neighbors`` -- prefer
-    this name in new code.
+    This was a top-k SEMA vector search; SEMA was removed in #593. The
+    response is {query, k, neighbors: [], count: 0, note}. Use
+    cymatix_context or cymatix_document_preview to find related documents.
     """
     path = f"/debug/neighbors?query={urllib.request.quote(query)}&k={int(k)}"
     return _http("GET", path)

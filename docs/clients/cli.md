@@ -55,7 +55,6 @@ agent or operator is debugging a broken install.
 | Agent about to edit a file: "is what I know fresh?" | `cymatix packet --task-type edit` |
 | Agent before a destructive op: "what should I reread first?" | `cymatix refresh-targets` |
 | Agent: "show me document gene-abc123" | `cymatix document get` / `cymatix document preview` |
-| Agent: "what else is semantically near my query?" | `cymatix neighbors` |
 | Operator: "is the knowledge store healthy?" | `cymatix status`, `cymatix diag corpus` |
 | Operator: "what config is actually loaded?" | `cymatix config show` |
 | Operator: "add a file to the knowledge store" | `cymatix ingest` |
@@ -150,21 +149,14 @@ resolve to the same document model — see [`docs/ROSETTA.md`](../ROSETTA.md).
 
 ### `cymatix neighbors "<text>" [--k N] [--json]`
 
-Top-k SEMA neighbors for a query — a semantic-space graph walk. Read-only
-and cheap. Used by agents that want to "look around" a result before
-acting.
+Kept for compatibility. It was a top-k SEMA vector search; SEMA was removed
+in 0.14.0 (#593), so it always returns no neighbors (`count: 0`, exit 0).
 
-- `--k N` — neighbor count (default 10).
-- `--json` — `{ query, k, neighbors: [{ gene_id, sema_cos_sim, preview, path }], count }`.
-  Identical shape to the `/debug/neighbors` HTTP endpoint and the
-  `cymatix_neighbors` MCP tool.
+- `--k N` — accepted (default 10).
+- `--json` — `{ query, k, neighbors: [], count: 0 }`. Same shape as the
+  `/debug/neighbors` HTTP endpoint and the `cymatix_neighbors` MCP tool.
 
-Returns `count: 0` with no error when the SEMA codec is unavailable
-(e.g. the `embeddings` extra is not installed or no embeddings populated
-yet). Use `cymatix status` or `cymatix diag corpus` to distinguish those
-cases.
-
-Exit codes: `0` success, `1` codec / read error.
+Exit codes: `0` success, `1` read error.
 
 ## Operational subcommands
 
@@ -182,8 +174,7 @@ which defaults to `0` from 0.13.2 (it was serial before); `1` forces the
 serial path. The writes stay in one process, in file order, so the store is
 identical to a one-file-at-a-time ingest. Single-file inputs always ingest
 in-process. With `tagger_impl = "spacy"` each worker loads its own spaCy
-pipeline (~400 MB). With an ingest-time encoder on (SEMA or dense), it
-ingests one file at a time.
+pipeline (~400 MB).
 
 On a parallel run of 50 or more files, the secondary SQLite indexes are
 dropped for the run and rebuilt once at the end (`[ingestion] defer_indexes`,

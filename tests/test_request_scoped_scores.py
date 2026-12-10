@@ -85,8 +85,19 @@ def _run_publication_blend(monkeypatch, genome, refiner, query_scores=None):
     return apply_candidate_refiners(
         "query", _make_genes(["a", "b", "c"]), 3, genome=genome,
         use_cymatics=refiner == "cymatics", use_harmonic_bin=refiner == "harmonic",
-        use_tcm=False, blend_mode="legacy", query_scores=query_scores,
+        use_tcm=False, blend_mode="scale_relative", query_scores=query_scores,
     )
+
+
+def _blended(refiner, base=None):
+    """The scale_relative blend of {a: 10, b: 5, c: 1} under a 0.25 bonus
+    (the legacy additive blend these tests used was removed in #593)."""
+    from cymatix_context.scoring import blend
+
+    cap = blend._CYMATICS_ABS if refiner == "cymatics" else blend._HARMONIC_ABS
+    m = blend._scale_relative_multiplier(0.25, cap)
+    base = base or {"a": 10.0, "b": 5.0, "c": 1.0}
+    return {k: v * m for k, v in base.items()}
 
 
 @pytest.mark.parametrize("refiner", ["cymatics", "harmonic"])
@@ -96,18 +107,18 @@ class TestPublishedScoreMapIsolation:
         genome = SimpleNamespace(last_query_scores={"foreign": 999.0})
         candidates, _ = _run_publication_blend(monkeypatch, genome, refiner, request)
         assert [g.gene_id for g in candidates] == ["a", "b", "c"]
-        assert request == {"a": 10.25, "b": 5.25, "c": 1.25}
+        assert request == _blended(refiner)
         assert genome.last_query_scores == request
         assert genome.last_query_scores is not request
         request["a"] = -100.0
-        assert genome.last_query_scores["a"] == 10.25
+        assert genome.last_query_scores["a"] == _blended(refiner)["a"]
 
     def test_blend_direct_caller_does_not_mutate_live_map(self, monkeypatch, refiner):
         published = {"a": 10.0, "b": 5.0, "c": 1.0}
         genome = SimpleNamespace(last_query_scores=published)
         _run_publication_blend(monkeypatch, genome, refiner)
         assert published == {"a": 10.0, "b": 5.0, "c": 1.0}
-        assert genome.last_query_scores == {"a": 10.25, "b": 5.25, "c": 1.25}
+        assert genome.last_query_scores == _blended(refiner)
 
     @pytest.mark.parametrize("request_scoped", [False, True])
     def test_blend_snapshots_and_publishes_under_lock(self, monkeypatch, refiner, request_scoped):
@@ -130,38 +141,11 @@ class TestPublishedScoreMapIsolation:
         genome = ObservedGenome()
         request = dict(genome._scores) if request_scoped else None
         _run_publication_blend(monkeypatch, genome, refiner, request)
-        assert genome._scores == {"a": 10.25, "b": 5.25, "c": 1.25}
+        assert genome._scores == _blended(refiner)
         assert ("write", True) in genome.accesses
         assert all(held for _, held in genome.accesses), genome.accesses
         if not request_scoped:
             assert ("read", True) in genome.accesses
-
-
-def test_cold_tier_scores_are_written_under_publication_lock():
-    """Cold scores preserve the hot scores while respecting snapshot readers."""
-    import numpy as np
-    from cymatix_context.knowledge_store import KnowledgeStore
-
-    lock = threading.Lock()
-    writes = []
-
-    class ObservedScores(dict):
-        def __setitem__(self, key, value):
-            writes.append(lock.locked())
-            super().__setitem__(key, value)
-
-    genes = {g.gene_id: g for g in _make_genes(["cold-a", "cold-b"])}
-    genome = SimpleNamespace(
-        _sema_codec=SimpleNamespace(encode=lambda query: [1.0, 0.0]),
-        _cold_sema_cache={"gene_ids": ["cold-a", "cold-b"], "matrix": np.array([[1.0, 0.0], [0.5, 0.5]])},
-        _last_query_scores_lock=lock,
-        last_query_scores=ObservedScores({"hot": 10.0}),
-        get_doc=genes.get,
-    )
-    result = KnowledgeStore.query_cold_tier(genome, "query")
-    assert [g.gene_id for g in result] == ["cold-a", "cold-b"]
-    assert genome.last_query_scores == {"hot": 10.0, "cold-a": 1.0, "cold-b": 0.5}
-    assert writes == [True, True]
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -721,15 +705,12 @@ class TestPlrSnapshot:
 
             def query_confidence(self, tier_totals, window_features, cos_qc):
                 captured["tier_totals"] = dict(tier_totals)
+                captured["cos_qc"] = cos_qc
                 return {"prob_B": 0.25, "logit": -1.1, "score_A": 0.75}
 
         monkeypatch.setattr(
             fusion_plr, "get_fuser", lambda _path, **_kw: _FakeFuser()
         )
-
-        class _Codec:
-            def encode(self, text):
-                return [1.0, 0.0]
 
         def _get_doc(gid):
             captured["top_gene_id"] = gid
@@ -742,7 +723,7 @@ class TestPlrSnapshot:
             },
             get_doc=_get_doc,
         )
-        cymatix = SimpleNamespace(genome=genome, _sema_codec=_Codec())
+        cymatix = SimpleNamespace(genome=genome)
         config = SimpleNamespace(
             plr=SimpleNamespace(model_path="unused", high_risk_threshold=0.5),
         )
@@ -763,9 +744,9 @@ class TestPlrSnapshot:
         assert captured["tier_totals"] == {
             "fts5": pytest.approx(1.2), "splade": pytest.approx(0.7),
         }, "PLR tier_totals came from the genome-global (contaminated) map."
-        assert captured["top_gene_id"] == "g-A1", (
-            "PLR top-gene lookup used the genome-global (contaminated) map."
-        )
+        # No top-gene lookup: cos(query_sema, top) went with SEMA (#593).
+        assert "top_gene_id" not in captured
+        assert captured["cos_qc"] is None
 
     def test_plr_falls_back_to_genome_global(self, monkeypatch):
         """Legacy direct callers that pass no snapshot keep the pre-#350
@@ -776,4 +757,5 @@ class TestPlrSnapshot:
         out = helpers._compute_plr_confidence(cymatix, config, "query A")
         assert out is not None
         assert captured["tier_totals"] == {"fts5": pytest.approx(0.42)}
-        assert captured["top_gene_id"] == "g-B1"
+        # No top-gene lookup: cos(query_sema, top) went with SEMA (#593).
+        assert "top_gene_id" not in captured

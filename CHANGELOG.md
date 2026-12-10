@@ -2,6 +2,306 @@
 
 ## Unreleased
 
+## 0.14.0 (2026-12-09)
+
+- **Breaking: the retired encoder paths and killed retrieval arms are
+  removed (#593, PRs #595, #597, #606, #611, #615, #616).** BGE-M3 dense,
+  SPLADE, SEMA and the cold tier, the COVER walk, the PKI tier, additive
+  fusion, the legacy blend and the Python encoder daemon are gone. All were
+  off by default, and 0.13.2 deprecated their switches. Each switch still
+  parses, is ignored, and warns once (`_REMOVED_KNOBS`); old stores open
+  unchanged. Their tuning keys are gone and now load as unknown keys. The
+  `[encoder_daemon] url` stays, rerank only, for `native/rerank-daemon`. The
+  last tree with the removed code is tag `tombstone/encoders-v0.13.1`, and
+  0.13.3 is the last release that ships it. The `embeddings` extra is a
+  deprecated alias for the new `plr` + `rerank` extras. Entries per PR
+  follow.
+  **Receipt (release board, 10 lean beds, BASELINES row
+  `2026-12-09-v0140-release-board`, 7,039 questions):** at shipped defaults
+  0.14.0 matches beta before the removals exactly on every question of all
+  10 beds (same bed copies and sidecars: 0 rank and 0 delivered-id
+  differences). The opt-in accuracy arms still run on 0.14.0 and reproduce
+  the 2026-12-08 sweep within ±1 delivered per bed: bge-reranker-v2-m3 with
+  `query_window` delivers +527/−224 over the fast default, and with the
+  cascade +643/−267 (lean ERB .770 → .826; CodeRAG docs loses,
+  .309 → .262).
+- **EXPERIMENTAL: per-request retrieval profiles (#625).** A caller can name
+  a `[retrieval_profiles.<name>]` bundle with `retrieval_profile` on `POST
+  /context`, `POST /context/packet` and the MCP context tools. That one
+  request runs with the bundle's allowlisted query-time `[retrieval]` /
+  `[budget]` knobs on the same store and sidecar; concurrent requests keep
+  the configured values. Only `[retrieval_profiles.default]` (no knobs)
+  ships. Unknown keys and keys bound at ingest, store construction or
+  sidecar build fail the config load; an unknown profile name returns 400.
+  Deliveries under a named profile are elided only against that profile's
+  own earlier deliveries. With no profile named, lean ERB 947k is
+  per-question exact against beta before the change. The allowlist dropped
+  `pki_weight`, `sema_boost_weight` and `dense_weight` in this release,
+  along with the tiers they weighted.
+- **Saved opt-in accuracy profile and the 2026-12-08 retrieval config sweep
+  (#626).** `benchmarks/dogfood/erb/configs/accuracy_bge_m3_qw_cascade.toml`
+  runs bge-reranker-v2-m3 through the Rust rerank daemon with
+  `rerank_pair_text = "query_window"`, the 24 → 50 → 200 cascade and a 200
+  BM25 shortlist. It is not a default. Write-up:
+  `docs/benchmarks/2026-12-08-retrieval-config-sweep.md`; the profile is
+  regenerated from this release's `cymatix.toml`, so it sets no removed key.
+- **Rust rerank daemon: opt-in `--length-sort` (#627).** Default off. It
+  scores a request's pairs in length order so batches pad less, then
+  restores request order. CosQA with the accuracy profile: p50 376 → 297
+  ms, first-gold rank unchanged on 500 of 500 questions.
+- **Fixed: know-confidence fitting on scikit-learn 1.10 (#628).** 1.10
+  removed `LogisticRegression(penalty=...)`; both fit sites use the
+  defaults, which give the same model on 1.9 and 1.10. CI pins
+  `scikit-learn>=1.9,<1.11`.
+- **Removed: additive fusion and the legacy blend (#593, PR F).** RRF has
+  been the default since 2026-07-06 (SIKE Run-2: +12pp gold-document
+  delivery over additive), and `scale_relative` the default blend since
+  2026-07-13. This is the last #593 removal. Gone:
+  - the store's `fusion_mode` argument and its additive ranking branch;
+    `query_docs` always fuses by RRF
+  - the `"legacy"` mode of `scoring/blend.py` (`VALID_BLEND_MODES` is now
+    `scale_relative` / `off`)
+  - the cross-shard global-IDF lexical splice (#182,
+    `CYMATIX_SHARD_GLOBAL_IDF`): it only ran on additive per-shard scores.
+    `KnowledgeStore.rescore_lexical_global_idf` and the router's
+    `_compute_global_idf_map` go with it; the variable now warns once and the
+    scalar per-shard IDF correction runs (owner decision)
+  - `benchmarks/diag_rrf_tier_breadth.py`,
+    `benchmarks/diag_global_idf_counterfactual.py` and
+    `scripts/receipt_264_265_shard_rank_merge.py` (additive-only), the
+    `fusion=additive` ladder arm, and the additive default arms of the
+    `bench_chain` sweeps
+
+  `[retrieval] fusion_mode = "additive"` and `blend_mode = "legacy"` still
+  parse (old configs load), warn once, and serve RRF with the
+  `scale_relative` blend. Any other `fusion_mode` value but `"rrf"` now fails
+  at config load (it used to fail at store construction). Every #593 knob is
+  now in `_REMOVED_KNOBS`; none still takes effect.
+
+  Unchanged:
+  - **The additive score-scale label.** The sharded adapter still declares
+    `_fusion_mode = "additive"` for the BM25-scale scores the router
+    publishes, and `pipeline/tier_logic.py` still applies its absolute floors
+    to them. That is a score scale, not the removed fusion mode.
+  - **`rerank_combinator = "additive"`** is a combinator name and stays.
+  - **`genes_fts_vocab`** is still created on new stores (a zero-storage view).
+  - The launcher switchboard shows `fusion_mode` as `rrf` whatever the config
+    says, since that is what runs.
+
+  Receipt docs: `docs/benchmarks/BASELINES.md` and the 2026-08-14 encoder
+  isolation curve now point at tag `tombstone/encoders-v0.13.1` for the
+  retired arms.
+
+  Packaging: no extra pulls `sentence-transformers` any more (nothing
+  imports it after #593). Two new extras name what is left: `plr` (`numpy`,
+  `joblib`, `scikit-learn`: the PLR packet-confidence head, which ships on
+  but used to have no extra declaring `joblib` or `scikit-learn`) and
+  `rerank` (`torch`, `transformers`: the in-process cross-encoder rerank).
+  `embeddings` stays one release as a deprecated alias for `plr` + `rerank`,
+  so an existing `[embeddings]` install keeps numpy and torch. `all` swaps
+  `sentence-transformers` for `joblib` + `scikit-learn`. The non-required
+  weekly CI job no longer runs `tests/test_sema.py` (deleted in PR D) and now
+  installs `rerank,nli,plr`.
+
+- **Removed: the COVER-edge walk and the Tier-0 path-key index (PKI) (#593,
+  PR E).** The W2.1 COVER walk shipped inert and was killed by its own
+  receipt (PR #408: walk mass went to hubs, not gold). PKI has been off by
+  default since 2026-08-17 (#370: -1 delivered needle at n=469). Gone:
+  - `retrieval/cover_walk.py`, the walk's eps_band rerank class and
+    append-below-head block in `query_docs`, and `last_cover_walk_diag`
+  - the Tier-0 PKI read in `query_docs`, the ingest-time `path_key_index`
+    writes (`sync_path_key_index`, the store's `pki_write` argument and the
+    bed builder's `CYMATIX_BFM_PKI_WRITE`), and `scripts/backfill_path_key_index.py`
+  - the `cymatix_pki_candidates` and `cymatix_pki_pairs_skipped_total`
+    metrics, and the `pki_enabled` row on the launcher switchboard
+  - the `no_pki` / `pki_on` ablation-ladder arms and the ladder's per-needle
+    `cover_walk` record field
+
+  `[retrieval] cover_walk_enabled` and `pki_enabled` still parse (old configs
+  load) but are ignored and warn once. The tuning keys are deleted outright;
+  an old config that sets one gets the loader's "Unknown keys" warning:
+  `[retrieval] pki_weight`, `cover_walk_seed_m`, `cover_walk_hops`,
+  `cover_walk_gamma`, `cover_walk_degree_cap`, `cover_walk_frontier_cap`,
+  `cover_walk_append_slots`, `cover_walk_append_min_mass`,
+  `cover_walk_band_weight`.
+
+  Unchanged:
+  - **Old stores.** The `path_key_index` table stays readable and new stores
+    still create it (empty), so the schema is the one older builds expect.
+    `POST /admin/compact-pki` keeps working as the reclaim path; it no longer
+    refuses `drop=true`, since nothing reads the table (Runbook 10).
+  - **COVER edges.** Ingest still builds the relation=5 `gene_relations`
+    edges and the reverse-adjacency index; nothing reads them at query time.
+  - **Tier labels.** `pki` stays in the PLR, CWoLa, know-decision and
+    know-lane feature lists; it never fires now.
+  - **Compact tag tiers.** PKI no longer blocks the compact (Rust) tag-tier
+    mode. At shipped defaults it was already off; a store built directly
+    with the old constructor default (PKI on) can now take the compact path.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
+- **Removed: SEMA (MiniLM) ingest embeddings, the Tier-4 SEMA re-rank, and
+  the cold tier (#593, PR D).** SEMA has been off by default since 2026-08-19
+  (#371: the 829k read-gate cell was a wash, +1 delivered needle, PR
+  #399/#400). The opt-in cold tier searched heterochromatin documents by
+  SEMA vector, so it goes with it. Gone:
+  - `backends/sema.py`, `backends/sema_codec.py` and `scripts/backfill_sema.py`
+  - the ingest-time SEMA encode (in `ingest`, `ingest_many` workers, `learn`
+    and `consolidate`), and the Tier-4 `sema_boost` / `sema_cold` blocks in
+    `query_docs` with their vector caches and vectorless gate
+  - the cold tier: `query_cold_tier`, the `_retrieve` fallthrough, and the
+    Stage-7 cold peek behind `MissBlock(reason="cold")`
+  - `POST /admin/sema/rebuild`, the SEMA rebuild in `/admin/reload` and
+    `/admin/swap-db`, and the `sema` entry in `/admin/components`
+  - the `SemaCodec`, `SemaPrime`, `PRIMES` and `PRIME_COUNT` package exports
+  - `benchmarks/bench_external_retriever.py` and
+    `benchmarks/dogfood/erb/sema_readgate_cell.py`
+
+  `[ingestion] sema_embed_on_ingest` and `[context] cold_tier_enabled` still
+  parse (old configs load) but are ignored and warn once. The tuning keys are
+  deleted outright; an old config that sets one gets the loader's "Unknown
+  keys" warning: `[ingestion] sema_model`, `[retrieval] sema_boost_weight`,
+  `sema_cold_weight`, `[hardware] sema_device`, `[context]
+  cold_tier_min_hot_genes`, `cold_tier_k`, `cold_tier_min_cosine`.
+
+  Kept for compatibility, now inert:
+  - **`include_cold`** is still accepted by `/context`, `/fingerprint`,
+    `build_context` and `CymatixSession.query`, and ignored. The
+    `cold_tier_used` / `cold_tier_count` response fields stay, always
+    `false` / `0`.
+  - **Neighbors.** `GET /debug/neighbors`, `cymatix neighbors`,
+    `CymatixSession.neighbors` and the `cymatix_neighbors` /
+    `cymatix_document_neighbors` MCP tools were a SEMA vector search; they
+    keep their response shape and always return no neighbors.
+    `/debug/resonance` keeps its fields; `query_sema` is null and
+    `neighbors` empty.
+  - **`cymatix ingest --okf --deterministic`** is accepted and has no effect:
+    ingest no longer writes float embeddings at all.
+
+  Unchanged:
+  - **Old stores.** `genes.embedding` stays. Stored vectors still read back
+    onto `Gene.embedding` (TCM uses them) and a re-upserted gene keeps its
+    vector; nothing computes new ones. The decode moved to
+    `cymatix_context/embedding_blob.py`. The `cwola_log.query_sema` /
+    `top_candidate_sema` columns stay and are written NULL.
+  - **Tier labels.** `sema_boost` and `sema_cold` stay in the PLR, CWoLa,
+    know-decision and know-lane feature lists so recorded traces and the
+    trained PLR model read the same way; they never fire now.
+  - **Know inputs.** `lexical_dense_agree` can no longer be produced (no
+    dense-type lane is left), so `producible_inputs` never lists it.
+  - **Ray-trace theta** read its direction scores from the SEMA cache; it now
+    always samples uniformly, which is what it already did on every store
+    without a built cache.
+  - **Compact tag tiers.** SEMA no longer blocks the compact (Rust) tag-tier
+    mode; at shipped defaults it was already off, so defaults are unaffected.
+
+  Script changes: `scripts/backfill_seeded_edges.py` uses the no-vector edge
+  weight for every pair; `ablation_ladder.py` drops the `no_sema` and
+  `no_cold_tier` arms; `bench_cymatix_rag_composition.py` reports its SEMA
+  cell unavailable.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
+- **Removed: SPLADE sparse expansion (#593, PR C).** Off by default since
+  2026-08-16 (n=469 receipts on the 829k blob measured query-side SPLADE
+  null-to-negative against the lexical floor, and the expansion index added
+  nothing passively). Gone:
+  - `backends/splade_backend.py`
+  - the Tier 3.5 SPLADE tier in `query_docs`
+  - the ingest-time SPLADE write (`storage.indexes.sync_splade_index`), the
+    #164 size-aware auto-toggle (`resolve_splade_enabled`) and the
+    `splade_sparse` argument of `KnowledgeStore.upsert_doc`
+  - the `splade` admin component, the launcher's `splade_enabled` switchboard
+    row and chip, and the `splade` batch-size key in the hardware table
+  - `benchmarks/sweep_splade_scale_curve.py` and `benchmarks/cb_score_splade.py`
+
+  `[ingestion] splade_enabled` still parses (old configs load) but is ignored
+  and warns once. The SPLADE tuning keys are deleted outright; an old config
+  that sets one gets the loader's "Unknown keys" warning:
+  `[ingestion] splade_model`, `splade_content_cap`,
+  `splade_auto_enable_below_genes`, `splade_auto_disable_above_genes`,
+  `[retrieval] splade_weight`, `splade_df_cap_fraction`,
+  `[hardware] splade_device`.
+
+  Unchanged:
+  - **Old stores.** They keep their `splade_terms` and `splade_term_df`
+    tables and open unchanged; `delete_gene` still sweeps a deleted
+    document's `splade_terms` rows. New stores no longer create the tables.
+  - **Tier labels.** `splade` stays in the PLR, CWoLa and know-lane feature
+    lists so recorded traces and the trained PLR model read the same way;
+    it never fires now.
+  - **Compact tag tiers.** SPLADE no longer blocks the compact (Rust) tag-tier
+    mode; at shipped defaults it was already off, so defaults are unaffected.
+
+  Script changes:
+  - **`scripts/build_fixture_matrix.py`** drops the batched SPLADE encode and
+    the `CYMATIX_BFM_SPLADE` switch (bench beds were already SPLADE-dark by
+    default); `_drain_with_batched_splade` keeps its name for its callers.
+  - **`ablation_ladder.py`** drops the `no_splade`, `no_splade_no_pki` and
+    `splade_on` arms.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
+- **Removed: BGE-M3 dense retrieval, dense ingest and the ANN gate (#593, PR B).**
+  Off by default since 2026-08-15 (four-scale isolation receipts measured
+  dense displacing gold at every scale). Gone:
+  - `backends/bgem3_codec.py`
+  - the dense tier in `query_docs`
+  - `query_docs_ann` with its threshold gate, dense pool floor and
+    margin-over-random calibration
+  - the dense matrix and the ingest-time dense encode
+  - the sharded stubs, the `dense_bgem3` admin component, the
+    `cymatix_ingest_vram_bytes` gauge and the `gemma` extra
+  - `scripts/backfill_bgem3_v2.py`, `scripts/bench_dense_recall_latency.py`
+    and eleven dense-only benchmark scripts
+
+  `[retrieval] dense_embedding_enabled` and `[ingestion] dense_embed_on_ingest`
+  still parse (old configs load) but are ignored and warn once. The dense and
+  ANN tuning keys are deleted outright; an old config that sets one gets the
+  loader's "Unknown keys" warning: `dense_embedding_dim`, `dense_model`,
+  `ann_*` (5), `dense_pool_floor_genes`, `dense_pool_size`, `dense_weight`,
+  `dense_additive_weight`, `dense_additive_min_cosine`,
+  `semantic_dense_additive_weight`, `semantic_broaden_routing`,
+  `[ingestion] dense_passage_char_cap`, `[hardware] dense_device`.
+
+  Unchanged:
+  - **Wire fields.** `agent.ann_threshold_mode` on `/context` and
+    `calibration.ann_threshold_mode` on `/health` keep their keys, frozen at
+    `"absolute"` (deprecated).
+  - **`query_type`.** Still accepted end to end, and inert.
+  - **Old stores.** They keep their `embedding_dense_v2` column,
+    `idx_genes_dense_v2_hot` index and `genome_calibration` table and open
+    unchanged. New ingests leave the column NULL, as default ingest always did.
+  - **`dense_cosine` histogram.** It keeps its name; only the cold-tier SEMA
+    arm records to it now.
+
+  Script changes:
+  - **`scripts/calibrate_thresholds.py`** is floors-only (report `version` 2;
+    `--genome` optional and recorded for provenance only).
+  - **`scripts/build_fixture_matrix.py`** no longer runs a dense backfill, so
+    new bench beds are smaller and carry NULL dense columns (`bed_bytes`
+    changes; retrieval at defaults never read them). Its shard salvage now
+    requires an explicit `<shard>.db.complete` marker instead of "100% dense
+    coverage"; shards built before this change carry no marker and are
+    rebuilt rather than trusted.
+  - **`ablation_ladder.py`** drops the `no_dense` and `dense_on` arms.
+
+  The last tree with all of this is tag `tombstone/encoders-v0.13.1`.
+
+- **Removed: the Python encoder daemon and its dense, SPLADE and SEMA routes
+  (#593, PR A).** `cymatix_context.encoder_daemon` is gone, along with the
+  remote branches in the dense, SPLADE and SEMA seams; those encoders run
+  in-process. The cross-encoder rerank seam keeps its remote branch:
+  `backends/encoder_client.py` is now a rerank-only client (`/ready` and
+  `/encode/rerank`), and `[encoder_daemon] url` / `CYMATIX_ENCODER_URL` point
+  it at a server such as `native/rerank-daemon`. The url is not deprecated.
+  The bench harnesses that only served the Python daemon
+  (`encoder_daemon_capacity.py`, `check_encoder_receipts.py`, `rerank_ab.py`)
+  are removed too. `ablation_ladder.py` receipts keep their remote-url field,
+  always empty now. `/admin/components` keeps its `transport` field, always
+  `null` now. The last tree with the Python daemon is tag
+  `tombstone/encoders-v0.13.1`.
+
 ## 0.13.3 (2026-12-08)
 
 - **No retrieval change from 0.13.2.** Shipped defaults are unchanged, and

@@ -1,8 +1,9 @@
 # `cymatix-rerank-daemon` (Rust ONNX Runtime CUDA/FP16 Reranker)
 
-Drop-in Rust replacement for the `/encode/rerank` family in `cymatix_context/encoder_daemon.py`.
-Speaks the exact same HTTP JSON contract (`/health`, `/ready`, `POST /encode/rerank`) so
-`backends/rerank_backend.py` and `backends/encoder_client.py` work with zero Python changes.
+Rust server for cymatix's remote cross-encoder rerank seam. It speaks the HTTP JSON
+contract of the old Python encoder daemon's rerank routes (`/health`, `/ready`,
+`POST /encode/rerank`), which `backends/rerank_backend.py` and the rerank-only
+`backends/encoder_client.py` call. The Python daemon itself was removed in #593.
 
 ## Why Rust + ONNX Runtime (`ort`)
 
@@ -40,9 +41,6 @@ $env:CYMATIX_ENCODER_URL = "http://127.0.0.1:11440"
 ```
 
 `11440` is the port lanes reserve for the encoder daemon; `11438` is the
-launcher UI. Only the cross-encoder rerank seam uses this daemon: it serves
-`/encode/rerank` and nothing else. Keep dense, SPLADE and SEMA off while it is
-the encoder URL (they are off by default and retired by issue #593): their
-calls to it fail and open the breaker that all seams share, which sends rerank
-back in-process for the cooldown (`CYMATIX_ENCODER_RETRY_COOLDOWN_S`, 30 s).
-`[encoder_daemon] url` itself is not retired.
+launcher UI. The rerank seam is the only thing that uses this URL. If the
+daemon is down or not ready, rerank scores in-process and retries after the
+cooldown (`CYMATIX_ENCODER_RETRY_COOLDOWN_S`, 30 s).

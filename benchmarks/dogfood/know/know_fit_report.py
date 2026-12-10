@@ -108,7 +108,9 @@ def fit(rows: Sequence[Mapping]) -> dict:
         labels.append(y)
     sk = cal_mod._try_sklearn()
     if sk is not None and len(set(labels)) == 2:
-        clf = sk(penalty="l2", C=1.0, max_iter=1000, solver="lbfgs")
+        # Default regularization (L2, C=1.0 / alpha=1.0) on every scikit-learn
+        # version; 1.10 removed ``penalty`` and deprecated ``C``.
+        clf = sk(max_iter=1000, solver="lbfgs")
         clf.fit(feats, labels)
         betas = [float(clf.intercept_[0]), *(float(c) for c in clf.coef_[0])]
         fitter = "sklearn.LogisticRegression"

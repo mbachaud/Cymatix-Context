@@ -260,8 +260,7 @@ _GETTER_NAMES = (
     "session_elided_counter", "session_tokens_saved_counter",
     "splice_ratio_histogram", "dense_cosine_histogram",
     "shard_fanout_histogram", "shard_discrimination_histogram",
-    "pki_candidates_histogram", "pki_pairs_skipped_counter",
-    "fingerprint_filtered_counter", "ingest_vram_gauge",
+    "fingerprint_filtered_counter",
     # per-stage pipeline telemetry (feat/per-stage-telemetry)
     "pipeline_stage_histogram", "ribosome_call_histogram",
     "genome_signal_histogram",

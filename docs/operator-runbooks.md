@@ -934,22 +934,18 @@ significant changes to the knowledge store corpus.
 
 ---
 
-## Runbook 10: `path_key_index` drop/reclaim on pki-off stores (#370)
+## Runbook 10: `path_key_index` drop/reclaim (#370)
 
-Since the `pki_enabled` default flip (PR #381), the Tier-0 scorer never
-reads `path_key_index` on a default-config store — but the rows are
-still on disk (8.56 GB, 18.5% of the 829k blob bed). `drop=true` on
-`/admin/compact-pki` drops the table entirely and, together with a
-VACUUM, reclaims the bytes. Scorer-neutrality is structural: a pki-off
-store issues no SQL against the table, so retrieval output is
-byte-identical before and after.
+The PKI read tier was off by default from PR #381 and removed in 0.14.0
+(#593): nothing reads or writes `path_key_index` any more. A store built
+on 0.13.1 or earlier still holds the rows on disk (8.56 GB, 18.5% of the
+829k blob bed). `drop=true` on `/admin/compact-pki` drops the table
+entirely and, together with a VACUUM, reclaims the bytes. Retrieval
+output is byte-identical before and after, since no query touches the
+table.
 
 ### When to drop
 
-- Only on stores whose effective config has `[retrieval] pki_enabled =
-  false`. The endpoint refuses with **409** otherwise — flip the knob
-  (and restart) first, or use the prune-only compaction (Runbook: the
-  #165 `drop=false` mode, ~21% reduction) if you intend to keep PKI on.
 - **Between bench campaigns only, never mid-campaign.** Same caution as
   the #338 FTS-migration note recorded on #377: a storage-shape change
   under a frozen campaign row invalidates its byte-size comparisons.
@@ -974,36 +970,29 @@ curl -X POST http://127.0.0.1:11437/admin/vacuum
 ```
 
 The drop response carries `{"ok": true, "dropped": true, "rows_before":
-..., "hint": ...}`. On a pki-on store it is `{"ok": false, "error":
-"refusing to drop path_key_index: ... pki_enabled ..."}` with 409.
+..., "hint": ...}`.
 
 ### What the drop does NOT do
 
-- It is **not a write gate**: the DDL bootstrap recreates an empty
-  `path_key_index` on the next store open, and upserts repopulate it
-  for newly-ingested genes. On a frozen bench bed the drop is final;
-  on a live-ingest store the index regrows — re-run between ingest
-  waves if the store keeps ingesting with PKI off.
+- The DDL bootstrap still creates an empty `path_key_index` on the next
+  store open, so the schema matches what older builds expect. It stays
+  empty: ingest no longer writes rows.
 - It does not touch `promoter_index` (a different table — #355's
   `lex_anchor` decision).
 
-### Rebuild path (if PKI is ever re-enabled)
+### Rebuild path
 
-Set `[retrieval] pki_enabled = true`, restart, then rebuild the index
-from the `genes` table (pure regex + SQL, no model calls):
-
-```bash
-python scripts/backfill_path_key_index.py --db genomes/main/genome.db          # dry run
-python scripts/backfill_path_key_index.py --db genomes/main/genome.db --apply --backup
-```
+There is none on current builds. To reproduce a PKI-on receipt, check
+out tag `tombstone/encoders-v0.13.1`, which still has
+`scripts/backfill_path_key_index.py` and the read tier.
 
 ### Verification
 
 ```bash
-# table gone (post-drop) / repopulated (post-backfill)
+# table gone (post-drop)
 sqlite3 genomes/main/genome.db \
   "SELECT name FROM sqlite_master WHERE type='table' AND name='path_key_index'"
-# retrieval still green (pki-off never read the table)
+# retrieval still green (no query reads the table)
 curl -s -X POST http://127.0.0.1:11437/context \
      -H "Content-Type: application/json" -d '{"query": "post-drop probe"}'
 ```

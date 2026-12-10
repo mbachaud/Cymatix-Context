@@ -1,10 +1,7 @@
 """
 Scoring blend: apply cymatics + harmonic bin + TCM as post-retrieve refiners.
 
-Extracted from ``context_manager.py`` (Sprint refactor, 2026-05). The
-``blend_mode="legacy"`` path is byte-identical to the inline
-``_apply_candidate_refiners`` method it replaces -- only the calling
-convention changed (explicit parameters instead of ``self``).
+Extracted from ``context_manager.py`` (Sprint refactor, 2026-05).
 
 Blend-mode knob (Issue #255 / audit §4 item 5, 2026-07-10)
 ----------------------------------------------------------
@@ -25,29 +22,12 @@ Every one of these is a *post-fusion mutation on an unspecified score scale*
 (O(3-45)) but an overwrite on the RRF scale (O(0.05-0.5)). They also
 contaminate the ``[know]`` logistic, which reads ``top_score``/``score_gap``
 straight off the mutated ``last_query_scores`` map. This module exposes the
-three modes below. GRADUATED 2026-07-13: ``"scale_relative"`` is now the
-shipped default (serving-profile receipt,
-``docs/research/2026-07-12-blend-serving-receipt.md``); ``"legacy"`` remains
-available and byte-identical to the pre-knob inline block for anyone who sets
-it explicitly.
-
-``legacy``
-    Absolute additive blend. ``score[g] += bonus`` for cymatics/harmonic;
-    TCM sorts by ``score[g] + tcm_bonus[g]``. Byte-identical to the pre-knob
-    inline block, so untouched configs are bit-for-bit unchanged.
-
-    DEPRECATED-FOR-REMOVAL (2026-07-13, 3-member council CONCUR 3/3 on the
-    serving-profile receipt above): explicit selection (TOML or kwarg) now
-    logs a one-time deprecation warning at config load
-    (``RetrievalConfig.__post_init__``). Removal is condition-gated, not
-    calendar-gated: (a) a validated k-seed-hardened [know] re-fit under
-    scale_relative merged to master (#239 — shipped betas were fit under
-    legacy, so legacy remains the rollback path for the confidence contract
-    until then); (b) the last legacy-capable release is tagged for
-    historical bench repro (all pre-2026-07 receipts are legacy-blend);
-    (c) the IBM baseline is banked on scale_relative with no know/abstain
-    anomaly; (d) the removal PR makes explicit legacy selection fail fast
-    with a migration hint. Target v(N+2) at earliest.
+two modes below. GRADUATED 2026-07-13: ``"scale_relative"`` is the shipped
+default (serving-profile receipt,
+``docs/research/2026-07-12-blend-serving-receipt.md``). The absolute
+additive ``"legacy"`` blend (``score[g] += bonus``) was removed in #593
+PR F; a config that still names it runs ``scale_relative`` and warns once
+at load. Last tree with it: tag ``tombstone/encoders-v0.13.1``.
 
 ``scale_relative``
     Convert each absolute additive bonus ``b`` into a **bounded multiplier**
@@ -112,10 +92,10 @@ log = logging.getLogger(__name__)
 
 __all__ = ["apply_candidate_refiners", "VALID_BLEND_MODES"]
 
-# The three valid blend modes. ``CymatixContextManager.__init__`` validates the
+# The valid blend modes. ``CymatixContextManager.__init__`` validates the
 # configured value against this same set so a typo in cymatix.toml fails fast at
 # construction.
-VALID_BLEND_MODES: Tuple[str, ...] = ("legacy", "scale_relative", "off")
+VALID_BLEND_MODES: Tuple[str, ...] = ("scale_relative", "off")
 
 # scale_relative reference additive score. A max-cap bonus C becomes a
 # multiplier boost of C / _BLEND_SCALE_REF (cymatics ×1.05, harmonic ×1.15,
@@ -185,8 +165,7 @@ def apply_candidate_refiners(
     *blend_mode* selects how the three refiners combine with the fused scores;
     see the module docstring. Default agrees with ``RetrievalConfig.blend_mode``
     (``"scale_relative"`` since the 2026-07-13 graduation; #256 lesson — layer
-    defaults must agree). ``"legacy"`` is still available and byte-identical to
-    the pre-knob inline block for callers that set it explicitly.
+    defaults must agree).
 
     Raises:
         ValueError: on an unknown *blend_mode* (defensive — the manager
@@ -199,7 +178,6 @@ def apply_candidate_refiners(
             f"{VALID_BLEND_MODES}; got {blend_mode!r}"
         )
     _off = blend_mode == "off"
-    _scale = blend_mode == "scale_relative"
 
     def _working_scores() -> Dict[str, float]:
         if query_scores is not None:
@@ -240,10 +218,7 @@ def apply_candidate_refiners(
                 bonus = flux_score_dispatch(q_spec, g_spec, weights, cymatics_distance_metric) * 0.5
                 if bonus:
                     refiner_contrib.setdefault(doc.gene_id, {})["cymatics"] = bonus
-                if _scale:
-                    scores[doc.gene_id] = scores.get(doc.gene_id, 0) * _scale_relative_multiplier(bonus, _CYMATICS_ABS)
-                else:
-                    scores[doc.gene_id] = scores.get(doc.gene_id, 0) + bonus
+                scores[doc.gene_id] = scores.get(doc.gene_id, 0) * _scale_relative_multiplier(bonus, _CYMATICS_ABS)
             _publish_scores(scores)
             candidates.sort(key=lambda g: scores.get(g.gene_id, 0), reverse=True)
         except Exception:
@@ -288,10 +263,7 @@ def apply_candidate_refiners(
                     if doc.gene_id in overtones:
                         bonus = overtones[doc.gene_id]
                         refiner_contrib.setdefault(doc.gene_id, {})["harmonic_bin"] = bonus
-                        if _scale:
-                            scores[doc.gene_id] = scores.get(doc.gene_id, 0) * _scale_relative_multiplier(bonus, _HARMONIC_ABS)
-                        else:
-                            scores[doc.gene_id] = scores.get(doc.gene_id, 0) + bonus
+                        scores[doc.gene_id] = scores.get(doc.gene_id, 0) * _scale_relative_multiplier(bonus, _HARMONIC_ABS)
                 _publish_scores(scores)
                 candidates.sort(key=lambda g: scores.get(g.gene_id, 0), reverse=True)
         except Exception:
@@ -305,16 +277,10 @@ def apply_candidate_refiners(
                 if bonus:
                     refiner_contrib.setdefault(gid, {})["tcm"] = bonus
             scores = _working_scores()
-            if _scale:
-                candidates.sort(
-                    key=lambda g: scores.get(g.gene_id, 0) * _scale_relative_multiplier(bonuses.get(g.gene_id, 0.0), _TCM_ABS),
-                    reverse=True,
-                )
-            else:
-                candidates.sort(
-                    key=lambda g: scores.get(g.gene_id, 0) + bonuses.get(g.gene_id, 0),
-                    reverse=True,
-                )
+            candidates.sort(
+                key=lambda g: scores.get(g.gene_id, 0) * _scale_relative_multiplier(bonuses.get(g.gene_id, 0.0), _TCM_ABS),
+                reverse=True,
+            )
         except Exception:
             pass
 

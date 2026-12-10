@@ -62,9 +62,9 @@ problem ended up reading this file.
     Without FTS5 the BM25 tier (Tier 5 of the 9-tier fusion scorer)
     is unavailable and `cymatix ingest` will fail at document-table init.
 - **Disk.** A full `pip install -e ".[all]"` pulls roughly 2 GB —
-  dominated by `torch`, `sentence-transformers`, `headroom-ai`, and
+  dominated by `torch`, `headroom-ai`, and
   `tree-sitter` parser binaries. The lean proxy-only path
-  (`embeddings,cpu`) is roughly 150 MB. The knowledge store itself grows linearly
+  (`cpu,plr`) is roughly 150 MB. The knowledge store itself grows linearly
   with corpus size; an 18.5k-document main knowledge store is ~250 MB on disk.
 
 ## Extras decision matrix
@@ -78,10 +78,12 @@ block, lines 39–113.
 | Extra | What it enables | Install when |
 |---|---|---|
 | `accel` ([`pyproject.toml:43`](../pyproject.toml)) | `orjson` fast-path for JSON encode/decode on the `/context` and `/ingest` paths. | Optional perf boost — small but always-on. |
-| `embeddings` ([`pyproject.toml:44`](../pyproject.toml)) | `numpy` + `sentence-transformers`. Powers the SEMA codec (MiniLM 20-dim sparse projection used for cold-tier retrieval) and the BGE-M3 dense recall path. | Semantic retrieval enabled — required for Tier 7 (`ΣĒMA cosine`) and Stage 2 dense recall. |
-| `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. After 0.13.1 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
+| `plr` ([`pyproject.toml`](../pyproject.toml)) | `numpy` + `joblib` + `scikit-learn` for the PLR query-confidence head (`[plr] enabled = true` ships on). | You want `plr_confidence` on `/context/packet`. Without it the head turns itself off. |
+| `rerank` ([`pyproject.toml`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` for the in-process cross-encoder rerank. The shipped model-free `"coverage"` rerank needs neither. | You set a neural `[retrieval] rerank_model` and no `[encoder_daemon] url`. |
+| `embeddings` ([`pyproject.toml`](../pyproject.toml)) | **Deprecated alias** (#593), kept for one release: installs `plr` + `rerank`. It used to pull `sentence-transformers` for the SEMA codec and BGE-M3 dense recall, both removed in 0.14.0. | Never for a new install; name `plr` / `rerank` instead. |
+| `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. From 0.13.2 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
 | `mcp` ([`pyproject.toml:49`](../pyproject.toml)) | `mcp>=2,<3` Python SDK for the MCP shim. Required for `python -m cymatix_context.mcp_server`. | You are integrating with Claude Code, Codex, Gemini CLI, Antigravity, or another MCP host. |
-| `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. If you have `embeddings` already, sentence-transformers transitively pulls torch — you only need this extra for the standalone deberta-only path. |
+| `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. Same libraries as `rerank`. |
 | `otel` ([`pyproject.toml:57`](../pyproject.toml)) | OpenTelemetry SDK + OTLP gRPC exporter + FastAPI instrumentation. Emits metrics, traces, and logs to the OTel collector at `localhost:4317`. | **Silently required by `start-cymatix-tray.bat`**, which sets `CYMATIX_OTEL_ENABLED=1` unconditionally. Without this extra the cymatix server starts and serves `/context`, but emits no telemetry — Grafana dashboards will be empty. See section 5. |
 | `launcher` ([`pyproject.toml:62`](../pyproject.toml)) | `jinja2`, `psutil`, `platformdirs`, `py-cpuinfo`. The `cymatix-launcher` and `cymatix-status` console scripts. | Tray / supervisor flow — required by every flow that uses `start-cymatix-tray.bat`, `setup-cymatix.bat`, `backend-with-otel.bat`, or `launcher-with-otel.bat`. |
 | `launcher-native` ([`pyproject.toml:63`](../pyproject.toml)) | Everything in `launcher` plus `pywebview`. Adds the native-window dashboard (`cymatix-launcher --native`) instead of opening the dashboard in a browser tab. | You want a native desktop window UI but cannot or will not install LGPL dependencies. |
@@ -90,13 +92,13 @@ block, lines 39–113.
 | `scorerift` ([`pyproject.toml:82`](../pyproject.toml)) | The `scorerift` companion package (CD spectroscope bridge). Powers ScoreRift dimensions in the audit pipeline. | You are running the ScoreRift integration. Most operators do not need this. |
 | `codec` ([`pyproject.toml:85`](../pyproject.toml)) | `headroom-ai[proxy,code]>=0.5.21` — Tejas Chopra's CPU-resident semantic compression proxy + dashboard. | You want the Headroom dashboard at `http://127.0.0.1:8787/dashboard` and the tray's "Open Headroom Dashboard" + Start/Restart/Stop menu items. The launcher adopts an already-running headroom proxy on its configured port; otherwise it spawns one. See `[headroom]` in [`cymatix.toml`](../cymatix.toml) lines 163–169. |
 | `dev` ([`pyproject.toml:86`](../pyproject.toml)) | `pytest`, `pytest-asyncio`, `numpy`, `spacy>=3.7`, `hypothesis>=6.0`. | You are a contributor running the test suite. Not for production. |
-| `all` ([`pyproject.toml:90`](../pyproject.toml)) | The full feature surface **minus** `dev` (contributor-only) and **minus** `launcher-tray` (LGPL). Includes `accel`, `embeddings`, `cpu`, `mcp`, `nli`, `otel`, `launcher`, `launcher-native`, `ast`, `codec`. Does NOT include `scorerift` (separate package). | Convenience for "I want everything Apache-2.0-clean and don't care about disk." Pulls ~2 GB. Install `[all,launcher-tray]` if you also want the tray. |
+| `all` ([`pyproject.toml:90`](../pyproject.toml)) | The full feature surface **minus** `dev` (contributor-only) and **minus** `launcher-tray` (LGPL). Includes `accel`, `plr`, `rerank`, `cpu`, `mcp`, `nli`, `otel`, `launcher`, `launcher-native`, `ast`, `codec`. Does NOT include `scorerift` (separate package). | Convenience for "I want everything Apache-2.0-clean and don't care about disk." Pulls ~2 GB. Install `[all,launcher-tray]` if you also want the tray. |
 
 A few notes on the matrix that have bitten operators:
 
 - `[all]` does **not** include `[launcher-tray]`. If you `pip install "cymatix-context[all]"` then run `start-cymatix-tray.bat`, the tray icon will not appear and the launcher falls back to the native window or browser. Add `,launcher-tray` explicitly if you want the tray.
 - `[all]` does **not** include `[scorerift]`. ScoreRift is a separate companion package and stays opt-in.
-- `[embeddings]` transitively pulls `torch`. If you do not need semantic retrieval, you do not need torch — skip this extra and accept that Tier 7 (ΣĒMA cosine) and Stage 2 dense recall will be no-ops.
+- `[embeddings]` is a deprecated alias (#593): it installs `[plr]` + `[rerank]`, which pulls `torch`. Name the extra you need instead; most installs want `[plr]` and not `[rerank]`.
 - `[codec]` pulls `headroom-ai` which itself has nontrivial dependencies. Only install if you want the Headroom proxy lifecycle.
 
 ## Install workflows
@@ -118,7 +120,7 @@ python -m spacy download en_core_web_sm-3.8.0 --direct
 explicitly documents intent and makes the line copy-paste safe even if
 the `all` bundle composition changes.
 
-After 0.13.1 the `spacy download` line is optional: the default rules
+From 0.13.2 the `spacy download` line is optional: the default rules
 tagger needs no model. It is required if you set
 `[ingestion] tagger_impl = "spacy"`, and on 0.13.1 and earlier, because the
 extras install the spaCy library but the `en_core_web_sm` pipeline is a
@@ -246,7 +248,7 @@ OpenAI-compatible `/v1/chat/completions` proxy on `:11437`, with no tray
 icon, no supervisor, no observability sidecar. Roughly 150 MB on disk.
 
 ```bash
-pip install -e ".[embeddings,cpu]"
+pip install -e ".[cpu,plr]"
 ```
 
 Add `,mcp` if you also want `python -m cymatix_context.mcp_server` (MCP
@@ -291,7 +293,7 @@ KnowBlock / MissBlock contract.
 Install:
 
 ```bash
-pip install -e ".[embeddings,cpu,mcp]"
+pip install -e ".[cpu,mcp,plr]"
 ```
 
 Run the proxy:
@@ -409,7 +411,7 @@ has bitten at least one operator.
 
 ### spaCy NER model (only with `tagger_impl = "spacy"`)
 
-After 0.13.1 the default `[ingestion] tagger_impl = "rules"` needs neither
+From 0.13.2 the default `[ingestion] tagger_impl = "rules"` needs neither
 spaCy nor this model; this section applies only if you opt back into
 `tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). On 0.13.1 and
 earlier it applies to every install.
@@ -531,53 +533,20 @@ that need explicit operator action after `pip install -e .[...]`. These
 actions are idempotent; running them twice is a no-op once they
 converge.
 
-### One-time backfill of full-1024-dim BGE-M3 vectors
+### BGE-M3 dense vectors (removed in 0.14.0)
 
-Stage 2 promoted BGE-M3 dense retrieval from a 12-candidate re-ranker
-to a parallel first-class recall source over the full corpus, and
-restored the full 1024-dim Matryoshka representation (the previous
-256-dim truncation collapsed random-pair cosine to ~0.6). To use the
-new path, every document's `embedding_dense_v2` BLOB column must be
-populated.
+Stage 2 made BGE-M3 dense retrieval a parallel recall source, which needed
+every document's `embedding_dense_v2` column filled by
+`scripts/backfill_bgem3_v2.py`. Dense was switched off by default on
+2026-08-15 (four-scale isolation receipts measured it displacing gold) and,
+from 0.14.0, removed together with the backfill script
+([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). No action is
+needed: `[retrieval] dense_embedding_enabled` is ignored (it warns once if
+set), and existing stores keep their `embedding_dense_v2` column and open
+unchanged. On 0.13.3 and earlier, the runbook is in this file at tag
+`tombstone/encoders-v0.13.1`.
 
-```bash
-python scripts/backfill_bgem3_v2.py path/to/genome.db
-```
-
-If you omit the path argument, the script reads `[genome] path` from
-`cymatix.toml`. The script is idempotent: rows already populated with a
-non-NULL fp32 BLOB of the expected length are skipped. Runtime
-estimate from
-[`scripts/backfill_bgem3_v2.py`](../scripts/backfill_bgem3_v2.py) lines
-22–24:
-
-- ~30–90 minutes on CPU `sentence-transformers` BGE-M3 at 18.9k documents.
-- ~5–15 minutes with `FlagEmbedding` + GPU.
-
-Recommended runbook from the same script (lines 15–20):
-
-1. Make a snapshot copy of `genomes/main/genome.db` first.
-2. Run the script against the copy. Verify it reports `coverage=100%`.
-3. Hot-swap the populated DB into place during a maintenance window.
-4. Stage 4 follows: recalibrate `ann_similarity_threshold` at dim=1024.
-
-After backfill, flip dense recall on by editing
-[`cymatix.toml`](../cymatix.toml):
-
-```toml
-[retrieval]
-dense_embedding_enabled = true     # was false (line 255)
-dense_embedding_dim = 1024         # default; do not change
-dense_pool_size = 500              # default
-```
-
-Without the backfill, `query_genes_dense_recall` logs a one-time WARN
-and returns `[]`, falling back to lexical-only retrieval (degraded but
-not broken). See spec
-[`docs/specs/2026-05-08-stage-2-dense-recall.md`](specs/2026-05-08-stage-2-dense-recall.md)
-§4 for the exact fallback contract.
-
-### Threshold calibration (optional, recommended after backfill)
+### Threshold calibration (optional)
 
 Stage 4 replaces the legacy hard-coded `TIGHT_SCORE_FLOOR=5.0`,
 `FOCUSED_SCORE_FLOOR=2.5`, `abstain=2.5` constants with per-classifier
@@ -588,20 +557,20 @@ new path you run the calibration script and flip
 
 ```bash
 python scripts/calibrate_thresholds.py \
-    --genome genomes/main/genome.db \
     --bench results/located_n1000.json
 ```
 
-The script samples random document pairs from the knowledge store's
-`embedding_dense_v2` BLOBs, computes a `mu + sigma_mult * sigma` ANN
-cosine cutoff (margin-over-random), and segments
-`agent.score_top` distributions by classifier class. It outputs:
+The script segments the bench's `agent.score_top` distributions by
+classifier class and derives per-class floors from them. It outputs:
 
-- A TOML snippet with `[retrieval]` overrides and per-classifier
-  `[abstain.<cls>]` blocks. Paste these into your `cymatix.toml`.
-- `calibration_report.json` with full provenance.
-- An UPSERT into the `genome_calibration` table when `--write-db`
-  (default).
+- A TOML snippet with per-classifier `[abstain.<cls>]` blocks. Paste these
+  into your `cymatix.toml`.
+- `calibration_report.json` with full provenance (report `version` 2).
+  `--genome` is optional and only recorded in the report.
+
+On 0.13.3 and earlier the script also computed a margin-over-random ANN
+cosine cutoff from the store's dense vectors and wrote it to the
+`genome_calibration` table; that half went with BGE-M3 in 0.14.0 (#593).
 
 After pasting, flip the mode in `cymatix.toml`:
 
@@ -620,18 +589,10 @@ Other classes (`factual`, `multi_hop`, `arithmetic`, `procedural`) may
 be omitted — runtime falls back to `[abstain.default]`. Without
 `[abstain.default]`, the config loader raises `ConfigError` at boot.
 
-Also flip the ANN threshold mode if you want margin-over-random:
-
-```toml
-[retrieval]
-ann_threshold_mode = "margin_over_random"   # was "absolute" (line 267)
-```
-
-The runtime then reads the persisted threshold from `genome_calibration`
-and falls back to `ann_similarity_threshold` (with a one-time WARN) if
-the row is missing. See
+See
 [`docs/specs/2026-05-08-stage-4-threshold-calibration.md`](specs/2026-05-08-stage-4-threshold-calibration.md)
-§3 + §6.
+§3 + §6. (Its `ann_threshold_mode = "margin_over_random"` step applied to the
+ANN gate, which was removed with BGE-M3 in 0.14.0.)
 
 ### Confidence calibration (optional, recommended after Stage 1 bench output exists)
 
@@ -715,11 +676,10 @@ Spec:
 ### Idempotency and re-runs
 
 All three calibration runs are idempotent. Re-run after corpus changes
-that materially shift the document-pair cosine distribution or the
-classifier-segmented score distribution. Typical triggers:
+that materially shift the classifier-segmented score distribution.
+Typical triggers:
 
 - A new ingest batch that adds more than ~20% of total document count.
-- A schema migration that changes the BGE-M3 codec version.
 - A bench discipline change (different `located_n1000` sampling).
 
 A no-op re-run after no corpus change writes the same numbers and

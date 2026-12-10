@@ -287,7 +287,6 @@ def main():
     genome = Genome(
         path=config.genome.path,
         synonym_map=config.synonym_map,
-        splade_enabled=config.ingestion.splade_enabled,
         entity_graph=config.ingestion.entity_graph,
     )
     tagger = CpuTagger(synonym_map=config.synonym_map)

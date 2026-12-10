@@ -2,7 +2,7 @@
 # [ribosome] — OPTIONAL ENRICHMENT LAYER. Off the hot path.
 #
 # The 12-tier retrieval pipeline and /context path are LLM-free today.
-# MiniLM (SEMA) and DeBERTa (rerank/splice, when enabled) are encoders/
+# DeBERTa and the cross-encoder (rerank/splice, when enabled) are encoders/
 # classifiers, not generators. Context assembly is pure Python.
 #
 # The ribosome is only consulted when a ribosome op is EXPLICITLY
@@ -62,7 +62,7 @@ device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in
 # cymatix_context/hardware.py. Override per model when tuning:
-#   batch_sizes = { rerank = 16, splice = 32, splade = 8, nli = 8 }
+#   batch_sizes = { rerank = 16, splice = 32, nli = 8 }
 batch_sizes = "auto"
 
 # Soft-warn threshold. Below this, /health returns a "low_vram" hint and
@@ -70,12 +70,12 @@ batch_sizes = "auto"
 low_vram_threshold_gb = 4.0
 
 # Encoder lazy-loading (#219 slice 2). true (default) defers heavy encoder
-# construction (ΣĒMA MiniLM, DeBERTa rerank/splice) to first use, so an idle
+# construction (DeBERTa rerank/splice) to first use, so an idle
 # serving process stays lean (an 829K-gene server measured 20.3 GB RSS with
 # the fully-eager stack; tray backend + bench server + build workers each
 # paid it — the #176/#191 3-CUDA-context incident class). false restores
-# eager warmup at boot: first-query latency paid up front. SPLADE / BGE-M3 /
-# spaCy load on first use either way. /admin/components shows
+# eager warmup at boot: first-query latency paid up front. spaCy loads on
+# first use either way. /admin/components shows
 # "idle (not loaded)" vs loaded per component.
 lazy_encoders = true
 
@@ -332,12 +332,6 @@ tagger_impl = "rules"                   # "rules" (default, fast) | "spacy" (leg
 defer_indexes = true                    # Defer secondary indexes on bulk multi-file ingests (CYMATIX_DEFER_INDEXES=0 disables)
 build_sidecars_on_ingest = true         # Auto-build <db>.tagidx + <db>.tantivy after ingest when native is installed (CYMATIX_BUILD_SIDECARS=0 disables)
 ingest_workers = 0                      # Default multi-file ingest workers: 0 = auto-size from CPU count, 1 = serial
-# 2026-08-16: flipped to false. n=469 blob isolation receipts: query-side
-# SPLADE over the full expansion index is null-to-negative vs the lexical
-# floor, and the ingest-side A/B showed the 147M-row index contributes
-# nothing passively (floors byte-identical with/without it). Set true to opt
-# in. Receipts: docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-splade_enabled = false                  # Phase 2: SPLADE sparse expansion at index time
 # legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model
 rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 # colbert_enabled REMOVED (#219 slice 5, 2026-08-19): parsed since the
@@ -349,50 +343,20 @@ entity_graph = true                     # Phase 5: entity-based co-activation li
 # sweep that made ingest O(N^2) on the enronqa_padded bed (89.5% of writer
 # wall time, 148.9 ms/insert vs 7.4 ms without the two MIME hubs;
 # benchmarks/dogfood/receipts/ingest_decay_enronqa_2026-08-30.json).
-# PKI_NOISE_CUTOFF = 200 (storage/indexes.py) is the precedent value.
+# PKI_NOISE_CUTOFF = 200 (storage/indexes.py, from the removed PKI tier) is
+# the precedent value.
 # Default 200 since 2026-08-31 (#411 flip) — condition receipts: retrieval
 # null on the v2/v2c cutoff twins (0/500 flips) + post-tagger-v2 hub
 # re-probe (natural hubs persist; 0.22% of entities hold 30.1% of
 # postings at 200). 0 = disabled = legacy unbounded probe set.
 entity_autolink_hub_cutoff = 200
-# Compute the 20D MiniLM SEMA embedding (gene.embedding) inline at ingest
-# (the #227 knob). Default off since 2026-08-19 (#371): at shipped defaults
-# its only live retrieval consumer is the Tier-4 sema_boost re-rank
-# (consumer audit, PR #399 — cymatics reads tags, cold tier is opt-in), and
-# the deciding 829k read-gate cell (n=469, delivered basis, PR #400)
-# measured the flip as a wash — delivered 264 -> 265/469 (+1 needle),
-# r@12/fr@12/ranks byte-identical, abstain set identical. Riders: ~9.7 s
-# cold start removed, ingest wall 835.9 s -> 761.5 s on the 1,181-file
-# corpus, -0.48% bed bytes. Set true to re-opt-in: new ingests embed; docs
-# ingested while the knob was off have NULL vectors until
-# scripts/backfill_sema.py (or re-ingest/consolidate). TCM's tag-hash
-# fallback covers vectorless docs by design (#227).
-sema_embed_on_ingest = false            # default off since 2026-08-19 (#371)
-# Compute BGE-M3 dense vectors (genes.embedding_dense_v2) inline at ingest.
-# Default off since 2026-08-19 (#371): at shipped retrieval defaults
-# ([retrieval] dense_embedding_enabled = false since 2026-08-15) nothing
-# reads the vectors — the inline ~2 GB BGE-M3 encode was a dead write
-# (PR #379 harness smoke: 126.8 s -> 20.9 s wall on 12 files, 4084 ms ->
-# 494 ms steady per-file, 3.47 GB -> 0.82 GB peak RSS). Set true to
-# re-opt-in, then run scripts/backfill_bgem3_v2.py if vectors are missing
-# for pre-existing docs; dense RETRIEVAL additionally requires
-# [retrieval] dense_embedding_enabled = true.
-dense_embed_on_ingest = false           # default off since 2026-08-19 (#371)
-
-# ── Issue #164: size-aware SPLADE auto-toggle (opt-in) ──────────────────
-# SPLADE's value follows a corpus-regime curve: useful below ~50K genes,
-# likely net-negative above ~200K (disk + p95 + SQL fan-out — see issue
-# body's storage breakdown of the 850K v2 Onyx fixture). Below
-# splade_auto_enable_below_genes the per-upsert resolver forces SPLADE
-# ON even when splade_enabled = false; above
-# splade_auto_disable_above_genes it forces OFF even when
-# splade_enabled = true. Both `0` (the default) disables the toggle
-# entirely — byte-identical to pre-#164 behaviour. Replace with
-# non-zero values to opt in once the scale curve at
-# benchmarks/sweep_splade_scale_curve.py has identified the transition
-# band on your corpus shape.
-splade_auto_enable_below_genes = 0
-splade_auto_disable_above_genes = 0
+# BGE-M3 dense (dense_embed_on_ingest, [retrieval] dense_embedding_enabled and
+# the ANN knobs), SPLADE (splade_enabled, the #164 auto-toggle,
+# splade_model, splade_content_cap, [retrieval] splade_weight and
+# splade_df_cap_fraction) and SEMA/MiniLM (sema_embed_on_ingest, sema_model,
+# [retrieval] sema_boost_weight and sema_cold_weight, [hardware]
+# sema_device, and the [context] cold tier that searched by SEMA vector)
+# were removed in #593; last tree with them: tag tombstone/encoders-v0.13.1.
 
 
 # WS2 (symbol graph, code only): at ingest, index symbol definitions and emit
@@ -404,25 +368,10 @@ splade_auto_disable_above_genes = 0
 symbol_graph = false
 
 [context]
-# Cold-tier retrieval (C.2 of B->C, 2026-04-10)
-# Heterochromatin-tier genes are demoted by the density gate but their
-# content is preserved (C.1). When the hot-tier retrieval returns too
-# few results, this fallthrough consults cold-tier genes via SEMA cosine
-# similarity in 20-dim space. Off by default — opt in here OR per-request
-# via `include_cold: true` in the /context POST body.
-#
-# Note on min_cosine: SEMA's 20-dim projection is SPARSE by design.
-# Empirical anchor — typical close-paraphrase pairs in 20-dim score:
-#   "def authenticate_user(...)" vs "user authentication password" -> 0.18
-#   "factorio mod portal license" vs Factorio EULA gene             -> 0.10-0.20
-# These are NOT 0.6-0.9 like full 384-dim sentence embeddings would
-# produce. Setting min_cosine too high (e.g. 0.25) means cold-tier
-# returns nothing on real NIAH queries. 0.15 is calibrated to surface
-# weak-but-relevant matches without flooding the result set with noise.
-cold_tier_enabled = false               # master opt-in
-cold_tier_min_hot_genes = 0             # fall through when hot returns <= this many genes (0 = only on empty)
-cold_tier_k = 3                         # max cold-tier genes per query
-cold_tier_min_cosine = 0.15             # SEMA cosine floor (sparse 20-dim — see comment above)
+# The opt-in cold tier (cold_tier_enabled, cold_tier_min_hot_genes,
+# cold_tier_k, cold_tier_min_cosine and the per-request include_cold flag)
+# searched heterochromatin documents by SEMA vector and was removed with
+# SEMA in #593; last tree with it: tag tombstone/encoders-v0.13.1.
 fingerprint_mode_profile = "balanced"   # "fast" | "balanced" | "quality" for POST /fingerprint and /debug/preview
 
 [cymatics]
@@ -500,66 +449,17 @@ bm25_prefilter_size = 200
 # Genes sharing entity nodes with query terms get a small score boost.
 # Dark ship — flip to true for A/B once D8 bench is ready.
 entity_graph_retrieval_enabled = false
-# BGE-M3 dense vectors + ANN threshold (Step 4, 2026-05-08).
-# Stage 2 (2026-05-08): dim raised to 1024 (full BGE-M3 Matryoshka). The
-# dim=256 truncation collapsed random-pair cosine to ~0.6, sabotaging the
-# threshold. dense_pool_size decouples recall breadth from the final cut
-# (max_genes).
-# Tier-0 PR-3 (2026-05-16): flipped to true. PR-1 computes
-# embedding_dense_v2 at ingest and PR-3 decoupled dense recall from
-# fusion_mode (knowledge_store.query_docs), so dense recall now fires as a
-# retrieval signal under the shipped additive default — not only under RRF.
-# 2026-08-15: flipped back to false. Four-scale isolation receipts (100k/250k/
-# 500k carves + 829k blob at n=469, every pair replicated) measured dense
-# displacing gold from the delivered top-k at every scale (final recall
-# -0.20..-0.33 vs the lexical floor) for at most +0.02 pool recall. Set true
-# to opt back in. Receipts:
-# docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-dense_embedding_enabled = false
-dense_embedding_dim = 1024
-# Stage 4 / Issue #139 (2026-05-18): recalibrated 0.35 -> 0.58 for dim=1024.
-# 0.35 was a dim-256 value. Measured over the dim-1024 BGE-M3 v2 vectors in
-# the bench fixtures (17.5k docs, 200k random unrelated doc pairs): unrelated-
-# pair cosine mean ~0.50, std ~0.066, p50 ~0.49, p90 ~0.58, p95 ~0.61. So 0.35
-# sat below the p1 noise floor (~0.36) and never cut. 0.58 sits just above the
-# p90 of unrelated pairs — rejects ~90% of pure-noise pairs while staying
-# conservative enough to keep moderately-related hits.
-ann_similarity_threshold = 0.58           # legacy / fallback when calibration row missing
-ann_threshold_min_genes = 1
-ann_threshold_max_genes = 12
-# Stage 4 (2026-05-08): margin-over-random ANN threshold. Spec
-# docs/specs/2026-05-08-stage-4-threshold-calibration.md §3+§6.
-# "absolute" (default) keeps Stage-3 behavior byte-for-byte: query_genes_ann
-# uses ann_similarity_threshold above. Flip to "margin_over_random" after
-# running scripts/calibrate_thresholds.py — the runtime then reads the
-# persisted threshold from genome_calibration. Falls back to
-# ann_similarity_threshold (with one-time WARN) if the row is missing.
-ann_threshold_mode = "absolute"           # "absolute" | "margin_over_random"
-ann_threshold_sigma_multiplier = 3.0      # mu + N*sigma over random pairs
-# Issue #214: dense pool floor. If the (mis-)calibrated ANN threshold leaves
-# fewer than N dense-scored candidates in the pool, the top-N dense hits by
-# cosine are admitted anyway and compete normally in fusion. Two independent
-# measurements showed the random-pair bound can sit ABOVE every real
-# query-doc cosine (calibrated 0.779 vs corpus max ~0.713 -> 0/5000 dense
-# admissions; 70.0% never-surfaced golds on a 480-question ERB run vs an
-# independent 67.2%). 0 = legacy gate-only.
-dense_pool_floor_genes = 8
-dense_pool_size = 500
 # Stage 3 (2026-05-08): Reciprocal Rank Fusion. Spec
 # docs/specs/2026-05-08-stage-3-rrf-fusion.md replaces the additive
 # gene_scores += tier_score accumulator with rank-level RRF (Cormack 2009).
 # v(N+1) flip (2026-07-06, J-space roadmap council): default is now "rrf".
 # SIKE Run-2 measured rrf > additive +12pp gold_delivered on xl (0.74 vs
-# 0.62; docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md) — the
-# additive path mis-scales dense vs the FTS bm25 cap. Set "additive" to
-# restore pre-Stage-3 byte-identical behavior until v(N+2) removes it.
-# Issue #202: the per-tier weights below bind in BOTH fusion modes —
-# under "additive" they are the tier coefficients/caps themselves
-# (defaults == the old inline literals); under "rrf" they are rank
-# post-multipliers.
-# Deprecation timeline: v(N) shipped additive default; v(N+1) (this
-# release) flips to rrf default; v(N+2) removes the additive code path.
-fusion_mode = "rrf"                     # "rrf" | "additive" (legacy)
+# 0.62; docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md).
+# Issue #202: the per-tier weights below are rank post-multipliers.
+# The additive accumulator was removed in #593 (last tree with it: tag
+# tombstone/encoders-v0.13.1); "additive" still parses, warns once and
+# runs rrf. The "legacy" blend_mode went the same way.
+fusion_mode = "rrf"                     # "rrf" (the only mode)
 # rrf_k GRADUATED 60 → 20 (2026-08-28, wave-1 ranking-under-width): with the
 # all-classes eps_band map below, delivered_gold 0.555 → 0.630 and r@12
 # 0.651 → 0.681 at 829k-scale n=470, paired +18/−4, zero question-type
@@ -577,38 +477,17 @@ rrf_k = 20                              # graduated 2026-08-28 (Cormack 2009 def
 # arm). Pass an explicit {} to restore global-combinator behavior.
 rerank_combinator_by_class = { arithmetic = "eps_band", factual = "eps_band", procedural = "eps_band", multi_hop = "eps_band", default = "eps_band" }
 fts5_weight = 12.0                      # BM25-dominant RRF default (Probe 3b 10-bed receipt)
-splade_weight = 3.5                     # SPLADE leading coeff (== tier cap)
 tag_exact_weight = 1.0                  # Tier 1 weight (reduced under BM25-dominant RRF)
 tag_prefix_weight = 0.5                 # Tier 2 weight (reduced under BM25-dominant RRF)
-sema_boost_weight = 2.0                 # ΣĒMA warm boost (Tier 4 Mode A) — new knob (#202)
-sema_cold_weight = 3.0                  # ΣĒMA cold-start sim multiplier
 lex_anchor_weight = 0.75                # IDF anchor coeff (reduced under BM25-dominant RRF)
 harmonic_weight = 1.0                   # Tier 5 per-link weight; cap = 3.0 × this (3.0)
 harmonic_batching_enabled = false        # #431: execute oversized pools; requires populated-link gate
 entity_graph_weight = 0.5               # Tier 5b per-row bonus; cap = 4.0 × this (2.0)
-dense_weight = 1.0                      # Stage 2 dense recall, RRF participant
-# Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight. Under
-# fusion_mode == "additive" (legacy; the default was "additive" until the
-# 2026-07-06 rrf flip above), a dense hit's cosine is scaled by this
-# before it enters the gene_scores accumulator — BM25-comparable
-# (tag_exact_weight is 3.0). Unused under RRF, where dense ranks are
-# fused rather than summed.
-dense_additive_weight = 4.0
-# Tier-0 review fix (2026-05-16): noise floor for the additive-mode dense
-# merge. A dense hit whose cosine is below this does not contribute to the
-# gene_scores accumulator (it is still kept as a candidate with negligible
-# weight). Consistent with the cold tier's 0.15 min_cosine; deliberately
-# gentle so it removes only noise-grade hits, not weak-but-real matches.
-dense_additive_min_cosine = 0.15
-pki_weight = 1.0                        # path-key-index tier, RRF participant
-# 2026-08-17: flipped to false (#370). The 829k exact-shipped-default confirm
-# at full power (n=469, delivered basis) measured PKI on as -1 delivered
-# needle vs no_pki (263/469 vs 264/469) — null-to-hair-negative. Earlier
-# n=30 cells were delivered-identical at 250k/500k/829k-probe; the one
-# positive cell was +1 delivered needle at 100k. Set true to opt in.
-# Receipts: benchmarks/dogfood/erb/receipts/postflip_default_confirm_829k.json
-# + docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-pki_enabled = false                     # Tier-0 read gate; false skips path_key_index entirely (ablation)
+# The Tier-0 path_key_index (PKI) read gate (pki_enabled, pki_weight) and
+# the W2.1 COVER-edge walk (cover_walk_enabled and its tuning keys) were
+# removed in #593: PKI was off since 2026-08-17 (#370, -1 delivered needle
+# at n=469) and the walk was killed by receipt in PR #408 (its mass went
+# to hubs, not gold). Last tree with them: tag tombstone/encoders-v0.13.1.
 # Note: filename_anchor_weight (above) and sr_weight (above) are reused.
 
 # ── Sharded-retrieval fetch depth + co-activation budget (#222/#223) ──
@@ -662,6 +541,25 @@ long_query_fts5_fallback = false        # Opt-in: long queries (>=10 terms) read
 # +70/-12; CodeRAG docs is the one loser, +9/-16). Widening to 200 lost
 # delivered gold on LoCoMo, CosQA and CodeRAG docs. Receipt:
 # benchmarks/native/receipts/coverage_rerank_width50_board10_2026-12-03.json.
+
+# Per-request retrieval profiles (EXPERIMENTAL). A caller names one with
+# "retrieval_profile" on POST /context, POST /context/packet or the MCP
+# context tools; that one request runs with the profile's query-time knobs on
+# the same store and sidecar (no re-ingest, no restart, other requests keep
+# the values above). Keys are flat and must be allowlisted query-time
+# [retrieval] or [budget] keys; anything read at ingest, store construction
+# or sidecar build (tantivy_schema, dense/SPLADE, [ingestion] keys) is
+# refused at load. Deliveries under a named profile are elided only against
+# that profile's own earlier deliveries. Full key list: wiki Configuration.
+#
+# "default" is the shipped defaults: it always exists, carries no knobs, and
+# naming it is the same as naming no profile. No tuned profiles ship yet; the
+# per-corpus evidence is still being measured. Syntax for your own:
+#   [retrieval_profiles.<name>]
+#   description = "<when to use it>"
+#   <allowlisted key> = <value>
+[retrieval_profiles.default]
+description = "shipped defaults (no override)"
 
 [plr]
 # Stacked PLR query-confidence head (STATISTICAL_FUSION.md §C3).

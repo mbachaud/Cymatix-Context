@@ -204,8 +204,6 @@ class ShardedGenomeAdapter:
       - ``upsert_gene`` / ``store_*`` / ``touch_*`` etc. are silent no-ops;
         anything that needs to write hot state (persistence, session delivery)
         will not persist.
-      - ``query_cold_tier`` returns empty; cold-tier fan-out across shards
-        is deferred.
       - ``conn`` returns the main-routing connection. Callers that expect a
         full knowledge store schema (session_delivery tables, documents table) will see
         SQLite ``no such table`` errors; guard those paths with
@@ -250,10 +248,8 @@ class ShardedGenomeAdapter:
 
         # Mirror the KnowledgeStore attributes that context_manager._retrieve
         # and routes_admin read directly off self.genome. The adapter itself
-        # doesn't run dense or entity-graph retrieval — each per-shard
-        # Genome handles those internally during fan-out — so the
-        # adapter-level flags default to False.
-        self._dense_embedding_enabled: bool = False
+        # doesn't run entity-graph retrieval — each per-shard Genome handles
+        # it internally during fan-out — so the adapter-level flag is False.
         self._entity_graph_retrieval_enabled: bool = False
         # context_manager._build_signals uses this lock when fanning sub-queries
         # across threads to read last_query_scores atomically.
@@ -275,7 +271,12 @@ class ShardedGenomeAdapter:
         ``query_genes`` name; bridge to it here so renaming the router
         and renaming the adapter can ship independently.
         """
-        genes = self._router.query_genes(*args, **kwargs)
+        # A per-request retrieval_profile is activated here for the whole
+        # fan-out (every per-shard store reads it), not forwarded.
+        from .retrieval.profiles import use_retrieval_profile
+
+        with use_retrieval_profile(kwargs.pop("retrieval_profile", None)):
+            genes = self._router.query_genes(*args, **kwargs)
         # Snapshot router state under both locks (router's writes are
         # held inside ShardRouter.query_genes; ours guards readers on
         # the adapter itself). Without this, concurrent /context calls
@@ -290,10 +291,6 @@ class ShardedGenomeAdapter:
     # Back-compat alias so older callers (and the existing shard-router
     # tests) keep working after the canonical rename.
     query_genes = query_docs
-
-    def query_cold_tier(self, *args: Any, **kwargs: Any) -> list:
-        """Cold-tier queries aren't fanned out in V1; return empty."""
-        return []
 
     # ── BM25 IDF aggregation (issue #118) ─────────────────────────────
     # These methods aggregate per-shard BM25 vocabulary statistics so a
@@ -558,27 +555,6 @@ class ShardedGenomeAdapter:
             }
         return out
 
-    def query_docs_ann(self, *args: Any, **kwargs: Any) -> List:
-        """ANN-dense retrieval is per-shard, not adapter-level.
-
-        ``context_manager._retrieve`` only calls this when
-        ``self.genome._dense_embedding_enabled`` is true; that flag is
-        False on the adapter, so the path is unreachable in V1. Provide
-        an empty list anyway so future callers don't ``AttributeError``.
-        """
-        return []
-
-    # Back-compat alias for callers still using the pre-R3 name.
-    query_genes_ann = query_docs_ann
-
-    def get_calibration_provenance(self):
-        """No cross-shard calibration record in V1 — return None.
-
-        Mirrors ``KnowledgeStore.get_calibration_provenance`` which can
-        also return None when no calibration has been recorded.
-        """
-        return None
-
     def health_history(self, limit: int = 10) -> list:
         """No cross-shard health log in V1 — return empty."""
         return []
@@ -619,16 +595,6 @@ class ShardedGenomeAdapter:
     def token_counter_flush(self, *_a, **_kw) -> None: pass
     def vacuum(self, *_a, **_kw) -> dict: return {"vacuumed": 0, "sharded": True}
     def compact_genome(self, *_a, **_kw) -> dict: return {"compacted": 0, "sharded": True}
-    def invalidate_sema_cache(self, *_a, **_kw) -> None: pass
-    # #339 rider: routes_admin now invalidates the cold-tier cache beside
-    # the hot one on /admin/sema/rebuild + /admin/reload; cold-tier state
-    # is per-shard in V1, so the adapter mirrors this as a no-op too.
-    def invalidate_cold_sema_cache(self, *_a, **_kw) -> None: pass
-    def _build_sema_cache(self, *_a, **_kw) -> None: pass
-    # Sema is main-only in V1 (see _sema_cache below), so the vectorless
-    # auto-gate probe has nothing to scan here — no-op shim for surface parity.
-    def _probe_sema_vectorless(self, *_a, **_kw) -> None: pass
-    def _invalidate_dense_matrix(self, *_a, **_kw) -> None: pass
     # #372: document-scoped transactions are per-connection; V1 sharding has
     # no cross-shard transaction, so both seams are no-op scopes — each shard
     # store keeps the historical commit-per-call behavior (the same semantics
@@ -640,16 +606,13 @@ class ShardedGenomeAdapter:
         import contextlib
         return contextlib.nullcontext()
 
-    # SEMA cache is main-only (not per-shard in V1); expose an empty one.
-    _sema_cache: dict = {}
-
     # ── Lifecycle ─────────────────────────────────────────────────────
 
     def close(self) -> None:
         self._router.close()
 
 
-def build_genome_kwargs(config, sema_codec=None) -> dict:
+def build_genome_kwargs(config) -> dict:
     """Every config-driven ``KnowledgeStore`` constructor kwarg, in one place.
 
     Single source of truth for BOTH store-construction paths — boot
@@ -670,23 +633,12 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
     ingestion = config.ingestion
     return dict(
         synonym_map=config.synonym_map,
-        sema_codec=sema_codec,
         synchronous=config.genome.synchronous,  # #372: writer PRAGMA synchronous
         cover_index_autobuild=config.genome.cover_index_autobuild,
-        splade_enabled=ingestion.splade_enabled,
-        splade_model=ingestion.splade_model,  # #207 item 1
-        splade_content_cap=ingestion.splade_content_cap,  # #207 item 3
-        dense_model=retrieval.dense_model,  # #207 dense fast-follow
-        dense_passage_char_cap=ingestion.dense_passage_char_cap,  # #207
         deny_list_extra=ingestion.deny_list_extra,  # #207 item 5
         locale_demotion_enabled=ingestion.locale_demotion_enabled,  # #207 item 5
-        # Issue #164: size-aware SPLADE auto-toggle thresholds.
-        splade_auto_enable_below_genes=ingestion.splade_auto_enable_below_genes,
-        splade_auto_disable_above_genes=ingestion.splade_auto_disable_above_genes,
         entity_graph=ingestion.entity_graph,
         entity_autolink_hub_cutoff=ingestion.entity_autolink_hub_cutoff,
-        # Tier-0 PR-1 (2026-05-16): inline BGE-M3 dense write at ingest.
-        dense_embed_on_ingest=ingestion.dense_embed_on_ingest,
         sr_enabled=retrieval.sr_enabled,
         sr_gamma=retrieval.sr_gamma,
         sr_k_steps=retrieval.sr_k_steps,
@@ -705,34 +657,12 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
         bm25_prefilter_size=retrieval.bm25_prefilter_size,
         fts5_candidate_depth=retrieval.fts5_candidate_depth,
         entity_graph_retrieval_enabled=retrieval.entity_graph_retrieval_enabled,
-        dense_embedding_enabled=retrieval.dense_embedding_enabled,
-        dense_embedding_dim=retrieval.dense_embedding_dim,
-        ann_similarity_threshold=retrieval.ann_similarity_threshold,
-        ann_threshold_min_genes=retrieval.ann_threshold_min_genes,
-        ann_threshold_max_genes=retrieval.ann_threshold_max_genes,
-        # Stage 4 (2026-05-08): margin-over-random calibration mode.
-        ann_threshold_mode=retrieval.ann_threshold_mode,
-        ann_threshold_sigma_multiplier=retrieval.ann_threshold_sigma_multiplier,
-        # Issue #214: dense pool floor.
-        dense_pool_floor_genes=retrieval.dense_pool_floor_genes,
-        dense_pool_size=retrieval.dense_pool_size,
         # Stage 3 (2026-05-08): RRF fusion + per-tier weights.
-        fusion_mode=retrieval.fusion_mode,
         rrf_k=retrieval.rrf_k,
         # Issue #260: rank/confidence-gated RRF. Default-inert.
         rrf_gate_enabled=retrieval.rrf_gate_enabled,
         rrf_gate_top_m=retrieval.rrf_gate_top_m,
         rrf_gate_min_score=retrieval.rrf_gate_min_score,
-        # W2.1: COVER-edge walk. Default-inert.
-        cover_walk_enabled=retrieval.cover_walk_enabled,
-        cover_walk_seed_m=retrieval.cover_walk_seed_m,
-        cover_walk_hops=retrieval.cover_walk_hops,
-        cover_walk_gamma=retrieval.cover_walk_gamma,
-        cover_walk_degree_cap=retrieval.cover_walk_degree_cap,
-        cover_walk_frontier_cap=retrieval.cover_walk_frontier_cap,
-        cover_walk_append_slots=retrieval.cover_walk_append_slots,
-        cover_walk_append_min_mass=retrieval.cover_walk_append_min_mass,
-        cover_walk_band_weight=retrieval.cover_walk_band_weight,
         # Issue #255 (PR-2): post-fusion rerank combinator + knobs.
         rerank_combinator=retrieval.rerank_combinator,
         rerank_band_delta=retrieval.rerank_band_delta,
@@ -754,32 +684,16 @@ def build_genome_kwargs(config, sema_codec=None) -> dict:
             float(retrieval.tantivy_meta_boost),
         ),
         fts5_weight=retrieval.fts5_weight,
-        splade_weight=retrieval.splade_weight,
         tag_exact_weight=retrieval.tag_exact_weight,
         tag_prefix_weight=retrieval.tag_prefix_weight,
         # Issue #327: tag-tier IDF discipline (flag-gated, default off).
         tag_idf_enabled=retrieval.tag_idf_enabled,
         tag_df_cap=retrieval.tag_df_cap,
-        splade_df_cap_fraction=retrieval.splade_df_cap_fraction,
-        # Issue #202: ΣĒMA boost knobs (additive-mode Tier 4A).
-        sema_boost_weight=retrieval.sema_boost_weight,
-        sema_cold_weight=retrieval.sema_cold_weight,
+        # Issue #202: per-tier weights.
         lex_anchor_weight=retrieval.lex_anchor_weight,
         harmonic_weight=retrieval.harmonic_weight,
         harmonic_batching_enabled=retrieval.harmonic_batching_enabled,
         entity_graph_weight=retrieval.entity_graph_weight,
-        dense_weight=retrieval.dense_weight,
-        # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight + floor.
-        dense_additive_weight=retrieval.dense_additive_weight,
-        dense_additive_min_cosine=retrieval.dense_additive_min_cosine,
-        # Semantic-wiring arm (2026-06-02): scoped dense weight + broaden
-        # routing for query_type=="semantic" under CYMATIX_SEMANTIC_ARM.
-        semantic_dense_additive_weight=retrieval.semantic_dense_additive_weight,
-        semantic_broaden_routing=retrieval.semantic_broaden_routing,
-        pki_weight=retrieval.pki_weight,
-        # Tier-0 PKI read gate (PR #361): threaded here so boot AND
-        # /admin/swap-db inherit it via the shared builder.
-        pki_enabled=retrieval.pki_enabled,
         # Issues #222/#223: sharded per-shard fetch depth + co-activation
         # reserved budget (router-only; per-shard Genomes ignore them).
         shard_fetch_multiplier=retrieval.shard_fetch_multiplier,

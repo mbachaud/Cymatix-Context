@@ -72,7 +72,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser(
         "neighbors",
-        help="Top-k SEMA neighbors for a query (semantic graph walk).",
+        help="Kept for compatibility: always empty (SEMA removed, #593).",
     )
     sub.add_parser(
         "ingest",

@@ -41,7 +41,7 @@ def _gene(i: int, word: str) -> Gene:
 
 
 def _store(marker_idx: int) -> Genome:
-    store = Genome(path=":memory:", dense_embedding_enabled=False, fusion_mode="rrf")
+    store = Genome(path=":memory:")
     for i in range(_POOL):
         store.upsert_gene(_gene(i, "zebra" if i == marker_idx else f"filler{i:02d}"), apply_gate=False)
     return store

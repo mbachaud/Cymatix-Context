@@ -11,7 +11,7 @@ Usage:
     app = FastAPI()
     setup_telemetry(app, service_name="cymatix-context")
     h = meter.create_histogram("cymatix_tier_contribution", unit="score")
-    h.record(5.3, attributes={"tier": "pki", "shape": "project_key"})
+    h.record(5.3, attributes={"tier": "fts5"})
 
 Configuration (precedence: env var > [telemetry] in cymatix.toml > default):
     Every knob below has a matching key in the ``[telemetry]`` cymatix.toml
@@ -906,17 +906,15 @@ def genome_checkpoint_blocked_counter():
 def dense_cosine_histogram():
     """Histogram of raw dense-tier cosines at their computation sites.
 
-    Attributes: {arm: str} — "hot" for the BGE-M3 dense-recall merge in
-    query_genes (both rrf and additive fusion observe the same raw
-    cosine, pre-weight), "cold" for the heterochromatin ΣĒMA scan in
-    query_cold_tier (above-floor hits only). Calibration data for
-    dense_additive_weight / dense_additive_min_cosine (#209 / #203).
+    Nothing records to it any more: both arms ("hot" BGE-M3 dense recall,
+    "cold" the SEMA cold-tier scan) were removed in #593. The instrument is
+    kept so dashboards and the telemetry contract tests keep resolving.
     """
     if "dense_cosine" not in _instruments:
         _instruments["dense_cosine"] = meter.create_histogram(
             "cymatix_dense_cosine",
             description="Raw cosine of each dense-tier hit, labelled by arm "
-                        "(hot = BGE-M3 dense recall, cold = cold-tier ΣĒMA).",
+                        "(cold = cold-tier ΣĒMA).",
         )
     return _instruments["dense_cosine"]
 
@@ -1089,36 +1087,6 @@ def session_elided_counter():
     return _instruments["session_elided"]
 
 
-def pki_candidates_histogram():
-    """Histogram of documents hit by >=1 path_key_index pair per query.
-
-    #209 phase 2 / roadmap §3b-1: input to the R@1 AND-route program's
-    collision census.
-    """
-    if "pki_candidates" not in _instruments:
-        _instruments["pki_candidates"] = meter.create_histogram(
-            "cymatix_pki_candidates",
-            unit="genes",
-            description="Documents hit by >=1 path_key_index pair per query.",
-        )
-    return _instruments["pki_candidates"]
-
-
-def pki_pairs_skipped_counter():
-    """Counter of PKI pairs skipped by the noise cutoff.
-
-    #209 phase 2: unique (path_token, kv_key) pairs with cardinality >
-    PKI_NOISE_CUTOFF per query. High values = the index doing inventory,
-    not pruning (the #165 lesson).
-    """
-    if "pki_pairs_skipped" not in _instruments:
-        _instruments["pki_pairs_skipped"] = meter.create_counter(
-            "cymatix_pki_pairs_skipped_total",
-            description="path_key_index pairs skipped by the noise cutoff.",
-        )
-    return _instruments["pki_pairs_skipped"]
-
-
 def fingerprint_filtered_counter():
     """Counter of /fingerprint candidates dropped, labelled by cause.
 
@@ -1132,21 +1100,6 @@ def fingerprint_filtered_counter():
                         "(floor | cap).",
         )
     return _instruments["fingerprint_filtered"]
-
-
-def ingest_vram_gauge():
-    """Gauge of CUDA memory sampled once per dense ingest batch.
-
-    #209 phase 2 / roadmap §3b-9: tracks the #176/#177 OOM class live
-    instead of post-mortem. No-op without torch/CUDA.
-    """
-    if "ingest_vram" not in _instruments:
-        _instruments["ingest_vram"] = meter.create_gauge(
-            "cymatix_ingest_vram_bytes",
-            unit="By",
-            description="torch.cuda.memory_allocated per dense ingest batch.",
-        )
-    return _instruments["ingest_vram"]
 
 
 def _emit_snapshot_values(
