@@ -17,7 +17,7 @@ exclude = [
 
 [project]
 name = "cymatix-context"
-version = "0.13.3"
+version = "0.14.0"
 description = "Same query, same answer: deterministic RAG for agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -78,7 +78,7 @@ plr = ["numpy", "joblib", "scikit-learn"]
 rerank = ["torch>=2.0", "transformers>=4.30"]
 # DEPRECATED alias, kept for one release (#593). It used to pull
 # sentence-transformers for the BGE-M3 / SEMA encoders, which were removed
-# after 0.13.1; it now installs [plr] + [rerank], i.e. what it gave you
+# from 0.14.0; it now installs [plr] + [rerank], i.e. what it gave you
 # minus the retired encoder library. Use those extras by name instead.
 embeddings = ["numpy", "joblib", "scikit-learn", "torch>=2.0", "transformers>=4.30"]
 # spacy floor tracks the en_core_web_sm pipeline build the docs and setup
