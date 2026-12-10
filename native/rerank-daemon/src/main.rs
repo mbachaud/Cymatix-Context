@@ -95,35 +95,57 @@ struct HealthResponse {
     families: Vec<&'static str>,
 }
 
+/// ort's builder errors carry the builder back (`ort::Error<SessionBuilder>`),
+/// which is not `Send + Sync`, so they cannot go through `anyhow`'s `?`.
+fn ort_err<E: std::fmt::Display>(e: E) -> anyhow::Error {
+    anyhow::anyhow!("{e}")
+}
+
 fn build_session(args: &Args) -> Result<(Session, String, bool)> {
-    let mut builder = Session::builder()?
-        .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(args.intra_threads)?;
+    // ort 2.0.0-rc.15: sessions are built from an explicit Environment (the
+    // session keeps its own handle to it). With `load-dynamic`, `init()` loads
+    // onnxruntime from ORT_DYLIB_PATH.
+    let env = ort::init().build().map_err(ort_err)?;
+    let mut builder = Session::builder(&env)
+        .map_err(ort_err)?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(ort_err)?
+        .with_intra_threads(args.intra_threads)
+        .map_err(ort_err)?;
 
     #[allow(unused_mut)]
     let mut provider = "CPUExecutionProvider".to_string();
 
     #[cfg(feature = "tensorrt")]
     {
-        if let Ok(b) = builder.with_execution_providers([
-            ort::execution_providers::TensorRTExecutionProvider::default()
-                .with_fp16(true)
-                .build(),
-            ort::execution_providers::CUDAExecutionProvider::default().build(),
+        // On failure ort hands the builder back via `recover()`: stay on CPU.
+        builder = match builder.with_execution_providers([
+            ort::ep::TensorRT::default().with_fp16(true).build(),
+            ort::ep::CUDA::default().build(),
         ]) {
-            builder = b;
-            provider = "TensorRT-FP16".to_string();
-        }
+            Ok(b) => {
+                provider = "TensorRT-FP16".to_string();
+                b
+            }
+            Err(e) => {
+                tracing::warn!("TensorRT/CUDA provider unavailable, using CPU: {e}");
+                e.recover()
+            }
+        };
     }
 
     #[cfg(all(feature = "cuda", not(feature = "tensorrt")))]
     {
-        if let Ok(b) = builder.with_execution_providers([
-            ort::execution_providers::CUDAExecutionProvider::default().build(),
-        ]) {
-            builder = b;
-            provider = "CUDAExecutionProvider".to_string();
-        }
+        builder = match builder.with_execution_providers([ort::ep::CUDA::default().build()]) {
+            Ok(b) => {
+                provider = "CUDAExecutionProvider".to_string();
+                b
+            }
+            Err(e) => {
+                tracing::warn!("CUDA provider unavailable, using CPU: {e}");
+                e.recover()
+            }
+        };
     }
 
     let session = builder
@@ -233,18 +255,30 @@ async fn encode_rerank(
         }
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("ort run error: {e}")))?;
 
-        let (shape, data) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits: {e}")))?;
-
-        if shape.len() == 2 && shape[1] >= 1 {
-            let cols = shape[1] as usize;
-            let rows = shape[0] as usize;
-            for b in 0..rows {
-                all_scores.push(data[b * cols + (cols - 1)]);
+        // FP16-exported models (e.g. optimum O4) emit f16 logits; widen them.
+        if let Ok((shape, data)) = outputs[0].try_extract_tensor::<f32>() {
+            if shape.len() == 2 && shape[1] >= 1 {
+                let cols = shape[1] as usize;
+                let rows = shape[0] as usize;
+                for b in 0..rows {
+                    all_scores.push(data[b * cols + (cols - 1)]);
+                }
+            } else {
+                all_scores.extend_from_slice(data);
             }
         } else {
-            all_scores.extend_from_slice(data);
+            let (shape, data) = outputs[0]
+                .try_extract_tensor::<half::f16>()
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("extract logits (f32/f16): {e}")))?;
+            if shape.len() == 2 && shape[1] >= 1 {
+                let cols = shape[1] as usize;
+                let rows = shape[0] as usize;
+                for b in 0..rows {
+                    all_scores.push(data[b * cols + (cols - 1)].to_f32());
+                }
+            } else {
+                all_scores.extend(data.iter().map(|v| v.to_f32()));
+            }
         }
     }
 

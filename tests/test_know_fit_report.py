@@ -70,6 +70,24 @@ def test_leave_one_corpus_out_holds_each_corpus_out_once():
         assert f["auc"] == pytest.approx(1.0)
 
 
+def test_sklearn_fit_uses_no_deprecated_logistic_arguments():
+    """scikit-learn 1.8 deprecated ``penalty`` and 1.10 removed it (and
+    deprecated ``C``); the refit must stay warning-free so the next removal
+    cannot break it silently. Default LogisticRegression is already L2 at
+    strength 1.0 on every version."""
+    pytest.importorskip("sklearn")
+    import warnings
+
+    rows = [dict(_row(1, top=3.0, gap=1.0, coord=0.9, needle=f"p{i}"), corpus="a", label=1) for i in range(10)]
+    rows += [dict(_row(9, top=0.1, gap=0.01, coord=0.0, needle=f"q{i}"), corpus="a", label=0) for i in range(10)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error", DeprecationWarning)
+        cal = kfr.fit(rows)
+    assert cal["fitter"] == "sklearn.LogisticRegression"
+    assert len(cal["betas"]) == 6
+
+
 def test_report_never_touches_the_config(tmp_path, monkeypatch):
     toml = tmp_path / "cymatix.toml"
     toml.write_text("[know]\nemit_floor = 0.45\n", encoding="utf-8")

@@ -54,7 +54,7 @@ jobs:
         run: pip install --index-url https://download.pytorch.org/whl/cpu torch
 
       - name: Install package + test deps
-        run: pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+        run: pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
 
       # Platform hardware coverage; the full offline suite runs below.
       - name: Run hardware test suite
@@ -78,7 +78,7 @@ jobs:
         run: pip install --index-url https://download.pytorch.org/whl/cpu torch
 
       - name: Install package + test deps + tree-sitter extra
-        run: pip install -e ".[dev,ast]" psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+        run: pip install -e ".[dev,ast]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
 
       - name: Install spaCy model (ingest-path tests exercise the CPU tagger)
         run: python -m spacy download en_core_web_sm
@@ -121,7 +121,7 @@ jobs:
       # test); torch is already the CPU wheel from the step above, so no
       # CUDA wheel gets pulled in.
       - name: Install package + test deps + tree-sitter, MCP and NLI extras
-        run: pip install -e ".[dev,ast,mcp,nli]" psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+        run: pip install -e ".[dev,ast,mcp,nli]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
 
       - name: Verify installed test dependencies cannot silently skip coverage
         run: |
@@ -178,7 +178,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install package + test deps + transformers (for MPS smoke test)
-        run: pip install -e ".[dev]" torch transformers psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+        run: pip install -e ".[dev]" torch transformers psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
 
       # The MPS smoke test is the integration check this platform job adds.
       #
@@ -205,7 +205,7 @@ jobs:
         run: pip install --index-url https://download.pytorch.org/whl/cpu torch
 
       - name: Install package + test deps
-        run: pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+        run: pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
 
       # Exercise Windows executable discovery as well as platform hardware.
       - name: Run hardware and Windows invocation tests
@@ -235,12 +235,18 @@ jobs:
       - name: Rust kernel unit tests (no Python linkage)
         run: cargo test --manifest-path native/Cargo.toml
 
+      # The optional Rust rerank server (#602). `--locked` builds the committed
+      # Cargo.lock, so a floating pre-release dependency cannot break it
+      # silently again; `load-dynamic` needs no onnxruntime at build time.
+      - name: Rerank daemon builds (locked)
+        run: cargo check --locked --manifest-path native/rerank-daemon/Cargo.toml
+
       - name: Install CPU-only torch
         run: pip install --index-url https://download.pytorch.org/whl/cpu torch
 
       - name: Install package + test deps + native extension
         run: |
-          pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib scikit-learn
+          pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
           pip install ./native
 
       - name: Native parity tests

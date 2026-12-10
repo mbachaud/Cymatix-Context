@@ -279,7 +279,7 @@ the witness it is paired against.
 
 ### Packet trace overhead ([#493](https://github.com/mbachaud/Cymatix-Context/issues/493), 0.11.3)
 
-`[trace]` shipped off in 0.11.3 (it is on by default after 0.13.1). The question is what it costs per `/context` request when
+`[trace]` shipped off in 0.11.3 (it is on by default from 0.13.2). The question is what it costs per `/context` request when
 it is on. Trace work was timed directly on the request thread (a timer around
 the trace sample-and-emit path), through a FastAPI TestClient on a copy of the
 947k store: 150 measured ERB queries after 10 warm-up, off and on arms
@@ -577,7 +577,7 @@ From the 2026-08-09 receipt invalidations onward, the ledger enforces:
 - **`tagger_version` is part of bed identity too** (added by
   [#413](https://github.com/mbachaud/Cymatix-Context/pull/413)). Cross-bed
   comparisons require matching versions; every bed built before 2026-08-30 is v1.
-- **`tagger_impl` is part of bed identity** (after 0.13.1, #591). The default
+- **`tagger_impl` is part of bed identity** (0.13.2, #591). The default
   rules tagger and the spaCy tagger write different tags, entities and codons,
   and `tagger_version` is 2 for both, so it does not tell them apart. Record
   the value with every new bed; every published bed so far was built with

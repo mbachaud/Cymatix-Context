@@ -106,6 +106,48 @@ def test_concurrent_identical_queries_all_match_the_single_threaded_result(tmp_p
         mgr.genome.close()
 
 
+def test_rerank_seam_republishes_this_threads_scores_not_a_foreign_map():
+    """The #341 pre-cap rerank re-publishes the head's scores onto the reranked
+    order. It must start from THIS thread's publication: reading the plain
+    attribute picks up whichever thread published last, so a concurrent
+    query's map is permuted and published as this request's (a flat profile
+    that tiers as abstain — the race behind sporadic abstains once #599 made
+    the rerank default-on)."""
+    from cymatix_context.knowledge_store import KnowledgeStore
+
+    foreign = {f"foreign-{i}": 32.74 for i in range(5)}
+    holder = {}
+
+    def scorer(query, texts):
+        # A concurrent query publishes between this query's fusion and the
+        # rerank's re-publication.
+        t = threading.Thread(
+            target=lambda: setattr(holder["store"], "last_query_scores", dict(foreign)))
+        t.start()
+        t.join()
+        return [float(len(texts) - i) for i in range(len(texts))][::-1]
+
+    store = KnowledgeStore(
+        path=":memory:", fusion_mode="rrf", rerank_enabled=True, rerank_depth=20,
+        rerank_scorer=scorer,
+    )
+    holder["store"] = store
+    try:
+        for i in range(20):
+            store.upsert_gene(make_gene(
+                f"cache ttl invalidation note {i} " * 10,
+                domains=["cache", "ttl"], gene_id=f"g{i:014d}",
+            ), apply_gate=False)
+        docs = store.query_docs(["cache", "ttl"], [], max_genes=12,
+                                query_text="cache ttl invalidation")
+        assert docs
+        mine = own_last(store, "last_query_scores") or {}
+        assert not set(mine) & set(foreign), "rerank published a foreign score map"
+        assert {d.gene_id for d in docs} <= set(mine)
+    finally:
+        store.close()
+
+
 class _Holder:
     last_query_scores = LastQueryValue()
 

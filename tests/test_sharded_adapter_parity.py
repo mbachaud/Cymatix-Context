@@ -158,6 +158,8 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # Tag & Tantivy sidecars: per-.db <db>.tagidx / <db>.tantivy freshness
     # checks and the Tier-2 range helper; each shard reads its own.
     "_tagidx_gen", "_tag_prefix_bounds", "_tantivy_dir_if_fresh",
+    # v2 Tantivy field boosts, read per shard by its own bm25_search calls.
+    "_tantivy_boost_kwargs",
     # Tag clean fast path: per-.db cold-document exclusion list for a snapshot key.
     "_tag_clean_excluded_for",
     # #552 perf: single-.db Rust scan target and Tier-2/3 SQL overlap pool;
@@ -189,6 +191,9 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # per shard before the router's cross-shard merge. The adapter never
     # scores pairs itself.
     "_rerank_effective", "_score_rerank",
+    # Opt-in cross-encoder depth cascade on the same seam: also called on
+    # `self` inside each per-shard query_docs, never by the adapter.
+    "_rerank_pool_depth", "_cascade_active", "_score_cascade", "_rerank_pair_texts",
     # W2.2 eps_band_coverage (PR #428): distinct-query-term coverage over
     # the fused head. Same shape again — called on `self` inside each
     # per-shard KnowledgeStore.query_docs against that shard's `genes`
@@ -435,9 +440,17 @@ def test_adapter_covers_full_knowledgestore_surface(adapter):
     ``last_query_scores``, ...) that never show up in
     ``dir(KnowledgeStore)`` (the class) — check 2 alone would miss them.
     """
+    # Per-request retrieval-profile knobs (retrieval/profiles.py) are
+    # per-store instance state declared as class-level descriptors so a
+    # profile can override them; they were instance-only (absent from
+    # dir(KnowledgeStore)) before. The adapter never reads them: each
+    # per-shard KnowledgeStore does, under the same active profile.
+    from cymatix_context.retrieval.profiles import ProfiledKnob
+
     ks_surface = {
         name for name in dir(KnowledgeStore)
         if not name.startswith("__")
+        and not isinstance(getattr(KnowledgeStore, name, None), ProfiledKnob)
     }
     full_surface = ks_surface | REQUIRED_CALLER_SURFACE
     adapter_surface = {

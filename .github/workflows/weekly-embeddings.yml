@@ -60,7 +60,7 @@ jobs:
       # model extras: rerank and nli (torch + transformers) and plr (numpy,
       # joblib, scikit-learn).
       - name: Install package + test deps + model extras
-        run: pip install -e ".[dev,ast,mcp,rerank,nli,plr]" psutil platformdirs py-cpuinfo
+        run: pip install -e ".[dev,ast,mcp,rerank,nli,plr]" psutil platformdirs py-cpuinfo "scikit-learn>=1.9,<1.11"
 
       # Keep the job honest: if the extras install ever silently breaks, the
       # gated tests would skip and the job would go green while proving

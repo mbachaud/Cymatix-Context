@@ -40,8 +40,8 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   needed only with `[ingestion] tagger_impl = "spacy"`, or on 0.13.1 and
   earlier, where spaCy is the only tagger. Verify with
   `python -c "import cymatix_context; print(cymatix_context.CpuTagger)"`. On
-  0.13.1 and earlier a `None` means `spacy` or the pipeline is missing; after
-  0.13.1 the class imports without spaCy, so a `None` points at another
+  0.13.1 and earlier a `None` means `spacy` or the pipeline is missing; from
+  0.13.2 the class imports without spaCy, so a `None` points at another
   import failure in the server log. On 0.13.1 and earlier the proxy also
   wanted `embeddings` for the SEMA cache; SEMA was removed after 0.13.1
   (#593), so that reason is gone.
@@ -167,7 +167,7 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   header), but `GET /trace/{packet_id}` answers `trace not found` and
   `/trace/recent` is empty.
 - **Fix.** The id is minted on every `/context` and `/context/packet`
-  response; recording is on by default after 0.13.1 (opt-in on 0.13.1 and
+  response; recording is on by default from 0.13.2 (opt-in on 0.13.1 and
   earlier). Check that neither `[trace] enabled = false` nor a
   `CYMATIX_TRACE_ENABLED` value other than `1` turned it off, then restart.
   Packets go to
@@ -211,7 +211,7 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
 
 - **Applies to** `[ingestion] tagger_impl = "spacy"` (or
   `CYMATIX_TAGGER_IMPL=spacy`), and to every install on 0.13.1 and earlier.
-  After 0.13.1 the default rules tagger has no model to download: if you did
+  From 0.13.2 the default rules tagger has no model to download: if you did
   not opt into spaCy, check that `CYMATIX_TAGGER_IMPL` is unset.
 - **Symptom.** Every `/ingest` POST returns HTTP 422 and nothing is ingested;
   the error body names the fix. On a contributor install the ingest-path tests

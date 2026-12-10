@@ -51,7 +51,7 @@
 ## Stage 1 — Extract
 
 - Heuristic keyword, domain, and entity extraction from the query — the same
-  CPU tagger that runs at ingest: rules-based by default after 0.13.1
+  CPU tagger that runs at ingest: rules-based by default from 0.13.2
   (regex and word lists); spaCy NER + EntityRuler + regex with
   `[ingestion] tagger_impl = "spacy"`, the only tagger on 0.13.1 and earlier.
   **Algorithmic.**
@@ -110,13 +110,17 @@
 
 ## Stage 3 — Re-rank
 
-- **Optional, and off.** Two different things are called "rerank" here, and
-  only the first involves a model:
-  1. **Cross-encoder rerank** — a CPU cross-encoder (`ms-marco-MiniLM-L-6-v2`)
-     scores the candidate list. `[retrieval] rerank_enabled` has **always
-     shipped `false`** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341));
-     with it off, this stage is skipped entirely. This is the pipeline's only
-     retrieval-path model stage.
+- **Model-free by default.** Two different things are called "rerank" here:
+  1. **Pre-cap rerank** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341))
+     — rescores the head of the fused list before the cap. From 0.13.2 it
+     ships on (`[retrieval] rerank_enabled = true`) with the model-free,
+     experimental `rerank_model = "coverage"` scorer: IDF-weighted query
+     coverage over each candidate's full text plus its fused position, in
+     Rust when `cymatix_native` has the kernel. On 0.13.1 and earlier the
+     stage was off. Naming a cross-encoder in `rerank_model` (for example
+     `cross-encoder/ms-marco-MiniLM-L-6-v2`) makes this the pipeline's only
+     retrieval-path model stage; `[encoder_daemon] url` can move that model to
+     a separate server such as `native/rerank-daemon`.
   2. **Post-fusion rerank classes** — algorithmic signals (authority, party
      attribution, access rate; the SEMA `sema_boost` class was removed after
      0.13.1, #593) that combine with the fused
@@ -231,7 +235,7 @@
 - Every `/context` and `/context/packet` response carries a ULID `packet_id`
   (body field and `X-Cymatix-Packet-Id` header) since 0.11.2, whether tracing
   is on or not.
-- With `[trace] enabled = true` (default **true** after 0.13.1, opt-in before;
+- With `[trace] enabled = true` (default **true** from 0.13.2, opt-in before;
   [#493](https://github.com/mbachaud/Cymatix-Context/issues/493)), the HTTP
   route writes one record per request **after** assembly and the know/miss
   decision: delivered chunk ids, keyed hashes, ranks, scores, the verdict,

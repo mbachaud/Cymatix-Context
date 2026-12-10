@@ -139,6 +139,14 @@ cymatix mcp serve --http --profile remote-read   # read tools only
 session, so repeated calls within one host session elide already-delivered
 documents automatically. (Over the HTTP transport, elision is off.)
 
+`cymatix_document_query`, `cymatix_context` and `cymatix_context_packet` take
+an optional `retrieval_profile` (experimental): the name of a server-side
+`[retrieval_profiles.<name>]` bundle to run that one search with, for example
+to retry a miss under another profile. Omit it (or pass `"default"`) for the
+shipped defaults; an unknown name returns an error listing the allowed names.
+Deliveries under a named profile are elided only against that profile's own
+earlier deliveries, so a retry is not hidden. See [Configuration](Configuration).
+
 **Canonical and legacy names.** The five `document_*` tools are thin
 pass-throughs to existing handlers — identical behavior, better names.
 

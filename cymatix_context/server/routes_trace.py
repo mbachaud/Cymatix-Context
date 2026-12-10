@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .helpers import build_admin_auth
+from .security import NO_ORG_SENTINEL, caller_org_constraint
 
 
 class ActionBody(BaseModel):
@@ -26,11 +27,15 @@ class ActionBody(BaseModel):
 
 
 def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
-    _admin_auth = [Depends(build_admin_auth(config))]
+    # Every trace route filters by the caller's org, so org_admin may pass the gate.
+    _admin_auth = [Depends(build_admin_auth(config, org_scoped=True))]
 
     def _tracer():
         t = getattr(app.state, "packet_tracer", None)
         return t if t is not None and t.enabled else None
+
+    def _caller_org_constraint(request: Request) -> Optional[str]:
+        return caller_org_constraint(getattr(request.state, "principal", None))
 
     @app.post("/trace/action", dependencies=_admin_auth)
     async def trace_action(body: ActionBody, request: Request):
@@ -38,9 +43,17 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
         if tracer is None:
             return JSONResponse({"error": "tracing disabled"}, status_code=404)
         from ..telemetry.trace import parse_traceparent
+        eff_sid = body.session_id
+        caller_org = _caller_org_constraint(request)
+        if caller_org == NO_ORG_SENTINEL:
+            return JSONResponse({"error": "Authenticated principal lacks org_id"}, status_code=403)
+        if caller_org and eff_sid and not eff_sid.startswith(f"{caller_org}:"):
+            principal = request.state.principal
+            eff_sid = f"{caller_org}:{principal.subject}:{eff_sid}"
         rec = tracer.emit_action(
-            body.session_id, body.tool_name, body.args, packet_id=body.packet_id,
+            eff_sid, body.tool_name, body.args, packet_id=body.packet_id,
             traceparent=parse_traceparent(request.headers.get("traceparent")),
+            org_id=caller_org,
         )
         if rec is None:
             return JSONResponse({"error": "action not recorded"}, status_code=500)
@@ -48,17 +61,32 @@ def setup_trace_routes(app: FastAPI, config, **_kw) -> None:
 
     # Registered before the {packet_id} route so "recent" is not captured by it.
     @app.get("/trace/recent", dependencies=_admin_auth)
-    async def trace_recent(session_id: Optional[str] = None, limit: int = 20,
+    async def trace_recent(request: Request, session_id: Optional[str] = None, limit: int = 20,
                            event: Optional[str] = None):
         tracer = _tracer()
         if tracer is None:
             return []
-        return tracer.recent(session_id=session_id, limit=limit, event=event)
+        caller_org = _caller_org_constraint(request)
+        if caller_org is None:
+            return tracer.recent(session_id=session_id, limit=limit, event=event)
+        if caller_org == NO_ORG_SENTINEL:
+            return []
+        # Org-bounded: exact match on the org stamped at emit time (records
+        # without one, e.g. from before scoping or unbounded callers, are not
+        # visible). Scan the newest 500 so filtering does not starve `limit`.
+        rows = tracer.recent(session_id=session_id, limit=500, event=event)
+        rows = [r for r in rows if r.get("org_id") == caller_org]
+        return rows[: max(1, min(int(limit), 500))]
 
     @app.get("/trace/{packet_id}", dependencies=_admin_auth)
-    async def trace_get(packet_id: str):
+    async def trace_get(packet_id: str, request: Request):
         tracer = _tracer()
         rec = tracer.get(packet_id) if tracer is not None else None
         if rec is None:
+            return JSONResponse({"error": "trace not found"}, status_code=404)
+        caller_org = _caller_org_constraint(request)
+        if caller_org is not None and rec.get("org_id") != caller_org:
+            # NO_ORG_SENTINEL is never stamped, so a principal without an org
+            # sees nothing either.
             return JSONResponse({"error": "trace not found"}, status_code=404)
         return rec

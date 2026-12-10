@@ -496,6 +496,7 @@ def _query_genes(
     router=None,
     max_genes: int = 8,
     read_only: bool = False,
+    query_scope=None,
 ) -> tuple[list[Gene], dict, dict]:
     domains, entities = extract_query_signals(query)
     if not domains and not entities and query.strip():
@@ -508,12 +509,23 @@ def _query_genes(
         raise ValueError("build_context_packet requires a genome or router")
 
     try:
-        genes = handle.query_docs(
-            domains=domains,
-            entities=entities,
-            max_genes=max_genes,
-            read_only=read_only,
-        )
+        try:
+            genes = handle.query_docs(
+                domains=domains,
+                entities=entities,
+                max_genes=max_genes,
+                read_only=read_only,
+                query_scope=query_scope,
+            )
+        except TypeError:
+            if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                raise
+            genes = handle.query_docs(
+                domains=domains,
+                entities=entities,
+                max_genes=max_genes,
+                read_only=read_only,
+            )
     except PromoterMismatch:
         # Issue #462: zero genes matched across all tiers. /context swallows
         # this (context_manager); the packet must too, so the n_genes == 0
@@ -539,6 +551,7 @@ def build_context_packet(
     max_item_chars: int | None = None,
     budget_config=None,
     freshness_basis: str = "clock",
+    query_scope=None,
 ) -> ContextPacket:
     """Return a freshness-labeled packet for the given query.
 
@@ -588,6 +601,7 @@ def build_context_packet(
         router=router,
         max_genes=max_genes,
         read_only=read_only,
+        query_scope=query_scope,
     )
     packet = ContextPacket(task_type=task_type, query=query)
     # #350: attach the request-scoped snapshot for the server-layer
@@ -692,7 +706,14 @@ def build_context_packet(
                     return False
                 return True
 
-            rank_companions(query, genes, lookup([d.source_id for d in genes if d.source_id]),
+            _src_ids = [d.source_id for d in genes if d.source_id]
+            try:
+                _companion_docs = lookup(_src_ids, query_scope=query_scope)
+            except TypeError:
+                if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                    raise
+                _companion_docs = lookup(_src_ids)
+            rank_companions(query, genes, _companion_docs,
                 accept=accept_companion, max_added=budget_config.companion_chunks)
             packet.refresh_targets.sort(key=lambda target: target.priority, reverse=True)
 
@@ -976,6 +997,7 @@ def get_refresh_targets(
     max_genes: int = 8,
     now_ts: float | None = None,
     read_only: bool = False,
+    query_scope=None,
 ) -> list[RefreshTarget]:
     """Convenience helper for just the reread plan."""
     packet = build_context_packet(
@@ -987,5 +1009,6 @@ def get_refresh_targets(
         max_genes=max_genes,
         now_ts=now_ts,
         read_only=read_only,
+        query_scope=query_scope,
     )
     return packet.refresh_targets

@@ -43,6 +43,14 @@ from .ribosome import DisabledBackend, LiteLLMBackend, Ribosome, OllamaBackend
 from .identity.provenance import apply_metadata_hints, apply_provenance
 from .retrieval.query_classifier import ClassifierResult, classify_query
 from .retrieval.measurement import current_capture
+from .retrieval.profiles import (
+    RetrievalOverride,
+    bind_active_profile as _bind_active_profile,
+    delivery_session_id as _delivery_session_id,
+    overlaid_config as _overlaid_config,
+    resolve_profile as _resolve_profile,
+    use_retrieval_profile as _use_retrieval_profile,
+)
 from .schemas import (
     ChromatinState,
     ContextHealth,
@@ -1070,6 +1078,18 @@ class CymatixContextManager:
         cymatix.learn("user query", "assistant response")
     """
 
+    # Per-request retrieval profiles: while build_context runs a named
+    # profile in this thread, ``self.config`` reads return the overlaid copy
+    # (retrieval/profiles.py). The configured object itself is never mutated,
+    # so a concurrent request on another thread sees the configured values.
+    @property
+    def config(self) -> CymatixConfig:
+        return _overlaid_config(self._base_config)
+
+    @config.setter
+    def config(self, value: CymatixConfig) -> None:
+        self._base_config = value
+
     def __init__(self, config: CymatixConfig):
         self.config = config
 
@@ -1757,6 +1777,7 @@ class CymatixContextManager:
             db_path,
             build_tagidx=build_tagidx,
             build_tantivy=build_tantivy,
+            tantivy_schema=self.config.retrieval.tantivy_schema,
         )
 
     async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
@@ -1859,12 +1880,20 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
+        retrieval_profile: "Optional[str | RetrievalOverride]" = None,
     ) -> ContextWindow:
         """
         Build the active context window for a query.
         Runs the 5-step retrieval pipeline (Steps 1-5).
 
         Args:
+            retrieval_profile: a ``[retrieval_profiles.<name>]`` name (or a
+                resolved ``RetrievalOverride``). The whole turn runs with
+                that profile's query-time knobs, in this thread only; session
+                delivery elision is namespaced by the profile name. ``None``,
+                ``""`` and ``"default"`` are the untouched path. An unknown
+                name raises ``ProfileError``.
             downstream_model: optional model name from the proxy request,
                 used for per-request MoE/small-model detection.
             include_cold: accepted for compatibility and ignored. The cold
@@ -1897,10 +1926,15 @@ class CymatixContextManager:
         # span open across every return path (normal, empty-genome,
         # abstain). Span-only — stage durations are recorded exactly once,
         # by _stage_timer.
+        _override = (
+            retrieval_profile if isinstance(retrieval_profile, RetrievalOverride)
+            else _resolve_profile(self._base_config, retrieval_profile)
+        )
         _timing = {"stages": {}, "signals": {}, "pool_total": None}
         _timing_tok = _request_timing.set(_timing)
         try:
-            with _pipeline_stage_span("build_context"):
+            with _use_retrieval_profile(_override, base_config=self._base_config), \
+                    _pipeline_stage_span("build_context"):
                 window = self._build_context_impl(
                     query,
                     downstream_model=downstream_model,
@@ -1914,6 +1948,7 @@ class CymatixContextManager:
                     caller_model_class=caller_model_class,
                     query_type=query_type,
                     max_genes=max_genes,
+                    query_scope=query_scope,
                 )
         finally:
             _request_timing.reset(_timing_tok)
@@ -1941,6 +1976,7 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """``build_context`` body — see ``build_context`` for the contract."""
         self._maybe_compact()
@@ -2133,6 +2169,7 @@ class CymatixContextManager:
                     query_type=query_type,
                     rerank_combinator=_combinator_override,
                     rerank_override=_rerank_override,
+                    query_scope=query_scope,
                 )
                 with self.genome._last_query_scores_lock:
                     # own_last: what THIS thread's retrieval published. The
@@ -2160,6 +2197,7 @@ class CymatixContextManager:
                         query_type=query_type,
                         rerank_combinator=_combinator_override,
                         rerank_override=_rerank_override,
+                        query_scope=query_scope,
                     )
                     with self.genome._last_query_scores_lock:
                         scores = dict(own_last(self.genome, "last_query_scores") or {})
@@ -2175,7 +2213,7 @@ class CymatixContextManager:
                 with concurrent.futures.ThreadPoolExecutor(
                     max_workers=len(_sub_queries)
                 ) as pool:
-                    triples = list(pool.map(_run_sub, _sub_queries))
+                    triples = list(pool.map(_bind_active_profile(_run_sub), _sub_queries))
 
                 sub_results = [t[0] for t in triples]
                 base_scores: dict = {}
@@ -2583,6 +2621,7 @@ class CymatixContextManager:
                 query_scores=query_scores,
                 tier_contributions=tier_contribs,
                 party_id=party_id,
+                query_scope=query_scope,
             )
 
         # Annotate window with dynamic budget tier (for telemetry/benchmarks)
@@ -2760,8 +2799,14 @@ class CymatixContextManager:
         caller_model_class: str = "generic",
         query_type: Optional[str] = None,
         max_genes: Optional[int] = None,
+        query_scope: Optional[Any] = None,
+        retrieval_profile: "Optional[str | RetrievalOverride]" = None,
     ) -> ContextWindow:
-        """Async wrapper -- runs the sync pipeline in thread pool."""
+        """Async wrapper -- runs the sync pipeline in thread pool.
+
+        ``retrieval_profile`` is passed as an argument, not via a context
+        variable: ``run_in_executor`` does not carry the caller's context.
+        """
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             _get_executor(),
@@ -2779,6 +2824,8 @@ class CymatixContextManager:
             caller_model_class,
             query_type,
             max_genes,
+            query_scope,
+            retrieval_profile,
         )
 
     def reset_session_state(self, session_id: Optional[str] = None) -> None:
@@ -3212,6 +3259,7 @@ class CymatixContextManager:
         query_type: Optional[str] = None,
         rerank_combinator: Optional[str] = None,
         rerank_override: Optional[bool] = None,
+        query_scope: Optional[Any] = None,
     ) -> List[Gene]:
         """Query knowledge store + pending buffer for matching documents.
 
@@ -3267,19 +3315,24 @@ class CymatixContextManager:
                 rerank_combinator=rerank_combinator,
                 query_text=query_text,
                 rerank_override=rerank_override,
+                query_scope=query_scope,
             )
         except PromoterMismatch:
             pass
 
-        # Check pending buffer for recently persisted documents not yet committed
-        with self._pending_lock:
-            for doc in self._pending:
-                doc_domains = set(d.lower() for d in doc.promoter.domains)
-                doc_entities = set(e.lower() for e in doc.promoter.entities)
-                query_terms = set(d.lower() for d in domains + entities)
+        # Check pending buffer for recently persisted documents not yet committed.
+        # Fail-closed: when an active QueryScope restricts retrieval, skip uncommitted
+        # buffer items that lack persisted attribution rows.
+        _scope_restricted = query_scope is not None and not getattr(query_scope, "is_unrestricted", True)
+        if not _scope_restricted:
+            with self._pending_lock:
+                for doc in self._pending:
+                    doc_domains = set(d.lower() for d in doc.promoter.domains)
+                    doc_entities = set(e.lower() for e in doc.promoter.entities)
+                    query_terms = set(d.lower() for d in domains + entities)
 
-                if doc_domains & query_terms or doc_entities & query_terms:
-                    candidates.append(doc)
+                    if doc_domains & query_terms or doc_entities & query_terms:
+                        candidates.append(doc)
 
         # Dedupe
         seen: set[str] = set()
@@ -3429,6 +3482,7 @@ class CymatixContextManager:
         query_scores: Optional[Dict[str, float]] = None,
         tier_contributions: Optional[Dict[str, Dict[str, float]]] = None,
         party_id: Optional[str] = None,
+        query_scope: Optional[Any] = None,
     ) -> ContextWindow:
         """
         Sort spliced parts, join with dividers, wrap in expressed_context tags.
@@ -3463,6 +3517,11 @@ class CymatixContextManager:
                         evidence at the top of the prompt under long-context
                         attention.
         """
+        # Per-request retrieval profile: every session_id use below is the
+        # delivery register (lookup, elision stub, log). Under a named
+        # profile it is "<id>@profile:<name>", so a retry under another
+        # profile is not elided by earlier deliveries; unchanged otherwise.
+        session_id = _delivery_session_id(session_id)
         use_slate = answer_slate is not None
         wire_format = self.config.budget.wire_format
         canonical_wire = wire_format == "canonical"
@@ -3705,7 +3764,16 @@ class CymatixContextManager:
 
             lookup = getattr(self.genome, "get_source_documents", None)
             if sorted_genes and self.config.budget.companion_chunks and callable(lookup):
-                source_docs = lookup([g.source_id for g in sorted_genes if g.source_id], party_id=party_id)
+                try:
+                    source_docs = lookup(
+                        [g.source_id for g in sorted_genes if g.source_id],
+                        party_id=party_id,
+                        query_scope=query_scope,
+                    )
+                except TypeError:
+                    if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+                        raise
+                    source_docs = lookup([g.source_id for g in sorted_genes if g.source_id], party_id=party_id)
 
                 def accept_companion(doc):
                     block = render_complete(doc)
