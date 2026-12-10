@@ -143,7 +143,7 @@ def test_override_is_frozen():
 
 
 def _store(**kw) -> Genome:
-    return Genome(path=":memory:", dense_embedding_enabled=False, **kw)
+    return Genome(path=":memory:", **kw)
 
 
 def test_profile_binds_store_knob_for_the_call_only():
@@ -232,7 +232,7 @@ def _gene(content: str, gid: str) -> Gene:
 @pytest.fixture
 def rerank_store():
     store = Genome(
-        path=":memory:", dense_embedding_enabled=False, fusion_mode="rrf",
+        path=":memory:",
         rerank_enabled=False, rerank_depth=POOL,
         rerank_scorer=lambda q, texts: [1.0 if MARKER in t else 0.01 for t in texts],
     )
