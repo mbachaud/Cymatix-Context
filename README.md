@@ -5,8 +5,8 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![PyPI version](https://img.shields.io/pypi/v/cymatix-context.svg)](https://pypi.org/project/cymatix-context/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Tests: 4000+](https://img.shields.io/badge/tests-4000%2B-brightgreen.svg)](tests/)
-[![LLM-free pipeline](https://img.shields.io/badge/pipeline-LLM--free-brightgreen.svg)](docs/architecture/PIPELINE_LANES.md)
+[![Tests: 5,900+](https://img.shields.io/badge/tests-5%2C900%2B-brightgreen.svg)](tests/)
+[![Release: v0.14](https://img.shields.io/badge/release-v0.14-ff9f43.svg)](CHANGELOG.md)
 
 > **Same query, same answer: deterministic RAG for agents.** Retrieves,
 > weighs, and compresses your codebase and documents into a context window —
@@ -16,7 +16,7 @@ One SQLite knowledge store on your own machine, a seven-stage pipeline, and an e
 
 ## Get started
 
-Python 3.11+. The core install is dependency-light (FastAPI + SQLite, no torch) and runs the fast rules-based ingest tagger out of the box — no spaCy download required. Extras add what you turn on — `cpu` (optional legacy spaCy NER tagger), `mcp`, `plr` (the packet confidence head), `rerank` (in-process cross-encoder, pulls torch), `ast`, `otel`, `plugins` (signature checks for directory plugins), `launcher-tray`, `all`. A multi-file `cymatix ingest` sizes its worker pool to the machine and, on parallel runs of 50 or more files, defers secondary indexes to the end; when the Rust native extension (`cymatix_native`) is installed, it then builds the `.tagidx` + `.tantivy` retrieval sidecars. (These ingest defaults and the rules tagger ship from 0.13.2; 0.13.1 and earlier tag with spaCy, see below.) Full extras matrix, GPU detection, and three worked workflows: [Getting Started](https://github.com/mbachaud/Cymatix-Context/wiki/Getting-Started) · [docs/SETUP.md](docs/SETUP.md).
+Python 3.11+. The core install is dependency-light (FastAPI + SQLite, no torch, no model download) and tags with the fast rules-based ingest tagger out of the box. Everything else is opt-in; see [Dependencies](#dependencies). GPU detection and three worked workflows: [Getting Started](https://github.com/mbachaud/Cymatix-Context/wiki/Getting-Started) · [docs/SETUP.md](docs/SETUP.md).
 
 ```bash
 pip install "cymatix-context[mcp]"                   # fast rules tagger + MCP, no torch or spaCy
@@ -27,14 +27,81 @@ cymatix packet "edit the splice step" --task-type edit --json   # 3. agent bundl
 cymatix-server                                       # 4. proxy on 127.0.0.1:11437
 ```
 
-On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: install `cymatix-context[cpu,mcp]` and run `python -m spacy download en_core_web_sm`. From 0.13.2, opt back into the spaCy tagger by installing `cymatix-context[cpu]`, running that download, and setting `[ingestion] tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). The two taggers write different tags, so re-ingest after switching; every benchmark bed below was built with spaCy. Dense recall was turned off on 2026-08-15 ([receipts](docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md)) and removed in 0.14.0; the `embeddings` extra is now a deprecated alias for `plr` + `rerank`.
+On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: install `cymatix-context[cpu,mcp]` and run `python -m spacy download en_core_web_sm`.
+
+## Dependencies
+
+**Core** (`pip install cymatix-context`): FastAPI, Uvicorn, httpx, Pydantic, filelock, PyYAML, packaging, and `opentelemetry-api<1.46`, which is pinned because 1.46 breaks FastAPI's request telemetry. SQLite comes with Python. That is enough for the CLI, the HTTP server, `/context`, `/context/packet` and the rules tagger.
+
+**Native kernels** (optional, built from source): the Rust extension `cymatix_native` (native ABI 10) adds the Tantivy BM25 sidecar, the tag index sidecar and faster scoring. It is not on PyPI. Build it with a stable Rust toolchain: `pip install "maturin>=1.8,<2"`, then `pip install ./native` from a checkout ([native/README.md](native/README.md)). Without it, every path runs the pure-Python reference code and retrieves through SQLite FTS5.
+
+<details>
+<summary><strong>Extras, opt-in retrieval paths and ingest configuration</strong></summary>
+
+<br>
+
+**Extras.** Each extra is gated on a feature you turn on.
+
+| Extra | What it turns on | What it pulls |
+|---|---|---|
+| `mcp` | The MCP server for Claude Code, Codex, Gemini CLI and Antigravity | `mcp` |
+| `plr` | The packet confidence head (`[plr] enabled` ships on; without the extra, packets carry no `plr_confidence`) | numpy, joblib, scikit-learn |
+| `rerank` | An in-process neural cross-encoder (`[retrieval] rerank_model` set to a model name). The shipped `coverage` rerank needs nothing | torch, transformers |
+| `codec` | The launcher's optional Headroom proxy (`[headroom]`), run as a separate process. Retrieval does not use it | headroom-ai |
+| `cpu` | The legacy spaCy tagger (`tagger_impl = "spacy"`); also run `python -m spacy download en_core_web_sm` | spaCy |
+| `ast` | tree-sitter code chunking and the opt-in `symbol_graph` | tree-sitter + Python, Rust, JS, TS grammars |
+| `nli` | The DeBERTa compressor backend and relation-graph NLI | torch, transformers |
+| `otel` | OpenTelemetry traces, metrics and logs (`CYMATIX_OTEL_ENABLED=1`) | OTel SDK + OTLP exporter |
+| `plugins` | Signature checks for directory plugins | cryptography, platformdirs |
+| `launcher`, `launcher-native`, `launcher-tray` | The supervisor UI, its native window, and the system tray (pystray, LGPL-3) | jinja2, psutil, pywebview, pystray |
+| `accel` | Faster JSON | orjson |
+| `trace-export` | Parquet export for packet traces | datasets, pyarrow, jsonschema |
+| `scorerift` | The ScoreRift bridge | scorerift |
+| `all` | Everything above except `launcher-tray` and `dev` | |
+| `embeddings` | Deprecated alias for `plr` + `rerank`, kept one release; dense, SPLADE and SEMA were removed in 0.14.0 | |
+
+**Opt-in retrieval paths.** All off at shipped defaults; each is a `cymatix.toml` key.
+
+| Path | How to turn it on | Cost or caveat |
+|---|---|---|
+| GPU cross-encoder (bge-reranker-v2-m3) | `[encoder_daemon] url` or `CYMATIX_ENCODER_URL`, pointed at the Rust rerank daemon in `native/rerank-daemon`; saved profile [`accuracy_bge_m3_qw_cascade.toml`](benchmarks/dogfood/erb/configs/accuracy_bge_m3_qw_cascade.toml) | Needs a GPU. Lean ERB .770 → .826, p50 about 2× higher; loses on CodeRAG library docs |
+| FTS5 for long queries | `[retrieval] long_query_fts5_fallback = true` | Lean ERB p50 150 → 3,119 ms for 3 more delivered needles |
+| Filing scope | `[retrieval] filing_scope_enabled = true` | Helps FinanceBench, hurts five other beds (EnronQA v2 .948 → .498) |
+| Tight packet | `[budget] tight_packet_enabled = true` or `CYMATIX_TIGHT_PACKET=1` | Smaller packets |
+| Full-text companion | `[budget] full_text_delivery = true` (see below) | About twice the tokens |
+| Per-request profiles | `[retrieval_profiles.<name>]`, named per call (experimental) | Query-time keys only |
+| Source freshness | `[context] freshness_basis = "source"` | Checks each document against its file on disk |
+| `know` calibration | `scripts/calibrate_know_store.py`, `[know] model = "lanes"` | Needed before `know` fires (see the contract below) |
+| LLM compressor | `[ribosome] enabled = true`, `backend = "litellm"` or `"deberta"` | Puts a model call on the splice step |
+| External packet judge | `[system_one] enabled = true` (experimental) | Sends query and item text to the provider |
+| Folder sync | `[sync] enabled = true` with `roots` | Re-ingests changed files and tombstones deleted ones |
+
+`CYMATIX_TANTIVY=0` keeps queries on SQLite FTS5 even with a sidecar on disk, and `CYMATIX_NATIVE=0` turns the Rust extension off.
+
+**Ingest configuration.** `[ingestion]` in `cymatix.toml`, read by `cymatix ingest`.
+
+| Key | Default | What it does | Override |
+|---|---|---|---|
+| `backend` | `"cpu"` | `"cpu"` tags with rules or spaCy; `"ollama"` and `"hybrid"` tag with an LLM (slow) | |
+| `tagger_impl` | `"rules"` | `"spacy"` is the legacy NER tagger (needs `cpu`). The two write different tags, so re-ingest after switching | `CYMATIX_TAGGER_IMPL` |
+| `ingest_workers` | `0` | Worker processes for multi-file ingest; 0 sizes the pool to the machine, 1 is serial | `--workers N` |
+| `defer_indexes` | `true` | Builds secondary indexes at the end of bulk parallel ingests | `--no-defer-indexes`, `CYMATIX_DEFER_INDEXES=0` |
+| `build_sidecars_on_ingest` | `true` | Builds `<db>.tagidx` and `<db>.tantivy` after ingest when `cymatix_native` is installed | `--no-sidecars`, `CYMATIX_BUILD_SIDECARS=0` |
+| `entity_graph` | `true` | Entity-based co-activation links | |
+| `entity_autolink_hub_cutoff` | `200` | Drops hub entities from auto-linking so ingest stays linear; 0 is the legacy unbounded probe | |
+| `symbol_graph` | `false` | Code symbol-reference edges (needs `ast`) | |
+| `[genome] cover_index_autobuild` | `true` | Builds two cover indexes in the background on a store of 50k+ rows | `CYMATIX_COVER_INDEX_AUTOBUILD=0` |
+
+Useful `cymatix ingest` flags: `--recursive`, `--ext .md` (repeatable), `--exclude-dir NAME`, `--no-default-excludes` (by default `.venv`, `node_modules`, `.git` and build output are skipped), `--okf` for an OKF v0.1 bundle, `--json`. Every key and its flip date: [Configuration](https://github.com/mbachaud/Cymatix-Context/wiki/Configuration).
+
+</details>
 
 ## Proof
 
 Three numbers, each with a receipt:
 
 - **Public leaderboard.** On [EnterpriseRAG-Bench](https://huggingface.co/spaces/onyx-dot-app/EnterpriseRAG-Bench-Leaderboard) (Onyx; every entry judged by GPT-5.4), Cymatix scores **Overall 33.93%** — Correctness 42.2%, Completeness 42.74%, Document Recall 50.7% — rank 23 of 26 as of the 2026-09-18 update. That entry was measured on **v0.6.3/0.6.4** (v0.6.3 is the frozen external-validation snapshot) with zero LLM calls on the retrieval path. Later versions have not been resubmitted.
-- **Retrieval today.** On the 947,531-chunk EnterpriseRAG-Bench bed (lean build), the shipped v0.13.3 defaults deliver the gold document for **77.0%** of 470 questions, at a single-stream p50 of **0.69 s** with no model call. That is our own retrieval-layer metric on our own bed build. It is related to the leaderboard's Document Recall column but is not the same thing, and it is not a judged end-to-end score, so it does not replace the leaderboard number. The run reproduces the v0.13.3 release board with no question gaining or losing gold. The older 66.8% figure (below) comes from a different build of the same corpus (the tagger-v1 blob bed), so the two numbers are not a before-and-after pair. Receipts: [sweep summary](benchmarks/native/receipts/sweep_retrieval_paths_2026-12-08.json) and the release rows in [BASELINES.md](docs/benchmarks/BASELINES.md).
+- **Retrieval today.** On the 947,531-chunk EnterpriseRAG-Bench bed (lean build), the shipped v0.14 defaults deliver the gold document for **77.0%** of 470 questions with no model call, up from 68.1% on the same bed in v0.13.1. The single-stream p50 is **0.69 s**, measured on v0.13.3, whose output v0.14.0 reproduces question for question. That is our own retrieval-layer metric on our own bed build. It is related to the leaderboard's Document Recall column but is not the same thing, and it is not a judged end-to-end score, so it does not replace the leaderboard number. The older 66.8% figure (below) comes from a different build of the same corpus (the tagger-v1 blob bed), so the two numbers are not a before-and-after pair. Receipts: [v0.14.0 release board](benchmarks/native/receipts/board_v0140_release_2026-12-09.json), [sweep summary](benchmarks/native/receipts/sweep_retrieval_paths_2026-12-08.json) and the release rows in [BASELINES.md](docs/benchmarks/BASELINES.md).
 - **Token cost.** On the 947k ERB corpus (blob bed, v0.10.0, 2026-09-29), a shipped-default packet is **8,345 tokens** on average (tokenizer-counted; see *Packet cost* below).
 
 **Highlighted benchmarks (retrieval layer).** Each row is backed by a committed receipt. The beds differ, so never average across rows.
@@ -59,16 +126,16 @@ Three numbers, each with a receipt:
 
 Receipts:
 
-- The first five rows (v0.13.3, `96e634a4`) are in the [sweep summary receipt](benchmarks/native/receipts/sweep_retrieval_paths_2026-12-08.json).
+- The first five rows were measured on v0.13.3 (`96e634a4`) and are in the [sweep summary receipt](benchmarks/native/receipts/sweep_retrieval_paths_2026-12-08.json). The [v0.14.0 release board](benchmarks/native/receipts/board_v0140_release_2026-12-09.json) reproduces their shipped column, and its bge-m3 cascade arm matches the sweep's cascade within one question per bed.
 - The external rows (v0.13.1) are in [extbench_board_2026-12-04.json](benchmarks/native/receipts/extbench_board_2026-12-04.json). They ran with 10 ladder workers at once, so their latencies are not comparable with the single-stream rows.
 - † LongMemEval-S gives each question its own small bed (145–170 chunks), and its latency is single-stream.
 
 <details>
-<summary><strong>Full board, v0.13.3</strong>: all 10 beds, shipped defaults with p50 / p95 / p99, and each bed's best profile</summary>
+<summary><strong>Full board, v0.14</strong>: all 10 beds, shipped defaults with p50 / p95 / p99, and each bed's best profile</summary>
 
 <br>
 
-Single stream, 1 worker, nothing else on the host, shipped `cymatix.toml`, `PYTHONHASHSEED=0`, `CYMATIX_DISABLE_LEARN=1`, engine `96e634a4` (v0.13.3 plus wiki-only commits).
+Single stream, 1 worker, nothing else on the host, shipped `cymatix.toml`, `PYTHONHASHSEED=0`, `CYMATIX_DISABLE_LEARN=1`, engine `96e634a4` (v0.13.3 plus wiki-only commits). The v0.14.0 release board (2026-12-09) re-ran all 10 beds at the v0.14 defaults and matched these delivered numbers, with one EnronQA padded question lost ([receipt](benchmarks/native/receipts/board_v0140_release_2026-12-09.json)). Its latencies ran two streams at once, so the latencies below stay the v0.13.3 single-stream ones.
 
 - *Paired* counts questions that gained or lost delivered gold against shipped.
 - The profiles were chosen on these same questions (exact McNemar p < 0.05 per added path), so read them as a ceiling for each bed, not as a held-out result.
@@ -88,6 +155,8 @@ Single stream, 1 worker, nothing else on the host, shipped `cymatix.toml`, `PYTH
 | CodeRAG-Bench, library docs | 709 | 0.097 | **0.309** | 41 / 83 / 101 | `tantivy_meta_boost = 2.0` + SPLADE | 0.367 | +46/−5 | 373 / 480 / 521 |
 
 These rows reproduce the v0.13.3 release board: delivered gold is identical on every question of all 10 beds.
+
+SWE-bench and MULoc deliver less than they did on v0.13.1; that regression is open as [#620](https://github.com/mbachaud/Cymatix-Context/issues/620). The library-docs profile used SPLADE, which was removed in 0.14.0, so it can no longer be loaded.
 
 The profiles do not combine into one config. `filing_scope_enabled` is FinanceBench's largest single gain, but it cuts EnronQA v2 from 0.948 to 0.498.
 
@@ -117,7 +186,7 @@ Each arm changes one path from the shipped config. *Better* and *worse* count be
 | Successor representation, seeded edges, ray-trace, seat floor off, speed paths off | 0 | 0 | Identical output on every bed. The speed paths cut p50 by 1.3–1.8× |
 | Eleven others (tag IDF, PKI, entity graph, COVER walk, cymatics, synonyms, lexical anchor, blend, `rrf_k = 60`, shortlist off, prefilter) | 0 | 0 | No significant change |
 
-No default changed. Full tables and the paths that were not run (dense, SEMA, harmonic) are in the [write-up](docs/benchmarks/2026-12-08-retrieval-config-sweep.md).
+No default changed. Full tables and the paths that were not run (dense, SEMA, harmonic) are in the [write-up](docs/benchmarks/2026-12-08-retrieval-config-sweep.md). These arms ran on v0.13.3. SPLADE, legacy additive fusion, the legacy blend, PKI and the COVER walk were removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); their config keys still parse and warn once.
 
 </details>
 
@@ -296,12 +365,12 @@ Seven stages per turn, all LLM-free except the optional splice. Stage by stage, 
     ▼
   1. Extract    heuristic keyword + entity extraction
     ▼
-  2. Retrieve   FTS5 BM25 + tags + synonym expansion
+  2. Retrieve   BM25 (Tantivy sidecar, or SQLite FTS5) + tags + synonyms
     │           + co-activation + SR + cymatics 256-bin spectrum scoring,
-    ▼           ranked via RRF (default) or additive fusion
-  3. Re-rank    CPU classifier scores (optional)
+    ▼           fused by RRF
+  3. Re-rank    model-free coverage rerank (default) or opt-in cross-encoder
     ▼
-  4. Splice     Headroom Kompress (CPU) or LLM compressor (optional)
+  4. Splice     query-aware trim (model-free) or LLM compressor (opt-in)
     ▼
   5. Assemble   token budget + legibility headers (fired tiers, confidence
   + Stage 7     ◆/◇/⬦, compression ratio) + freshness gate (stale/cold/
@@ -331,13 +400,41 @@ Three ways in, same retrieval primitives, same JSON shapes. Direct MCP needs nei
 - **`miss { reason, escalate_to }`** — don't answer from the knowledge store; escalate, or refetch from `refresh_targets`. The freshness gate downgrades stale / cold / superseded results into a `miss`.
 - **The shape is stable; `know` needs calibration.** At shipped settings the confidence never reaches the emit floor, so every response is a `miss` until you calibrate your store ([#535](https://github.com/mbachaud/Cymatix-Context/issues/535); how-to in [SETUP.md](docs/SETUP.md#confidence-calibration-optional-recommended-after-stage-1-bench-output-exists)). Until then, an uncalibrated `miss(reason="sparse")` does not mean nothing was found — act on the `miss` reason and the delivered context. Full semantics: [Agent Contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract).
 
-## Gotchas
+<details>
+<summary><strong>Gotchas</strong>: checked against v0.14 and the beta branch, December 2026</summary>
+
+<br>
+
+**Setup**
 
 - **Knowledge store path** is `genomes/main/genome.db`, not the project root. Delete it to start fresh; it auto-creates on first use.
-- **The synonym map is critical.** "No relevant context" usually means the query keywords don't map to the tags assigned at ingest — add them under `[synonyms]`.
+- **The published numbers used the native extension.** Every board above retrieved through the Tantivy sidecar. A plain `pip install` has no `cymatix_native`, so it retrieves through SQLite FTS5 and delivers different gold on some beds (see the FTS5 vs Tantivy board). Build `./native` to match the receipts.
+- **A write makes the Tantivy sidecar stale.** Any write after ingest sends queries back to SQLite FTS5 until the next `cymatix ingest` rebuilds the sidecar.
+- **On 0.14.0 and earlier, `codec` (or `all`) turns on Kompress.** Those releases run Headroom's Kompress compressors in the splice stage whenever `headroom-ai` is importable, while every board ran with them off; set `CYMATIX_DISABLE_HEADROOM=1` there to match the receipts. Kompress is removed on beta ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)): the splice is always the model-free trim, and the variable does nothing.
+- **Old configs warn on removed keys.** Dense, SPLADE, SEMA, the cold tier, additive fusion, PKI and the COVER walk were removed in 0.14.0. Their keys still parse, warn once and are ignored; delete them.
+
+**Retrieval behavior**
+
+- **The synonym map is critical.** "No relevant context" usually means the query keywords don't map to the tags assigned at ingest; add them under `[synonyms]`.
+- **A static store goes stale on the clock.** `freshness_basis = "clock"` (the default) decays by age, so a store nobody re-ingests turns all-stale about 15 days after ingest and the freshness gate demotes it. Set `freshness_basis = "source"` to check each document against its file instead.
+- **`know` needs calibration.** At shipped settings every response is a `miss`; see the contract below.
+- **Long queries and the hash seed.** On 0.14.0, queries with more than about 60 terms can rank differently under different `PYTHONHASHSEED` values (CodeRAG library docs, SWE-bench, MULoc). The fix is on beta ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)) and ships in the next release; set `PYTHONHASHSEED=0` for reproducible runs until then.
 - **Session delivery** (`session_delivery_enabled = true`) elides already-delivered documents per session; the ~40% multi-turn saving is an unverified design estimate. Pass `ignore_delivered: true` in the `/context` body for benchmarks.
-- **Sharded scale gap.** The sharded path trails the unsharded engine by ~31pp recall@10 / ~30pp MRR on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) — prefer unsharded for accuracy-sensitive corpora.
+- **Sharded scale gap.** The sharded path trails the unsharded engine by ~31pp recall@10 / ~30pp MRR on the xl bed. [#275](https://github.com/mbachaud/Cymatix-Context/issues/275) was closed as deferred, not fixed, so prefer unsharded for accuracy-sensitive corpora.
+
+**Ingest and benchmarks**
+
+- **The tagger changes the store.** The rules tagger (default from 0.13.2) and spaCy write different tags, entities and codons. Re-ingest after switching, and pin `tagger_impl` when comparing stores; every published bed was built with spaCy.
+- **LLM tagging is not repeatable in parallel.** With `backend = "ollama"` or `"hybrid"`, parallel tagging writes different content than sequential tagging of the same files, even at temperature 0. Ingest sequentially when stores must compare.
+- **The cover-index build holds the write lock.** On a store of 50k+ rows, the first start builds two indexes in the background and blocks writes for about 2.5 minutes at 947k chunks. Set `CYMATIX_COVER_INDEX_AUTOBUILD=0` and run `scripts/migrate_genes_cover_index.py` to choose when.
+- **Bench scripts default to Windows paths.** Many scripts under `scripts/` and `benchmarks/` default to `F:\Projects\...`; pass corpus and bed paths explicitly elsewhere.
+
+**Agents and IDEs**
+
 - **The agent prompt fragment is load-bearing.** Without it, frontier models confabulate past a `miss`. Import `cymatix_context.agent_prompt.full_fragment()`.
+- **Continue IDE:** use Chat mode, not Agent mode. The proxy does not route tools.
+
+</details>
 
 ## Observability
 
@@ -356,16 +453,35 @@ The **[wiki](https://github.com/mbachaud/Cymatix-Context/wiki)** is the narrativ
 | [docs/benchmarks/BASELINES.md](docs/benchmarks/BASELINES.md) | The receipt ledger and its comparability rules |
 | [wiki: Lexicon](https://github.com/mbachaud/Cymatix-Context/wiki/Lexicon) | Biology-to-software lexicon ([docs/ROSETTA.md](docs/ROSETTA.md) is now a stub that points there) |
 
-Built on SQLite FTS5 BM25, optional [spaCy](https://spacy.io/) NER (the `tagger_impl = "spacy"` ingest tagger), [BGE-M3](https://huggingface.co/BAAI/bge-m3) (dense recall on 0.13.1 and earlier), [Kompress](https://huggingface.co/chopratejas/kompress-base), [Headroom](https://github.com/chopratejas/headroom), and the Howard 2005 TCM / Stachenfeld 2017 SR literature — full attributions in [NOTICE](NOTICE).
+## Readiness checklist
 
-## How this was built
+The package is classified **Beta**. What holds today, and what does not yet:
 
-Cymatix Context is architected and QA-directed by Michael Bachaud. Implementation,
-refactoring, draft documentation, and test generation are produced by AI coding
-agents under spec- and benchmark-gated review. The human owns the product thesis,
-architecture selection, acceptance criteria, experiment design, and falsification
-authority; the models own the code production.
+- [x] **Retrieval at shipped defaults** runs on the CPU with no model call, and is reproducible: v0.14.0 matched the beta before its removals on every one of 7,039 questions across 10 beds.
+- [x] **CLI, HTTP API and MCP over stdio** share one set of retrieval primitives and JSON shapes.
+- [x] **Ingest** with the rules tagger, an auto-sized worker pool and sidecar builds, no model download.
+- [x] **5,900+ automated tests** that need no external services.
+- [x] **Published receipts** for every number in this README, including the losses.
+- [ ] **`know` / `miss`:** the shape is stable, but `know` needs per-store calibration before it fires.
+- [ ] **Native Rust kernels** are experimental ([#552](https://github.com/mbachaud/Cymatix-Context/issues/552)) and ship as source only, with no wheels.
+- [ ] **Code beds:** SWE-bench and MULoc deliver less than on v0.13.1 ([#620](https://github.com/mbachaud/Cymatix-Context/issues/620)).
+- [ ] **Hash-seed independence** for very long queries is fixed on beta ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)) and not yet released.
+- [ ] **Weak beds:** FinanceBench, CosQA, library docs and the BRIGHT reasoning sets are open problems.
+- [ ] **Sharded path:** still trails the unsharded engine ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275), deferred).
+- [ ] **Public leaderboard:** the EnterpriseRAG-Bench entry was measured on v0.6.3 and has not been resubmitted.
+- [ ] **Experimental surfaces:** the cymatics stage (not yet isolated against controls), packet trace, per-request retrieval profiles, the full-text companion profile and the external packet judge.
 
-## License
+## License and built on
 
-[Apache-2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions.
+**License.** Cymatix Context is [Apache-2.0](LICENSE); see [NOTICE](NOTICE) for third-party attributions. The core install pulls only permissive dependencies (MIT, BSD or Apache-2.0). Among the extras, `launcher-tray` is the known exception: pystray is LGPL-3, installed only when you ask for that extra and never bundled in the wheel, so `all` leaves it out. `scorerift` installs a separate package under its own license. Model weights you load for opt-in paths (the spaCy pipeline, a cross-encoder) carry their own licenses; check each model card. The native extension is Apache-2.0 and compiles in Tantivy (MIT), PyO3 (Apache-2.0 or MIT) and rusqlite (MIT) with a bundled SQLite (public domain).
+
+**Built on:**
+
+- [SQLite](https://sqlite.org/) with FTS5 BM25: the knowledge store and the pure-Python retrieval path.
+- [Tantivy](https://github.com/quickwit-oss/tantivy) through [PyO3](https://pyo3.rs/): the BM25 sidecar in the optional native extension.
+- [Headroom](https://github.com/chopratejas/headroom): the optional compression proxy the launcher can run (`codec` extra).
+- [spaCy](https://spacy.io/): the opt-in legacy NER tagger.
+- [bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) on [ONNX Runtime](https://onnxruntime.ai/): the opt-in GPU cross-encoder, served by the Rust rerank daemon.
+- The Howard 2005 temporal context model and the Stachenfeld 2017 successor representation literature.
+
+[BGE-M3](https://huggingface.co/BAAI/bge-m3) dense recall (off by default since 2026-08-15), SPLADE and the SEMA encoder shipped through 0.13.x and were removed in 0.14.0. Headroom's [Kompress](https://huggingface.co/chopratejas/kompress-base) splice compressors shipped through 0.14.0 and are removed on beta ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)).

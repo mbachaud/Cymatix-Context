@@ -18,6 +18,14 @@
   beds (7,039 questions) are EXACT against beta run with Kompress off: 0
   differences in first-gold rank, delivered ids, delivered characters and
   delivered gold.
+- **Docs: README refreshed for v0.14.** The tests badge reads 5,900+ and a
+  v0.14 release badge replaces the LLM-free pipeline badge. The proof text
+  and full board cite the v0.14.0 release board. New sections: Dependencies
+  (core, native kernels, and a collapsed table of extras, opt-in retrieval
+  paths and `[ingestion]` settings), a readiness checklist, and License and
+  built on. The gotchas are re-checked, collapsed and extended; the pipeline
+  diagram drops the removed additive fusion and, after #632, Kompress;
+  "How this was built" is removed. No code or default changes.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
