@@ -47,7 +47,6 @@ cfg = CymatixConfig(
     genome=GenomeConfig(path=":memory:", cold_start_threshold=5),
 )
 cfg.ingestion.sema_embed_on_ingest = False
-cfg.ingestion.dense_embed_on_ingest = False
 cfg.ingestion.splade_enabled = False
 
 mgr = CymatixContextManager(cfg)
@@ -131,7 +130,7 @@ class TestClockIndependence:
 
 class TestFloatExclusion:
     @requires_spacy_model
-    def test_embeddings_vary_with_config_but_digest_does_not(self):
+    def test_ingest_writes_no_embedding_and_digest_is_stable(self):
         pytest.importorskip("spacy")
         from cymatix_context.context_manager import CymatixContextManager
         from cymatix_context.okf import ingest_bundle
@@ -139,35 +138,24 @@ class TestFloatExclusion:
 
         path = OKF_FIXTURES / "type_only"
 
-        # Embedding-bearing arm: dense_embed_on_ingest defaults False since
-        # the 2026-08-19 flip (#371), so the float-exclusion property is
-        # exercised by opting the write path back in explicitly.
-        dense_cfg = make_cymatix_config()
-        dense_cfg.ingestion.dense_embed_on_ingest = True
-        mgr_dense = CymatixContextManager(dense_cfg)
-        res_dense = ingest_bundle(mgr_dense, path)
+        # The SEMA vector (genes.embedding) was the last ingest-time float;
+        # SEMA was removed in #593, so even the retired knob turned on
+        # writes no vector, and the digest is the same either way.
+        on_cfg = make_cymatix_config()
+        on_cfg.ingestion.sema_embed_on_ingest = True
+        mgr_on = CymatixContextManager(on_cfg)
+        res_on = ingest_bundle(mgr_on, path)
 
-        det_cfg = make_cymatix_config()
-        det_cfg.ingestion.sema_embed_on_ingest = False
-        det_cfg.ingestion.dense_embed_on_ingest = False
-        det_cfg.ingestion.splade_enabled = False
-        mgr_det = CymatixContextManager(det_cfg)
-        res_det = ingest_bundle(mgr_det, path)
+        mgr_off = CymatixContextManager(make_cymatix_config())
+        res_off = ingest_bundle(mgr_off, path)
 
-        assert res_dense.digest == res_det.digest
-
-        dense_on = mgr_dense.genome.conn.execute(
-            "SELECT embedding_dense_v2 FROM genes WHERE gene_id = ?",
-            (res_dense.gene_ids[0],),
-        ).fetchone()[0]
-        dense_det = mgr_det.genome.conn.execute(
-            "SELECT embedding_dense_v2 FROM genes WHERE gene_id = ?",
-            (res_det.gene_ids[0],),
-        ).fetchone()[0]
-        # The dense-opted config stores a float vector; the deterministic-
-        # ingest profile stores NULL — and neither is visible to the digest.
-        assert dense_on is not None
-        assert dense_det is None
+        assert res_on.digest == res_off.digest
+        for mgr, res in ((mgr_on, res_on), (mgr_off, res_off)):
+            emb = mgr.genome.conn.execute(
+                "SELECT embedding FROM genes WHERE gene_id = ?",
+                (res.gene_ids[0],),
+            ).fetchone()[0]
+            assert emb is None
 
 
 class TestPayloadShape:

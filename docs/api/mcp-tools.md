@@ -86,7 +86,7 @@ group (their `document_*` aliases are what ships in the core set instead).
 |---|---|---|---|
 | `cymatix_refresh_targets` | Just the reread plan for a high-risk action — no evidence buckets. | `query: str`, `task_type: str = "edit"`, `max_genes: int = 8` | `POST /context/refresh-plan` |
 | `cymatix_stats` | Full knowledge-store health/size stats (heavier than `cymatix_health`). | *(none)* | `GET /stats` |
-| `cymatix_resonance` | Four-primitive introspection: SEMA prime vector, cymatic spectrum, top-k neighbors, co-activation edges (legacy: `harmonic_links`). | `query: str`, `k: int = 10`, `downsample: int = 64` | `GET /debug/resonance` |
+| `cymatix_resonance` | Cymatic-spectrum introspection. The SEMA prime vector, top-k neighbors and their co-activation edges were removed with SEMA after 0.13.1 (#593); those fields stay, null or empty. | `query: str`, `k: int = 10`, `downsample: int = 64` | `GET /debug/resonance` |
 | `cymatix_gene_get` | Legacy — see back-compat table. | `gene_id: str` | `GET /genes/{id}` |
 | `cymatix_neighbors` | Legacy — see back-compat table. | `query: str`, `k: int = 10` | `GET /debug/neighbors` |
 | `cymatix_splice_preview` | Legacy — see back-compat table. | `query: str`, `max_genes: int = 12` | `GET /debug/preview` |

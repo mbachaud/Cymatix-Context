@@ -27,14 +27,7 @@ import time
 import urllib.parse
 import uuid
 from contextlib import contextmanager, nullcontext
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
-
-if TYPE_CHECKING:
-    # Annotation-only imports: numpy and the BGE-M3 codec are heavy,
-    # optional deps loaded lazily at their call sites.
-    import numpy as np
-
-    from .backends.bgem3_codec import BGEM3Codec
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .request_scoped import LastQueryValue, own_last
 from .serialized_conn import SerializedConnection
@@ -50,9 +43,9 @@ from . import native as _native
 from .exceptions import PromoterMismatch
 from .hardware import SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
-from .backends.sema_codec import decode_embedding, sema_vec_to_blob
+from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
-from .retrieval.measurement import current_capture, current_retrieval, trace_retrieval
+from .retrieval.measurement import current_retrieval, trace_retrieval
 from .retrieval.profiles import (
     RetrievalOverride,
     active_profile,
@@ -393,38 +386,6 @@ _PATH_NOISE_TOKENS = frozenset({
     "java", "c", "cpp", "h", "hpp", "sh", "bat", "ps1", "log",
 })
 
-
-def _kv_keys_from_list(kv_list) -> list:
-    """Extract lowercased key names from a key_values List[str] of 'key=value'.
-
-    Gene.key_values is stored as ["port=8080", "model=llava", ...] — each
-    entry is a 'key=value' string. This helper pulls out just the key side,
-    lowercased, deduped, skipping empties.
-
-    Works transparently on dict inputs too for forward-compat — if a future
-    document schema changes key_values to Dict[str, str], this still returns
-    the right keys.
-    """
-    if not kv_list:
-        return []
-    # dict path (future-proof)
-    if isinstance(kv_list, dict):
-        return [k.lower() for k in kv_list.keys() if k]
-    # list-of-strings path (current schema)
-    out = []
-    seen = set()
-    for entry in kv_list:
-        if not isinstance(entry, str):
-            continue
-        # Split on the FIRST '=' only — values can contain '='
-        if "=" not in entry:
-            continue
-        key = entry.split("=", 1)[0].strip().lower()
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        out.append(key)
-    return out
 
 
 def path_tokens(source_id: Optional[str]) -> set:
@@ -871,108 +832,6 @@ def _sqlite_variable_limit(conn) -> int:
     return limit if limit > 0 else _SQLITE_VARIABLE_LIMIT_FALLBACK
 
 
-def _dense_matrix_dtype():
-    """Resident dtype for the per-shard dense matrix (A2 RAM lever).
-
-    Default ``float32`` (byte-identical to the historical path). Set
-    ``CYMATIX_DENSE_MATRIX_DTYPE=float16`` to halve the resident dense-matrix
-    footprint at 100-shard scale (~3.3 GB -> ~1.65 GB); numpy promotes to
-    fp32 inside the matmul so cosine precision is unaffected -- only storage
-    shrinks. OFF by default because it is a real (if tiny) precision change.
-    """
-    import numpy as _np
-    val = os.environ.get("CYMATIX_DENSE_MATRIX_DTYPE", "float32").strip().lower()
-    return _np.float16 if val in ("float16", "fp16", "half") else _np.float32
-
-
-def apply_ann_gate(
-    scored: "list[tuple[str, float]]",
-    dense_hits: "list[tuple[str, float]]",
-    *,
-    threshold: float,
-    min_genes: int,
-    max_genes: int,
-    dense_pool_floor_genes: int = 0,
-) -> "list[str]":
-    """ANN pool cut: threshold + ``min_genes`` floor + ``max_genes`` cap,
-    plus the Issue #214 dense pool floor.
-
-    Pure function over ``(gene_id, score)`` pairs so the gate semantics are
-    unit-testable without a KnowledgeStore (``tests/test_dense_pool_floor.py``).
-
-    Parameters
-    ----------
-    scored:
-        Full union pool, sorted descending by score. Lexical-only candidates
-        carry the ``threshold - 0.01`` pin from ``query_docs_ann``;
-        dense-scored candidates carry their real cosine.
-    dense_hits:
-        The dense leg — ``(gene_id, cosine)`` sorted descending by cosine,
-        exactly as ``query_docs_dense_recall`` returns it.
-    dense_pool_floor_genes:
-        Issue #214. The margin-over-random calibration computes
-        ``mu + sigma_mult*sigma`` over RANDOM gene pairs; embedding
-        anisotropy can push that bound ABOVE every real query-doc cosine.
-        Measured twice, independently:
-
-        * cc-exchange embedding-upgrade L1b: calibrated threshold 0.779 sat
-          above the corpus max query-doc cosine ~0.713 (golds 0.46-0.68) —
-          0/5000 pool-doc chunks cleared the gate by dense, so the 200-pool
-          was built almost entirely from lexically-pinned docs;
-        * a 480-question ERB run with 70.0% never-surfaced golds (gold not
-          in top-10), corroborating an independent 67.2% measurement.
-
-        Pool membership is strictly upstream of fusion ranking, so no dense
-        re-weighting can recover candidates the gate already dropped. A
-        threshold that admits ZERO dense candidates is mis-calibration by
-        definition; the floor makes the dense leg degrade gracefully instead
-        of dying. When fewer than N dense-scored candidates survive the
-        legacy cut — but the dense leg HAD scored candidates — the top-N
-        dense hits by cosine are appended to the pool. They then compete
-        normally in downstream fusion scoring; nothing else about them is
-        marked different. ``0`` disables (legacy gate-only behavior).
-
-    Returns the kept ``gene_id`` list: the legacy cut order (score
-    descending, truncated at ``max_genes``) with any floor-rescued dense ids
-    appended in cosine order. When the gate is healthy (>= N dense-scored
-    survivors) the output is byte-identical to the legacy cut.
-
-    Blast-radius note: the floor appends AFTER the ``max_genes`` cap, so the
-    pool exceeds ``max_genes`` only while the threshold is starving the
-    dense leg, and by at most ``dense_pool_floor_genes`` entries.
-    """
-    # Legacy cut (pre-#214, byte-for-byte): admit everything at/above the
-    # threshold; below it, only the min_genes rescue keeps admitting; stop at
-    # the first non-rescued below-threshold candidate; cap at max_genes.
-    kept: list[str] = []
-    for gid, score in scored:
-        if score >= threshold or len(kept) < min_genes:
-            kept.append(gid)
-        else:
-            break
-    kept = kept[:max_genes]
-
-    if dense_pool_floor_genes <= 0 or not dense_hits:
-        return kept
-
-    dense_ids = {gid for gid, _ in dense_hits}
-    admitted = sum(1 for gid in kept if gid in dense_ids)
-    if admitted >= dense_pool_floor_genes:
-        # Gate is healthy — the floor changes nothing.
-        return kept
-
-    kept_set = set(kept)
-    for gid, _cosine in dense_hits:  # already sorted descending by cosine
-        if admitted >= dense_pool_floor_genes:
-            break
-        if gid in kept_set:
-            continue
-        kept.append(gid)
-        kept_set.add(gid)
-        admitted += 1
-    return kept
-
-
 # Issue #341: chars of a document handed to the cross-encoder. The
 # tokenizer re-truncates at 256 tokens anyway (rerank_backend._MAX_LENGTH),
 # so this only bounds the string-slicing / tokenizer input cost — it is not
@@ -1024,15 +883,6 @@ class KnowledgeStore:
         self,
         path: str,
         synonym_map: Optional[Dict[str, List[str]]] = None,
-        sema_codec=None,
-        splade_enabled: bool = False,
-        splade_model: str = "naver/splade-cocondenser-ensembledistil",  # #207
-        splade_content_cap: int = 1000,  # #207: chars SPLADE-encoded at ingest
-        # #207 dense fast-follow: BGE-M3 model ID + passage char cap, threaded
-        # through to get_shared_codec / _encode_dense_v2_blob. Defaults
-        # reproduce the prior hardwired literals byte-for-byte.
-        dense_model: str = "BAAI/bge-m3",
-        dense_passage_char_cap: int = 2000,
         # Issue #207 item 5: structural deny-list extensibility. Extra regex
         # fragments ORed onto DENY_PATTERNS, and an on/off switch for the
         # LOCALE_DENY_PATTERN non-English demotion. Defaults reproduce the
@@ -1056,12 +906,6 @@ class KnowledgeStore:
         # 89.5% of writer wall time). 0 = legacy behavior. Composition with
         # entity_autolink: off > cutoff > legacy.
         entity_autolink_hub_cutoff: int = 0,
-        # Lean bench beds: False skips path_key_index writes. The PKI read
-        # tier is off by default since #370 ([retrieval] pki_enabled), so
-        # the rows are query-inert at shipped defaults (~41 rows/gene on ERB
-        # 580-char chunks). True (default) = legacy writes. A bed built with
-        # False cannot serve pki_enabled=true.
-        pki_write: bool = True,
         # Lean bench beds (opt-in): a (kind, tag) already indexed for an
         # earlier chunk of the same source_id is not re-written to
         # promoter_index; the file's first chunk is the representative.
@@ -1081,56 +925,6 @@ class KnowledgeStore:
         bm25_prefilter_size: int = 200,
         fts5_candidate_depth: int = 0,
         entity_graph_retrieval_enabled: bool = False,
-        dense_embedding_enabled: bool = False,
-        # Stage 2 (2026-05-08): default dim raised from 256 -> 1024 (full
-        # BGE-M3 Matryoshka). dim=256 collapsed random-pair cosine.
-        dense_embedding_dim: int = 1024,
-        # Tier-0 PR-1 (2026-05-16): when true, upsert_doc computes and
-        # persists genes.embedding_dense_v2 inline (unless the caller passes
-        # a precomputed vector). This is the WRITE path only and is
-        # independent of dense_embedding_enabled, which gates RETRIEVAL.
-        dense_embed_on_ingest: bool = False,
-        # Issue #164: size-aware SPLADE auto-toggle thresholds. Both
-        # default 0 (toggle off; ``splade_enabled`` is authoritative on
-        # every upsert). When non-zero, ``upsert_doc`` consults the
-        # current ``gene_count`` per upsert and routes through
-        # ``storage.indexes.resolve_splade_enabled``. See IngestionConfig
-        # docstring for the regime curve rationale.
-        splade_auto_enable_below_genes: int = 0,
-        splade_auto_disable_above_genes: int = 0,
-        # Issue #139 (2026-05-18): default recalibrated 0.35 -> 0.58 for the
-        # dim-1024 BGE-M3 v2 vectors. Callers normally pass the configured
-        # value (config.retrieval.ann_similarity_threshold); this default is
-        # the fallback for direct construction.
-        ann_similarity_threshold: float = 0.58,
-        ann_threshold_min_genes: int = 1,
-        ann_threshold_max_genes: int = 12,
-        # Stage 4 (2026-05-08): margin-over-random ANN calibration. When
-        # ``ann_threshold_mode == "margin_over_random"``, query_genes_ann
-        # reads the persisted threshold from ``genome_calibration``, falling
-        # back to ``ann_similarity_threshold`` if the row is missing (with
-        # one-time WARN). ``"absolute"`` keeps the legacy hand-picked value.
-        # See docs/specs/2026-05-08-stage-4-threshold-calibration.md §3.
-        ann_threshold_mode: str = "absolute",
-        ann_threshold_sigma_multiplier: float = 3.0,
-        # Issue #214: minimum dense-leg presence in the query_docs_ann pool
-        # cut. When fewer than this many dense-scored candidates survive the
-        # ANN threshold (but the dense leg had scored candidates), the top-N
-        # dense hits by cosine are admitted anyway. 0 disables (legacy
-        # gate-only). Full rationale + evidence: apply_ann_gate docstring.
-        dense_pool_floor_genes: int = 8,
-        # Stage 2: dense recall pool size, decoupled from ann_threshold_max_genes.
-        dense_pool_size: int = 500,
-        # Stage 3 (2026-05-08): Reciprocal Rank Fusion (spec
-        # docs/specs/2026-05-08-stage-3-rrf-fusion.md). Default "rrf"
-        # matches RetrievalConfig.fusion_mode (#256 harmonized the layer
-        # defaults; the config default flipped in #247 with SIKE Run-2
-        # receipts). Pass "additive" explicitly for the legacy
-        # pre-Stage-3 accumulator (scheduled for removal in v(N+2)).
-        # Issue #202: the per-tier weights bind in BOTH fusion modes --
-        # under "additive" they are the tier coefficients/caps themselves,
-        # under "rrf" they are rank post-multipliers.
-        fusion_mode: str = "rrf",
         # rrf_k harmonized with RetrievalConfig.rrf_k (60 → 20, 2026-08-28
         # wave-1 graduation — see config.py for the receipt trail); the
         # layer-defaults guard in tests/test_retrieval_invariance.py pins
@@ -1145,22 +939,8 @@ class KnowledgeStore:
         rrf_gate_enabled: bool = False,
         rrf_gate_top_m: int = 0,
         rrf_gate_min_score: float = 0.0,
-        # W2.1 (2026-08-28): COVER-edge walk over gene_relations relation=5.
-        # Default-inert (enabled=False == byte-identical retrieval). See
-        # RetrievalConfig for the full knob story; fanned to solo and
-        # per-shard Genomes via the shared kwargs builder (sharding.py).
-        cover_walk_enabled: bool = False,
-        cover_walk_seed_m: int = 12,
-        cover_walk_hops: int = 2,
-        cover_walk_gamma: float = 0.5,
-        cover_walk_degree_cap: int = 1000,
-        cover_walk_frontier_cap: int = 2000,
-        cover_walk_append_slots: int = 3,
-        cover_walk_append_min_mass: float = 0.0,
-        cover_walk_band_weight: float = 1.0,
-        # Issue #255 (PR-2, 2026-07-10): post-fusion rerank combinator. Only
-        # consulted under fusion_mode == "rrf" (the additive branch never
-        # touches rerank_additive). Default "additive" reproduces the shipped
+        # Issue #255 (PR-2, 2026-07-10): post-fusion rerank combinator.
+        # Default "additive" (a combinator name, not the removed fusion mode) reproduces the shipped
         # fused + rerank_additive finalization byte-for-byte; the alternatives
         # (fused_tier / eps_band / off) are bench-gated. See
         # docs/research/2026-07-09-scoring-combinator-exploration.md.
@@ -1168,7 +948,6 @@ class KnowledgeStore:
         rerank_band_delta: float = 0.05,   # eps_band relative tie width δ
         rerank_tier_weight: float = 1.0,   # fused_tier per-class rank multiplier
         fts5_weight: float = 3.0,
-        splade_weight: float = 3.5,
         tag_exact_weight: float = 3.0,
         tag_prefix_weight: float = 1.5,
         # #552: overlap the Tier-2/3 fetches with Tier 1 on worker readers.
@@ -1180,38 +959,9 @@ class KnowledgeStore:
         # #327 iteration 2: exclude tags with df > cap×N from Tier-1
         # entirely (membership relief). 0.0 = off.
         tag_df_cap: float = 0.0,
-        # 2026-08-03 ERB fix: same discipline for SPLADE query terms —
-        # drop terms with df > cap×N before the postings join (one real
-        # query vector touched 5.06M posting rows at 829k genes). 0.0 = off.
-        splade_df_cap_fraction: float = 0.0,
-        # Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight. NEW knob --
-        # the tier's additive literal was 2.0 and it had no per-tier
-        # weight at all (under RRF it is a post-fusion additive, so it
-        # never went through fuser.add_tier()). Default == old literal.
-        sema_boost_weight: float = 2.0,
-        sema_cold_weight: float = 3.0,
         lex_anchor_weight: float = 1.5,
         harmonic_weight: float = 1.0,
         entity_graph_weight: float = 0.5,
-        dense_weight: float = 1.0,
-        # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight.
-        # Under fusion_mode == "additive", a dense hit's cosine is
-        # multiplied by this before it enters gene_scores. BM25-comparable
-        # (tag-exact weight is 3.0). Unused under RRF, where dense ranks
-        # are fused, not summed.
-        dense_additive_weight: float = 4.0,
-        # Tier-0 review fix (2026-05-16): noise floor for the additive-mode
-        # dense merge. A dense hit whose cosine is below this does not
-        # contribute to gene_scores (still kept as a candidate with
-        # negligible weight). Consistent with query_cold_tier's 0.15
-        # min_cosine. Unused under RRF.
-        dense_additive_min_cosine: float = 0.15,
-        # Semantic-wiring arm (PRD 2026-06-02). semantic_dense_additive_weight
-        # is consulted only when query_type=="semantic" AND CYMATIX_SEMANTIC_ARM=1.
-        # semantic_broaden_routing is read by ShardRouter; accepted here so the
-        # fanned genome_kwargs don't raise (Genome ignores it).
-        semantic_dense_additive_weight: float = 16.0,
-        semantic_broaden_routing: bool = True,
         # Sharded-retrieval router knobs (#222/#223): read by ShardRouter;
         # accepted here so the fanned genome_kwargs don't raise (a solo
         # Genome ignores them — they only bind on the cross-shard merge path).
@@ -1225,12 +975,6 @@ class KnowledgeStore:
         # cross-shard merge path).
         doc_type_boost_mode: str = "additive",
         authority_path_selectivity: bool = False,
-        pki_weight: float = 1.0,
-        # Tier-0 read gate. True is byte-identical to the pre-gate store;
-        # False skips the path_key_index read entirely (no SQL, no signal
-        # timing, no RRF tier) so the ablation ladder can measure the
-        # layer the 2026-08-06 ledger flagged as "no off-switch exists".
-        pki_enabled: bool = True,
         # ── Issue #341: query-time cross-encoder rerank (default-OFF) ──
         # Pre-cap rerank seam. With rerank_enabled=False (and no per-query
         # override) every retrieval path below is byte-identical to the
@@ -1282,13 +1026,7 @@ class KnowledgeStore:
         self._bulk_deferred_indexes = False
         self._mem_plan = mem_plan
         self.synonym_map = synonym_map or {}
-        self._sema_codec = sema_codec  # Optional SemaCodec for Tier 4 retrieval
         self._replication_mgr = None  # Set by set_replication_manager()
-        self._splade_enabled = splade_enabled
-        self._splade_model = splade_model  # #207 item 1
-        self._splade_content_cap = splade_content_cap  # #207 item 3
-        self._dense_model = dense_model  # #207 dense fast-follow
-        self._dense_passage_char_cap = dense_passage_char_cap  # #207 dense fast-follow
         # #207 item 5: deny-list extensibility. Compiled once at construction
         # (extra patterns / locale toggle don't change over a store's life).
         self._deny_list_extra = list(deny_list_extra or [])
@@ -1297,17 +1035,9 @@ class KnowledgeStore:
             extra_patterns=self._deny_list_extra,
             locale_demotion_enabled=self._locale_demotion_enabled,
         )
-        # Issue #164: per-upsert SPLADE auto-toggle thresholds.
-        self._splade_auto_enable_below: int = int(splade_auto_enable_below_genes or 0)
-        self._splade_auto_disable_above: int = int(splade_auto_disable_above_genes or 0)
-        # Cached gene_count used by the per-upsert auto-toggle resolver.
-        # Refreshed lazily from the DB on each upsert that has the toggle
-        # opted in; avoids hammering COUNT(*) when the toggle is off.
-        self._splade_auto_cached_count: int = 0
         self._entity_graph_enabled = entity_graph
         self._entity_autolink_enabled = bool(entity_autolink)
         self._entity_autolink_hub_cutoff = int(entity_autolink_hub_cutoff)
-        self._pki_write = bool(pki_write)
         self._file_tags = bool(file_tags)
         self._ft_source: Optional[str] = None
         self._ft_seen: set = set()
@@ -1334,61 +1064,17 @@ class KnowledgeStore:
         self._fts5_candidate_depth = int(fts5_candidate_depth) if fts5_candidate_depth else 0
         # #327: scale the source-authority boost by matching-term selectivity.
         self._authority_path_selectivity = bool(authority_path_selectivity)
-        # Step 4 — BGE-M3 dense vectors + ANN threshold (2026-05-08).
-        self._dense_embedding_enabled: bool = bool(dense_embedding_enabled)
-        self._dense_embedding_dim: int = int(dense_embedding_dim)
-        # Tier-0 PR-1 (2026-05-16): inline dense-vector write at ingest.
-        # Independent of _dense_embedding_enabled (retrieval gate).
-        self._dense_embed_on_ingest: bool = bool(dense_embed_on_ingest)
-        self._ann_threshold: float = float(ann_similarity_threshold)
-        self._ann_min_genes: int = int(ann_threshold_min_genes)
-        self._ann_max_genes: int = int(ann_threshold_max_genes)
-        # Stage 4: persisted calibration mode + cache.
-        # ``_ann_threshold_calibrated`` is the lazily-loaded value from
-        # ``genome_calibration``; ``None`` means "not loaded yet" and the
-        # next ``_get_effective_ann_threshold`` call will populate it.
-        self._ann_threshold_mode: str = str(ann_threshold_mode)
-        self._ann_threshold_sigma_multiplier: float = float(ann_threshold_sigma_multiplier)
-        self._ann_threshold_calibrated: Optional[float] = None
-        self._ann_threshold_calibration_meta: Optional[Dict[str, Any]] = None
-        self._ann_threshold_fallback_warned: bool = False
-        # Issue #214: dense pool floor (0 = legacy gate-only). Applies inside
-        # apply_ann_gate, i.e. per-store — in sharded mode each per-shard
-        # KnowledgeStore receives this via the fanned genome_kwargs, so the
-        # floor holds per shard and the router-level merge dedups as usual.
-        self._dense_pool_floor_genes: int = int(dense_pool_floor_genes)
-        # Stage 2 (2026-05-08): pool size for dense + lex recall, decoupled
-        # from max_genes (the post-ranking final cut).
-        self._dense_pool_size: int = int(dense_pool_size)
-        self._dense_codec: "BGEM3Codec | None" = None  # lazy-loaded
-        # Stage 2: in-memory hot-tier dense matrix cache. Populated lazily by
-        # _ensure_dense_matrix() on first dense recall query; invalidated by
-        # _invalidate_dense_matrix() after upsert/delete batches.
-        self._dense_matrix: "np.ndarray | None" = None
-        self._dense_matrix_ids: "list[str] | None" = None
-        self._dense_matrix_lock = threading.Lock()
-        # One-time-only flags so we don't spam logs.
-        self._dense_v2_partial_warned: bool = False
-        # ── Stage 3 (2026-05-08): RRF fusion mode + per-tier weights ──
-        # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md.
-        # When "additive", query_genes() uses the legacy gene_scores +=
-        # tier_score accumulator. When "rrf", each tier ALSO ranks its
-        # output through the Fuser and the final sort uses fused scores.
-        # Issue #202: the per-tier weights bind in BOTH modes -- additive
-        # consumes them as tier coefficients/caps (defaults == the old
-        # inline literals -> bit-identical when untouched); RRF consumes
-        # them as rank post-multipliers.
-        # Validate now so a typo in cymatix.toml fails fast at construction
-        # instead of producing surprising rankings at query time.
-        if fusion_mode not in ("additive", "rrf"):
-            raise ValueError(
-                f"fusion_mode must be 'additive' or 'rrf', got {fusion_mode!r}"
-            )
-        self._fusion_mode: str = fusion_mode
+        # Stage 3 (2026-05-08): every recall tier ranks its output through
+        # the Fuser and the final sort uses fused scores (spec
+        # docs/specs/2026-05-08-stage-3-rrf-fusion.md). The additive
+        # accumulator mode was removed in #593 PR F. _fusion_mode stays as
+        # the score-scale label downstream gates read (pipeline/tier_logic.py);
+        # the sharded adapter labels its BM25-scale merge "additive".
+        self._fusion_mode: str = "rrf"
         self._rrf_k: int = int(rrf_k)
         # Issue #260: rank/confidence-gated RRF. Validate now so a bad
         # rrf_gate_top_m in cymatix.toml fails fast at construction, mirroring the
-        # fusion_mode / rerank_combinator guards. gate_min_score accepts any
+        # rerank_combinator guard. gate_min_score accepts any
         # float (a negative floor is legitimate for negated-bm25 arms), so it is
         # only coerced. enabled=False keeps the store byte-identical regardless
         # of the two thresholds — see _rrf_gate_params().
@@ -1399,23 +1085,8 @@ class KnowledgeStore:
             )
         self._rrf_gate_top_m: int = int(rrf_gate_top_m)
         self._rrf_gate_min_score: float = float(rrf_gate_min_score)
-        # W2.1: COVER-edge walk knobs (validated at config load; coerced
-        # here for direct construction). last_cover_walk_diag is the
-        # per-query observability contract — {} when the walk did not run,
-        # same never-stale semantics as last_rerank_diag.
-        self._cover_walk_enabled: bool = bool(cover_walk_enabled)
-        self._cover_walk_seed_m: int = int(cover_walk_seed_m)
-        self._cover_walk_hops: int = int(cover_walk_hops)
-        self._cover_walk_gamma: float = float(cover_walk_gamma)
-        self._cover_walk_degree_cap: int = int(cover_walk_degree_cap)
-        self._cover_walk_frontier_cap: int = int(cover_walk_frontier_cap)
-        self._cover_walk_append_slots: int = int(cover_walk_append_slots)
-        self._cover_walk_append_min_mass: float = float(cover_walk_append_min_mass)
-        self._cover_walk_band_weight: float = float(cover_walk_band_weight)
-        self.last_cover_walk_diag: Dict[str, Any] = {}
         # Issue #255 (PR-2): validate the rerank combinator now so a typo in
-        # cymatix.toml fails fast at construction, mirroring the fusion_mode
-        # guard above. Single source of truth: VALID_COMBINATORS
+        # cymatix.toml fails fast at construction. Single source of truth: VALID_COMBINATORS
         # (retrieval/rerank_combinators.py) — was a duplicated literal tuple
         # until the W2.2 eps_band_coverage addition exposed the drift.
         from .retrieval.rerank_combinators import VALID_COMBINATORS as _VALID_COMB
@@ -1429,11 +1100,9 @@ class KnowledgeStore:
         self._rerank_band_delta: float = float(rerank_band_delta)
         self._rerank_tier_weight: float = float(rerank_tier_weight)
         self._fts5_weight: float = float(fts5_weight)
-        self._splade_weight: float = float(splade_weight)
         self._tag_exact_weight: float = float(tag_exact_weight)
         self._tag_idf_enabled: bool = bool(tag_idf_enabled)
         self._tag_df_cap: float = float(tag_df_cap)
-        self._splade_df_cap_fraction: float = float(splade_df_cap_fraction)
         self._tag_prefix_weight: float = float(tag_prefix_weight)
         self._tier_sql_overlap: bool = (
             _tier_sql_overlap_from_env() if tier_sql_overlap is None
@@ -1441,8 +1110,6 @@ class KnowledgeStore:
         )
         self._tier_pool = None
         self._tier_pool_lock = threading.Lock()
-        self._sema_boost_weight: float = float(sema_boost_weight)
-        self._sema_cold_weight: float = float(sema_cold_weight)
         self._lex_anchor_weight: float = float(lex_anchor_weight)
         self._harmonic_weight: float = float(harmonic_weight)
         self._harmonic_batching_enabled: bool = bool(harmonic_batching_enabled)
@@ -1450,17 +1117,6 @@ class KnowledgeStore:
         # large bed logs the skipped harmonic query once, not per retrieval.
         self._harmonic_limit_warned: bool = False
         self._entity_graph_weight: float = float(entity_graph_weight)
-        self._dense_weight: float = float(dense_weight)
-        # Tier-0 PR-3: additive-mode dense merge weight (see ctor param).
-        self._dense_additive_weight: float = float(dense_additive_weight)
-        # Tier-0 review fix: additive-mode dense merge noise floor (see ctor param).
-        self._dense_additive_min_cosine: float = float(dense_additive_min_cosine)
-        # Semantic-wiring arm (PRD 2026-06-02): scoped dense weight, gated at
-        # query time by query_type=="semantic" + env CYMATIX_SEMANTIC_ARM=1.
-        self._semantic_dense_additive_weight: float = float(semantic_dense_additive_weight)
-        self._semantic_broaden_routing: bool = bool(semantic_broaden_routing)
-        self._pki_weight: float = float(pki_weight)
-        self._pki_enabled: bool = bool(pki_enabled)
         # Issue #341: pre-cap cross-encoder rerank (see ctor params).
         self._rerank_enabled: bool = bool(rerank_enabled)
         self._rerank_depth: int = int(rerank_depth)
@@ -1475,7 +1131,6 @@ class KnowledgeStore:
         self._rerank_scorer: Optional[Callable[[str, List[str]], List[float]]] = (
             rerank_scorer
         )
-        self._threshold_dim_warned: bool = False
         # Phase 2 claims layer (2026-04-19). Optional hook — when a main.db
         # connection is supplied, upsert_gene emits literal claims into it
         # after each ingest. None = no auto-hook, preserving legacy behavior.
@@ -1557,8 +1212,7 @@ class KnowledgeStore:
         # Issue #255 (PR-2) debug hooks: the eligible-restricted pre-combination
         # maps from the last RRF query, set under _last_query_scores_lock. Lets
         # the ab_rerank_combinator desk-test recover the exact fused-vs-final
-        # inversion signature without re-deriving anything. Empty under
-        # fusion_mode == "additive" (that branch never populates them).
+        # inversion signature without re-deriving anything.
         self.last_fused_scores: Dict[str, float] = {}
         self.last_rerank_additive: Dict[str, float] = {}
         # Per-tier score breakdown for the last query: {gene_id: {tier_name: score}}.
@@ -1584,26 +1238,15 @@ class KnowledgeStore:
         # identical rank basis and the metric can never silently read a stale
         # ordering.
         #
-        # KNOWN ASYMMETRY — the two paths publish different DEPTHS, and a
-        # consumer computing rank-of-gold has to know which one it is reading:
-        #
-        #   query_docs_ann  -> the FULL union pool (~pool_size, default 500)
-        #                      in final order, i.e. every candidate the ANN
-        #                      path considered, both above and below the gate.
-        #   query_docs      -> the POST-CUT list only (max_genes * 2). Ids
-        #                      that ranked below that cut are simply absent,
-        #                      so a gold document outside the cut reads as
-        #                      "not retrieved" rather than "retrieved at rank
-        #                      N" — an unmeasurable, not a zero.
-        #
-        # Deliberately not unified: widening the lex publication would mean
-        # widening the ranking itself. The ladder's A/B runs dense-on, so the
-        # ANN (full-pool) semantics are the ones the receipts actually use.
+        # Depth: query_docs publishes the POST-CUT list only (max_genes * 2).
+        # Ids that ranked below that cut are simply absent, so a gold document
+        # outside the cut reads as "not retrieved" rather than "retrieved at
+        # rank N" — an unmeasurable, not a zero. (The removed ANN path, #593,
+        # published its full union pool instead.)
         self.last_ranked_ids: List[str] = []
-        # Issue #341 companion: {"gate_kept": n, "floor_appended": n} from the
-        # last query_docs_ann call (both arms). Lets the ablation ladder slice
-        # needles that only surfaced through the #214 dense pool floor.
-        # Written by query_docs_ann only; {} everywhere else.
+        # Issue #341 companion, kept for consumers that snapshot it (the
+        # ablation ladder): the ANN path that wrote {"gate_kept", "floor_appended"}
+        # was removed in #593, so it is always {} now.
         self.last_rerank_diag: Dict[str, int] = {}
         # Perf slice 1 (W0.3): every COMMIT executed on the writer connection,
         # including raw conn.commit() calls from call sites that bypass
@@ -1613,34 +1256,6 @@ class KnowledgeStore:
         # pipeline ring. Approximate under concurrent writers by design.
         self.commit_count: int = 0
         self._install_commit_trace()
-        self._sema_cache: Optional[Dict] = None  # Pre-materialized ΣĒMA vectors (hot tier)
-        self._cold_sema_cache: Optional[Dict] = None  # Pre-materialized ΣĒMA vectors (cold tier, C.2)
-        # Council fix: sema vectorless auto-gate. When a cache build finds
-        # ZERO non-null genes.embedding rows, the relevant flag flips true
-        # and short-circuits further work for that tier: hot
-        # (_sema_vectorless) gates the query-side Tier 4 codec.encode() call
-        # in query_docs (~:2850) — a hot-tier-vectorless store cannot
-        # produce a single sema candidate there, so the remote /encode/sema
-        # RTT is pure waste; cold (_cold_sema_vectorless) gates the
-        # repeated full-table rescan in query_cold_tier. Kept as two flags
-        # rather than one shared flag because the hot and cold builds scan
-        # disjoint chromatin partitions — a cold-tier-vectorless bed can
-        # still have hot-tier vectors (and vice versa), so folding them
-        # into one flag could false-positive-gate the *other* tier's
-        # perfectly good encode call. Both share one log-once guard, since
-        # spec wants a single "sema tier idle" line per store lifetime.
-        # Cleared by invalidate_sema_cache() / invalidate_cold_sema_cache()
-        # so a bed that later gains vectors (upsert, backfill script)
-        # re-checks on its next build.
-        self._sema_vectorless: bool = False
-        self._cold_sema_vectorless: bool = False
-        self._sema_idle_logged: bool = False  # one log.info per store lifetime
-        # Memo for _probe_sema_vectorless(). The cache build above only ever
-        # runs on the undersized-pool cycle, so on a vectorless bed whose
-        # queries always fill the candidate pool the gate would never arm.
-        # The probe is the evidence path that covers that case; this flag
-        # keeps it one-shot. Cleared by invalidate_sema_cache().
-        self._sema_probe_done: bool = False
         # Memoized corpus size for IDF weighting (refreshed every
         # _CORPUS_SIZE_TTL seconds). Prevents the IDF denominator from
         # collapsing to the scored-candidate count on every query.
@@ -1684,27 +1299,10 @@ class KnowledgeStore:
         self._reader_owner_thread = threading.get_ident()
         self._thread_reader_registry: list = []
         self._thread_reader_registry_lock = threading.Lock()
-
-        # Create SPLADE inverted index if enabled, or if the size-aware
-        # auto-toggle (issue #164) could turn it on later. Without this
-        # table the auto-enable arm has nowhere to write and silently
-        # no-ops, so any non-zero ``splade_auto_enable_below_genes`` --
-        # even paired with ``splade_enabled=False`` -- still warrants
-        # the table.
-        _need_splade_table = (
-            self._splade_enabled or self._splade_auto_enable_below > 0
-        )
-        if _need_splade_table:
-            try:
-                from .backends import splade_backend
-                splade_backend.create_splade_table(self.conn)
-                log.info("SPLADE inverted index ready")
-            except ImportError:
-                log.warning("SPLADE backend not available (transformers not installed)")
-                self._splade_enabled = False
-            except Exception:
-                log.warning("SPLADE table creation failed", exc_info=True)
-                self._splade_enabled = False
+        # SPLADE sparse expansion was removed in #593 (last tree with it: tag
+        # tombstone/encoders-v0.13.1). New stores no longer create the
+        # splade_terms table; an old store's table is left in place and only
+        # touched by delete_gene's orphan sweep.
 
     def _rrf_gate_params(self) -> Tuple[int, float]:
         """Effective (gate_top_m, gate_min_score) for the per-store Fuser (#260).
@@ -1767,221 +1365,6 @@ class KnowledgeStore:
         except Exception:
             pass  # No active transaction — safe to ignore
 
-    # ── ΣĒMA vector cache (pre-materialized for fast Mode B scans) ──
-
-    def _build_sema_cache(self) -> None:
-        """
-        Load all ΣĒMA vectors into RAM as a numpy matrix for fast
-        cosine similarity. Eliminates 7K json_loads() per Mode B query.
-
-        Cache structure:
-            gene_ids: list[str] — ordered document IDs
-            matrix: np.ndarray (N, 20) — float32 ΣĒMA vectors
-        """
-        try:
-            import numpy as np
-        except ImportError:
-            log.debug("numpy not available, ΣĒMA cache disabled")
-            return
-
-        cur = self.read_conn.cursor()
-        # Try the tier-aware query first; fall back to legacy schema
-        # when the read path is a replica that hasn't been migrated yet.
-        try:
-            rows = cur.execute(
-                "SELECT gene_id, embedding FROM genes "
-                "WHERE embedding IS NOT NULL AND chromatin < ? "
-                "AND COALESCE(compression_tier, 0) < 2",
-                (int(ChromatinState.HETEROCHROMATIN),),
-            ).fetchall()
-        except sqlite3.OperationalError as e:
-            if "compression_tier" in str(e):
-                log.warning(
-                    "read_conn lacks compression_tier column — "
-                    "falling back to legacy schema (likely a stale replica)"
-                )
-                rows = cur.execute(
-                    "SELECT gene_id, embedding FROM genes "
-                    "WHERE embedding IS NOT NULL AND chromatin < ?",
-                    (int(ChromatinState.HETEROCHROMATIN),),
-                ).fetchall()
-            else:
-                raise
-
-        if not rows:
-            # Council fix: zero non-null genes.embedding rows in the
-            # hot-tier scan -> no candidate can ever carry a vector this
-            # cache build. Flip the store-level short-circuit so Tier 4's
-            # query-side codec.encode() call (and this full-table rescan,
-            # which Mode B would otherwise retry every query) stop firing
-            # until invalidate_sema_cache() clears the flag — e.g. after an
-            # upsert or backfill script adds a vector.
-            self._sema_vectorless = True
-            if not self._sema_idle_logged:
-                log.info("sema tier idle: no stored vectors")
-                self._sema_idle_logged = True
-            self._sema_cache = None
-            return
-
-        gene_ids = []
-        vectors = []
-        for r in rows:
-            try:
-                vec = decode_embedding(r["embedding"])
-                if isinstance(vec, list) and len(vec) == 20:
-                    gene_ids.append(r["gene_id"])
-                    vectors.append(vec)
-            except Exception:
-                continue
-
-        if vectors:
-            matrix = np.array(vectors, dtype=np.float32)
-            # Normalize rows for cosine similarity via dot product
-            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-            norms[norms < 1e-8] = 1.0
-            matrix = matrix / norms
-            self._sema_cache = {"gene_ids": gene_ids, "matrix": matrix}
-            log.info("ΣĒMA cache built: %d vectors (%d KB)",
-                     len(gene_ids), matrix.nbytes // 1024)
-        else:
-            self._sema_cache = None
-
-    def _probe_sema_vectorless(self) -> None:
-        """One-shot cheap evidence probe for the sema vectorless auto-gate.
-
-        ``_build_sema_cache()`` arms ``_sema_vectorless``, but it only ever
-        runs on the undersized-pool cycle (``len(gene_scores) < limit // 2``).
-        On a vectorless bed whose queries always fill the candidate pool —
-        the common case at 100k/829k, where the lexical tiers alone return
-        far more than ``limit // 2`` candidates — the gate therefore never
-        armed, and every query kept paying the Tier 4 ``codec.encode()`` RTT
-        for a tier that provably cannot produce a candidate. This closes
-        that hole with the cheapest available evidence query.
-
-        ``LIMIT 1`` and no materialization makes this strictly cheaper than
-        the cache build's ``SELECT gene_id, embedding ... WHERE embedding IS
-        NOT NULL`` full fetch, and on a bed that HAS vectors it returns on
-        the first matching row. It runs at most once per store lifetime per
-        invalidation: ``_sema_probe_done`` memoizes the verdict either way,
-        and ``invalidate_sema_cache()`` clears it so a bed that later gains
-        vectors (upsert, backfill script) re-checks.
-
-        Fail-safe: any probe error leaves ``_sema_vectorless`` false, i.e.
-        the pre-gate behaviour where encode() fires.
-        """
-        if self._sema_probe_done or self._sema_vectorless:
-            return
-        # Marked done before the query so a persistently failing probe
-        # degrades to "gate never arms" rather than "rescan every query".
-        self._sema_probe_done = True
-        try:
-            row = self.read_conn.execute(
-                "SELECT 1 FROM genes WHERE embedding IS NOT NULL LIMIT 1"
-            ).fetchone()
-        except Exception:
-            log.debug("sema vectorless probe failed", exc_info=True)
-            return
-        if row is None:
-            self._sema_vectorless = True
-            if not self._sema_idle_logged:
-                log.info("sema tier idle: no stored vectors")
-                self._sema_idle_logged = True
-
-    def invalidate_sema_cache(self) -> None:
-        """Mark hot-tier cache stale — rebuilt on next Mode B query."""
-        self._sema_cache = None
-        # Council fix: a bed that gains vectors (upsert, backfill) must
-        # re-check on the next build instead of staying permanently
-        # gated off by a stale vectorless verdict.
-        self._sema_vectorless = False
-        # ... and must re-run the one-shot probe, which is the arming path
-        # for beds whose queries never hit the undersized-pool cycle.
-        self._sema_probe_done = False
-
-    # ── Cold-tier ΣĒMA retrieval (C.2, 2026-04-10) ─────────────────────
-    #
-    # The hot-tier retrieval paths all filter `WHERE lifecycle tier <
-    # HETEROCHROMATIN`, so heterochromatin documents are invisible to normal
-    # /context queries. C.1 made compress_to_heterochromatin non-destructive
-    # so the underlying content/complement/codons are preserved. This
-    # block adds the opt-in retrieval path that consults cold-tier documents
-    # via ΣĒMA cosine similarity and returns them with content restored.
-    #
-    # Design notes:
-    #   - Separate cache from the hot-tier _sema_cache so hot queries have
-    #     zero overhead from cold-tier capability.
-    #   - Lazy build on first use. Invalidated on any upsert.
-    #   - Requires numpy for batched cosine similarity (falls back to
-    #     empty result if unavailable, matching hot-tier Mode B behavior).
-    #   - Requires a SemaCodec attached to the KnowledgeStore instance (for
-    #     encoding the query text). If no codec, returns empty.
-    #   - Callers must explicitly request cold-tier retrieval — it is
-    #     never invoked implicitly from query_genes(). The wiring into
-    #     context_manager is a follow-up (C.2-wire) and is gated behind
-    #     a cymatix.toml config flag.
-
-    def _build_cold_sema_cache(self) -> None:
-        """Build the heterochromatin ΣĒMA vector cache for fast cosine scans.
-
-        Scans all documents at ``chromatin = HETEROCHROMATIN`` that still have
-        an embedding (ΣĒMA vector). Normalizes and stacks them into a
-        dense numpy matrix for batched cosine similarity at query time.
-        """
-        try:
-            import numpy as np
-        except ImportError:
-            log.debug("numpy not available, cold ΣĒMA cache disabled")
-            return
-
-        cur = self.read_conn.cursor()
-        rows = cur.execute(
-            "SELECT gene_id, embedding FROM genes "
-            "WHERE embedding IS NOT NULL AND chromatin = ?",
-            (int(ChromatinState.HETEROCHROMATIN),),
-        ).fetchall()
-
-        if not rows:
-            # Council fix: zero non-null genes.embedding rows in the
-            # heterochromatin (cold-tier) scan -> flip the cold-only
-            # short-circuit so query_cold_tier stops re-running this
-            # full-table scan on every call until invalidate_cold_sema_cache()
-            # clears the flag (e.g. after a document is archived with a
-            # vector, or a backfill runs).
-            self._cold_sema_vectorless = True
-            if not self._sema_idle_logged:
-                log.info("sema tier idle: no stored vectors")
-                self._sema_idle_logged = True
-            self._cold_sema_cache = None
-            return
-
-        gene_ids = []
-        vectors = []
-        for r in rows:
-            try:
-                vec = decode_embedding(r["embedding"])
-                if isinstance(vec, list) and len(vec) == 20:
-                    gene_ids.append(r["gene_id"])
-                    vectors.append(vec)
-            except Exception:
-                continue
-
-        if vectors:
-            matrix = np.array(vectors, dtype=np.float32)
-            norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-            norms[norms < 1e-8] = 1.0
-            matrix = matrix / norms
-            self._cold_sema_cache = {"gene_ids": gene_ids, "matrix": matrix}
-            log.info("Cold ΣĒMA cache built: %d vectors (%d KB)",
-                     len(gene_ids), matrix.nbytes // 1024)
-        else:
-            self._cold_sema_cache = None
-
-    def invalidate_cold_sema_cache(self) -> None:
-        """Mark cold-tier cache stale — rebuilt on next query_cold_tier call."""
-        self._cold_sema_cache = None
-        # Council fix: re-check on next build instead of staying gated.
-        self._cold_sema_vectorless = False
-
     def mark_verified(
         self,
         gene_ids: List[str],
@@ -2031,266 +1414,11 @@ class KnowledgeStore:
             )
             return 0
 
-    def query_cold_tier(
-        self,
-        query_text: str,
-        k: int = 3,
-        min_cosine: float = 0.15,
-        *,
-        query_scope: Optional[QueryScope] = None,
-    ) -> List[Gene]:
-        """Search heterochromatin-tier documents by ΣĒMA cosine similarity.
-
-        Cold-tier retrieval is opt-in — normal ``query_genes()`` does not
-        consult this path. Use when a query is known to target archived
-        knowledge, or as a fallthrough when hot-tier results are empty or
-        too sparse to answer confidently.
-
-        Parameters
-        ----------
-        query_text : str
-            Natural-language query to encode via the attached SemaCodec.
-        k : int
-            Maximum number of cold-tier documents to return. Defaults to 3 —
-            cold retrieval should be a precision tool, not a dump.
-        min_cosine : float
-            Similarity floor in 20-dim ΣĒMA space. Matches below this
-            are discarded. Defaults to 0.25 — ΣĒMA's 20-dim projection
-            is sparse by design, so typical close-paraphrase pairs score
-            around 0.15–0.30 in cosine. The existing hot-tier Mode A/B
-            paths use 0.3/0.4 as meaningful thresholds (see
-            ``query_genes`` Tier 4). 0.25 here is slightly more
-            permissive because the cold path is only reached when hot
-            results are already thin — better to surface a weak match
-            than nothing.
-
-        Returns
-        -------
-        list[Document]
-            Up to ``k`` heterochromatin documents with full content restored,
-            sorted by cosine similarity descending. Each document's
-            ``chromatin`` field will still show HETEROCHROMATIN — the
-            caller is responsible for deciding whether to promote the
-            document back to OPEN based on the retrieval event (e.g., by
-            updating access_count and letting a future sweep reconsider it).
-
-        Returns empty list when any precondition fails:
-            - No SemaCodec attached (self._sema_codec is None)
-            - numpy unavailable
-            - No heterochromatin documents with embeddings in the knowledge store
-            - No matches clear the min_cosine threshold
-        """
-        if self._sema_codec is None:
-            return []
-
-        try:
-            import numpy as np
-        except ImportError:
-            return []
-
-        if self._cold_sema_cache is None:
-            # Council fix: skip the full-table rescan once a prior build
-            # already proved the heterochromatin tier has zero non-null
-            # embeddings — invalidate_cold_sema_cache() clears this if a
-            # later archive/backfill adds a vector.
-            if self._cold_sema_vectorless:
-                return []
-            self._build_cold_sema_cache()
-        if self._cold_sema_cache is None:
-            return []  # Nothing in the cold tier
-
-        try:
-            query_vec = self._sema_codec.encode(query_text)
-            q = np.array(query_vec, dtype=np.float32)
-            q_norm = np.linalg.norm(q)
-            if q_norm < 1e-8:
-                return []
-            q = q / q_norm
-
-            cache = self._cold_sema_cache
-            sims = cache["matrix"] @ q  # (N,20) @ (20,) → (N,)
-
-            if query_scope is not None and query_scope.deny_all:
-                return []
-
-            allowed_cold: Optional[set[str]] = None
-            if query_scope is not None and not query_scope.is_unrestricted:
-                allowed_cold = filter_gene_ids_by_scope(
-                    self.read_conn.cursor(), cache["gene_ids"], query_scope,
-                )
-
-            # Sort descending, filter by threshold and scope, take top-k
-            top_idx = np.argsort(sims)[::-1]
-            selected_ids: List[str] = []
-            selected_sims: Dict[str, float] = {}
-            for idx in top_idx:
-                sim = float(sims[idx])
-                if sim < min_cosine:
-                    break  # Sorted descending — once below threshold, stop
-                gid = cache["gene_ids"][idx]
-                if allowed_cold is not None and gid not in allowed_cold:
-                    continue
-                selected_ids.append(gid)
-                selected_sims[gid] = sim
-                if len(selected_ids) >= k:
-                    break
-
-            # #209 phase 1: observe above-floor cold-tier ΣĒMA cosines so
-            # the cold arm shares the cymatix_dense_cosine calibration
-            # surface. No-op instrument when OTel is off.
-            try:
-                from .telemetry import dense_cosine_histogram
-                _dch = dense_cosine_histogram()
-                for _sim in selected_sims.values():
-                    _dch.record(float(_sim), {"arm": "cold"})
-            except Exception:
-                pass
-
-            if not selected_ids:
-                return []
-
-            # Fetch full Document objects (content is preserved thanks to C.1)
-            genes: List[Gene] = []
-            for gid in selected_ids:
-                # Pass the scope only when set, so unscoped callers keep the
-                # pre-scope get_doc(gid) signature.
-                gene = (
-                    self.get_doc(gid)
-                    if query_scope is None
-                    else self.get_doc(gid, query_scope=query_scope)
-                )
-                if gene is not None:
-                    genes.append(gene)
-
-            # Expose similarity scores via last_query_scores for the
-            # caller (context_manager uses this for tier-budget decisions)
-            with self._last_query_scores_lock:
-                # This thread's own map (query_docs ran on this thread just
-                # before); the plain attribute may already be another
-                # request's.
-                _own_scores = own_last(self, "last_query_scores")
-                for gid, sim in selected_sims.items():
-                    _own_scores[gid] = sim
-
-            return genes
-        except Exception:
-            log.debug("cold-tier ΣĒMA retrieval failed", exc_info=True)
-            return []
-
-    # ── Stage 4: calibrated ANN threshold reader ─────────────────────
-
-    def _get_effective_ann_threshold(self) -> float:
-        """Return the active ANN cosine cutoff for ``query_genes_ann``.
-
-        Stage 4 (spec §3): when ``ann_threshold_mode == "margin_over_random"``,
-        read the persisted ``ann_threshold`` row from ``genome_calibration``
-        on first call and cache it. If the row is missing (e.g. operator has
-        not yet run ``scripts/calibrate_thresholds.py``), log a one-time WARN
-        and fall back to the legacy absolute ``self._ann_threshold``.
-
-        ``"absolute"`` mode returns the legacy value with no DB read —
-        ``mode="global"`` callers (the default) get byte-identical pre-Stage-4
-        behavior.
-
-        Cache invalidation: ``set_replication_manager`` clears the cache so
-        readers connected through a swapped replica re-read on next call.
-        """
-        if self._ann_threshold_mode != "margin_over_random":
-            return self._ann_threshold
-        if self._ann_threshold_calibrated is not None:
-            return self._ann_threshold_calibrated
-
-        try:
-            row = self.read_conn.execute(
-                "SELECT value_json FROM genome_calibration WHERE key = 'ann_threshold'"
-            ).fetchone()
-        except Exception:
-            # Table may not exist on a pre-Stage-4 database — treat as missing.
-            log.debug("genome_calibration read failed", exc_info=True)
-            row = None
-
-        if row is None:
-            if not self._ann_threshold_fallback_warned:
-                log.warning(
-                    "ann_threshold_mode='margin_over_random' but no calibration row in "
-                    "genome_calibration — falling back to ann_similarity_threshold=%.3f. "
-                    "Run scripts/calibrate_thresholds.py to populate.",
-                    self._ann_threshold,
-                )
-                self._ann_threshold_fallback_warned = True
-            self._ann_threshold_calibrated = self._ann_threshold
-            return self._ann_threshold
-
-        try:
-            meta = json_loads(row["value_json"]) if hasattr(row, "__getitem__") else json_loads(row[0])
-            value = float(meta["value"])
-        except Exception:
-            log.warning(
-                "genome_calibration ann_threshold row is malformed; falling back to "
-                "ann_similarity_threshold=%.3f",
-                self._ann_threshold,
-                exc_info=True,
-            )
-            self._ann_threshold_calibrated = self._ann_threshold
-            return self._ann_threshold
-
-        self._ann_threshold_calibrated = value
-        self._ann_threshold_calibration_meta = meta
-        return value
-
-    def get_calibration_provenance(self) -> Optional[Dict[str, Any]]:
-        """Return the cached calibration metadata (for /health and /context).
-
-        Triggers a lazy load via ``_get_effective_ann_threshold`` if the cache
-        is empty AND mode is ``margin_over_random``. Returns ``None`` if the
-        mode is ``absolute`` OR no calibration row is present.
-        """
-        if self._ann_threshold_mode != "margin_over_random":
-            return None
-        # Trigger lazy load.
-        self._get_effective_ann_threshold()
-        if self._ann_threshold_calibration_meta is None:
-            return None
-        # Defensive copy — callers may mutate.
-        return dict(self._ann_threshold_calibration_meta)
-
-    def upsert_calibration(self, key: str, value: Dict[str, Any]) -> None:
-        """UPSERT a row into ``genome_calibration``. Used by the calibration
-        script and tests. Idempotent — last write wins.
-
-        SQLite's ``busy_timeout=30000`` and the journal_mode=WAL configuration
-        on ``self.conn`` (set in ``__init__``) handle CROSS-PROCESS writer
-        serialization; cross-THREAD access to this one shared connection is
-        serialized by ``_write_lock`` (W2.3 Phase A — unlocked, a concurrent
-        committer steals the implicit transaction or deadlocks on py3.14).
-        """
-        payload = json_dumps(value)
-        now = time.time()
-        with self._write_lock:
-            self.conn.execute(
-                "INSERT INTO genome_calibration (key, value_json, computed_at) "
-                "VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET "
-                "  value_json = excluded.value_json, "
-                "  computed_at = excluded.computed_at",
-                (key, payload, now),
-            )
-            self.conn.commit()
-        # Invalidate cache so the next read sees the new value.
-        if key == "ann_threshold":
-            self._ann_threshold_calibrated = None
-            self._ann_threshold_calibration_meta = None
-            self._ann_threshold_fallback_warned = False
-
     # ── Persistence ──────────────────────────────────────────────────
 
     def set_replication_manager(self, mgr) -> None:
         """Attach a ReplicationManager for distributed knowledge store clones."""
         self._replication_mgr = mgr
-        # Stage 4: invalidate calibration cache so a swapped replica re-reads.
-        self._ann_threshold_calibrated = None
-        self._ann_threshold_calibration_meta = None
-        self._ann_threshold_fallback_warned = False
 
     def corpus_size(self) -> int:
         """Return the memoized total document count for IDF weighting.
@@ -2566,9 +1694,8 @@ class KnowledgeStore:
 
         Reentrant: nested scopes join the outermost transaction. Holding
         ``_write_lock`` across the per-strand cache invalidations inside
-        the scope is deadlock-free because no ``_dense_matrix_lock``
-        holder ever acquires ``_write_lock`` (``_ensure_dense_matrix``
-        reads without it).
+        the scope is deadlock-free: the invalidations take no lock that is
+        ever held while acquiring ``_write_lock``.
         """
         if self.read_only:
             yield self  # upserts no-op in read_only; nothing to defer
@@ -2661,8 +1788,6 @@ class KnowledgeStore:
         self,
         gene: Gene,
         apply_gate: bool = True,
-        splade_sparse: Optional[Dict[str, float]] = None,
-        embedding_dense_v2: Optional[List[float]] = None,
     ) -> str:
         """
         Insert or replace a document in the knowledge store.
@@ -2674,18 +1799,9 @@ class KnowledgeStore:
         re-runs — can pass ``apply_gate=False`` to preserve the incoming
         lifecycle tier as-is.
 
-        ``embedding_dense_v2`` (Tier-0 PR-1, 2026-05-16) is an optional
-        precomputed BGE-M3 dense vector (a ``dense_embedding_dim``-length
-        float list). A batched caller — e.g. ``context_manager.ingest()`` —
-        encodes all strands in one codec call and passes each vector here so
-        per-document encoding is not repeated. When it is *not* supplied and
-        ``dense_embed_on_ingest`` is true on this store, the vector is
-        computed lazily via the store's BGE-M3 codec. When the knob is false
-        and no vector is passed, the ``embedding_dense_v2`` column is left
-        NULL (callers can backfill later via
-        ``scripts/backfill_bgem3_v2.py``). This is purely the *write* path —
-        dense recall during ``query_docs`` is gated separately on
-        ``dense_embedding_enabled``.
+        The legacy ``embedding_dense_v2`` column (BGE-M3, removed in #593) is
+        no longer written; ``INSERT OR REPLACE`` leaves it NULL, as default
+        ingest always did.
 
         Returns the gene_id (content-addressed if not pre-populated).
         """
@@ -2745,16 +1861,6 @@ class KnowledgeStore:
             gene.last_verified_at
             if gene.last_verified_at is not None
             else (observed_at if observed_at is not None else time.time())
-        )
-
-        # Tier-0 PR-1 (2026-05-16): compute the BGE-M3 dense vector inline so
-        # every ingest path populates genes.embedding_dense_v2. Uses the
-        # caller-supplied vector when present (batched ingest), else encodes
-        # lazily iff dense_embed_on_ingest is set; NULL otherwise. Soft-fails.
-        # Computed BEFORE the write lock so codec encoding (potentially a
-        # model call) never serializes other writers.
-        dense_v2_blob = self._encode_dense_v2_blob(
-            gene.content, precomputed=embedding_dense_v2
         )
 
         # Bug bash 2026-07-18: the write connection is shared across threads
@@ -2830,8 +1936,8 @@ class KnowledgeStore:
                     "chromatin, is_fragment, embedding, source_id, repo_root, source_kind, "
                     "observed_at, mtime, content_hash, volatility_class, authority_class, "
                     "support_span, last_verified_at, version, supersedes, key_values, "
-                    "compression_tier, last_seen, embedding_dense_v2) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "compression_tier, last_seen) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         gene_id,
                         gene.content,
@@ -2841,7 +1947,7 @@ class KnowledgeStore:
                         gene.epigenetics.model_dump_json(),
                         int(gene.chromatin),
                         int(gene.is_fragment),
-                        sema_vec_to_blob(gene.embedding) if gene.embedding else None,
+                        embedding_to_blob(gene.embedding) if gene.embedding else None,
                         gene.source_id,
                         gene.repo_root,
                         gene.source_kind,
@@ -2857,8 +1963,6 @@ class KnowledgeStore:
                         json_dumps(gene.key_values) if gene.key_values else None,
                         tier,
                         time.time(),  # last_seen: always stamp current epoch on every upsert
-                        # Tier-0 PR-1: raw little-endian fp32 BGE-M3 vector, or NULL.
-                        sqlite3.Binary(dense_v2_blob) if dense_v2_blob is not None else None,
                     ),
                 )
                 # Invalidate parse cache for this document's promoter/epigenetics
@@ -2869,10 +1973,7 @@ class KnowledgeStore:
                     rebuild_promoter_index,
                     sync_fts5,
                     sync_entity_graph,
-                    sync_path_key_index,
                     sync_filename_index,
-                    sync_splade_index,
-                    resolve_splade_enabled,
                 )
                 _ft_seen = None
                 if self._file_tags and gene.source_id:
@@ -2903,8 +2004,6 @@ class KnowledgeStore:
                     **({"bulk": True, "bulk_prior_entities": bulk_prior_entities}
                        if bulk else {}),
                 )
-                if self._pki_write:
-                    sync_path_key_index(cur, gene_id, gene)
                 if bulk:
                     sync_filename_index(
                         cur, gene_id, gene.source_id, bulk=True,
@@ -2913,31 +2012,8 @@ class KnowledgeStore:
                     )
                 else:
                     sync_filename_index(cur, gene_id, gene.source_id)
-                # Issue #164: size-aware SPLADE auto-toggle. Refresh the cached
-                # gene_count whenever EITHER threshold is opted in; otherwise
-                # the resolver short-circuits to the static flag and the count
-                # is unused.
-                if self._splade_auto_enable_below > 0 or self._splade_auto_disable_above > 0:
-                    try:
-                        self._splade_auto_cached_count = int(
-                            cur.execute("SELECT COUNT(*) FROM genes").fetchone()[0]
-                        )
-                    except sqlite3.Error:
-                        self._splade_auto_cached_count = 0
-                effective_splade = resolve_splade_enabled(
-                    splade_enabled=self._splade_enabled,
-                    current_gene_count=self._splade_auto_cached_count,
-                    auto_enable_below=self._splade_auto_enable_below,
-                    auto_disable_above=self._splade_auto_disable_above,
-                )
-                sync_splade_index(
-                    cur, gene_id, gene.content, effective_splade,
-                    splade_sparse=splade_sparse,
-                    content_cap=self._splade_content_cap,
-                    model_name=self._splade_model,
-                )
                 # _write_unit commits on exit (document + tags + FTS5 +
-                # entity graph + SPLADE, single atomic commit) and rolls
+                # entity graph, single atomic commit) and rolls
                 # back on failure so a partial unit cannot ride along with
                 # the next caller's commit (bug bash 2026-07-18).
 
@@ -2965,17 +2041,6 @@ class KnowledgeStore:
                 else:
                     self.checkpoint(_ckpt_mode)
 
-        # Invalidate ΣĒMA caches (new document may have embedding, and
-        # lifecycle tier changes can reshuffle hot/cold tier membership).
-        # Routed through the invalidate_* methods (not a bare None-assign)
-        # so the sema-vectorless auto-gate flags reset too — a bed that
-        # just gained a vector must re-check on its next cache build.
-        self.invalidate_sema_cache()
-        self.invalidate_cold_sema_cache()
-        # Stage 2: invalidate the in-memory dense matrix. Rebuild is full
-        # (~78 MiB / sub-200 ms at 18.9k rows) on first dense recall after
-        # this batch. See spec §4 "Invalidation".
-        self._invalidate_dense_matrix()
         # IDF denominator: a new document changes the count.
         self._invalidate_corpus_size()
 
@@ -3371,9 +2436,8 @@ class KnowledgeStore:
         Compact mode needs every consumer of the full candidate pool to be
         off, so that only shortlisted documents' scores are ever read: RRF
         with the BM25 shortlist, no tier that adds candidates or reads the
-        pool (PKI, SPLADE, ΣĒMA, dense, SR, entity graph,
-        party attribution, harmonic batching, layered fingerprints), no
-        per-stage capture and no live tier telemetry. Anything else keeps
+        pool (SR, entity graph, party attribution, harmonic batching,
+        layered fingerprints), no per-stage capture and no live tier telemetry. Anything else keeps
         the materialized path. ``CYMATIX_COMPACT_TIERS=0`` turns it off.
         """
         if os.environ.get("CYMATIX_COMPACT_TIERS", "1").strip().lower() in (
@@ -3384,7 +2448,7 @@ class KnowledgeStore:
             _native._mod, "tag_exact_and_lex_scan_h"
         ):
             return False
-        if self._fusion_mode != "rrf" or measurement is not None:
+        if measurement is not None:
             return False
         if (not getattr(self, "_bm25_shortlist_enabled", False)
                 or self._bm25_prefilter_enabled or not self._fts_available):
@@ -3396,10 +2460,7 @@ class KnowledgeStore:
         sr_on = self._sr_enabled if use_sr is None else bool(use_sr)
         eg_on = (self._entity_graph_retrieval_enabled if use_entity_graph is None
                  else bool(use_entity_graph))
-        if (sr_on or eg_on or self._pki_enabled
-                or self._splade_enabled or self._sema_codec is not None
-                or self._dense_embedding_enabled
-                or self._harmonic_batching_enabled):
+        if sr_on or eg_on or self._harmonic_batching_enabled:
             return False
         if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
             return False
@@ -3426,8 +2487,6 @@ class KnowledgeStore:
         if os.environ.get("CYMATIX_SHORTLIST_SCOPE", "1").strip().lower() in (
             "0", "false", "off", "no",
         ):
-            return None
-        if self._fusion_mode != "rrf":
             return None
         if (not getattr(self, "_bm25_shortlist_enabled", False)
                 or self._bm25_prefilter_enabled or not self._fts_available):
@@ -3562,241 +2621,6 @@ class KnowledgeStore:
         finally:
             cur.close()
         return result
-
-    def _ensure_fts_vocab(self) -> None:
-        """Best-effort create of the ``genes_fts_vocab`` shadow table.
-
-        Created at DB init (storage.ddl) for new stores; this covers
-        LEGACY shard .db files that predate the #182 change. Uses the
-        WRITABLE connection (the read connection is read-only and a
-        ``CREATE VIRTUAL TABLE`` against it raises). Idempotent and
-        soft-failing — on any error the rescore probe falls back to the
-        scalar path.
-        """
-        if not self._fts_available:
-            return
-        try:
-            # W2.3 Phase A: DDL + commit on the shared writer — lock it.
-            with self._write_lock:
-                self.conn.execute(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS genes_fts_vocab "
-                    "USING fts5vocab(genes_fts, instance)"
-                )
-                self.conn.commit()
-        except Exception:
-            # Read-only-DB or fts5vocab-unavailable build — non-fatal.
-            log.debug(
-                "global-idf rescore: could not ensure genes_fts_vocab",
-                exc_info=True,
-            )
-
-    def rescore_lexical_global_idf(
-        self,
-        candidate_ids: list[str],
-        query_terms: list[str],
-        global_idf_map: Dict[str, float],
-        *,
-        k1: float = 1.2,
-        b: float = 0.75,
-    ) -> Dict[str, float]:
-        """Recompute each candidate's BM25 LEXICAL score with injected global IDF.
-
-        Cross-shard global-IDF re-score (CYMATIX_SHARD_GLOBAL_IDF, #182).
-
-        SQLite FTS5's built-in ``bm25()`` (the ``rank`` column used in
-        :meth:`query_docs`'s Tier-3 FTS5 block) computes IDF over THIS
-        shard's corpus only. On sharded retrieval that corpus-LOCAL IDF
-        sets the *within-shard* order of two docs, and a per-shard scalar
-        (``m_shard``) cannot reorder docs inside one shard. This method
-        recomputes the Okapi-BM25 lexical score per candidate doc using:
-
-            * per-doc term frequency ``tf(t,d)`` and doc length ``dl(d)``
-              read from the ``fts5vocab(..., instance)`` shadow table of
-              this shard's ``genes_fts`` (the SAME content this shard's
-              ``bm25()`` scored), and
-            * the INJECTED ``global_idf_map`` (computed by the router from
-              the aggregated global N and global df over all shards) in
-              place of the local IDF.
-
-        Formula (BIT-EXACT with SQLite FTS5's ``bm25()``, k1=1.2, b=0.75)::
-
-            dl(d)    = total instance rows for d over ALL FTS columns
-            avgdl    = (Σ_d dl(d)) / N_local
-            tf(t,d)  = total occurrences of t in d over ALL FTS columns
-            score(d) = Σ_t  idf_global(t) ·
-                            tf(t,d)·(k1+1) /
-                            (tf(t,d) + k1·(1 - b + b·dl(d)/avgdl))
-
-        where ``idf_global(t)`` is the RAW (unsmoothed) FTS5 IDF
-        ``ln((N - n + 0.5) / (n + 0.5))`` injected via ``global_idf_map``
-        with FTS5's non-positive clamp already applied. dl/tf/avgdl are
-        counted over EVERY indexed column (gene_id, content, complement),
-        because FTS5's bm25() treats the row as one bag-of-tokens spanning
-        all columns with unit weights — the same columns the bare
-        ``genes_fts MATCH ?`` in :meth:`query_docs` searches. Empirically
-        verified bit-exact (|Δ| ≈ 1e-15) against ``SELECT bm25(genes_fts)``
-        on real shards; see ``benchmarks/diag_global_idf_counterfactual.py``.
-
-        The returned magnitude is on the SAME signed "bigger = better"
-        scale as the ``-rank`` value the genome feeds into
-        ``last_query_scores`` (the genome caps it at 6.0; the router
-        applies the cap when it splices this back into the fused score, so
-        this raw value is uncapped).
-
-        Returns:
-            ``{gene_id: global_idf_bm25_lexical_score}`` for every
-            candidate that appears in this shard's FTS index. Candidates
-            with no scored-term match get 0.0. Returns ``{}`` if FTS is
-            unavailable or no usable terms/candidates were supplied.
-        """
-        if not self._fts_available or not candidate_ids or not query_terms:
-            return {}
-        # Score only terms long enough to be FTS-relevant AND that have a
-        # global IDF (router only injects IDF for the terms it probed).
-        scored_terms = [
-            t.lower() for t in query_terms
-            if t and len(t) > 2 and t.lower() in global_idf_map
-        ]
-        if not scored_terms:
-            return {}
-
-        cand_set = set(candidate_ids)
-        # The fts5vocab "instance" shadow table (``genes_fts_vocab``) is
-        # created at DB init alongside ``genes_fts`` (storage.ddl). It is a
-        # zero-storage view: "instance" yields one row per
-        # (term, doc, col, offset) occurrence — counting rows per
-        # (doc, term) gives per-doc term frequency, and counting all
-        # rows per doc gives that doc's length in tokens.
-        self._ensure_fts_vocab()
-        cur = self.read_conn.cursor()
-        try:
-            # Probe that the vocab table is queryable; if a legacy DB
-            # predates it and we couldn't create it (read-only), soft-fail
-            # to the scalar path.
-            try:
-                cur.execute("SELECT term FROM genes_fts_vocab LIMIT 1")
-            except Exception:
-                log.warning(
-                    "global-idf rescore: genes_fts_vocab unavailable; "
-                    "falling back to scalar path",
-                    exc_info=True,
-                )
-                return {}
-
-            # Map this shard's FTS rowid -> gene_id for the candidate set.
-            # fts5vocab reports the integer 'doc' (= rowid), so we resolve
-            # candidate gene_ids to rowids and back.
-            id_ph = ",".join("?" * len(cand_set))
-            rowid_rows = cur.execute(
-                f"SELECT rowid, gene_id FROM genes_fts "
-                f"WHERE gene_id IN ({id_ph})",
-                tuple(cand_set),
-            ).fetchall()
-            rowid_to_gid: Dict[int, str] = {
-                int(r["rowid"]): r["gene_id"] for r in rowid_rows
-            }
-            if not rowid_to_gid:
-                return {gid: 0.0 for gid in candidate_ids}
-            cand_rowids = set(rowid_to_gid)
-
-            # Doc length per candidate doc = count of instance rows for
-            # that doc across ALL FTS columns. SQLite FTS5's bm25()
-            # measures D (doc length) as the total token count over every
-            # indexed column (here: gene_id, content, complement), with a
-            # single corpus-wide avgdl = (Σ all-column tokens) / N. Counting
-            # only ``col='content'`` understates both D and avgdl and breaks
-            # bit-exact parity with the engine's bm25() — see the parity
-            # probe in benchmarks/diag_global_idf_counterfactual.py.
-            n_local = self.fts_doc_count() or 0
-            avgdl = 0.0
-            try:
-                tot = cur.execute(
-                    "SELECT COUNT(*) FROM genes_fts_vocab"
-                ).fetchone()
-                total_tokens = int(tot[0]) if tot else 0
-                if n_local > 0:
-                    avgdl = total_tokens / float(n_local)
-            except Exception:
-                avgdl = 0.0
-            if avgdl <= 0.0:
-                avgdl = 1.0  # degenerate corpus; avoid divide-by-zero
-
-            # Per-candidate doc length (ALL columns — matches FTS5's D).
-            doc_len: Dict[int, int] = {rid: 0 for rid in cand_rowids}
-            try:
-                dl_rows = cur.execute(
-                    "SELECT doc, COUNT(*) AS dl FROM genes_fts_vocab "
-                    "GROUP BY doc"
-                ).fetchall()
-                for r in dl_rows:
-                    rid = int(r["doc"])
-                    if rid in doc_len:
-                        doc_len[rid] = int(r["dl"])
-            except Exception:
-                log.warning(
-                    "global-idf rescore: doc-length probe failed",
-                    exc_info=True,
-                )
-                return {}
-
-            # Per (term, candidate-doc) term frequency: count instance rows
-            # across ALL columns (FTS5's tf is the total occurrence count
-            # over every indexed column). One small query per scored term
-            # (bounded by the query length).
-            #
-            # NOTE on the injected ``g_idf`` scale: the router computes it
-            # with SQLite FTS5's RAW Robertson-Sparck-Jones IDF
-            # ``ln((N - n + 0.5) / (n + 0.5))`` AND FTS5's own non-positive
-            # clamp (``idf <= 0 -> 1e-6``), so a globally-ubiquitous term
-            # contributes ~nothing rather than a large negative — exactly
-            # what the engine's bm25() does. We do NOT re-gate on
-            # ``g_idf > 0`` here: the value already carries the engine's
-            # clamp, and the OLD code's combination of the SMOOTHED
-            # always-positive IDF + a local ``g_idf > 0`` gate is precisely
-            # what put the lexical sub-score on the wrong scale and drove
-            # the #182 recall regression (0.347 -> 0.168).
-            scores: Dict[str, float] = {
-                rowid_to_gid[rid]: 0.0 for rid in cand_rowids
-            }
-            for term in scored_terms:
-                if term not in global_idf_map:
-                    continue
-                g_idf = float(global_idf_map[term])
-                escaped_doc_ph = ",".join("?" * len(cand_rowids))
-                try:
-                    tf_rows = cur.execute(
-                        f"SELECT doc, COUNT(*) AS tf FROM genes_fts_vocab "
-                        f"WHERE term = ? "
-                        f"AND doc IN ({escaped_doc_ph}) "
-                        f"GROUP BY doc",
-                        (term, *cand_rowids),
-                    ).fetchall()
-                except Exception:
-                    continue
-                for r in tf_rows:
-                    rid = int(r["doc"])
-                    tf = float(r["tf"])
-                    if tf <= 0.0 or rid not in rowid_to_gid:
-                        continue
-                    dl = float(doc_len.get(rid, 0)) or 1.0
-                    denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
-                    if denom <= 0.0:
-                        continue
-                    contrib = g_idf * (tf * (k1 + 1.0)) / denom
-                    scores[rowid_to_gid[rid]] += contrib
-
-            # Candidates absent from the FTS index keep an implicit 0.0.
-            for gid in candidate_ids:
-                scores.setdefault(gid, 0.0)
-            return scores
-        except Exception:
-            log.warning(
-                "global-idf rescore failed; router falls back to scalar path",
-                exc_info=True,
-            )
-            return {}
-        finally:
-            cur.close()
 
     def _tantivy_boost_kwargs(self) -> Dict[str, float]:
         """``bm25_search`` field boosts from ``[retrieval] tantivy_*_boost``."""
@@ -4478,29 +3302,25 @@ class KnowledgeStore:
         ``query_text`` is a separate parameter (not derived from
         ``domains``/``entities``) because the cross-encoder wants the user's
         raw question, not the expanded keyword bag. Omitting it disables the
-        seam entirely, which is how ``query_docs_ann`` suppresses a double
-        rerank on its inner lex-pool call.
+        seam entirely.
 
         ``rerank_combinator`` (issue #255, classifier-gated combinator): a
         per-query override selecting the post-fusion rerank combinator for THIS
-        call only (fusion_mode=="rrf"). ``None`` (default) falls back to the
+        call only. ``None`` (default) falls back to the
         store's configured global ``self._rerank_combinator``, so the default
         path is byte-identical. context_manager derives it from the stage-0
         query classifier's class via the ``[retrieval] rerank_combinator_by_class``
         map; on the sharded path it rides ``**kwargs`` to each shard's
         ``query_docs``. Values are validated at config load.
 
-        ``query_type`` (semantic-wiring arm, PRD 2026-06-02): when "semantic"
-        AND env CYMATIX_SEMANTIC_ARM=1, the additive-mode dense term is scaled by
-        ``self._semantic_dense_additive_weight`` instead of the default
-        ``self._dense_additive_weight``. All other tiers are untouched. Any
-        other value (or arm off) is byte-identical to the prior behaviour.
+        ``query_type`` is accepted and ignored. It only scaled the BGE-M3 dense
+        term (semantic-wiring arm), which was removed in #593; callers and the
+        HTTP request field still pass it.
 
         Multi-tier retrieval:
             1. Exact tag match (highest confidence)
             2. Prefix tag match — "server" matches "serverconfig" (medium)
             3. FTS5 content search — searches document text directly (fallback)
-            3.5 SPLADE sparse retrieval
             4. SEMA semantic retrieval + re-ranking
             5. Harmonic co-activation boost (mutual reinforcement)
             Tiebreaker: access-rate bonus for equal-scored documents
@@ -4602,14 +3422,12 @@ class KnowledgeStore:
 
         # ── Stage 3: Reciprocal Rank Fusion accumulator ────────────
         # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md.
-        # In "rrf" mode, every recall/discovery tier ALSO calls
-        # fuser.add_tier(...) with its (gid, raw_score) ranked list and
-        # the operator-tunable post-multiplier weight. The final sort
-        # branches on _fusion_mode at line ~2489.
-        #
-        # In "additive" mode, the Fuser is built but never queried —
-        # the existing gene_scores accumulator runs unchanged so the
-        # output is byte-identical to pre-Stage-3 ranking.
+        # Every recall/discovery tier calls fuser.add_tier(...) with its
+        # (gid, raw_score) ranked list and the operator-tunable
+        # post-multiplier weight; the final sort uses the fused scores.
+        # gene_scores still accumulates every tier: it is the eligible
+        # candidate set (the bm25 shortlist filters it) and feeds the
+        # per-tier diagnostics.
         #
         # Re-rank/tiebreaker tiers (sema_boost, authority, party_attr,
         # access_rate) stay ADDITIVE on top of the fused score. Per
@@ -4641,8 +3459,8 @@ class KnowledgeStore:
         # confidence boost), authority_*, party_attr, access_rate —
         # capture the "is this document authoritative?" signal. Per spec
         # §3 these stay ADDITIVE on top of the fused score, NOT
-        # rank-fused. We dual-write them to gene_scores (additive mode
-        # path) and to rerank_additive (RRF mode path) so the sort can
+        # rank-fused. We dual-write them to gene_scores (the candidate
+        # accumulator) and to rerank_additive so the sort can
         # trivially compose fused + rerank without re-deriving anything.
         rerank_additive: Dict[str, float] = {}
         # Issue #255 (PR-2): per-class breakdown of the same additives, keyed
@@ -4679,119 +3497,6 @@ class KnowledgeStore:
                     ")"
                 )
                 _party_params = [party_id]
-
-        # ── Tier 0: path-key compound index (IDF-weighted) ─────────
-        # Highest-confidence retrieval signal — a hit means the query
-        # mentions both a path-token (project/module) AND a kv_key that
-        # an indexed document was tagged with at ingest. This catches
-        # template queries like "what is the value of cymatix_port?" where
-        # FTS5/SPLADE both miss because the query lacks domain context.
-        #
-        # CRITICAL: bonus is INVERSELY proportional to the (path_token,
-        # kv_key) pair cardinality. Rare pairs like (cymatix, port) — only
-        # 2-3 documents share — each get a strong boost (~+5). Common pairs
-        # like (steamapps, url) — 3000+ documents share — get ~zero boost,
-        # so they don't drown the signal. This is the standard IDF
-        # idea applied to compound retrieval keys.
-        #
-        # Without IDF weighting, a query containing common terms like
-        # "url" or "value" would dump +8 on thousands of false-positive
-        # documents, regressing retrieval (empirically observed 12% -> 6%
-        # on the 2026-04-12 KV-harvest bench before this fix).
-        q_lower_tokens = [t.lower() for t in query_terms if t]
-        if q_lower_tokens and self._pki_enabled:
-            _pki_t0 = time.monotonic()
-            try:
-                # Group hits by (path_token, kv_key) to compute per-pair
-                # cardinality. SQLite GROUP BY + COUNT does this in one
-                # pass over the index.
-                pt_ph = ",".join("?" * len(q_lower_tokens))
-                kk_ph = ",".join("?" * len(q_lower_tokens))
-                pki_sql = (
-                    f"SELECT path_token, kv_key, gene_id FROM path_key_index "
-                    f"WHERE path_token IN ({pt_ph}) AND kv_key IN ({kk_ph})"
-                )
-                pki_params = list(q_lower_tokens) + list(q_lower_tokens)
-                if party_id is not None and _party_filter:
-                    pki_sql = (
-                        f"SELECT path_token, kv_key, gene_id FROM path_key_index "
-                        f"WHERE path_token IN ({pt_ph}) "
-                        f"AND kv_key IN ({kk_ph}) "
-                        f"AND gene_id IN (SELECT gene_id FROM "
-                        f"gene_attribution WHERE party_id = ?)"
-                    )
-                    pki_params = pki_params + [party_id]
-                pki_hits = cur.execute(pki_sql, pki_params).fetchall()
-
-                # Bucket: pair_count[(pt, kk)] = number of distinct documents
-                # gene_pairs[gene_id] = list of (pt, kk) pairs that hit
-                pair_count: Dict[tuple, int] = {}
-                gene_pairs: Dict[str, list] = {}
-                for r in pki_hits:
-                    pt = r["path_token"]
-                    kk = r["kv_key"]
-                    gid = r["gene_id"]
-                    pair_count[(pt, kk)] = pair_count.get((pt, kk), 0) + 1
-                    gene_pairs.setdefault(gid, []).append((pt, kk))
-
-                # Score each document by sum of inverse-cardinality boosts
-                # over all (pt, kk) pairs it matched on.
-                #
-                # Boost formula:
-                #   per-pair bonus = PKI_BASE / max(pair_card, PKI_FLOOR)
-                # where:
-                #   PKI_BASE  = 10.0  (so a unique pair lands at +10)
-                #   PKI_FLOOR =  2.0  (caps top-end at +5 for 2-document pairs)
-                # A pair with 100 documents contributes only +0.1 per document —
-                # essentially noise. A pair with 5 documents contributes +2.
-                # Canonical constants live in storage.indexes (issue
-                # #165) so the scorer and compact_path_key_index cannot
-                # drift on the noise cutoff.
-                from .storage.indexes import (
-                    PKI_BASE, PKI_FLOOR, PKI_NOISE_CUTOFF,
-                )
-                _pki_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
-                for gid, pairs in gene_pairs.items():
-                    bonus = 0.0
-                    for pair in pairs:
-                        card = pair_count[pair]
-                        if card > PKI_NOISE_CUTOFF:
-                            continue  # too common, skip
-                        bonus += PKI_BASE / max(card, PKI_FLOOR)
-                    if bonus > 0:
-                        # Cap total bonus to keep one runaway document from
-                        # saturating; 12.0 is roughly 3x the strongest
-                        # single signal.
-                        capped = min(bonus, 12.0)
-                        gene_scores[gid] = gene_scores.get(gid, 0) + capped
-                        tier_contrib.setdefault(gid, {})["pki"] = capped
-                        _pki_ranked.append((gid, capped))
-                # #209 phase 2 / roadmap §3b-1: PKI tier visibility —
-                # candidate count per query + noise-cutoff skips. Feeds
-                # the R@1 collision census (§4-E1). No-op when OTel off.
-                try:
-                    from .telemetry import (
-                        pki_candidates_histogram,
-                        pki_pairs_skipped_counter,
-                    )
-                    pki_candidates_histogram().record(len(gene_pairs))
-                    _n_skipped = sum(
-                        1 for _card in pair_count.values()
-                        if _card > PKI_NOISE_CUTOFF
-                    )
-                    if _n_skipped:
-                        pki_pairs_skipped_counter().add(_n_skipped)
-                except Exception:  # pragma: no cover
-                    pass
-                # Stage 3: feed PKI ranks into the Fuser regardless of
-                # fusion_mode — the Fuser is queried only when "rrf",
-                # so additive mode pays a tiny add_tier cost (~1µs per
-                # 100 documents) but stays byte-identical at the output.
-                fuser.add_tier("pki", _pki_ranked, weight=self._pki_weight)
-            except Exception as exc:
-                log.debug("path_key_index tier skipped: %s", exc)
-            finally:
-                _sig("pki", _pki_t0)
 
         # ── Tier 0.5: filename-anchor boost (flag-gated spike) ─────
         # Dewey bench 2026-04-14: filename alone drives retrieval lift;
@@ -5398,315 +4103,6 @@ class KnowledgeStore:
                 finally:
                     _sig("fts5", _fts5_t0)
 
-        # ── Tier 3.5: SPLADE sparse retrieval (weight: splade_weight) ─
-        if self._splade_enabled:
-            _splade_t0 = time.monotonic()
-            try:
-                from .backends import splade_backend
-                # Check if splade_terms table exists
-                has_table = cur.execute(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='splade_terms'"
-                ).fetchone()[0]
-                if has_table:
-                    # Issue #341 fix: a LOCAL keyword-bag string for SPLADE's
-                    # own sparse encoder — deliberately NOT named ``query_text``,
-                    # which is the function PARAMETER the cross-encoder rerank
-                    # seam reads (~:3695). Reusing that name here used to
-                    # silently overwrite the caller's raw query with
-                    # ``" ".join(query_terms)`` whenever SPLADE ran (the
-                    # shipped default), defeating the "raw question, not the
-                    # expanded keyword bag" contract documented on the
-                    # ``query_text`` parameter above.
-                    _splade_query_text = " ".join(query_terms)
-                    query_sparse = splade_backend.encode(_splade_query_text)
-                    splade_hits = splade_backend.query_splade(
-                        self.read_conn, query_sparse, limit=limit * 2,
-                        max_df_fraction=self._splade_df_cap_fraction,
-                        total_docs=(
-                            self.total_genes()
-                            if self._splade_df_cap_fraction > 0.0 else None
-                        ),
-                    )
-                    if _prefilter_set is not None:
-                        splade_hits = [(gid, s) for gid, s in splade_hits if gid in _prefilter_set]
-                    # Chromatin filter (batch lookup) — mirror the FTS5 tier so
-                    # cold-demoted genes don't leak back into hot results via
-                    # SPLADE. compress_to_heterochromatin is now non-destructive
-                    # (it keeps SPLADE terms so the cold tier can reactivate a
-                    # gene), so demoted genes still match here and must be
-                    # dropped by chromatin < HETEROCHROMATIN. Filter the list
-                    # ONCE, before the scoring loop, so both the additive
-                    # gene_scores accumulator and the fuser.add_tier("splade")
-                    # path receive the filtered set.
-                    if splade_hits:
-                        _splade_ids = [gid for gid, _ in splade_hits]
-                        _splade_id_ph = ",".join("?" * len(_splade_ids))
-                        _splade_valid = cur.execute(
-                            f"SELECT gene_id FROM genes g "
-                            f"WHERE g.gene_id IN ({_splade_id_ph}) AND g.chromatin < ?",
-                            (*_splade_ids, int(ChromatinState.HETEROCHROMATIN)),
-                        ).fetchall()
-                        _splade_valid_ids = {r["gene_id"] for r in _splade_valid}
-                        splade_hits = [
-                            (gid, s) for gid, s in splade_hits if gid in _splade_valid_ids
-                        ]
-                    _splade_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
-                    for gid, score in splade_hits:
-                        # Normalize SPLADE score to be comparable with
-                        # other tiers. #202: leading coefficient =
-                        # splade_weight (default 3.5 == legacy literal), so
-                        # the tier caps at splade_weight.
-                        splade_score = min(score, 20.0) * self._splade_weight / 20.0
-                        gene_scores[gid] = gene_scores.get(gid, 0) + splade_score
-                        tier_contrib.setdefault(gid, {})["splade"] = splade_score
-                        # Stage 3: feed Fuser with the RAW SPLADE score
-                        # (uncapped) so saturated documents still have a
-                        # well-defined rank.
-                        _splade_ranked.append((gid, float(score)))
-                    fuser.add_tier("splade", _splade_ranked, weight=self._splade_weight)
-            except Exception:
-                log.warning("SPLADE retrieval failed", exc_info=True)
-            finally:
-                _sig("splade", _splade_t0)
-
-        # ── Tier 4: ΣĒMA semantic retrieval + re-ranking ───────────────
-        # Two modes:
-        #   A) Boost existing candidates (when Tiers 1-3.5 have candidates)
-        #   B) Add new candidates via vector scan (when pool is too small)
-        if self._sema_codec is not None:
-            try:
-                # Council fix (sema vectorless auto-gate): resolve
-                # vectorlessness BEFORE paying the codec.encode() RTT below,
-                # but only on the cycle where Mode B's undersized-pool
-                # trigger would fire anyway (same condition Mode B checks
-                # further down) — this adds no cache-build work on beds
-                # where earlier tiers already fill the pool. If a prior
-                # build already proved zero non-null genes.embedding rows,
-                # or this proactive check just did, _sema_vectorless is now
-                # true and the block below skips encode() + Mode A/B
-                # entirely: neither mode can surface a candidate without a
-                # single stored vector. invalidate_sema_cache() clears the
-                # flag on the next write, so a bed that gains vectors
-                # re-enables automatically.
-                if (
-                    len(gene_scores) < limit // 2
-                    and self._sema_cache is None
-                    and not self._sema_vectorless
-                ):
-                    self._build_sema_cache()
-                elif self._sema_cache is None:
-                    # Full-pool cycle: the cache build above never runs, so
-                    # it can never arm the gate here. Fall back to the
-                    # one-shot LIMIT 1 probe — otherwise a vectorless bed
-                    # whose queries always fill the pool pays the encode()
-                    # RTT forever. No-op once memoized, and a no-op on beds
-                    # with a materialized cache (those provably have vectors).
-                    self._probe_sema_vectorless()
-
-                if not self._sema_vectorless:
-                    # Issue #341 fix: same shadowing hazard as the SPLADE tier
-                    # above — a local keyword-bag string for ΣĒMA's own dense
-                    # encode, kept out of the ``query_text`` parameter name so
-                    # it can't clobber the raw query the rerank seam reads.
-                    _sema_query_text = " ".join(query_terms)
-                    query_vec = self._sema_codec.encode(_sema_query_text)
-                    top_score = max(gene_scores.values()) if gene_scores else 0
-
-                    # Mode A: Boost existing candidates when confidence is weak
-                    _sema_boost_t0 = time.monotonic()
-                    if gene_scores and top_score < 20.0:
-                        existing_ids = list(gene_scores.keys())
-                        # Batched IN-clause — see _iter_in_batches.
-                        sema_rows = []
-                        for _ph, _batch in _iter_in_batches(existing_ids):
-                            sema_rows.extend(cur.execute(
-                                f"SELECT gene_id, embedding FROM genes "
-                                f"WHERE gene_id IN ({_ph}) AND embedding IS NOT NULL",
-                                _batch,
-                            ).fetchall())
-
-                        if sema_rows:
-                            candidates_sema = []
-                            for r in sema_rows:
-                                try:
-                                    vec = decode_embedding(r["embedding"])
-                                    if isinstance(vec, list) and len(vec) == 20:
-                                        candidates_sema.append((r["gene_id"], vec))
-                                except Exception:
-                                    continue
-
-                            if candidates_sema:
-                                nearest = self._sema_codec.nearest(
-                                    query_vec, candidates_sema, k=len(candidates_sema),
-                                )
-                                for gid, sim in nearest:
-                                    if sim > 0.3:
-                                        boost_scale = max(0.5, 1.0 - top_score / 40.0)
-                                        # #202: sema_boost_weight (default 2.0
-                                        # == legacy literal).
-                                        sema_boost = sim * self._sema_boost_weight * boost_scale
-                                        gene_scores[gid] += sema_boost
-                                        tier_contrib.setdefault(gid, {})["sema_boost"] = sema_boost
-                                        # Stage 3: post-fusion additive (re-rank class).
-                                        rerank_additive[gid] = rerank_additive.get(gid, 0.0) + sema_boost
-                                        # Issue #255 (PR-2): mirror into per-class map.
-                                        _sema_cls = rerank_by_class.setdefault("sema_boost", {})
-                                        _sema_cls[gid] = _sema_cls.get(gid, 0.0) + sema_boost
-                    _sig("sema_boost", _sema_boost_t0)
-
-                    # Mode B: Add new candidates when pool is undersized
-                    # Uses pre-materialized numpy cache for fast cosine scan
-                    # instead of deserializing 7K JSON blobs per query.
-                    if len(gene_scores) < limit // 2:
-                        # Build cache on first use (lazy init) — usually
-                        # already built by the proactive vectorless check
-                        # above; this is a no-op then. Kept for the (rare)
-                        # case where the pool shrank between that check and
-                        # here — it never does today, but stays a safe
-                        # belt-and-suspenders lazy init like before this fix.
-                        if self._sema_cache is None:
-                            self._build_sema_cache()
-
-                        if self._sema_cache is not None:
-                            try:
-                                import numpy as np
-                                cache = self._sema_cache
-                                q = np.array(query_vec, dtype=np.float32)
-                                q_norm = np.linalg.norm(q)
-                                if q_norm > 1e-8:
-                                    q = q / q_norm
-                                    # Batch cosine similarity: (N,20) @ (20,) → (N,)
-                                    sims = cache["matrix"] @ q
-                                    # Mask already-scored documents
-                                    existing = set(gene_scores.keys())
-                                    fill_count = limit - len(gene_scores)
-                                    # Get top-k indices
-                                    top_idx = np.argsort(sims)[::-1]
-                                    added = 0
-                                    _sema_cold_ranked: List[Tuple[str, float]] = []
-                                    for idx in top_idx:
-                                        if added >= fill_count:
-                                            break
-                                        gid = cache["gene_ids"][idx]
-                                        sim = float(sims[idx])
-                                        if gid in existing:
-                                            continue
-                                        if sim > 0.4:
-                                            # #202: sema_cold_weight (default
-                                            # 3.0 == legacy literal).
-                                            sema_new = sim * self._sema_cold_weight
-                                            gene_scores[gid] = sema_new
-                                            tier_contrib.setdefault(gid, {})["sema_cold"] = sema_new
-                                            # Stage 3: rank by RAW cosine
-                                            # similarity, not the weight-
-                                            # multiplied score — the
-                                            # multiplier is the additive
-                                            # weight, but rank comes from
-                                            # the cosine ordering itself.
-                                            _sema_cold_ranked.append((gid, sim))
-                                            added += 1
-                                    fuser.add_tier(
-                                        "sema_cold", _sema_cold_ranked,
-                                        weight=self._sema_cold_weight,
-                                    )
-                            except ImportError:
-                                pass  # numpy not available
-            except Exception:
-                log.debug("ΣĒMA retrieval failed, continuing without")
-
-        # ── Stage 2/3: dense recall — first-class in BOTH modes ─────
-        # Stage 2's query_genes_dense_recall returns [(gid, cosine), ...]
-        # already sorted descending.
-        #
-        # Tier-0 PR-3 (2026-05-16): dense recall is decoupled from
-        # ``fusion_mode``. The old gate (``and self._fusion_mode ==
-        # "rrf"``) meant dense recall never ran under the default
-        # ``additive`` mode — so the BGE-M3 vectors PR-1 computes at
-        # ingest were dark in the shipped configuration. The gate is now
-        # ``self._dense_embedding_enabled`` alone; the *mode* only
-        # decides HOW dense hits enter the ranking:
-        #   - RRF mode: feed the Fuser as a tier so cosine ordering
-        #     rank-fuses with the lex tiers (the rank-1 dense hit gets
-        #     the same 1/(k+1) weight as the rank-1 FTS hit).
-        #   - additive mode: merge each dense hit into ``gene_scores``
-        #     with ``cosine * self._dense_additive_weight``. The weight
-        #     (default 4.0, BM25-comparable — tag-exact is 3.0) puts the
-        #     dense contribution on the same scale as the lex tiers
-        #     instead of the ``cosine·1.0`` epsilon-noise the old
-        #     comment correctly flagged. The lexical accumulator is
-        #     otherwise byte-identical; dense is purely *added* on top.
-        if self._dense_embedding_enabled:
-            try:
-                _dense_t0 = time.monotonic()
-                dense_hits = self.query_docs_dense_recall(
-                    " ".join(query_terms),
-                    k=min(self._dense_pool_size, limit * 4),
-                    party_id=party_id,
-                    read_only=read_only,
-                )
-                # #209 phase 1: observe every raw dense cosine at its
-                # computation site (pre-weight, pre-floor; identical list
-                # feeds both fusion modes) so live traffic calibrates
-                # dense_additive_weight / dense_additive_min_cosine.
-                # No-op instrument when OTel is off.
-                try:
-                    from .telemetry import dense_cosine_histogram
-                    _dch = dense_cosine_histogram()
-                    for _gid, _cos in dense_hits:
-                        _dch.record(float(_cos), {"arm": "hot"})
-                except Exception:
-                    pass
-                if self._fusion_mode == "rrf":
-                    # Stage 3: feed Fuser. raw_score = cosine.
-                    fuser.add_tier(
-                        "dense", dense_hits, weight=self._dense_weight,
-                    )
-                    for gid, cosine in dense_hits:
-                        # Telemetry observes raw cosine, not multiplied
-                        # (spec §6 "raw pre-RRF scores").
-                        tier_contrib.setdefault(gid, {})["dense"] = float(cosine)
-                        # Ensure dense-only documents appear in
-                        # gene_scores so they survive the eligible_ids
-                        # gate at the sort. A tiny epsilon is enough —
-                        # the actual ordering comes from the Fuser.
-                        if gid not in gene_scores:
-                            gene_scores[gid] = 1e-9
-                else:
-                    # Additive mode: merge dense hits into the score
-                    # accumulator at a BM25-comparable weight so a
-                    # semantic-only match can surface alongside lexical
-                    # hits. ``tier_contrib`` records the *weighted*
-                    # contribution so telemetry reflects what actually
-                    # entered the additive sum.
-                    #
-                    # Tier-0 review fix (2026-05-16): apply a min-cosine
-                    # noise floor, consistent with the cosine cutoffs the
-                    # sibling recall paths (query_cold_tier, query_docs_ann)
-                    # already enforce. A below-floor hit does NOT contribute
-                    # to the score, but is still seeded as a candidate with
-                    # a 1e-9 epsilon (same set-membership treatment the RRF
-                    # branch above gives dense-only genes); its tier_contrib
-                    # is recorded as 0.0 so telemetry stays coherent with
-                    # what entered the sum.
-                    # Semantic-wiring arm (PRD 2026-06-02): scale ONLY the dense
-                    # term by the scoped weight for semantic queries when the arm
-                    # is enabled, so dense cosine ordering clears the lexical
-                    # stack into @10. Computed once; lex/tag/SPLADE are untouched.
-                    _dense_w = self._dense_additive_weight
-                    if query_type == "semantic" and os.environ.get("CYMATIX_SEMANTIC_ARM") == "1":
-                        _dense_w = self._semantic_dense_additive_weight
-                    for gid, cosine in dense_hits:
-                        if float(cosine) >= self._dense_additive_min_cosine:
-                            contribution = float(cosine) * _dense_w
-                            gene_scores[gid] = gene_scores.get(gid, 0.0) + contribution
-                            tier_contrib.setdefault(gid, {})["dense"] = contribution
-                        else:
-                            gene_scores.setdefault(gid, 1e-9)
-                            tier_contrib.setdefault(gid, {})["dense"] = 0.0
-                _sig("dense", _dense_t0)
-            except Exception:
-                log.debug("dense recall tier skipped", exc_info=True)
-
         if not gene_scores:
             raise PromoterMismatch("Zero genes matched across all tiers")
 
@@ -6182,17 +4578,15 @@ class KnowledgeStore:
                    if _shortlist_status == "not_applied" else {}),
             )
 
-        # ── Stage 3: branch on fusion_mode for the final ranking ──
+        # -- Stage 3: final ranking --
         # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md §5.
-        # additive (default for one release): unchanged sort on the
-        #   accumulated gene_scores.
-        # rrf: take fused scores from the Fuser, add re-rank-class
+        # Take fused scores from the Fuser, add re-rank-class
         #   additives (sema_boost, authority, party_attr, access_rate)
         #   on top, restrict to documents that survived the bm25 shortlist
         #   filter (= present in gene_scores), then sort.
         #
         # Issue #341: when the pre-cap cross-encoder rerank is effective for
-        # this call, BOTH branches emit a wider ranking (max(limit,
+        # this call, the fusion emits a wider ranking (max(limit,
         # rerank_depth)) so the cross-encoder can see candidates the cut would
         # otherwise have dropped. The widened list is cut back to ``limit``
         # immediately after the seam below — including on the fallback path —
@@ -6200,162 +4594,107 @@ class KnowledgeStore:
         # _fuse_limit == limit, i.e. byte-identical to the pre-#341 branch.
         _rerank_on = self._rerank_effective(rerank_override) and query_text is not None
         _fuse_limit = max(limit, self._rerank_pool_depth()) if _rerank_on else limit
-        # W2.1: COVER-walk state — defined for BOTH fusion branches so the
-        # append block below is a no-op under additive (the walk only ever
-        # runs on the RRF path).
-        _cover_mass: Dict[str, float] = {}
-        _cover_diag: Dict[str, Any] = {}
         _fusion_t0 = time.monotonic()
-        if self._fusion_mode == "rrf":
-            # The bm25_shortlist filter mutated gene_scores above; honor
-            # that filter under RRF too — only documents still in
-            # gene_scores are eligible. Documents dense-recall surfaced but
-            # bm25_shortlist dropped should not resurface in the fused
-            # output.
-            eligible_ids = set(gene_scores.keys())
-            # Restrict all three combinator inputs to the eligible set BEFORE
-            # combining (issue #255, PR-2). scores_for_ids avoids materializing
-            # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
-            fused = fuser.scores_for_ids(eligible_ids)
-            rr = {gid: rerank_additive.get(gid, 0.0) for gid in eligible_ids}
-            rr_by_class = {
-                cls: {g: v for g, v in members.items() if g in eligible_ids}
-                for cls, members in rerank_by_class.items()
-            }
-            # Combine fused + rerank via the selected operator. Default
-            # "additive" reproduces the shipped fused + rerank_additive block
-            # byte-for-byte; fused_tier / eps_band / off are bench-gated.
-            # Issue #255 (classifier-gated combinator): a per-query override
-            # (from the stage-0 query classifier, threaded through
-            # context_manager) selects the combinator for THIS call; None falls
-            # back to the store's configured global. The map is validated at
-            # config load, so a non-None override is a VALID_COMBINATORS member
-            # (combine_rerank still raises defensively on a direct mis-call).
-            _effective_combinator = rerank_combinator or self._rerank_combinator
-            # ── W2.1: COVER-edge walk ─────────────────────────────────
-            # Mass spread from the pure-fused head over the ingest-built
-            # gene_relations COVER graph (retrieval/cover_walk.py; design +
-            # pre-flight receipts:
-            # docs/research/2026-08-28-wave2-semantic-ranking-graph-research.md).
-            # Two consumers, both confined per the wave-1 banding lesson:
-            # here, mass on ELIGIBLE candidates joins the rerank maps as a
-            # "cover_walk" class ONLY when this query's effective combinator
-            # is eps_band (never a free additive — the w1_map_empty arm
-            # measured unbanded additives dropping semantic r@12 0.32→0.16);
-            # after the #341 seam, the append-below-head block rescues
-            # out-of-window docs into the tail of the delivered top-k.
-            if self._cover_walk_enabled:
-                _cw_t0 = time.monotonic()
-                try:
-                    from .retrieval.cover_walk import cover_walk_mass
-                    _cw_seeds = [
-                        gid for gid, _cw_s in sorted(
-                            fused.items(), key=lambda x: (-x[1], x[0])
-                        )[: self._cover_walk_seed_m]
-                    ]
-                    _cover_mass, _cover_diag = cover_walk_mass(
-                        self, _cw_seeds,
-                        hops=self._cover_walk_hops,
-                        gamma=self._cover_walk_gamma,
-                        degree_cap=self._cover_walk_degree_cap,
-                        frontier_cap=self._cover_walk_frontier_cap,
-                    )
-                    _cw_band_n = 0
-                    if _effective_combinator == "eps_band" and _cover_mass:
-                        for _cw_gid in eligible_ids:
-                            _cw_m = _cover_mass.get(_cw_gid)
-                            if _cw_m:
-                                _cw_b = self._cover_walk_band_weight * _cw_m
-                                rr[_cw_gid] = rr.get(_cw_gid, 0.0) + _cw_b
-                                rr_by_class.setdefault("cover_walk", {})[_cw_gid] = _cw_b
-                                tier_contrib.setdefault(_cw_gid, {})["cover_walk"] = _cw_b
-                                _cw_band_n += 1
-                    _cover_diag["band_boosted"] = _cw_band_n
-                except Exception:
-                    log.warning(
-                        "cover walk failed; fused order untouched", exc_info=True,
-                    )
-                    _cover_mass, _cover_diag = {}, {}
-                _sig("cover_walk", _cw_t0)
-            # ── W2.2-narrow: distinct-term coverage for the band tie-break ──
-            # Computed ONLY when this query's combinator is eps_band_coverage
-            # (default map ships eps_band, so this block is inert at shipped
-            # defaults). Coverage = number of DISTINCT expanded query terms
-            # present in the candidate's content, over the top-D fused head —
-            # the bands that can affect delivery live there. Evidence:
-            # semantic_above_gold_947k_2026-08-31.json (gold out-covers the
-            # interloper majority on 16/21 rank-reachable semantic misses).
-            _coverage_map: Optional[Dict[str, float]] = None
-            if _effective_combinator == "eps_band_coverage":
-                _cov_t0 = time.monotonic()
-                try:
-                    _cov_head = [
-                        gid for gid, _cv_s in sorted(
-                            fused.items(), key=lambda x: (-x[1], x[0])
-                        )[:COVERAGE_TIEBREAK_DEPTH]
-                    ]
-                    _coverage_map = self._coverage_for(_cov_head, query_terms)
-                except Exception:
-                    log.warning(
-                        "coverage tie-break failed; falling back to eps_band "
-                        "order", exc_info=True,
-                    )
-                    _coverage_map = None
-                _sig("coverage_tiebreak", _cov_t0)
-            _sig("fusion_prep", _fusion_t0)
-            _combine_t0 = time.monotonic()
-            from .retrieval.rerank_combinators import combine_rerank
-            final_scores, ranked_ids = combine_rerank(
-                _effective_combinator,
-                fused,
-                rr,
-                rr_by_class,
-                self._rrf_k,
-                self._rerank_tier_weight,
-                self._rerank_band_delta,
-                _fuse_limit,
-                coverage=_coverage_map,
-            )
-            _sig("rerank_combine", _combine_t0)
-            # last_query_scores semantics under RRF: the combined final
-            # score, NOT the raw additive accumulator. This is what
-            # context_manager reads for ratio gates. Also stash the
-            # eligible-restricted pre-combination maps (issue #255 PR-2 debug
-            # hooks) under the same lock so the desk-test can recover the
-            # exact fused-vs-final inversion signature.
-            with self._last_query_scores_lock:
-                self.last_query_scores = dict(final_scores)
-                self.last_fused_scores = dict(fused)
-                self.last_rerank_additive = dict(rr)
-            # RRF-distribution telemetry (spec §6). Attribute-less by
-            # design: a per-gene_id label would mint one Prometheus series
-            # set per document (unbounded on large genomes), and the
-            # distribution panel aggregates across documents anyway.
-            # No-op instrument when OTel is off.
-            _rrf_tel_t0 = time.monotonic()
+        # The bm25_shortlist filter mutated gene_scores above; honor
+        # that filter under RRF too — only documents still in
+        # gene_scores are eligible. Documents dense-recall surfaced but
+        # bm25_shortlist dropped should not resurface in the fused
+        # output.
+        eligible_ids = set(gene_scores.keys())
+        # Restrict all three combinator inputs to the eligible set BEFORE
+        # combining (issue #255, PR-2). scores_for_ids avoids materializing
+        # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
+        fused = fuser.scores_for_ids(eligible_ids)
+        rr = {gid: rerank_additive.get(gid, 0.0) for gid in eligible_ids}
+        rr_by_class = {
+            cls: {g: v for g, v in members.items() if g in eligible_ids}
+            for cls, members in rerank_by_class.items()
+        }
+        # Combine fused + rerank via the selected operator. Default
+        # "additive" reproduces the shipped fused + rerank_additive block
+        # byte-for-byte; fused_tier / eps_band / off are bench-gated.
+        # Issue #255 (classifier-gated combinator): a per-query override
+        # (from the stage-0 query classifier, threaded through
+        # context_manager) selects the combinator for THIS call; None falls
+        # back to the store's configured global. The map is validated at
+        # config load, so a non-None override is a VALID_COMBINATORS member
+        # (combine_rerank still raises defensively on a direct mis-call).
+        _effective_combinator = rerank_combinator or self._rerank_combinator
+        # ── W2.2-narrow: distinct-term coverage for the band tie-break ──
+        # Computed ONLY when this query's combinator is eps_band_coverage
+        # (default map ships eps_band, so this block is inert at shipped
+        # defaults). Coverage = number of DISTINCT expanded query terms
+        # present in the candidate's content, over the top-D fused head —
+        # the bands that can affect delivery live there. Evidence:
+        # semantic_above_gold_947k_2026-08-31.json (gold out-covers the
+        # interloper majority on 16/21 rank-reachable semantic misses).
+        _coverage_map: Optional[Dict[str, float]] = None
+        if _effective_combinator == "eps_band_coverage":
+            _cov_t0 = time.monotonic()
             try:
-                from .telemetry import rrf_fused_score_histogram
-                hist = rrf_fused_score_histogram()
-                for score in final_scores.values():
-                    hist.record(float(score))
+                _cov_head = [
+                    gid for gid, _cv_s in sorted(
+                        fused.items(), key=lambda x: (-x[1], x[0])
+                    )[:COVERAGE_TIEBREAK_DEPTH]
+                ]
+                _coverage_map = self._coverage_for(_cov_head, query_terms)
             except Exception:
-                pass
-            _sig("rrf_telemetry", _rrf_tel_t0)
-        else:
-            # Additive mode — pre-Stage-3 behavior, byte-identical.
-            ranked_ids = sorted(gene_scores, key=gene_scores.get, reverse=True)[:_fuse_limit]
+                log.warning(
+                    "coverage tie-break failed; falling back to eps_band "
+                    "order", exc_info=True,
+                )
+                _coverage_map = None
+            _sig("coverage_tiebreak", _cov_t0)
+        _sig("fusion_prep", _fusion_t0)
+        _combine_t0 = time.monotonic()
+        from .retrieval.rerank_combinators import combine_rerank
+        final_scores, ranked_ids = combine_rerank(
+            _effective_combinator,
+            fused,
+            rr,
+            rr_by_class,
+            self._rrf_k,
+            self._rerank_tier_weight,
+            self._rerank_band_delta,
+            _fuse_limit,
+            coverage=_coverage_map,
+        )
+        _sig("rerank_combine", _combine_t0)
+        # last_query_scores semantics under RRF: the combined final
+        # score, NOT the raw additive accumulator. This is what
+        # context_manager reads for ratio gates. Also stash the
+        # eligible-restricted pre-combination maps (issue #255 PR-2 debug
+        # hooks) under the same lock so the desk-test can recover the
+        # exact fused-vs-final inversion signature.
+        with self._last_query_scores_lock:
+            self.last_query_scores = dict(final_scores)
+            self.last_fused_scores = dict(fused)
+            self.last_rerank_additive = dict(rr)
+        # RRF-distribution telemetry (spec §6). Attribute-less by
+        # design: a per-gene_id label would mint one Prometheus series
+        # set per document (unbounded on large genomes), and the
+        # distribution panel aggregates across documents anyway.
+        # No-op instrument when OTel is off.
+        _rrf_tel_t0 = time.monotonic()
+        try:
+            from .telemetry import rrf_fused_score_histogram
+            hist = rrf_fused_score_histogram()
+            for score in final_scores.values():
+                hist.record(float(score))
+        except Exception:
+            pass
+        _sig("rrf_telemetry", _rrf_tel_t0)
 
         if _measurement is not None:
             _measurement.record(
                 "final_scoring",
-                final_scores if self._fusion_mode == "rrf" else gene_scores,
+                final_scores,
                 fusion_mode=self._fusion_mode,
                 scope="eligible_scoring_map_before_rerank_and_return_expansion",
             )
 
         # ── Issue #341: pre-cap cross-encoder rerank ─────────────────────
-        # Placed AFTER the fusion branch so the legacy additive profile is
-        # covered by the same seam. Reorders the head of the (possibly
+        # Placed AFTER the fusion. Reorders the head of the (possibly
         # widened) ranking, then cuts back to ``limit`` — the cut is what
         # keeps ON and OFF the same length. On any scorer failure
         # (_score_rerank -> None) the untouched widened order is cut back to
@@ -6443,52 +4782,6 @@ class KnowledgeStore:
             # exit, so a direct merge here would be clobbered.
             _sig("xenc_rerank", _xenc_t0)
 
-        # ── W2.1: COVER-walk append-below-head ────────────────────────
-        # Rescue lane for docs the fused ranking cannot reach (static
-        # semantic gold sits at map rank 10^4..10^5 — no score adjustment
-        # lifts it; only injection into the delivered window can). The top
-        # append_slots walk candidates NOT already in the delivered window
-        # (ranked_ids[:max_genes]) fill the window's LAST slots; displaced
-        # docs slide below the insertion point — membership of the wider
-        # ranked list is preserved, so nothing vanishes from the receipts'
-        # final basis. Placed AFTER the #341 seam and the _evidence_ids
-        # snapshot (#342 invariant: edge evidence accrues from the fused
-        # order) and BEFORE the last_ranked_ids publication so the final
-        # basis and the delivered slice both see rescues.
-        if _cover_mass and query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
-            _allowed_cw = filter_gene_ids_by_scope(cur, _cover_mass.keys(), query_scope)
-            _cover_mass = {k: v for k, v in _cover_mass.items() if k in _allowed_cw}
-
-        if _cover_mass and self._cover_walk_append_slots > 0 and ranked_ids:
-            _cw_K = min(int(max_genes), len(ranked_ids))
-            _cw_slots = min(self._cover_walk_append_slots, _cw_K)
-            if _cw_slots > 0:
-                _cw_window = set(ranked_ids[:_cw_K])
-                _cw_floor = self._cover_walk_append_min_mass
-                _cw_rescues = [
-                    _gid for _gid, _m in sorted(
-                        _cover_mass.items(), key=lambda x: (-x[1], x[0])
-                    )
-                    if _m >= _cw_floor and _gid not in _cw_window
-                ][:_cw_slots]
-                if _cw_rescues:
-                    _cw_keep = ranked_ids[: _cw_K - len(_cw_rescues)]
-                    _cw_seen: set = set()
-                    _cw_new: List[str] = []
-                    for _gid in _cw_keep + _cw_rescues + ranked_ids[len(_cw_keep):]:
-                        if _gid not in _cw_seen:
-                            _cw_seen.add(_gid)
-                            _cw_new.append(_gid)
-                    _cover_diag["displaced"] = ranked_ids[
-                        _cw_K - len(_cw_rescues): _cw_K
-                    ]
-                    ranked_ids = _cw_new
-                    for _gid in _cw_rescues:
-                        tier_contrib.setdefault(_gid, {})["cover_walk"] = (
-                            _cover_mass[_gid]
-                        )
-                _cover_diag["rescues"] = _cw_rescues
-
         # Issue #341: publish the final order unconditionally — both fusion
         # modes, rerank on or off — so an A/B always compares two orderings
         # produced the same way and the metric basis can never go stale.
@@ -6496,16 +4789,11 @@ class KnowledgeStore:
         # last_query_scores publication point above.
         #
         # Depth caveat (see the __init__ declaration): this is the POST-CUT
-        # list (max_genes * 2), NOT the full candidate pool — query_docs_ann
-        # publishes the full union pool instead. A consumer computing
+        # list (max_genes * 2), NOT the full candidate pool. A consumer computing
         # rank-of-gold off this path reads a gold document below the cut as
         # absent, which is an unmeasurable, not a rank of zero.
         with self._last_query_scores_lock:
             self.last_ranked_ids = list(ranked_ids)
-            # W2.1: {} when the walk did not run — same never-stale
-            # contract as last_rerank_diag (the ladder clears + snapshots
-            # it per needle).
-            self.last_cover_walk_diag = dict(_cover_diag)
 
         # Walking tie-break (opt-in via CYMATIX_WALKING_TIEBREAK=1).
         # When adjacent top-k documents have bitwise-identical fused scores,
@@ -6601,67 +4889,6 @@ class KnowledgeStore:
             _measurement.record("retrieval_returned", (g.gene_id for g in result[:limit]))
         return result[:limit]
 
-    # ── BGE-M3 dense retrieval (Step 4, 2026-05-08; Stage 2 first-class) ─────
-
-    def _get_dense_codec(self):
-        """Lazy-load the BGE-M3 codec on first use.
-
-        Stage 2 (2026-05-08): KnowledgeStore wires _dense_embedding_dim from config,
-        which now defaults to 1024 (full BGE-M3 Matryoshka). The codec itself
-        warns if the dim is not a sanctioned breakpoint.
-        """
-        if self._dense_codec is None:
-            from .backends.bgem3_codec import get_shared_codec, shared_dense_codec_enabled
-            # A1: share ONE BGE-M3 model process-wide instead of building a
-            # ~2 GB instance per shard (the dominant 100-shard RAM driver).
-            # Default on; CYMATIX_SHARE_DENSE_CODEC=0 reverts to per-instance.
-            # Perf slice 1 (W0.2): time the codec CONSTRUCTION (metadata
-            # only, near-zero). The real ~2 GB weight load happens lazily
-            # on first encode inside BGEM3Codec._load(), which records
-            # itself under "dense" — receipts subtract THAT one.
-            _load_t0 = time.monotonic()
-            # 2026-08-04: pass the per-layer resolved device. Without it
-            # BGEM3Codec fell to its "cpu" ctor default and dense NEVER used
-            # the GPU, even under a CUDA torch with [hardware] device="cuda".
-            from .hardware import resolve_layer_device
-            self._dense_codec = get_shared_codec(
-                dim=self._dense_embedding_dim,
-                model_name=self._dense_model,  # #207 dense fast-follow
-                device=resolve_layer_device("dense"),
-                share=shared_dense_codec_enabled(),
-            )
-            try:
-                from .telemetry import record_model_load
-                record_model_load("dense_codec", time.monotonic() - _load_t0)
-            except Exception:
-                pass
-            # One-time threshold-staleness warn: ann_similarity_threshold is
-            # calibrated for dim=1024 (Issue #139 / Stage 4, 2026-05-18). If
-            # this knowledge store runs at a different dense_embedding_dim, the
-            # absolute threshold no longer matches the geometry — surface it.
-            if (
-                self._dense_embedding_enabled
-                and not self._threshold_dim_warned
-                and self._dense_embedding_dim != 1024
-            ):
-                try:
-                    coverage = self._reader.execute(
-                        "SELECT COUNT(*) AS c FROM genes WHERE embedding_dense_v2 IS NOT NULL"
-                    ).fetchone() if self._reader is not None else None
-                    has_v2 = bool(coverage and coverage["c"] > 0)
-                except Exception:
-                    has_v2 = False
-                if has_v2:
-                    log.warning(
-                        "ann_similarity_threshold=%.3f is calibrated for dim=1024; "
-                        "v2 vectors are dim=%d. The absolute threshold will not "
-                        "transfer — re-measure for this dim. Recall pool is "
-                        "independent of threshold.",
-                        self._ann_threshold, self._dense_embedding_dim,
-                    )
-                    self._threshold_dim_warned = True
-        return self._dense_codec
-
     def _trace_commit(self, sql: str) -> None:
         """sqlite3 trace hook on the writer connection (W0.3).
 
@@ -6688,459 +4915,9 @@ class KnowledgeStore:
         except Exception:
             log.debug("commit trace callback unavailable", exc_info=True)
 
-    def _encode_dense_v2_blob(
-        self,
-        content: Optional[str],
-        precomputed: Optional[List[float]] = None,
-    ) -> Optional[bytes]:
-        """Return the ``embedding_dense_v2`` BLOB for an ingest row, or None.
-
-        Tier-0 PR-1 (2026-05-16). Resolution order:
-
-        1. If ``precomputed`` is supplied (a batched caller already encoded
-           the vector), pack and return it.
-        2. Otherwise, only if ``self._dense_embed_on_ingest`` is true,
-           lazy-load the BGE-M3 codec and encode ``content`` as a passage.
-        3. Otherwise return ``None`` — the column stays NULL and a later
-           ``scripts/backfill_bgem3_v2.py`` run can populate it.
-
-        Encoding is bounded to ``self._dense_passage_char_cap`` chars (#207
-        dense fast-follow — configurable via ``[ingestion]
-        dense_passage_char_cap``, default 2000, byte-identical to the prior
-        ``PASSAGE_CHAR_CAP`` literal) and uses ``task="passage"`` — the same
-        contract as the offline backfill, so an inline-ingested genome
-        satisfies the backfill's ``length(blob) == dim*4`` idempotency
-        skip-clause. Packing goes through the shared ``vec_to_blob`` helper so
-        the two write paths cannot drift.
-
-        Encode failures are soft — ingest must never break because the dense
-        model is unavailable; the row is stored with a NULL v2 column and a
-        WARN is logged.
-        """
-        if precomputed is None and not self._dense_embed_on_ingest:
-            return None
-
-        dim = self._dense_embedding_dim
-        try:
-            from .backends.bgem3_codec import vec_to_blob
-
-            if precomputed is not None:
-                return vec_to_blob(precomputed, dim)
-            text = (content or "").strip()
-            if not text:
-                return None
-            codec = self._get_dense_codec()
-            vec = codec.encode(text[:self._dense_passage_char_cap], task="passage")
-            return vec_to_blob(vec, dim)
-        except Exception:
-            log.warning(
-                "dense v2 encode failed at ingest — storing row with NULL "
-                "embedding_dense_v2 (backfill later)",
-                exc_info=True,
-            )
-            return None
-
-    def _invalidate_dense_matrix(self, force: bool = False) -> None:
-        """Drop the in-memory dense matrix so it rebuilds on next query.
-
-        Called from upsert/delete paths after an ingest batch. Rebuild is full
-        (not incremental) — at ~78 MiB and 18.9k rows this is sub-200 ms and
-        triggers only on the first dense recall after an ingest batch.
-
-        ``force=True`` is a no-op flag retained for API symmetry (spec §4) —
-        the rebuild semantics are always full.
-        """
-        with self._dense_matrix_lock:
-            self._dense_matrix = None
-            self._dense_matrix_ids = None
-
-    def _ensure_dense_matrix(self):
-        """Build/load the hot-tier (lifecycle tier < 2) dense matrix.
-
-        Returns ``(matrix, gene_ids)`` or ``(None, None)`` if the v2 column is
-        empty. Hot-tier only — heterochromatin (lifecycle tier=2) is reachable via
-        ``query_cold_tier()``. Stage 7 surfaces cold matches as MissBlocks.
-
-        Raw BLOB layout: little-endian fp32, ``dim * 4`` bytes per row,
-        zero-copy via ``np.frombuffer``.
-        """
-        with self._dense_matrix_lock:
-            if self._dense_matrix is not None and self._dense_matrix_ids is not None:
-                return self._dense_matrix, self._dense_matrix_ids
-
-            try:
-                import numpy as np
-            except ImportError:
-                log.debug("numpy unavailable; dense recall disabled")
-                return None, None
-
-            # Perf slice 2 (W0.2): the first build scans every hot-tier
-            # blob into RAM — a cold cost that must not be silently booked
-            # to the express stage. Recorded under "dense_matrix".
-            _build_t0 = time.monotonic()
-
-            # Hot-tier scan. Partial index idx_genes_dense_v2_hot makes this
-            # an index range scan rather than a full table scan during
-            # partial-rollout / backfill.
-            cur = self._reader.cursor() if self._reader is not None else self.conn.cursor()
-            rows = cur.execute(
-                "SELECT gene_id, embedding_dense_v2 FROM genes "
-                "WHERE embedding_dense_v2 IS NOT NULL AND chromatin < ?",
-                (int(ChromatinState.HETEROCHROMATIN),),
-            ).fetchall()
-            if not rows:
-                return None, None
-
-            dim = self._dense_embedding_dim
-            expected_bytes = dim * 4  # fp32
-            ids: list[str] = []
-            vecs: list[np.ndarray] = []
-            for r in rows:
-                blob = r["embedding_dense_v2"]
-                if blob is None or len(blob) != expected_bytes:
-                    continue
-                # Little-endian fp32, zero-copy view -> copy into accum array.
-                vec = np.frombuffer(blob, dtype="<f4")
-                if vec.shape[0] != dim:
-                    continue
-                ids.append(r["gene_id"])
-                vecs.append(vec)
-            if not vecs:
-                return None, None
-            # A2 (RAM): optionally store the resident dense matrix as fp16,
-            # halving its heap footprint (~3.3 GB -> ~1.65 GB across 100
-            # shards). Default float32 = byte-identical to the prior path; set
-            # CYMATIX_DENSE_MATRIX_DTYPE=float16 to opt in. Cosine ranking is
-            # robust to fp16, but it is a real precision change so it is OFF by
-            # default. (numpy promotes to fp32 inside the matmul, so the
-            # per-query compute is unaffected; only resident storage shrinks.)
-            matrix = np.stack(vecs).astype(_dense_matrix_dtype(), copy=False)
-            self._dense_matrix = matrix
-            self._dense_matrix_ids = ids
-            try:
-                from .telemetry import record_model_load
-                record_model_load("dense_matrix", time.monotonic() - _build_t0)
-            except Exception:
-                pass
-            log.debug(
-                "dense matrix loaded: shape=%s dtype=%s ids=%d",
-                matrix.shape, matrix.dtype, len(ids),
-            )
-            return matrix, ids
-
-    def query_docs_dense_recall(
-        self,
-        query: str,
-        *,
-        k: int = 500,
-        party_id: Optional[str] = None,
-        read_only: bool = False,
-        query_scope: Optional[QueryScope] = None,
-    ) -> List[tuple[str, float]]:
-        """Stage 2 first-class dense recall.
-
-        Returns ``[(gene_id, cosine), ...]`` sorted descending. Hot-tier only.
-        Does NOT load document bodies — that's deferred to ``query_genes_ann`` so
-        we body-fetch once after the lex+dense union.
-
-        Falls back to ``[]`` (with one-time warn) if v2 coverage is empty —
-        callers degrade to lexical-only.
-
-        ``party_id`` and ``read_only`` are accepted for API symmetry with
-        ``query_genes_ann``; party-aware sharding is out of scope for Stage 2
-        (spec §13 punts it to a later release).
-        """
-        del party_id, read_only  # reserved; spec §13 explicitly defers sharding
-        if query_scope is not None and query_scope.deny_all:
-            return []
-        if not self._dense_embedding_enabled:
-            return []
-        try:
-            import numpy as np
-        except ImportError:
-            return []
-
-        matrix, ids = self._ensure_dense_matrix()
-        if matrix is None or ids is None:
-            if not self._dense_v2_partial_warned:
-                log.warning(
-                    "embedding_dense_v2 coverage is empty; dense recall disabled. "
-                    "Run scripts/backfill_bgem3_v2.py against this genome to populate."
-                )
-                self._dense_v2_partial_warned = True
-            return []
-
-        codec = self._get_dense_codec()
-        query_vec = np.asarray(codec.encode(query, task="query"), dtype=np.float32)
-        if query_vec.shape[0] != matrix.shape[1]:
-            log.warning(
-                "dense recall dim mismatch: query=%d matrix=%d; returning []",
-                query_vec.shape[0], matrix.shape[1],
-            )
-            return []
-
-        # All vectors are L2-normalized at encode/backfill time (codec
-        # contract). matmul == cosine.
-        # When the matrix is fp16 (A2), numpy promotes this matmul to fp32
-        # internally, so cosine values are computed at full precision and only
-        # the *stored* matrix is halved. ``query_vec`` is small (1024,).
-        sims = matrix @ query_vec
-        if query_scope is not None and not query_scope.is_unrestricted:
-            allowed_dense = filter_gene_ids_by_scope(
-                self.read_conn.cursor(), ids, query_scope,
-            )
-            if not allowed_dense:
-                return []
-            order = np.argsort(-sims)
-            out_hits: List[tuple[str, float]] = []
-            for idx in order:
-                gid = ids[int(idx)]
-                if gid in allowed_dense:
-                    out_hits.append((gid, float(sims[int(idx)])))
-                    if len(out_hits) >= int(k):
-                        break
-            return out_hits
-        n = sims.shape[0]
-        k_eff = min(int(k), n)
-        if k_eff <= 0:
-            return []
-        # argpartition is O(n); the ~k tail is then sorted.
-        idx_part = np.argpartition(-sims, k_eff - 1)[:k_eff]
-        # Sort the partition descending by similarity.
-        idx_sorted = idx_part[np.argsort(-sims[idx_part])]
-        return [(ids[int(i)], float(sims[int(i)])) for i in idx_sorted]
-
-    def query_docs_ann(
-        self,
-        query: str,
-        threshold: float | None = None,
-        max_genes: int | None = None,
-        min_genes: int | None = None,
-        domains: list[str] | None = None,
-        entities: list[str] | None = None,
-        party_id: Optional[str] = None,
-        use_harmonic: bool = True,
-        use_sr: Optional[bool] = None,
-        use_entity_graph: Optional[bool] = None,
-        read_only: bool = False,
-        *,
-        pool_size: int | None = None,
-        rerank_combinator: Optional[str] = None,
-        rerank_override: Optional[bool] = None,
-        query_scope: Optional[QueryScope] = None,
-    ) -> List[Gene]:
-        """Stage 2 retrieval: parallel lex + dense recall, union, threshold cut.
-
-        Refactor (spec §6):
-
-        1. Resolve ``pool_size = pool_size or self._dense_pool_size``.
-        2. Fan out:
-           - lex pool via ``query_genes(..., max_genes=pool_size)``
-           - dense pool via ``query_genes_dense_recall(query, k=pool_size)``
-        3. Union by gene_id, preserving best score per source.
-        4. Body-fetch once via ``_load_genes_by_ids``.
-        5. Apply threshold + ``min_genes`` floor; cap at ``max_genes``.
-           Issue #214: if fewer than ``dense_pool_floor_genes`` dense-scored
-           candidates survive, admit the top-N dense hits by cosine anyway
-           (see ``apply_ann_gate``) so a mis-calibrated threshold can no
-           longer gate the dense leg out of pool construction entirely.
-
-        ``ann_similarity_threshold`` was recalibrated for dim=1024 v2 vectors
-        in Issue #139 / Stage 4 (2026-05-18): measured unrelated-pair cosine
-        mean ~0.50 over the bench fixtures, so the default was raised 0.35 ->
-        0.58 (just above the p90 of unrelated pairs). ``max_genes`` remains the
-        hard cap, so blast radius is bounded regardless of the threshold.
-
-        Issue #341 (``rerank_override``): step 6 re-scores the union pool with
-        a cross-encoder BEFORE the gate's count is applied — see the seam
-        below. ``None`` defers to the store's ``rerank_enabled``.
-
-        Back-compat: callers that pass only positional/keyword args still
-        work; ``pool_size`` is keyword-only and optional.
-        """
-        _measurement = current_capture()
-        if _measurement is not None:
-            _measurement.unsupported.append("query_docs_ann: union and ANN gate are not captured")
-
-        # Stage 4: when mode='margin_over_random', read the calibrated value
-        # from genome_calibration; falls back to self._ann_threshold (legacy
-        # absolute) on missing row. Caller-supplied ``threshold`` still wins.
-        threshold = threshold if threshold is not None else self._get_effective_ann_threshold()
-        max_genes = max_genes if max_genes is not None else self._ann_max_genes
-        min_genes = min_genes if min_genes is not None else self._ann_min_genes
-        pool_size = pool_size if pool_size is not None else self._dense_pool_size
-        domains = domains or []
-        entities = entities or []
-
-        # ── 1. Lex recall pool (size = pool_size, NOT max_genes). ─────
-        lex_pool = self.query_docs(
-            domains,
-            entities,
-            max_genes=pool_size,
-            party_id=party_id,
-            use_harmonic=use_harmonic,
-            use_sr=use_sr,
-            use_entity_graph=use_entity_graph,
-            read_only=read_only,
-            # Issue #255: forward the per-query combinator override so the
-            # dense-ANN path (dense-on default) honors the classifier gate too;
-            # the combinator runs inside this internal query_docs call.
-            rerank_combinator=rerank_combinator,
-            query_scope=query_scope,
-            # Issue #341 — double-rerank suppression: deliberately NO
-            # query_text and NO rerank_override here. This call only builds the
-            # lex recall pool; reranking it would burn a cross-encoder pass on
-            # a pool that the union + gate below immediately re-orders, and
-            # would then rerank the survivors a second time. The single
-            # authoritative rerank for this path is the one at step 5b.
-        )
-
-        # Dense disabled -> degrade to legacy lex-only flow, capped at max_genes.
-        if not self._dense_embedding_enabled:
-            return lex_pool[:max_genes]
-
-        # ── 2. Dense recall pool (id+score, no bodies). ──────────────
-        _ann_dense_t0 = time.monotonic()
-        dense_hits = self.query_docs_dense_recall(
-            query, k=pool_size, party_id=party_id, read_only=read_only,
-            query_scope=query_scope,
-        )
-        _ann_dense_ms = (time.monotonic() - _ann_dense_t0) * 1000.0
-
-        # ── 3. Union by gene_id. Lex documents get sim=threshold-0.01 unless
-        # they also appeared in the dense pool. Dense-only ids get loaded
-        # via _load_genes_by_ids so we body-fetch once.
-        sim_by_id: dict[str, float] = {gid: float(s) for gid, s in dense_hits}
-        ordered_ids: list[str] = [gid for gid, _ in dense_hits]
-        seen: set[str] = set(ordered_ids)
-        for doc in lex_pool:
-            if doc.gene_id not in seen:
-                seen.add(doc.gene_id)
-                ordered_ids.append(doc.gene_id)
-                # Lex-only id w/o dense score: pin slightly below threshold so
-                # the min_genes floor can still rescue them. Spec §8 retains
-                # this behavior; Stage 3 (RRF) replaces the placeholder.
-                sim_by_id[doc.gene_id] = threshold - 0.01
-
-        # Body-fetch missing ids in bulk. Lex pool already has bodies; only
-        # dense-only ids need loading.
-        lex_by_id = {d.gene_id: d for d in lex_pool}
-        missing_ids = [gid for gid in ordered_ids if gid not in lex_by_id]
-        _ann_body_t0 = time.monotonic()
-        loaded = self._load_genes_by_ids(missing_ids) if missing_ids else {}
-        _ann_body_ms = (time.monotonic() - _ann_body_t0) * 1000.0
-
-        # Perf slice 1 (W0.2): merge this function's own leg timings into
-        # the signal map the inner query_docs just published, so one read
-        # of last_signal_timings covers the whole ANN retrieval.
-        with self._last_query_scores_lock:
-            _merged = dict(own_last(self, "last_signal_timings") or {})
-            _merged["ann_dense_leg"] = _merged.get("ann_dense_leg", 0.0) + _ann_dense_ms
-            _merged["ann_body_fetch"] = _merged.get("ann_body_fetch", 0.0) + _ann_body_ms
-            self.last_signal_timings = _merged
-
-        # ── 4. Resolve final Document objects in score order. ────────────
-        scored: list[tuple[Gene, float]] = []
-        for gid in ordered_ids:
-            doc = lex_by_id.get(gid) or loaded.get(gid)
-            if doc is None:
-                continue
-            scored.append((doc, sim_by_id[gid]))
-        scored.sort(key=lambda x: x[1], reverse=True)
-
-        # ── 5. Threshold cut + min_genes floor + max_genes cap, plus the
-        # Issue #214 dense pool floor. The cut is a module-level pure
-        # function (apply_ann_gate) so the gate semantics are unit-testable
-        # without a store; with the floor disabled — or whenever >= N
-        # dense-scored candidates survive — it reproduces the legacy loop
-        # byte-for-byte.
-        gate_ids = apply_ann_gate(
-            [(doc.gene_id, sim) for doc, sim in scored],
-            dense_hits,
-            threshold=threshold,
-            min_genes=min_genes,
-            max_genes=max_genes,
-            dense_pool_floor_genes=self._dense_pool_floor_genes,
-        )
-        by_id = {doc.gene_id: doc for doc, _ in scored}
-        kept_ids = gate_ids
-        final_order = [doc.gene_id for doc, _ in scored]
-        head_id_set = {
-            doc.gene_id
-            for doc, _ in scored[: min(self._rerank_depth, len(scored))]
-        }
-        # Gate-kept ids that sit BEYOND the sim head — i.e. what the #214
-        # floor rescued (or what a deep max_genes admitted past rerank_depth).
-        n_floor = sum(1 for g in gate_ids if g not in head_id_set)
-        # The gate's count AS DELIVERED. apply_ann_gate can hand back an id
-        # with no loaded body (a #214 floor rescue whose dense-matrix entry
-        # outlived its genes row, or a row _row_to_gene rejected); the return
-        # filter at the bottom silently drops those on BOTH arms. Pinning the
-        # rerank cut to len(gate_ids) instead would re-fill those slots from
-        # the pool and make the ON arm longer than the OFF arm — so pin it to
-        # what the OFF arm actually delivers.
-        n_deliverable = sum(1 for g in gate_ids if g in by_id)
-
-        # ── 5b. Issue #341: pre-cap cross-encoder rerank. ────────────────
-        # The gate decides HOW MANY documents survive; with this on, the
-        # cross-encoder decides WHICH. len(kept_ids) is pinned to
-        # n_deliverable (see the comment above for why that, and not
-        # len(gate_ids)), so THIS FUNCTION returns the same number of
-        # documents on both arms. That invariance is scoped to this
-        # function's return length and nothing further: membership changes
-        # propagate to the downstream budget/assembly cuts, which are
-        # score-dependent, so the count entering splice can and does differ
-        # between arms — see docs/benchmarks/2026-08-07-rerank-wiring-receipts.md
-        # Finding 2.
-        if self._rerank_effective(rerank_override) and scored:
-            _xenc_t0 = time.monotonic()
-            depth = min(self._rerank_depth, len(scored))
-            # Candidate set = the sim head PLUS every gate-kept id beyond it
-            # (#214 floor rescues land there). The cross-encoder therefore
-            # JUDGES rescued documents rather than blindly evicting them, and
-            # cand_ids is always a superset of gate_ids — which is what makes
-            # the [:n_deliverable] cut below exact.
-            head_ids = [doc.gene_id for doc, _ in scored[:depth]]
-            cand_ids = head_ids + [g for g in gate_ids if g not in head_id_set]
-            cand_docs = [by_id[g] for g in cand_ids if g in by_id]
-            # Bodies for the whole pool were fetched in step 3 — no extra I/O.
-            xenc = self._score_rerank(query, cand_docs)
-            if xenc is not None:
-                order = sorted(
-                    range(len(cand_docs)),
-                    key=lambda i: (-xenc[i], cand_docs[i].gene_id),
-                )
-                ranked_cand = [cand_docs[i].gene_id for i in order]
-                # Count from the gate; order + membership from the cross-encoder.
-                kept_ids = ranked_cand[:n_deliverable]
-                _in_cand = set(ranked_cand)
-                final_order = ranked_cand + [
-                    d.gene_id for d, _ in scored if d.gene_id not in _in_cand
-                ]
-            with self._last_query_scores_lock:
-                _m = dict(own_last(self, "last_signal_timings") or {})
-                _m["xenc_rerank"] = (
-                    _m.get("xenc_rerank", 0.0) + (time.monotonic() - _xenc_t0) * 1000.0
-                )
-                self.last_signal_timings = _m
-
-        with self._last_query_scores_lock:
-            # Overwrites the inner query_docs publication with the ANN-final
-            # order: the FULL union pool (~pool_size), post-rerank when it
-            # ran, spanning candidates both above and below the gate. This is
-            # the deeper of the two publication semantics — see the
-            # last_ranked_ids declaration in __init__ for why the lex path's
-            # post-cut list is deliberately not unified with it.
-            self.last_ranked_ids = final_order
-            # Published on BOTH arms so the verdict can slice floor-fired needles.
-            self.last_rerank_diag = {
-                "gate_kept": len(gate_ids), "floor_appended": n_floor,
-            }
-        return [by_id[gid] for gid in kept_ids if gid in by_id]
-
     def _load_genes_by_ids(self, gene_ids: list[str]) -> dict[str, Gene]:
-        """Bulk-load Document objects by id. Used by query_genes_ann to fetch
-        bodies for dense-only hits exactly once.
+        """Bulk-load Document objects by id (the lex rerank path fetches
+        bodies through it exactly once).
         """
         if not gene_ids:
             return {}
@@ -8328,10 +6105,8 @@ class KnowledgeStore:
             log.debug("read_only: skipping compress_to_heterochromatin")
             return False
         # W2.3 Phase A: check-then-write + commit on the shared writer —
-        # hold the write lock for the whole section. Cache/dense-matrix
-        # invalidation stays OUTSIDE the lock (lock-ordering rule: never
-        # take _dense_matrix_lock while holding _write_lock — mirrors
-        # upsert_doc / delete_gene).
+        # hold the write lock for the whole section. Cache invalidation stays
+        # OUTSIDE the lock (mirrors upsert_doc / delete_gene).
         with self._write_lock:
             cur = self.conn.cursor()
             row = cur.execute(
@@ -8349,12 +6124,6 @@ class KnowledgeStore:
                     "WHERE gene_id = ?",
                     (gene_id,),
                 )
-        # Document moved hot → cold — both tier caches (and the
-        # sema-vectorless auto-gate flags) are now stale.
-        self.invalidate_sema_cache()
-        self.invalidate_cold_sema_cache()
-        # Stage 2: hot/cold transitions change the dense matrix membership too.
-        self._invalidate_dense_matrix()
         log.debug("Moved gene %s to HETEROCHROMATIN (non-destructive)", gene_id)
         return True
 
@@ -8461,11 +6230,6 @@ class KnowledgeStore:
                 raise
 
         if deleted:
-            # Tier caches (and the sema-vectorless auto-gate flags) indexed
-            # the dead gene.
-            self.invalidate_sema_cache()
-            self.invalidate_cold_sema_cache()
-            self._invalidate_dense_matrix()
             self._invalidate_corpus_size()
             log.debug("Deleted gene %s (+ index, symbol, and edge rows)", gene_id)
         return deleted
@@ -8711,8 +6475,6 @@ class KnowledgeStore:
     # method-name surface moved.
     upsert_gene              = upsert_doc
     query_genes              = query_docs
-    query_genes_ann          = query_docs_ann
-    query_genes_dense_recall = query_docs_dense_recall
     get_gene                 = get_doc
 
 

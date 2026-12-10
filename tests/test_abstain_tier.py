@@ -61,7 +61,9 @@ def test_env_truthy_unset_is_false(monkeypatch):
 def abstain_manager():
     """Manager with mock backend + in-memory genome + abstain on.
 
-    Pinned to fusion_mode="additive": the tests built on this fixture
+    Labelled with the additive score scale (``_fusion_mode = "additive"``,
+    the label the sharded adapter publishes since additive fusion itself
+    was removed in #593 PR F): the tests built on this fixture
     assert the additive-scale gate contract (absolute 2.5 floor, legacy
     top/mean ratio with the 1.8 threshold, strict-< boundaries). Since
     the 2026-07-06 rrf default flip the shipped gate is ratio-only with
@@ -73,9 +75,9 @@ def abstain_manager():
         budget=BudgetConfig(max_genes_per_turn=12, abstain_enabled=True),
         genome=GenomeConfig(path=":memory:", cold_start_threshold=5),
         classifier=ClassifierConfig(enabled=False),
-        retrieval=RetrievalConfig(fusion_mode="additive"),
     )
     mgr = CymatixContextManager(cfg)
+    mgr.genome._fusion_mode = "additive"
     mgr.ribosome.backend = MockCompressorBackend()
     yield mgr
     mgr.close()

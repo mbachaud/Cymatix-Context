@@ -902,7 +902,7 @@ class LazyRibosome:
 # Metadata keys the ingest seam recognizes as caller-supplied tag lists.
 # Structured sources (OKF frontmatter, future adapters) pass these through
 # `ingest(metadata=...)` and they merge additively with tagger output — the
-# resulting rows in promoter_index / genes_fts / path_key_index are
+# resulting rows in promoter_index / genes_fts are
 # indistinguishable from tagger-produced tags.
 _CALLER_TAG_KEYS = ("domains", "entities", "key_values")
 
@@ -959,17 +959,15 @@ def _tag_pass(
     source_path: Optional[str],
     tagger: Any,
     ribosome: Any,
-    sema_vectors: Optional[list] = None,
-    dense_vectors: Optional[list] = None,
 ) -> List[tuple]:
     """Pass 1 of ingest: tag every strand of one document into a Gene, no writes.
 
     ``tagger`` is the ``CpuTagger`` (``None`` = use ``ribosome.encode``).
-    Returns ``[(strand, gene, dense_vec)]``. Shared by ``ingest`` and the
+    Returns ``[(strand, gene)]``. Shared by ``ingest`` and the
     ``ingest_many`` workers so both produce the same documents.
     """
     total_strands = len(strands)
-    prepared: List[tuple] = []  # (strand, gene, dense_vec)
+    prepared: List[tuple] = []  # (strand, gene)
     for i, strand in enumerate(strands):
         if tagger is not None:
             gene = tagger.pack(
@@ -1014,20 +1012,7 @@ def _tag_pass(
                 observed_at=gene.observed_at,
                 content_type=content_type,
             )
-        # Attach ΣĒMA vector
-        if sema_vectors is not None and i < len(sema_vectors):
-            gene.embedding = sema_vectors[i]
-
-        # Tier-0 PR-1 (2026-05-16): hand the precomputed BGE-M3 dense
-        # vector to upsert_doc so it persists embedding_dense_v2 without
-        # re-encoding per strand. None when dense-on-ingest is disabled
-        # or the batch encode failed — upsert_doc then stores NULL.
-        dense_vec = (
-            dense_vectors[i]
-            if dense_vectors is not None and i < len(dense_vectors)
-            else None
-        )
-        prepared.append((strand, gene, dense_vec))
+        prepared.append((strand, gene))
     return prepared
 
 
@@ -1108,24 +1093,26 @@ class CymatixContextManager:
     def __init__(self, config: CymatixConfig):
         self.config = config
 
-        # Encoder daemon (Fork 1 slice 1). Backends never import config, so
-        # the manager is the one fan-out point that hands them the configured
-        # URL; env CYMATIX_ENCODER_URL still wins over it inside the client.
-        # Empty (the default) means every encoder seam stays in-process,
-        # byte-identical to the pre-daemon path. The getattr is defensive for
-        # tests that build partial config objects.
+        # Remote rerank server ([encoder_daemon] url, e.g. native/rerank-daemon).
+        # Backends never import config, so the manager hands the configured
+        # URL to the client; env CYMATIX_ENCODER_URL still wins over it inside
+        # the client. Empty (the default) scores rerank in-process. The
+        # getattr is defensive for tests that build partial config objects.
         from .backends import encoder_client
         from .config import EncoderDaemonConfig as _EncoderDaemonConfig
         encoder_client.configure(
             getattr(config, "encoder_daemon", _EncoderDaemonConfig()).url
         )
 
-        # Blend-layer mode (Issue #255 / audit §4 item 5). "legacy" is
-        # byte-identical to the shipped additive blend. Validated first so a
-        # typo in cymatix.toml fails fast — before any genome construction —
-        # mirroring the store's rerank_combinator guard.
+        # Blend-layer mode (Issue #255 / audit item 5). Validated first so a
+        # typo in cymatix.toml fails fast, before any genome construction,
+        # mirroring the store's rerank_combinator guard. "legacy" was
+        # removed in #593 PR F: config load warns once and it runs as the
+        # default, scale_relative.
         from .scoring.blend import VALID_BLEND_MODES as _VALID_BLEND_MODES
         self._blend_mode = config.retrieval.blend_mode
+        if self._blend_mode == "legacy":
+            self._blend_mode = "scale_relative"
         if self._blend_mode not in _VALID_BLEND_MODES:
             raise ValueError(
                 "[retrieval] blend_mode must be one of "
@@ -1153,60 +1140,11 @@ class CymatixContextManager:
             _metrics_path = _genome_path.parent / "metrics.json"
         self.token_counter: TokenCounter = TokenCounter(persist_path=_metrics_path)
 
-        # ΣĒMA codec (optional — requires sentence-transformers).
-        # #219 slice 2: armed lazily by default ([hardware] lazy_encoders).
-        # A serving process that never touches a semantic path no longer
-        # pays the MiniLM load at boot (part of the 20.3 GB-RSS eager
-        # stack); the first encode constructs the model under a
-        # double-checked lock. lazy_encoders = false restores the
-        # pre-slice eager warmup so first-query latency is paid at boot.
-        self._sema_codec = None
+        # #219 slice 2: heavy encoders are armed lazily by default
+        # ([hardware] lazy_encoders). The SEMA/MiniLM codec that used to be
+        # built here was removed in #593; new documents get no
+        # gene.embedding and TCM uses its text-derived fallback.
         self._lazy_encoders = bool(getattr(config.hardware, "lazy_encoders", True))
-        # Issue #227: gate ingest-time SEMA on an explicit knob (default True).
-        # When false, the SEMA codec is never constructed, so MiniLM is not
-        # loaded (no per-worker OOM in lexical / multi-worker bench runs);
-        # gene.embedding stays unset and TCM uses its text-derived fallback.
-        self._sema_embed_on_ingest = bool(
-            getattr(config.ingestion, "sema_embed_on_ingest", True)
-        )
-        try:
-            from .backends.sema import LazySemaCodec, sema_available
-            # Fork 1 slice 1: with a daemon URL active the daemon owns MiniLM,
-            # so sentence-transformers need not be installed here; without one
-            # the availability probe gates construction exactly as before.
-            _encoder_url = encoder_client.active_url()
-            if self._sema_embed_on_ingest and (_encoder_url or sema_available()):
-                if _encoder_url:
-                    self._sema_codec = encoder_client.RemoteSemaCodec(
-                        model_name=self.config.ingestion.sema_model,
-                        url=_encoder_url,
-                    )
-                else:
-                    self._sema_codec = LazySemaCodec(
-                        model_name=self.config.ingestion.sema_model)  # #207 item 1
-                if self._lazy_encoders:
-                    log.info(
-                        "ΣĒMA codec armed (lazy) — model loads on first semantic call"
-                    )
-                else:
-                    self._sema_codec.warm()
-                    log.info("ΣĒMA codec loaded — semantic retrieval enabled")
-            elif not self._sema_embed_on_ingest:
-                log.info("SEMA off — [ingestion] sema_embed_on_ingest=false (#227)")
-            else:
-                log.info("sentence-transformers not installed — ΣĒMA disabled")
-        except ImportError:
-            log.info("sentence-transformers not installed — ΣĒMA disabled")
-        except Exception:
-            self._sema_codec = None
-            log.warning("ΣĒMA codec failed to load", exc_info=True)
-
-        # BGE-M3 dense codec (Tier-0 PR-1, 2026-05-16). Lazy-loaded on the
-        # first ingest when [ingestion] dense_embed_on_ingest is true, so a
-        # manager that never ingests (or runs with the knob off) pays no
-        # model-load cost. ingest() batch-encodes all strands of a document
-        # through this and passes each vector to genome.upsert_doc.
-        self._dense_codec = None  # type: ignore[var-annotated]
 
         # KnowledgeStore (SQLite storage) — swapped for a ShardedGenomeAdapter when
         # CYMATIX_USE_SHARDS=1 and the configured path is a routing DB. Writes
@@ -1221,7 +1159,7 @@ class CymatixContextManager:
         from .sharding import build_genome_kwargs, open_read_source
         self.genome = open_read_source(
             genome_path=config.genome.path,
-            **build_genome_kwargs(config, sema_codec=self._sema_codec),
+            **build_genome_kwargs(config),
         )
 
         # WS3: hand the symbol-expansion cap to the genome's co-activation
@@ -1428,13 +1366,6 @@ class CymatixContextManager:
         self._last_shadow_pool: List[Gene] = []
         self._last_shadow_scores: Dict[str, float] = {}
 
-        # Cold-tier retrieval markers (C.2 of B->C, 2026-04-10).
-        # Set by _express() when cold-tier fallthrough actually fires
-        # so the response builder can report cold_tier_used in the
-        # agent metadata. Reset on every build_context call.
-        self._last_cold_tier_used: bool = False
-        self._last_cold_tier_count: int = 0
-
         # Stage 7 (2026-05-08, spec §5) — per-process mtime cache for
         # the freshness gate. Keyed on absolute source path; value is
         # ``(mtime, cached_at)``. Lives on the manager (per-batch
@@ -1442,11 +1373,6 @@ class CymatixContextManager:
         # without touching the DB. TTL defaults to 60s — see
         # ``cymatix_context.freshness.DEFAULT_CACHE_TTL_S``.
         self._mtime_cache: Dict[str, Tuple[float, float]] = {}
-
-        # Stage 7 (spec §6) — last cold-peek refresh_targets so the
-        # /context route can attach them to a MissBlock(reason="cold")
-        # without re-running the cold-tier query. Reset per build.
-        self._last_cold_peek_targets: List[str] = []
 
         # Session buffer -- accumulates query+response pairs for consolidation
         self._session_buffer: List[Tuple[str, str]] = []
@@ -1456,48 +1382,6 @@ class CymatixContextManager:
 
         # Compaction timer
         self._last_compact = time.time()
-
-    # -- Dense codec lazy-loader (Tier-0 PR-1, 2026-05-16) ----------------------
-
-    def _get_dense_codec(self):
-        """Lazy-load the BGE-M3 dense codec for inline ingest encoding.
-
-        Returns the codec, or ``None`` if dense-on-ingest is disabled or the
-        codec cannot be constructed (e.g. sentence-transformers / FlagEmbedding
-        not installed). ingest() treats ``None`` as "skip dense encoding" and
-        the genome stores rows with a NULL ``embedding_dense_v2`` column.
-
-        Goes through ``get_shared_codec`` like KnowledgeStore does (Fork 1
-        slice 1): the private codec this used to construct directly was a
-        second, unshared ~2 GB model in the same process, was pinned to the
-        ctor's "cpu" default even under a CUDA config, and — being outside the
-        shared factory — was the one dense path an encoder daemon could not
-        substitute.
-        """
-        if not self.config.ingestion.dense_embed_on_ingest:
-            return None
-        if self._dense_codec is None:
-            try:
-                from .backends.bgem3_codec import (
-                    get_shared_codec,
-                    shared_dense_codec_enabled,
-                )
-                from .hardware import resolve_layer_device
-                self._dense_codec = get_shared_codec(
-                    dim=self.config.retrieval.dense_embedding_dim,
-                    model_name=self.config.retrieval.dense_model,  # #207
-                    device=resolve_layer_device("dense"),
-                    share=shared_dense_codec_enabled(),
-                )
-                log.info("BGE-M3 dense codec loaded — dense vectors written at ingest")
-            except Exception:
-                log.warning(
-                    "BGE-M3 dense codec failed to load — ingest will store "
-                    "NULL embedding_dense_v2 (backfill later)",
-                    exc_info=True,
-                )
-                return None
-        return self._dense_codec
 
     # -- Ingest: add new content to the knowledge store -------------------------
 
@@ -1529,49 +1413,9 @@ class CymatixContextManager:
         if metadata:
             source_path = metadata.get("path") or metadata.get("source_id")
 
-        # Batch-encode ΣĒMA vectors if codec available. _encode_s accumulates
-        # across BOTH encoder blocks (sema + dense) into the single
-        # encode-if-enabled ingest stage (#372).
+        # _encode_s feeds the encode-if-enabled ingest stage (#372). No
+        # ingest-time encoder is left since #593 removed SEMA, so it is 0.
         _encode_s = 0.0
-        sema_vectors = None
-        if self._sema_codec is not None:
-            _t0 = _time.monotonic()
-            try:
-                texts = [s.content[:1000] for s in strands]  # Cap for encoder
-                sema_vectors = self._sema_codec.encode_batch(texts)
-            except Exception:
-                log.debug("ΣĒMA batch encoding failed, skipping")
-            _encode_s += _time.monotonic() - _t0
-
-        # Batch-encode BGE-M3 dense vectors (Tier-0 PR-1, 2026-05-16). One
-        # codec call for every strand of the document — far cheaper than the
-        # per-strand encode upsert_doc would otherwise do. Bound each passage
-        # to [ingestion] dense_passage_char_cap (#207 — default 2000, byte-
-        # identical to the prior PASSAGE_CHAR_CAP literal; must stay identical
-        # to the query-side and backfill slices) with task="passage" (the
-        # codec contract). Soft-fails: on any error dense_vectors stays None
-        # and upsert_doc stores NULL embedding_dense_v2. Disabled entirely
-        # when the config knob is off (_get_dense_codec returns None). Write
-        # path only — retrieval still gates on [retrieval]
-        # dense_embedding_enabled.
-        dense_vectors = None
-        dense_codec = self._get_dense_codec()
-        if dense_codec is not None:
-            _t0 = _time.monotonic()
-            try:
-                cap = self.config.ingestion.dense_passage_char_cap
-                dense_texts = [s.content[:cap] for s in strands]
-                dense_vectors = dense_codec.encode_batch(
-                    dense_texts, task="passage"
-                )
-            except Exception:
-                log.warning(
-                    "BGE-M3 dense batch encoding failed — strands stored with "
-                    "NULL embedding_dense_v2 (backfill later)",
-                    exc_info=True,
-                )
-                dense_vectors = None
-            _encode_s += _time.monotonic() - _t0
 
         use_cpu = (
             self._cpu_tagger is not None
@@ -1581,8 +1425,7 @@ class CymatixContextManager:
         # ── Pass 1 (tag): pack every strand into a Gene BEFORE any write.
         # Issue #372 restructure — tagging (a CPU-model call per strand) must
         # not run inside the document write transaction below, where it would
-        # hold the store's write lock; same never-encode-under-the-lock rule
-        # as upsert_doc's dense encode. ``ingest_many`` runs this same pass in
+        # hold the store's write lock. ``ingest_many`` runs this same pass in
         # worker processes.
         _t0 = _time.monotonic()
         prepared = _tag_pass(
@@ -1592,8 +1435,6 @@ class CymatixContextManager:
             source_path=source_path,
             tagger=self._cpu_tagger if use_cpu else None,
             ribosome=self.ribosome,
-            sema_vectors=sema_vectors,
-            dense_vectors=dense_vectors,
         )
         _tag_s = _time.monotonic() - _t0
         return self._commit_prepared(
@@ -1615,7 +1456,7 @@ class CymatixContextManager:
     ) -> List[str]:
         """Pass 2 of ``ingest``: write one document's tagged strands in one transaction.
 
-        ``prepared`` is pass 1's ``[(strand, gene, dense_vec)]`` (``_tag_pass``),
+        ``prepared`` is pass 1's ``[(strand, gene)]`` (``_tag_pass``),
         from this process or from an ``ingest_many`` worker.
         """
         _chunk_s, _encode_s, _tag_s, _commit_c0 = chunk_s, encode_s, tag_s, commit_c0
@@ -1637,14 +1478,14 @@ class CymatixContextManager:
         _t0 = _time.monotonic()
         _upsert_s = 0.0
         with _txn:
-            for strand, gene, dense_vec in prepared:
+            for strand, gene in prepared:
                 # Density gate now lives in genome.upsert_doc() itself so that
                 # bulk ingest scripts (ingest_steam.py, ingest_all.py, etc.)
                 # that call upsert_gene directly also respect it. The gate
                 # reads the final lifecycle tier back onto the document object
                 # and sets compression_tier accordingly during the INSERT.
                 # See cymatix_context/genome.py:apply_density_gate for the logic.
-                gid = self.genome.upsert_doc(gene, embedding_dense_v2=dense_vec)
+                gid = self.genome.upsert_doc(gene)
                 gene_ids.append(gid)
 
                 # WS2: stash this chunk's symbols (set on the strand metadata by the
@@ -1653,13 +1494,10 @@ class CymatixContextManager:
                 if _sm.get("defs") or _sm.get("refs"):
                     chunk_syms.append((gid, _sm.get("defs", []), _sm.get("refs", [])))
 
-                # If the gate demoted the document to heterochromatin, the content
-                # column is still populated — compress_to_heterochromatin()
-                # drops it and strips SPLADE/FTS indices. Run this post-insert
-                # for consistency with the historical behavior.
-                if gene.chromatin == ChromatinState.HETEROCHROMATIN and gene.embedding is not None:
-                    self.genome.compress_to_heterochromatin(gid)
-                elif gene.chromatin == ChromatinState.EUCHROMATIN:
+                # A heterochromatin demotion used to be compressed here only
+                # when the gene carried a SEMA vector; ingest writes none
+                # since #593, so that branch (already dead at defaults) is gone.
+                if gene.chromatin == ChromatinState.EUCHROMATIN:
                     self.genome.compress_to_euchromatin(gid)
 
             # Layered fingerprints: create a parent document when a file chunks
@@ -1828,15 +1666,11 @@ class CymatixContextManager:
         """Whether ``ingest_many`` may tag in worker processes.
 
         Needs the CPU tagger backend (deterministic, so workers produce the
-        same documents) and no ingest-time encoder: the ΣĒMA and dense codecs
-        are per-process models, and loading one per worker is not the trade
-        this path makes. Otherwise ``ingest_many`` stays serial.
+        same documents). Otherwise ``ingest_many`` stays serial.
         """
         return (
             self._cpu_tagger is not None
             and self.config.ingestion.backend in ("cpu", "hybrid")
-            and self._sema_codec is None
-            and self._get_dense_codec() is None
         )
 
     def ingest_many(
@@ -2062,29 +1896,22 @@ class CymatixContextManager:
                 name raises ``ProfileError``.
             downstream_model: optional model name from the proxy request,
                 used for per-request MoE/small-model detection.
-            include_cold: per-request override for cold-tier retrieval.
-                ``None`` (default) honors the ``[context] cold_tier_enabled``
-                config flag in cymatix.toml. ``True`` forces cold-tier on,
-                ``False`` forces it off. Plumbed from the /context endpoint's
-                ``include_cold`` body parameter.
+            include_cold: accepted for compatibility and ignored. The cold
+                tier searched by SEMA vector and was removed with SEMA in
+                #593 (last tree with it: tag tombstone/encoders-v0.13.1).
             session_context: optional dict carrying the caller's working
                 context — typically ``{"active_project": "cymatix-context",
                 "active_files": ["cymatix_context/genome.py", ...]}``. The
                 path-tokens of these are appended to the entity list so
-                the path_key_index tier in ``query_genes`` can fire on
-                compound (project, key) pairs even when the user's natural
-                query doesn't restate the project name. This is the
+                the tag and lexical tiers can match the project even when
+                the user's natural query doesn't restate its name. This is the
                 "implicit THIS project" signal that real users have but
                 synthetic benches lack. None = no session context, which
                 preserves the previous behaviour exactly.
-            query_type: optional per-call retrieval-intent hint (semantic-wiring
-                arm, PRD 2026-06-02). Forwarded to ``_retrieve`` → sharded
-                ``query_docs`` so that ``"semantic"`` + CYMATIX_SEMANTIC_ARM=1
-                broadens routing and scopes the dense weight. ``None`` (default)
-                or any other value with the arm off is inert / byte-identical —
-                production /context callers omit it; the bench injects the
-                needle's ground-truth type for A/B. Mirrors the /fingerprint
-                ``query_type`` thread.
+            query_type: optional per-call retrieval-intent hint. Still accepted
+                and forwarded, but inert: it only drove the BGE-M3
+                semantic-wiring arm (routing broaden + dense weight), removed
+                in #593.
             max_genes: optional per-call cap on assembled documents.
                 ``None`` (default) honors the static ``[budget]
                 max_genes_per_turn`` config. Plumbed from
@@ -2111,7 +1938,6 @@ class CymatixContextManager:
                 window = self._build_context_impl(
                     query,
                     downstream_model=downstream_model,
-                    include_cold=include_cold,
                     session_context=session_context,
                     party_id=party_id,
                     prompt_tokens_hint=prompt_tokens_hint,
@@ -2140,7 +1966,6 @@ class CymatixContextManager:
         self,
         query: str,
         downstream_model: Optional[str] = None,
-        include_cold: Optional[bool] = None,
         session_context: Optional[Dict] = None,
         party_id: Optional[str] = None,
         prompt_tokens_hint: Optional[int] = None,
@@ -2223,13 +2048,6 @@ class CymatixContextManager:
         else:
             effective_decoder_prompt = self._decoder_prompt
             override_applied = False
-
-        # Reset per-call cold-tier markers (set by _express when cold fires)
-        self._last_cold_tier_used = False
-        self._last_cold_tier_count = 0
-        # Stage 7 (spec §6): reset per-build cold-peek state so a
-        # previous query's refresh_targets cannot bleed into this one.
-        self._last_cold_peek_targets = []
 
         if max_genes is None:
             max_genes = self.config.budget.max_genes_per_turn
@@ -2346,7 +2164,7 @@ class CymatixContextManager:
             if len(_sub_queries) == 1:
                 candidates = self._retrieve(
                     domains, entities, max_genes,
-                    query_text=_sub_queries[0], include_cold=include_cold,
+                    query_text=_sub_queries[0],
                     party_id=party_id, read_only=read_only,
                     query_type=query_type,
                     rerank_combinator=_combinator_override,
@@ -2374,7 +2192,7 @@ class CymatixContextManager:
                     eq, d, e = self._prepare_query_signals(sq, session_context)
                     genes = self._retrieve(
                         d, e, max_genes,
-                        query_text=sq, include_cold=include_cold,
+                        query_text=sq,
                         party_id=party_id, read_only=read_only,
                         query_type=query_type,
                         rerank_combinator=_combinator_override,
@@ -3114,13 +2932,6 @@ class CymatixContextManager:
                         epigenetics=_EM(),
                     )
 
-            # Attach ΣĒMA vector to persisted document
-            if self._sema_codec is not None:
-                try:
-                    gene.embedding = self._sema_codec.encode(gene.content[:1000])
-                except Exception:
-                    pass
-
             # Add to pending buffer immediately (before SQLite commit)
             with self._pending_lock:
                 self._pending.append(gene)
@@ -3222,13 +3033,6 @@ class CymatixContextManager:
                 existing_domains = set(gene.promoter.domains)
                 existing_domains.update(["session_memory", "chat_context"])
                 gene.promoter.domains = list(existing_domains)
-
-                # Attach ΣĒMA vector if available
-                if self._sema_codec is not None:
-                    try:
-                        gene.embedding = self._sema_codec.encode(gene.content[:1000])
-                    except Exception:
-                        pass
 
                 gid = self.genome.upsert_doc(gene)
                 gene_ids.append(gid)
@@ -3448,7 +3252,6 @@ class CymatixContextManager:
         entities: List[str],
         max_genes: int,
         query_text: Optional[str] = None,
-        include_cold: Optional[bool] = None,
         party_id: Optional[str] = None,
         use_harmonic: bool = True,
         use_sr: Optional[bool] = None,
@@ -3464,8 +3267,7 @@ class CymatixContextManager:
         per-query combinator override resolved from the stage-0 query
         classifier's class. ``None`` (classifier disabled, empty map, or a class
         not in the map) leaves the store on its global ``rerank_combinator`` —
-        the byte-identical default. Forwarded to BOTH the dense-ANN branch (the
-        dense-on default path) and the plain ``query_docs`` branch; on the
+        the byte-identical default. Forwarded to ``query_docs``; on the
         sharded ``query_docs`` path it rides through to each shard's own
         combinator via the router's verbatim ``**kwargs`` fan-out.
 
@@ -3473,35 +3275,21 @@ class CymatixContextManager:
         rerank on/off override resolved from the same stage-0 classifier
         class via ``resolve_class_flag`` / ``[retrieval] rerank_enabled_by_class``.
         ``None`` leaves the store on its global ``rerank_enabled`` — the
-        byte-identical default. Forwarded to the dense-ANN branch as
-        ``query_docs_ann(..., rerank_override=...)`` and to the plain
-        ``query_docs`` branch as ``query_docs(..., query_text=query_text,
-        rerank_override=...)`` — ``query_text`` must accompany it there since
-        Task 5's lex-path rerank seam only fires when ``query_text`` is
-        supplied.
+        byte-identical default. Forwarded as ``query_docs(...,
+        query_text=query_text, rerank_override=...)`` — ``query_text`` must
+        accompany it since Task 5's lex-path rerank seam only fires when
+        ``query_text`` is supplied.
 
-        ``query_type`` (semantic-wiring arm, PRD 2026-06-02) is forwarded to the
-        sharded ``query_docs`` path so the router can broaden routing and the
-        per-shard merge can scope the dense weight when it is "semantic" and
-        CYMATIX_SEMANTIC_ARM=1. Defaults to None (arm inert). The dense-ANN solo
-        branch is intentionally NOT threaded — the arm is sharded-only.
+        ``query_type`` is still forwarded to ``query_docs``, which ignores it:
+        it only drove the BGE-M3 semantic-wiring arm, removed in #593.
 
         Parameters
         ----------
         domains, entities, max_genes:
             Standard hot-tier retrieval inputs.
         query_text : str, optional
-            Original natural-language query. Required if cold-tier
-            fallthrough fires (used by ``Genome.query_cold_tier`` to
-            encode the SEMA query vector). Defaults to None — when None,
-            cold-tier is skipped even if config-enabled.
-        include_cold : bool, optional
-            Per-call override of the ``[context] cold_tier_enabled``
-            flag in cymatix.toml. ``None`` (default) uses the config flag,
-            ``True`` forces cold-tier on, ``False`` forces it off.
-            Plumbed from the /context endpoint's ``include_cold`` body
-            parameter so callers can opt in/out per request without
-            touching the config file.
+            Original natural-language query, forwarded to ``query_docs``
+            for its lex-path rerank seam.
         party_id : str, optional
             Caller's party identity. When provided, ``query_genes``
             excludes documents attributed to OTHER parties (cross-party
@@ -3514,39 +3302,21 @@ class CymatixContextManager:
 
         # ── Hot-tier retrieval (lifecycle tier < HETEROCHROMATIN) ────────────
         try:
-            if self.genome._dense_embedding_enabled and query_text:
-                # Step 4: ANN threshold path — uses BGE-M3 dense vectors to
-                # dynamically gate the candidate count by similarity threshold.
-                candidates = self.genome.query_docs_ann(
-                    query=query_text,
-                    domains=domains,
-                    entities=entities,
-                    max_genes=max_genes,
-                    party_id=party_id,
-                    use_harmonic=use_harmonic,
-                    use_sr=use_sr,
-                    use_entity_graph=self.genome._entity_graph_retrieval_enabled,
-                    read_only=read_only,
-                    rerank_combinator=rerank_combinator,
-                    rerank_override=rerank_override,
-                    query_scope=query_scope,
-                )
-            else:
-                candidates = self.genome.query_docs(
-                    domains,
-                    entities,
-                    max_genes=max_genes,
-                    party_id=party_id,
-                    use_harmonic=use_harmonic,
-                    use_sr=use_sr,
-                    use_entity_graph=self.genome._entity_graph_retrieval_enabled,
-                    read_only=read_only,
-                    query_type=query_type,
-                    rerank_combinator=rerank_combinator,
-                    query_text=query_text,
-                    rerank_override=rerank_override,
-                    query_scope=query_scope,
-                )
+            candidates = self.genome.query_docs(
+                domains,
+                entities,
+                max_genes=max_genes,
+                party_id=party_id,
+                use_harmonic=use_harmonic,
+                use_sr=use_sr,
+                use_entity_graph=self.genome._entity_graph_retrieval_enabled,
+                read_only=read_only,
+                query_type=query_type,
+                rerank_combinator=rerank_combinator,
+                query_text=query_text,
+                rerank_override=rerank_override,
+                query_scope=query_scope,
+            )
         except PromoterMismatch:
             pass
 
@@ -3572,54 +3342,8 @@ class CymatixContextManager:
                 seen.add(g.gene_id)
                 deduped.append(g)
 
-        # ── Cold-tier fallthrough (C.2 of B→C, opt-in) ──────────────────
-        # When cold-tier is enabled, consult heterochromatin documents via
-        # SEMA cosine similarity. Cold documents still hold their content
-        # thanks to C.1's non-destructive demotion.
-        #
-        # Trigger semantics:
-        #   include_cold=True (explicit override): ALWAYS try cold-tier,
-        #     regardless of min_hot_genes. The caller has explicitly asked
-        #     for cold-tier results — honor that even when hot returned
-        #     some (possibly wrong) candidates. Cold-tier results are
-        #     still subject to the SEMA cosine threshold; this just
-        #     bypasses the "hot-was-empty" gate.
-        #   include_cold=None (config-driven): consult cold-tier only when
-        #     hot returns ≤ cold_tier_min_hot_genes. This is the auto-
-        #     fallthrough mode for production traffic — fire cold only
-        #     when hot is actually thin.
-        #   include_cold=False: never fire cold-tier (overrides config).
-        ctx_cfg = getattr(self.config, "context", None)
-        cold_enabled = (
-            include_cold
-            if include_cold is not None
-            else (bool(ctx_cfg.cold_tier_enabled) if ctx_cfg is not None else False)
-        )
-        if cold_enabled and query_text:
-            explicit_override = include_cold is True
-            min_hot = ctx_cfg.cold_tier_min_hot_genes if ctx_cfg is not None else 0
-            should_fire = explicit_override or len(deduped) <= min_hot
-            if should_fire:
-                k = ctx_cfg.cold_tier_k if ctx_cfg is not None else 3
-                min_cos = ctx_cfg.cold_tier_min_cosine if ctx_cfg is not None else 0.25
-                try:
-                    cold_genes = self.genome.query_cold_tier(
-                        query_text=query_text,
-                        k=k,
-                        min_cosine=min_cos,
-                        query_scope=query_scope,
-                    )
-                    for cg in cold_genes:
-                        if cg.gene_id not in seen:
-                            seen.add(cg.gene_id)
-                            deduped.append(cg)
-                    if cold_genes:
-                        # Mark on the manager so the response builder can
-                        # report cold_tier_used in the agent metadata
-                        self._last_cold_tier_used = True
-                        self._last_cold_tier_count = len(cold_genes)
-                except Exception:
-                    log.warning("cold-tier retrieval failed", exc_info=True)
+        # The opt-in cold-tier fallthrough (heterochromatin by SEMA cosine)
+        # was removed with SEMA in #593.
 
         return deduped[:max_genes * 2]
 
@@ -4396,7 +4120,7 @@ class CymatixContextManager:
                 all_tags.update(e.lower() for e in g.promoter.entities)
                 if g.key_values:
                     all_tags.update(kv.lower() for kv in g.key_values)
-                # Content presence check (for FTS5/SPLADE-found documents)
+                # Content presence check (for FTS5-found documents)
                 all_content_lower += " " + (g.content[:2000] or "").lower()
             for term in query_terms:
                 t = term.lower()
@@ -4623,63 +4347,6 @@ class CymatixContextManager:
             freshness_top1=round(freshness_top1, 4),
             freshness_weighted=round(freshness_weighted, 4),
         )
-
-    # -- Stage 7: cold-tier peek + freshness pipeline ------------------
-
-    def _cold_tier_peek(
-        self,
-        query: str,
-        *,
-        k: int = 3,
-        min_cosine: float = 0.4,
-        query_scope: Optional[Any] = None,
-    ) -> List[str]:
-        """Stage 7 (spec §6) — surface heterochromatin SEMA hits as
-        ``refresh_targets`` so the agent can re-ingest archived sources.
-
-        Trigger contract (caller's responsibility): only invoke this
-        when the hot tier returned thin results AND the corpus health
-        is not "abstain". This helper is idempotent — it does NOT
-        mutate ``last_cold_tier_used`` markers or promote any documents.
-
-        Threshold default of 0.4 is tighter than ``query_cold_tier``'s
-        own default (0.15) because cold peek competes with
-        ``MissBlock(reason="sparse")``: we want it firing only on real
-        archived hits, not on every weak SEMA neighbor.
-
-        Returns:
-          List of refresh targets — one ``source_id`` per cold document
-          returned, deduped while preserving order. Empty list when
-          the SEMA codec is unavailable, the cold-tier index is
-          empty, or no match clears ``min_cosine``.
-        """
-        try:
-            cold_hits = self.genome.query_cold_tier(
-                query, k=k, min_cosine=min_cosine, query_scope=query_scope,
-            )
-        except Exception:
-            log.debug("_cold_tier_peek: query_cold_tier failed", exc_info=True)
-            return []
-        if not cold_hits:
-            return []
-
-        seen: set[str] = set()
-        targets: List[str] = []
-        for g in cold_hits:
-            # spec §6: prefer source_path under signals, then fall
-            # through to source_id. Path-shaped string is what the
-            # agent will re-read.
-            src = (
-                getattr(getattr(g, "epigenetics", None), "source_path", None)
-                or getattr(g, "source_id", None)
-            )
-            if not src:
-                continue
-            if src in seen:
-                continue
-            seen.add(src)
-            targets.append(str(src))
-        return targets
 
     # -- Internal: compaction ------------------------------------------
 

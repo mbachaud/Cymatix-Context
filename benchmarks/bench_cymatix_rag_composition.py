@@ -53,7 +53,7 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import httpx  # noqa: E402
-from cymatix_context.backends.sema_codec import decode_embedding  # noqa: E402
+from cymatix_context.embedding_blob import decode_embedding  # noqa: E402
 from cymatix_context.retrieval.lexical_rescue import (  # noqa: E402
     lexical_rescue_sources,
     merge_source_ids,
@@ -225,12 +225,9 @@ _SEMA_CODEC = None
 
 
 def _get_sema_codec():
-    """Lazy-load the SemaCodec. First call may download MiniLM weights."""
-    global _SEMA_CODEC
-    if _SEMA_CODEC is None:
-        from cymatix_context.backends.sema import SemaCodec
-        _SEMA_CODEC = SemaCodec()
-    return _SEMA_CODEC
+    """The SEMA codec was removed in #593 (last tree with it: tag
+    tombstone/encoders-v0.13.1), so Cell B reports itself unavailable."""
+    raise RuntimeError("SEMA was removed in #593")
 
 
 def _cosine(a: "list[float]", b: "list[float]") -> float:

@@ -22,11 +22,10 @@ Aggregate across needles:
     or ceiling (IDF_CLIP_HI=3.0)
   - median (wrong_top_corrected - gold_corrected) gap
 
-No server, no network, no GPU. The sharded adapter does not load the dense
-codec at the adapter level (each shard handles its own lexical scoring), and
-this harness passes ``sema_codec=None`` and leaves dense default-off, so the
-lexical cross-shard scoring under test is exercised exactly as the server's
-default sharded config exercises it.
+No server, no network, no GPU: no encoder is left to load (dense, SPLADE
+and SEMA were removed in #593), so the lexical cross-shard scoring under
+test is exercised exactly as the server's default sharded config
+exercises it.
 
 CLI
 ---
@@ -87,17 +86,13 @@ def _genome_kwargs_from_config(config: Any) -> Dict[str, Any]:
     """Build the retrieval-affecting kwargs the server forwards to each shard.
 
     Mirrors ``CymatixContextManager.__init__``'s ``open_read_source`` call
-    (context_manager.py ~530) for the keys that drive scoring/fusion, but
-    forces ``sema_codec=None`` and leaves dense default-off so no model is
-    loaded (no-GPU constraint). The cross-shard lexical scoring under test
-    is unaffected by these two omissions.
+    (context_manager.py ~530) for the keys that drive scoring/fusion. No
+    model is loaded: dense, SPLADE and SEMA were removed in #593.
     """
     r = config.retrieval
     ing = config.ingestion
     kwargs: Dict[str, Any] = {
         "synonym_map": getattr(config, "synonym_map", None),
-        "sema_codec": None,  # no model load
-        "splade_enabled": getattr(ing, "splade_enabled", False),
         "entity_graph": getattr(ing, "entity_graph", False),
         "sr_enabled": getattr(r, "sr_enabled", False),
         "sr_gamma": getattr(r, "sr_gamma", 0.85),
@@ -109,9 +104,6 @@ def _genome_kwargs_from_config(config: Any) -> Dict[str, Any]:
         "entity_graph_retrieval_enabled": getattr(
             r, "entity_graph_retrieval_enabled", False
         ),
-        # dense left default-off (no GPU); the bug is in lexical cross-shard
-        # scoring, and the server's default sharded config runs dense off too.
-        "dense_embedding_enabled": False,
     }
     # Optional scoring weights / knobs — pass through only if present so a
     # config schema drift doesn't crash the harness.
@@ -120,7 +112,7 @@ def _genome_kwargs_from_config(config: Any) -> Dict[str, Any]:
         "bm25_shortlist_enabled", "bm25_shortlist_size",
         "bm25_prefilter_enabled", "bm25_prefilter_size",
         "rrf_k", "fts5_weight", "tag_exact_weight", "tag_prefix_weight",
-        "sema_cold_weight", "lex_anchor_weight", "harmonic_weight",
+        "lex_anchor_weight", "harmonic_weight",
         "entity_graph_weight",
     ):
         if hasattr(r, opt):

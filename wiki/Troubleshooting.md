@@ -34,17 +34,17 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   'tree_sitter'`, or `cannot import name 'CpuTagger'`.
 - **Fix.** The base wheel ships only the proxy spine; encoders, taggers,
   launcher, and codec live behind extras. Install the set that matches your
-  deployment — `pip install -e ".[embeddings,cpu]"` (lean),
-  `".[embeddings,cpu,launcher,launcher-tray]"` (desktop), or `".[all]"` — and
+  deployment — `pip install -e ".[cpu,plr]"` (lean),
+  `".[cpu,plr,launcher,launcher-tray]"` (desktop), or `".[all]"` — and
   restart. The `cpu` extra and `python -m spacy download en_core_web_sm` are
   needed only with `[ingestion] tagger_impl = "spacy"`, or on 0.13.1 and
   earlier, where spaCy is the only tagger. Verify with
   `python -c "import cymatix_context; print(cymatix_context.CpuTagger)"`. On
   0.13.1 and earlier a `None` means `spacy` or the pipeline is missing; from
   0.13.2 the class imports without spaCy, so a `None` points at another
-  import failure in the server log. Note the proxy itself wants
-  `embeddings` for the SEMA cache even though the neural retrieval tiers are
-  default-off, which is why the lean set includes it.
+  import failure in the server log. On 0.13.1 and earlier the proxy also
+  wanted `embeddings` for the SEMA cache; SEMA was removed after 0.13.1
+  (#593), so that reason is gone.
 
 ### `cymatix.toml` is malformed
 
@@ -148,18 +148,18 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   unchanged on disk is verified, a changed one needs refresh, and one that is
   not on this disk is unknown (`stale_risk`) rather than stale.
 
-### Dense recall returns nothing
+### "dense_embedding_enabled has been removed" warning
 
-- **Symptom.** The log warns once
-  `embedding_dense_v2 coverage is empty; dense recall disabled`, and
-  needle-bench retrieval rate stays low.
-- **Fix.** First check whether you meant to be running dense at all — it is
-  **default-off since 2026-08-15** and ingest-time dense writes are off since
-  2026-08-19, so this is expected behavior at shipped defaults. If you have
-  deliberately set `[retrieval] dense_embedding_enabled = true`, the
-  `embedding_dense_v2` column must be populated: stop cymatix, snapshot-copy
-  the store, run `python scripts/backfill_bgem3_v2.py <copy>` until it reports
-  `coverage=100.00%`, then hot-swap it in.
+- **Symptom.** The log warns once that `retrieval.dense_embedding_enabled` (or
+  `ingestion.dense_embed_on_ingest`) has been removed and is ignored, and
+  `/admin/config-dump` lists it under `deprecated_knobs_set`.
+- **Fix.** Delete the key from `cymatix.toml`. BGE-M3 dense retrieval was
+  removed after 0.13.1
+  ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); it had been
+  off by default since 2026-08-15. A config that sets one of the deleted dense
+  or ANN tuning keys (`dense_model`, `ann_threshold_mode`, ...) gets the
+  loader's "Unknown keys" warning instead. To run dense again, use 0.13.1 or
+  tag `tombstone/encoders-v0.13.1`.
 
 ### `GET /trace/{packet_id}` returns 404
 
@@ -191,7 +191,7 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
 - **Symptom.** `Could not find a version that satisfies the requirement
   torch`, `Failed building wheel for pystray`, or an import-time segfault.
 - **Fix.** Build a venv on 3.12 or 3.13 and reinstall. If you must stay on
-  3.14, install only `".[embeddings,cpu]"` — the proxy and CPU encoders work,
+  3.14, install only `".[cpu,plr]"` — the proxy and CPU encoders work,
   the tray and the DeBERTa backend do not.
 
 ### Tray icon missing on Linux or macOS
@@ -258,8 +258,8 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   auto-creates on first use.
 - **Fusion mode.** The default is `"rrf"` (since 2026-07-06; +12pp
   gold-document delivery over additive on the hardest internal bed, 0.74 vs
-  0.62). `"additive"` remains as the legacy accumulator and is scheduled for
-  condition-gated removal. Under RRF the abstain gates run ratio-only —
+  0.62). The legacy additive accumulator was removed after 0.13.1 (#593);
+  `"additive"` still parses, warns once and runs RRF. Under RRF the abstain gates run ratio-only —
   the absolute floors were calibrated for additive.
 - **Sharded corpora.** The sharded adapter trails the unsharded engine by
   ~31pp recall@10 on the xl bed (dense recall and co-activation are not yet at

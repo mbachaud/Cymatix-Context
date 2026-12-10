@@ -84,9 +84,7 @@ SEEDED_IDS = [f"ckptgene{i:08d}" for i in range(capture.SEEDED_GENE_COUNT)]
 
 @pytest.fixture(autouse=True)
 def _scrub_gate(monkeypatch):
-    """Copy of the env-scrubbing idiom at tests/test_encoder_daemon.py:53.
-
-    An ambient CYMATIX_BENCH_RANK_HASH in the operator's shell must not be
+    """Env-scrubbing idiom: an ambient CYMATIX_BENCH_RANK_HASH in the operator's shell must not be
     able to green a gate-off leg, so every case starts from a scrubbed
     environment and opts in explicitly.
     """

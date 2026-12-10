@@ -699,9 +699,10 @@ def _create_gene_relations(cur: sqlite3.Cursor) -> None:
         "CREATE INDEX IF NOT EXISTS idx_gene_relations_rel_a "
         "ON gene_relations(relation, gene_id_a)"
     )
-    # W2.1 (2026-08-28): reverse adjacency for the COVER walk
-    # (retrieval/cover_walk.py) — in-edge lookups (gene_id_b -> a) are
-    # full-table scans without this on 8.5M-row beds. Existing beds:
+    # W2.1 (2026-08-28): reverse adjacency, built for the COVER walk
+    # (removed in #593 PR E; kept so new stores keep the same schema).
+    # In-edge lookups (gene_id_b -> a) are full-table scans without it
+    # on 8.5M-row beds. Existing beds:
     # scripts/add_gene_relations_reverse_index.py (idempotent).
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_gene_relations_rel_b "
@@ -1042,11 +1043,10 @@ def _create_fts5(cur: sqlite3.Cursor, conn: sqlite3.Connection) -> bool:
                 )
 
         # fts5vocab "instance" shadow over genes_fts — one row per
-        # (term, doc, col, offset) occurrence. Used by
-        # KnowledgeStore.rescore_lexical_global_idf (#182) to read per-doc
-        # term frequency + doc length for the cross-shard global-IDF
-        # BM25 re-score. Zero storage (a view over the FTS index); created
-        # here so the read-time rescore never has to write. Idempotent.
+        # (term, doc, col, offset) occurrence. Built for the cross-shard
+        # global-IDF BM25 re-score (#182), which was removed in #593 PR F;
+        # kept so new stores keep the same schema. Zero storage (a view
+        # over the FTS index). Idempotent.
         try:
             cur.execute(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS genes_fts_vocab "

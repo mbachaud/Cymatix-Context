@@ -42,14 +42,8 @@ except ImportError:
 
 from .replication import ReplicationManager
 
-# ΣĒMA is optional (requires sentence-transformers)
-try:
-    from .backends.sema import SemaCodec, SemaPrime, PRIMES, PRIME_COUNT
-except ImportError:
-    SemaCodec = None
-    SemaPrime = None
-    PRIMES = None
-    PRIME_COUNT = None
+# SemaCodec / SemaPrime / PRIMES / PRIME_COUNT were removed with SEMA in #593
+# (last tree with them: tag tombstone/encoders-v0.13.1).
 
 
 def create_app(*args, **kwargs):
@@ -85,9 +79,5 @@ __all__ = [
     "FoldingError",
     "TranscriptionError",
     "GenomeFullError",
-    "SemaCodec",
-    "SemaPrime",
-    "PRIMES",
-    "PRIME_COUNT",
     "CpuTagger",
 ]

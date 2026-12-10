@@ -12,7 +12,7 @@ DEFECT-1  Under ``fusion_mode="rrf"`` (the config default), the final
           the re-rank additives carry additive-scale authority bonuses
           (+2.0 source-path, +1.5 domain-primacy, +0.5 recency at
           knowledge_store.py:1562/1570/1580), party +0.5, access-rate
-          <=0.25 and the warm sema_boost.  One authority hit is ~40x the
+          <=0.25 (and, before #593, the warm sema_boost).  One authority hit is ~40x the
           fused signal — the bonuses effectively BECOME the ranking.
 
 DEFECT-2  FIXED in #256: ``KnowledgeStore.__init__`` now defaults
@@ -24,11 +24,10 @@ DEFECT-2  FIXED in #256: ``KnowledgeStore.__init__`` now defaults
 
 Companion unit-level tests: tests/test_fusion_invariance.py.
 Audit doc: docs/research/2026-07-08-scoring-invariance-audit.md.
-Reused harness: tests/test_additive_weight_plumbing.py.
+(The sema_boost damping pin went with SEMA, #593.)
 """
 from __future__ import annotations
 
-import contextlib
 import inspect
 import math
 import time
@@ -42,10 +41,6 @@ from cymatix_context.pipeline.tier_logic import apply_budget_tiers
 from cymatix_context.retrieval import fusion as fusion_mod
 from cymatix_context.schemas import (
     ChromatinState, EpigeneticMarkers, Gene, PromoterTags,
-)
-from tests.test_additive_weight_plumbing import (
-    make_genome as harness_make_genome,
-    run_query as harness_run_query,
 )
 
 # ─── Local corpus helpers ─────────────────────────────────────────────
@@ -200,26 +195,6 @@ class _MonotoneFuser(fusion_mod.Fuser):
         super().add_tier(tier_name, transformed, weight=weight)
 
 
-# ─── SPLADE seam patch (raw tier-score injection, both modes) ─────────
-
-
-@contextlib.contextmanager
-def _patched_splade(hits):
-    """Replace the SPLADE model calls with fixed hits (local variant of
-    the harness patched_splade — we need custom (gid, raw) pairs)."""
-    from cymatix_context.backends import splade_backend
-
-    old_encode = splade_backend.encode
-    old_query = splade_backend.query_splade
-    splade_backend.encode = lambda text, **kw: {}
-    splade_backend.query_splade = lambda conn, sparse, limit=20, **kw: list(hits)
-    try:
-        yield
-    finally:
-        splade_backend.encode = old_encode
-        splade_backend.query_splade = old_query
-
-
 # ═══ INVARIANTS (rrf mode) ════════════════════════════════════════════
 
 
@@ -231,7 +206,7 @@ def test_query_docs_order_invariant_under_monotone_tier_rescale(monkeypatch):
     because DEFECT-1 otherwise mixes additive-scale bonuses into
     final_scores, which are NOT covered by the rank-fusion symmetry.
     """
-    g = _new_store(_invariance_corpus(), fusion_mode="rrf")
+    g = _new_store(_invariance_corpus())
     try:
         base_ranked, base_scores, base_contrib = _run(g)
 
@@ -277,7 +252,7 @@ def test_corpus_scale_preserves_relative_order():
     Under those conditions every tier's internal ranking of the original
     hits is unchanged, hence so is the fused order.
     """
-    g = _new_store(_invariance_corpus(), fusion_mode="rrf")
+    g = _new_store(_invariance_corpus())
     try:
         base_ranked, _, _ = _run(g)
         base_ids = set(base_ranked)
@@ -322,7 +297,7 @@ def test_defect1_authority_bonus_dominates_rrf_ordering():
              source_id="notes/alpha_setup.md"),
     ] + _fillers(4, start=200)
 
-    g = _new_store(docs, fusion_mode="rrf")
+    g = _new_store(docs)
     try:
         ranked, scores, contrib = _run(g)
     finally:
@@ -358,12 +333,11 @@ def test_layer_defaults_agree():
     # now share one fusion default. This is the permanent single-source
     # guard — assert EQUALITY with the config layer, not a literal, so
     # any future default move must touch both layers in the same PR.
+    # #593 PR F: the store takes no fusion_mode any more (RRF only).
     config_default = RetrievalConfig().fusion_mode
-
-    sig_default = inspect.signature(
+    assert "fusion_mode" not in inspect.signature(
         KnowledgeStore.__init__
-    ).parameters["fusion_mode"].default
-    assert sig_default == config_default
+    ).parameters
 
     ks = KnowledgeStore(path=":memory:")
     try:
@@ -384,76 +358,9 @@ def test_layer_defaults_agree():
     assert RetrievalConfig().rrf_k == 20
 
 
-def test_additive_mode_not_rescale_invariant():
-    # Pins that additive fusion is magnitude-coupled (gene_scores +=
-    # raw tier value, knowledge_store.py:2955-2957) so a non-affine
-    # strictly-monotone rescale of ONE tier's raw scores flips the final
-    # ordering — see docs/research/2026-07-08-scoring-invariance-audit.md;
-    # a fix PR must consciously flip this.
-    """Under fusion_mode="additive" the Fuser is built but never queried
-    (knowledge_store.py:2955-2957), so the _MonotoneFuser patch used in
-    the RRF invariance test is provably inert here — itself evidence the
-    additive path never enters rank space.  Instead we apply the monotone
-    transform at the SPLADE seam (raw (gid, score) pairs feeding both the
-    additive accumulator and the Fuser):
-
-        f(x) = sqrt(20*x)   — strictly increasing, non-affine
-
-    Corpus: flip_c is splade-heavy (raw 18 -> additive 3.15), flip_d is
-    splade-light + tag_prefix (raw 6 -> 1.05 + 1.5 = 2.55).  Compressing
-    the splade magnitudes shrinks flip_c's edge below flip_d's tag term:
-    transformed additive gives flip_c 3.320 vs flip_d 3.417 -> ORDER FLIPS.
-    The same seam transform under RRF leaves the ordering unchanged
-    (within-tier ranks are preserved), pinning the asymmetry.
-    """
-    raw_base = [("flip_c", 18.0), ("flip_d", 6.0)]
-
-    def f(x: float) -> float:
-        return math.sqrt(20.0 * x)
-
-    raw_tx = [(gid, f(s)) for gid, s in raw_base]
-    # Transform sanity: strictly monotone -> within-tier order preserved.
-    assert f(6.0) < f(18.0)
-    assert (
-        sorted((gid for gid, s in raw_base), key=dict(raw_base).get)
-        == sorted((gid for gid, s in raw_tx), key=dict(raw_tx).get)
-    )
-
-    def _mk(mode: str) -> Genome:
-        docs = [
-            _doc("flip_c", " ".join(_PAD), ["cyd1", "cyd2", "cyd3"]),
-            _doc("flip_d", " ".join(f"dor{j}w" for j in range(12)),
-                 ["dor1", "dor2", "dor3", "alphabeta"]),
-        ]
-        with _patched_splade([]):  # ingest-time encode patch only
-            return _new_store(docs, fusion_mode=mode, splade_enabled=True)
-
-    # ── additive: the rescale flips the ranking ──
-    g_add = _mk("additive")
-    try:
-        with _patched_splade(raw_base):
-            base_ranked, base_scores, _ = _run(g_add)
-        with _patched_splade(raw_tx):
-            tx_ranked, tx_scores, _ = _run(g_add)
-    finally:
-        g_add.close()
-
-    assert base_ranked == ["flip_c", "flip_d"]
-    assert base_scores["flip_c"] == pytest.approx(3.15)
-    assert base_scores["flip_d"] == pytest.approx(2.55)
-    assert tx_ranked == ["flip_d", "flip_c"]
-    assert tx_ranked != base_ranked  # the pinned non-invariance
-
-    # ── rrf: the SAME seam transform leaves the ordering unchanged ──
-    g_rrf = _mk("rrf")
-    try:
-        with _patched_splade(raw_base):
-            rrf_base_ranked, _, _ = _run(g_rrf)
-        with _patched_splade(raw_tx):
-            rrf_tx_ranked, _, _ = _run(g_rrf)
-    finally:
-        g_rrf.close()
-    assert rrf_tx_ranked == rrf_base_ranked == ["flip_d", "flip_c"]
+# test_additive_mode_not_rescale_invariant injected raw tier scores through
+# the SPLADE seam; it went with SPLADE (#593). The additive accumulator it
+# pinned is itself retired (fusion_mode = "additive", removed in #593 PR F).
 
 
 def test_abstain_floors_bypassed_under_rrf():
@@ -496,72 +403,3 @@ def test_abstain_floors_bypassed_under_rrf():
     assert add_big.budget_tier == "broad"
     assert rrf_big.abstain is False
     assert rrf_big.budget_tier == "broad"
-
-
-def test_sema_boost_damping_inert_under_rrf():
-    # Pins the sema_boost damping formula boost_scale = max(0.5, 1 - top/40)
-    # (knowledge_store.py:2429-2432): its constants are additive-calibrated,
-    # so at RRF fused magnitudes the damping never engages and the boost
-    # lands on final_scores at ~an order of magnitude above the entire
-    # fused budget — see docs/research/2026-07-08-scoring-invariance-audit.md;
-    # a fix PR must consciously flip this.
-    """Two-part pin (the formula constants are inline literals, so part A
-    replicates them with a source-line reference rather than importing):
-
-    A) Formula: for tops on the RRF final-score scale (<= ~0.5, since a
-       doc ranked #1 in every fused tier tops out near sum(weights)/(k+1)
-       ~ 0.4), boost_scale stays >= 0.9875 — within 1.25% of undamped.
-       The 0.5 floor is reached exactly at top == 20.0, which is also the
-       tier's own entry gate (top_score < 20.0, knowledge_store.py:2402):
-       inside the gate the damping factor lives in (0.5, 1.0] and can
-       never counteract the ~40x fused/additive scale mismatch.
-
-    B) Code path (harness corpus, fusion_mode="rrf"): gA's sema_boost
-       tier contribution — a rerank additive summed into final_scores at
-       knowledge_store.py:2928-2931 — exceeds the maximum fused score ANY
-       document could achieve (rank #1 in every tier).
-       NOTE: gene_scores dual-writes identically in both modes, so
-       top_score at the sema stage is additive-scale even under rrf; the
-       damping is computed against a scale the RRF output never sees.
-    """
-    # ── A: formula replication (knowledge_store.py:2429) ──
-    # Drift guard: part A replicates inline literals, so pin them to the
-    # actual source — if the constants change upstream, this test breaks
-    # instead of silently validating its own copy.
-    ks_source = inspect.getsource(KnowledgeStore)
-    assert "boost_scale = max(0.5, 1.0 - top_score / 40.0)" in ks_source
-    assert "top_score < 20.0" in ks_source
-
-    def boost_scale(top: float) -> float:
-        return max(0.5, 1.0 - top / 40.0)
-
-    for rrf_scale_top in (0.0, 0.05, 0.1475, 0.295, 0.5):
-        assert boost_scale(rrf_scale_top) >= 0.9875
-    assert boost_scale(20.0) == 0.5      # floor met exactly at the entry gate
-    assert boost_scale(19.0) > 0.5       # never reached inside the gate
-
-    # ── B: code path ──
-    g = harness_make_genome(fusion_mode="rrf")
-    try:
-        _ranked, _scores, contrib = harness_run_query(g)
-    finally:
-        g.close()
-
-    sema_boost = contrib["gA"]["sema_boost"]
-    # Generous over-bound on any doc's total fused score: sum of ALL
-    # default tier weights (pki 1.0 + filename 4.0 + tag_exact 3.0 +
-    # tag_prefix 1.5 + fts5 3.0 + splade 3.5 + dense 1.0 + sema_cold 3.0 +
-    # lex_anchor 1.5 + harmonic 1.0 + entity_graph 0.5 + sr 1.5 ~ 24.5,
-    # padded to 30) / (k + 1).
-    max_possible_fused = 30.0 / 61.0
-    assert sema_boost > max_possible_fused, (
-        "sema_boost rerank additive no longer dominates the fused scale "
-        f"({sema_boost:.4f} <= {max_possible_fused:.4f})"
-    )
-
-    # Recover the damping factor actually applied: sema_boost = sim * 2.0
-    # * boost_scale, with gA's cosine fixed by the harness FakeSemaCodec
-    # (_vec(0.75, 0.5) vs the unit query vec).
-    sim_gA = 0.75 / math.hypot(0.75, 0.5)
-    observed_scale = sema_boost / (2.0 * sim_gA)
-    assert 0.5 <= observed_scale <= 1.0

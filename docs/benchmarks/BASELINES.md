@@ -1,5 +1,10 @@
 # Benchmark baselines ledger
 
+> **Retired paths (#593).** Rows that ran BGE-M3 dense, SPLADE, SEMA, the
+> cold tier, the COVER walk, PKI, additive fusion or the legacy blend can no
+> longer be reproduced on current builds: those paths were removed after
+> 0.13.1. Reproduce them from tag `tombstone/encoders-v0.13.1`.
+
 One row per measurement campaign. **Rules (from the 2026-08-09 receipt
 invalidations):** compare arms only within their own row; measurement runs
 against a frozen tag, never a moving branch; a receipt without a row here is

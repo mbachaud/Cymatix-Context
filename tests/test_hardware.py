@@ -451,7 +451,7 @@ def test_explicit_mps_on_non_mps_host_falls_back_to_cpu(mock_torch, monkeypatch)
         pytest.param(
             ["RTX 4090"],
             (22.0, 24.0),
-            {"rerank": 64, "splice": 128, "splade": 32, "nli": 32},
+            {"rerank": 64, "splice": 128, "nli": 32},
             id="24gb-cuda-tier",
         ),
         pytest.param(

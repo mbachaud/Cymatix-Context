@@ -257,8 +257,10 @@ def main(argv: list[str] | None = None) -> int:
                     default=str(_REPO_ROOT / "docs/benchmarks/cymatix_probe_lexical.toml"))
     ap.add_argument("--depths", default="48,200,500",
                     help="Comma-separated FTS candidate depths.")
-    ap.add_argument("--fusions", default="additive,rrf",
-                    help="Comma-separated fusion modes.")
+    ap.add_argument("--fusions", default="rrf",
+                    help="Comma-separated fusion modes. Only rrf remains: "
+                         "additive was removed in #593 (an additive cell "
+                         "would load, warn and run rrf).")
     ap.add_argument("--port", type=int, default=11439)
     ap.add_argument("--out",
                     default=str(_REPO_ROOT / "benchmarks/results/sike_fts_depth_sweep_xl.json"))

@@ -19,28 +19,8 @@ no such branch are DROPPED, with the evidence recorded in the receipt under
 ``dropped_arms`` (and repeated below).
 
 KEPT
-  no_splade      [ingestion] splade_enabled
-                 config.py:271 -> context_manager.py:965 (splade_enabled=)
-                 -> knowledge_store.py:667 (self._splade_enabled)
-                 -> knowledge_store.py:2783 `if self._splade_enabled:` (Tier 3.5)
-                 signal key: 'splade' (knowledge_store.py:2842)
-
-  no_dense       [retrieval] dense_embedding_enabled
-                 config.py:478 -> context_manager.py:986
-                 -> knowledge_store.py:710 (self._dense_embedding_enabled)
-                 -> context_manager.py:2946 (ANN vs plain query_docs branch)
-                 -> knowledge_store.py:2972 (Tier 6 dense) and :3757 (dense recall)
-                 signal keys: 'dense' (knowledge_store.py:3040),
-                              'ann_dense_leg' (knowledge_store.py:3906)
-
-  no_sema        [ingestion] sema_embed_on_ingest  (#227 semantics: this is the
-                 GLOBAL sema switch, not merely an ingest-write flag — it gates
-                 codec *materialisation*, so the query side dies with it)
-                 config.py:291 -> context_manager.py:903-935 (self._sema_codec
-                 stays None when false) -> context_manager.py:953 (sema_codec=)
-                 -> knowledge_store.py:665 -> knowledge_store.py:2848
-                 `if self._sema_codec is not None:` (Tier 4 A/B)
-                 signal key: 'sema_boost' (knowledge_store.py:2894)
+  (no_splade / splade_on / no_splade_no_pki went with SPLADE, no_sema /
+  no_cold_tier with SEMA, and no_pki / pki_on with the PKI tier, #593.)
 
   no_cymatics    [cymatics] enabled
                  config.py:390 -> context_manager.py:1216 (self._use_cymatics)
@@ -73,9 +53,8 @@ KEPT
                  signal PRESENCE, rerank_off is the ordinary ablation
                  validated by signal absence. Whichever one matches the
                  loaded config's current value is identity-dropped at
-                 runtime, which is exactly what makes the order-reversed A/B
-                 (benchmarks/dogfood/erb/rerank_ab.py) safe to drive from a
-                 single arm table.
+                 runtime, which is exactly what makes an order-reversed A/B
+                 safe to drive from a single arm table.
 
   no_classifier  [classifier] enabled
                  config.py:886 -> context_manager.py:1801-1807 (classify_query
@@ -88,11 +67,9 @@ KEPT
 CONDITIONAL — kept in the arm table, dropped at RUNTIME when the effective
 config already sits at the ablated value (an ablation that changes nothing
 measures nothing, and reporting it as a null result would be a lie):
-  no_cold_tier   [context] cold_tier_enabled -> context_manager.py:3013-3018
   no_sr          [retrieval] sr_enabled -> knowledge_store.py:3162
   no_seeded_edges [retrieval] seeded_edges_enabled -> knowledge_store.py:3462
-On the shipped cymatix.toml all three are already ``false`` (cymatix.toml:311,
-:349, :359), so all three drop. The check is done against the LOADED config,
+On the shipped cymatix.toml both are already ``false``, so both drop. The check is done against the LOADED config,
 not against my reading of the toml, so a future flip re-arms them for free.
 
 DROPPED (no query-time gate — see ``dropped_arms`` in the receipt)
@@ -186,22 +163,19 @@ Measurement caveats (on the record)
   (context_manager.py:2348, knowledge_store.py:3462). ``cwola_log`` is written
   by the HTTP route, not by ``build_context``, so an in-process run appends
   nothing there.
-* The encoder daemon is the CALLER's business. This script never starts or
-  stops one; it records ``encoder_client.active_url()`` and the dense codec's
-  concrete class per arm so the receipt says which side the encode ran on.
+* Every encode runs in-process (the encoder daemon was removed, #593). The
+  receipt still carries the remote-url field, always empty, and records the
+  dense codec's concrete class per arm.
 
 Usage::
 
     python benchmarks/dogfood/erb/ablation_ladder.py --stamp 20260805-1200
-    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_dense
+    python benchmarks/dogfood/erb/ablation_ladder.py --arms baseline,no_sr
     python benchmarks/dogfood/erb/ablation_ladder.py --per-query   # paired basis
     python benchmarks/dogfood/erb/ablation_ladder.py --arms rerank_on  # #341
 
-For the #341 rerank question specifically, drive this script through
-``benchmarks/dogfood/erb/rerank_ab.py`` rather than by hand: it runs the
-ladder twice with the base value reversed (so the ON side is not always the
-second arm) and proves from the encoder daemon's own access log that the
-cross-encoder really ran out-of-process.
+For the #341 rerank question, run the ladder twice with the base value
+reversed (so the ON side is not always the second arm).
 
 ``--per-query`` closes an audit gap: per-arm aggregates alone cannot tell you
 WHICH needle moved between two arms, so no paired test can be run from the
@@ -277,54 +251,6 @@ ARMS: Tuple[Arm, ...] = (
         validation=VALIDATION_CONTROL,
     ),
     Arm(
-        name="no_splade",
-        knobs={"ingestion.splade_enabled": False},
-        gate="knowledge_store.py:2783 `if self._splade_enabled:`",
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("splade",),
-    ),
-    Arm(
-        name="no_pki",
-        knobs={"retrieval.pki_enabled": False},
-        gate=("knowledge_store.py `if q_lower_tokens and self._pki_enabled:` "
-              "(Tier 0 path-key compound index)"),
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("pki",),
-    ),
-    Arm(
-        name="no_splade_no_pki",
-        knobs={
-            "ingestion.splade_enabled": False,
-            "retrieval.pki_enabled": False,
-        },
-        gate="both gates above (B3 combined arm, issues #333/#334)",
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("splade", "pki"),
-    ),
-    Arm(
-        name="no_dense",
-        knobs={"retrieval.dense_embedding_enabled": False},
-        gate=("knowledge_store.py:2972 / :3757 `if self._dense_embedding_enabled` "
-              "+ context_manager.py:2946 ANN-branch selector"),
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("dense", "ann_dense_leg"),
-    ),
-    Arm(
-        name="no_sema",
-        knobs={"ingestion.sema_embed_on_ingest": False},
-        gate=("context_manager.py:903-935 (codec never materialised) -> "
-              "knowledge_store.py:2848 `if self._sema_codec is not None:`"),
-        validation=VALIDATION_SIGNAL,
-        expect_absent=("sema_boost",),
-    ),
-    Arm(
-        name="no_cold_tier",
-        knobs={"context.cold_tier_enabled": False},
-        gate="context_manager.py:3013-3018 cold_enabled gate",
-        validation=VALIDATION_COLD,
-        expect_absent=("cold_tier_used",),
-    ),
-    Arm(
         name="no_sr",
         knobs={"retrieval.sr_enabled": False},
         gate="knowledge_store.py:3162 `sr_enabled = self._sr_enabled if use_sr is None`",
@@ -357,8 +283,8 @@ ARMS: Tuple[Arm, ...] = (
     # #341 rerank pair. Exactly one of these survives ``arm_is_identity`` for
     # any given config, so both can sit in the table unconditionally: with the
     # shipped default (rerank_enabled=False) rerank_on is live and rerank_off
-    # drops; with a rerank-on config the reverse. rerank_ab.py drives both
-    # directions by pointing each run at the matching config.
+    # drops; with a rerank-on config the reverse. Point each run at the
+    # matching config to drive both directions.
     Arm(
         name="rerank_on",
         knobs={"retrieval.rerank_enabled": True},
@@ -374,36 +300,6 @@ ARMS: Tuple[Arm, ...] = (
               "and scored:` (ANN) / :3692 (lex) — pre-gate cross-encoder (#341)"),
         validation=VALIDATION_SIGNAL,
         expect_absent=("xenc_rerank",),
-    ),
-    # Encoder-isolation enable trio (bench/encoder-isolation-ab). The INVERSE
-    # of the no_* ladder: run against the all-off base config
-    # (configs/enc_all_off.toml — dense/splade/pki all false, everything else
-    # shipped) so each arm measures ONE layer's marginal contribution over the
-    # lexical floor, complementing the abundant all-on data. Against the
-    # shipped all-on config each arm is an identity transform and drops via
-    # ``arm_is_identity``, exactly like the rerank pair above.
-    Arm(
-        name="dense_on",
-        knobs={"retrieval.dense_embedding_enabled": True},
-        gate=("knowledge_store.py:2972 / :3757 `if self._dense_embedding_enabled` "
-              "+ context_manager.py:2946 ANN-branch selector"),
-        validation=VALIDATION_SIGNAL_PRESENT,
-        expect_present=("dense", "ann_dense_leg"),
-    ),
-    Arm(
-        name="splade_on",
-        knobs={"ingestion.splade_enabled": True},
-        gate="knowledge_store.py:2783 `if self._splade_enabled:`",
-        validation=VALIDATION_SIGNAL_PRESENT,
-        expect_present=("splade",),
-    ),
-    Arm(
-        name="pki_on",
-        knobs={"retrieval.pki_enabled": True},
-        gate=("knowledge_store.py `if q_lower_tokens and self._pki_enabled:` "
-              "(Tier 0 path-key compound index)"),
-        validation=VALIDATION_SIGNAL_PRESENT,
-        expect_present=("pki",),
     ),
     Arm(
         name="no_classifier",
@@ -1046,9 +942,6 @@ def _clear_rank_publication(genome: Any) -> None:
         genome.last_ranked_ids = []
     if hasattr(genome, "last_rerank_diag"):
         genome.last_rerank_diag = {}
-    # W2.1: same staleness discipline for the cover-walk diagnostics.
-    if hasattr(genome, "last_cover_walk_diag"):
-        genome.last_cover_walk_diag = {}
 
 
 def _read_rank_publication(genome: Any) -> Tuple[List[str], Dict[str, Any]]:
@@ -1057,15 +950,6 @@ def _read_rank_publication(genome: Any) -> Tuple[List[str], Dict[str, Any]]:
     diag = dict(getattr(genome, "last_rerank_diag", None) or {})
     return ranked, diag
 
-
-def _read_cover_walk_diag(genome: Any) -> Optional[Dict[str, Any]]:
-    """W2.1: snapshot ``last_cover_walk_diag`` — ``None`` when the walk did
-    not run this needle (knob off, additive fusion, or a pre-publication
-    failure), a dict (mode / frontier / band_boosted / rescues / displaced)
-    when it did. Additive receipt field: absent on pre-W2.1 receipts, never
-    renames existing keys."""
-    d = getattr(genome, "last_cover_walk_diag", None)
-    return dict(d) if d else None
 
 
 def build_ladder_tracer(trace_dir: Any, level: str = "metadata") -> Any:
@@ -1158,7 +1042,6 @@ def run_arm(
     ``rank_dump`` > 0 adds the top-N ranked gene ids to each per-needle record
     (``rank_dump_fields``); 0 leaves the record shape unchanged.
     """
-    from cymatix_context.backends import encoder_client
     from cymatix_context.config import load_config
     from cymatix_context.context_manager import (
         CymatixContextManager,
@@ -1214,7 +1097,7 @@ def run_arm(
         (see pipeline_ring_mark/events_since_mark). Degrades to None on any
         ring-read failure rather than raising or silently falling back to
         an unmarked (whole-ring) drain, matching run_arm's established
-        guard pattern on foreign calls (encoder_client.active_url() above)."""
+        guard pattern on foreign calls."""
         if mark is _RING_MARK_UNAVAILABLE:
             return None
         try:
@@ -1309,7 +1192,6 @@ def run_arm(
                     final_ranks.append(err_final["final_rank_of_first_gold"])
                     error_record.update(err_final)
                     error_record.update(rank_dump_fields({}, err_ranked, rank_dump))
-                    error_record["cover_walk"] = _read_cover_walk_diag(manager.genome)
                     # #341 splice-interaction receipt: still None on the usual
                     # failure (splice never reached), but a build_context that
                     # raises AFTER splice (e.g. assemble) leaves the entry
@@ -1371,8 +1253,6 @@ def run_arm(
                 # instead of inheriting a prior needle's stale count.
                 record["splice_n_candidates"] = _resolve_splice_n_candidates(
                     ring_mark, name)
-                # W2.1: cover-walk per-needle diag (None = walk did not run).
-                record["cover_walk"] = _read_cover_walk_diag(manager.genome)
                 if per_query:
                     record["stage_provenance"] = stage_capture.report()
                 records.append(record)
@@ -1413,11 +1293,9 @@ def run_arm(
             "cymatics_calls": cymatics_probe.count,
             "cold_tier_queries": cold_tier_queries,
         }
+        # The encoder daemon was removed (#593); the receipt keeps the field,
+        # always empty, so the receipt shape is unchanged.
         remote_url = ""
-        try:
-            remote_url = encoder_client.active_url()
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"encoder_client.active_url failed: {exc}")
         dense_codec = _dense_codec_name(manager.genome)
     finally:
         # Drop the store's connections so the next arm opens the bed clean.

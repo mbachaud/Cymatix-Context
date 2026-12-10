@@ -16,7 +16,7 @@ One SQLite knowledge store on your own machine, a seven-stage pipeline, and an e
 
 ## Get started
 
-Python 3.11+. The core install is dependency-light (FastAPI + SQLite, no torch) and runs the fast rules-based ingest tagger out of the box — no spaCy download required. Extras add what you turn on — `cpu` (optional legacy spaCy NER tagger), `mcp`, `embeddings` (opt-in dense recall, pulls torch), `ast`, `otel`, `plugins` (signature checks for directory plugins), `launcher-tray`, `all`. A multi-file `cymatix ingest` sizes its worker pool to the machine and, on parallel runs of 50 or more files, defers secondary indexes to the end; when the Rust native extension (`cymatix_native`) is installed, it then builds the `.tagidx` + `.tantivy` retrieval sidecars. (These ingest defaults and the rules tagger ship from 0.13.2; 0.13.1 and earlier tag with spaCy, see below.) Full extras matrix, GPU detection, and three worked workflows: [Getting Started](https://github.com/mbachaud/Cymatix-Context/wiki/Getting-Started) · [docs/SETUP.md](docs/SETUP.md).
+Python 3.11+. The core install is dependency-light (FastAPI + SQLite, no torch) and runs the fast rules-based ingest tagger out of the box — no spaCy download required. Extras add what you turn on — `cpu` (optional legacy spaCy NER tagger), `mcp`, `plr` (the packet confidence head), `rerank` (in-process cross-encoder, pulls torch), `ast`, `otel`, `plugins` (signature checks for directory plugins), `launcher-tray`, `all`. A multi-file `cymatix ingest` sizes its worker pool to the machine and, on parallel runs of 50 or more files, defers secondary indexes to the end; when the Rust native extension (`cymatix_native`) is installed, it then builds the `.tagidx` + `.tantivy` retrieval sidecars. (These ingest defaults and the rules tagger ship from 0.13.2; 0.13.1 and earlier tag with spaCy, see below.) Full extras matrix, GPU detection, and three worked workflows: [Getting Started](https://github.com/mbachaud/Cymatix-Context/wiki/Getting-Started) · [docs/SETUP.md](docs/SETUP.md).
 
 ```bash
 pip install "cymatix-context[mcp]"                   # fast rules tagger + MCP, no torch or spaCy
@@ -27,7 +27,7 @@ cymatix packet "edit the splice step" --task-type edit --json   # 3. agent bundl
 cymatix-server                                       # 4. proxy on 127.0.0.1:11437
 ```
 
-On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: install `cymatix-context[cpu,mcp]` and run `python -m spacy download en_core_web_sm`. From 0.13.2, opt back into the spaCy tagger by installing `cymatix-context[cpu]`, running that download, and setting `[ingestion] tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). The two taggers write different tags, so re-ingest after switching; every benchmark bed below was built with spaCy. Dense recall is off by default since 2026-08-15 ([receipts](docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md)); add the `embeddings` extra only if you opt back in.
+On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: install `cymatix-context[cpu,mcp]` and run `python -m spacy download en_core_web_sm`. From 0.13.2, opt back into the spaCy tagger by installing `cymatix-context[cpu]`, running that download, and setting `[ingestion] tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). The two taggers write different tags, so re-ingest after switching; every benchmark bed below was built with spaCy. Dense recall was turned off on 2026-08-15 ([receipts](docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md)) and removed after 0.13.1; the `embeddings` extra is now a deprecated alias for `plr` + `rerank`.
 
 ## Proof
 
@@ -296,7 +296,7 @@ Seven stages per turn, all LLM-free except the optional splice. Stage by stage, 
     ▼
   1. Extract    heuristic keyword + entity extraction
     ▼
-  2. Retrieve   FTS5 BM25 + tags (+ opt-in BGE-M3 dense) + synonym expansion
+  2. Retrieve   FTS5 BM25 + tags + synonym expansion
     │           + co-activation + SR + cymatics 256-bin spectrum scoring,
     ▼           ranked via RRF (default) or additive fusion
   3. Re-rank    CPU classifier scores (optional)
@@ -356,7 +356,7 @@ The **[wiki](https://github.com/mbachaud/Cymatix-Context/wiki)** is the narrativ
 | [docs/benchmarks/BASELINES.md](docs/benchmarks/BASELINES.md) | The receipt ledger and its comparability rules |
 | [wiki: Lexicon](https://github.com/mbachaud/Cymatix-Context/wiki/Lexicon) | Biology-to-software lexicon ([docs/ROSETTA.md](docs/ROSETTA.md) is now a stub that points there) |
 
-Built on SQLite FTS5 BM25, optional [spaCy](https://spacy.io/) NER (the `tagger_impl = "spacy"` ingest tagger), [BGE-M3](https://huggingface.co/BAAI/bge-m3), [Kompress](https://huggingface.co/chopratejas/kompress-base), [Headroom](https://github.com/chopratejas/headroom), and the Howard 2005 TCM / Stachenfeld 2017 SR literature — full attributions in [NOTICE](NOTICE).
+Built on SQLite FTS5 BM25, optional [spaCy](https://spacy.io/) NER (the `tagger_impl = "spacy"` ingest tagger), [BGE-M3](https://huggingface.co/BAAI/bge-m3) (dense recall on 0.13.1 and earlier), [Kompress](https://huggingface.co/chopratejas/kompress-base), [Headroom](https://github.com/chopratejas/headroom), and the Howard 2005 TCM / Stachenfeld 2017 SR literature — full attributions in [NOTICE](NOTICE).
 
 ## How this was built
 

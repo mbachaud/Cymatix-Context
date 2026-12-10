@@ -1101,11 +1101,6 @@ class TestResume:
                 self.conn.close()
 
         monkeypatch.setattr(bfm, "Genome", _StubGenome)
-        # Skip the dense backfill which would try to load the BGE model.
-        monkeypatch.setattr(
-            bfm, "_backfill_dense",
-            lambda _p: {"dense_coverage": 0.0, "populated_after": 0},
-        )
         # Stub the file walk to return nothing -- we just want to confirm
         # the unlink path ran.
         monkeypatch.setattr(
@@ -1559,11 +1554,6 @@ class TestBlobResume:
 
         monkeypatch.setattr(bfm, "Genome", FakeGenome)
         monkeypatch.setattr(bfm, "_parallel_ingest_to_genome", fake_parallel)
-        monkeypatch.setattr(
-            bfm, "_backfill_dense",
-            lambda p: {"skipped": True, "dense_coverage": 0.0,
-                       "rows_processed": 0},
-        )
 
         bfm.build_profile("tinyresume", str(db), parallel=True, n_workers=2,
                           rebuild=False)
@@ -1973,62 +1963,6 @@ class TestDeferIndexes:
         assert "deferred_indexes" not in stats
 
 
-class TestSpladeDefaultOff:
-    """Bench builds are SPLADE-dark unless ``CYMATIX_BFM_SPLADE=1``.
-
-    Shipped ``[ingestion] splade_enabled`` has been false since 2026-08-16
-    and every board bed is SPLADE-dark, but the builder used to default the
-    sparse encode ON. A build that forgot the pin loaded the SPLADE model,
-    ran ingest at ~10 genes/s instead of ~74 (LoCoMo, 2026-12-02) and wrote
-    a splade_terms table its reference bed does not have.
-    """
-
-    def test_unset_means_off(self, monkeypatch):
-        monkeypatch.delenv("CYMATIX_BFM_SPLADE", raising=False)
-        assert bfm._splade_build_enabled() is False
-
-    @pytest.mark.parametrize("value,expected", [("1", True), ("true", True), ("0", False), ("off", False)])
-    def test_env_opts_in(self, monkeypatch, value, expected):
-        monkeypatch.setenv("CYMATIX_BFM_SPLADE", value)
-        assert bfm._splade_build_enabled() is expected
-
-    # Needs the tagger to ingest anything; the no-spaCy CI step skips it and
-    # the step after `spacy download` runs it.
-    @requires_spacy_model
-    def test_build_without_env_never_loads_splade(self, tmp_path, monkeypatch):
-        from cymatix_context.backends import splade_backend
-
-        calls = []
-
-        def _record(*a, **_k):
-            # Ingest swallows encoder errors, so record the load instead of raising.
-            calls.append(a)
-            raise RuntimeError("SPLADE model load blocked in test")
-
-        monkeypatch.delenv("CYMATIX_BFM_SPLADE", raising=False)
-        monkeypatch.setenv("CYMATIX_BFM_DENSE_BACKFILL", "0")
-        monkeypatch.setattr(splade_backend, "_ensure_loaded", _record)
-        corpus = tmp_path / "corpus"
-        _populate_tree(corpus, n_files=4)
-        monkeypatch.setattr(bfm, "PROFILES", {"tinysplade": {
-            "label": "splade default test", "active_roots": 1, "roots": [str(corpus)],
-            "extra_skip_dirs": set(), "extra_filename_filters": [],
-        }})
-        db = tmp_path / "s.db"
-        bfm.build_profile("tinysplade", str(db), parallel=False)
-        con = sqlite3.connect(str(db))
-        try:
-            has_table = con.execute(
-                "select 1 from sqlite_master where name='splade_terms'").fetchone() is not None
-            rows = con.execute("select count(*) from splade_terms").fetchone()[0] if has_table else 0
-            genes = con.execute("select count(*) from genes").fetchone()[0]
-        finally:
-            con.close()
-        assert genes > 0
-        assert rows == 0
-        assert calls == [], f"default bench build tried to load SPLADE {len(calls)} times"
-
-
 class TestChunkChars:
     """``CYMATIX_BFM_CHUNK_CHARS`` sets the bench builder's chunk size.
 
@@ -2082,3 +2016,40 @@ class TestLongMemEvalProfiles:
         (tmp_path / "x" / "corpus").mkdir(parents=True)
         with pytest.raises(SystemExit):
             bfm.parse_profile_arg("longmemeval_s_../x")
+
+
+class TestShardSalvageCompletionMarker:
+    """#593 PR B: salvage used "100% embedding_dense_v2" as its proof that a
+    shard build finished. With BGE-M3 gone that column is never written, so
+    completion is an explicit ``<shard>.db.complete`` marker instead."""
+
+    def _make_shard(self, path: Path) -> None:
+        from cymatix_context.knowledge_store import KnowledgeStore
+        from tests.conftest import make_gene
+
+        store = KnowledgeStore(str(path))
+        try:
+            store.upsert_doc(make_gene("alpha beta gamma", domains=["alpha"]))
+        finally:
+            store.close()
+        for s in (str(path) + "-wal", str(path) + "-shm"):
+            if os.path.exists(s):
+                os.remove(s)
+
+    def test_no_marker_means_not_complete(self, tmp_path):
+        p = tmp_path / "shard_a.db"
+        self._make_shard(p)
+        assert not bfm._shard_complete_marker(p).exists()
+        assert bfm._try_salvage_complete_shard(p, "a", str(tmp_path)) is None
+
+    def test_marker_means_complete_without_dense_vectors(self, tmp_path):
+        p = tmp_path / "shard_a.db"
+        self._make_shard(p)
+        bfm._write_shard_complete_marker(p, gene_count=1)
+        res = bfm._try_salvage_complete_shard(p, "a", str(tmp_path))
+        assert res is not None and res["salvaged"] is True
+        assert res["gene_count"] == 1
+        assert "dense_coverage" not in res
+
+    def test_backfill_hook_is_gone(self):
+        assert not hasattr(bfm, "_backfill_dense")

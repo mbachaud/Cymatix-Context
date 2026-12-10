@@ -104,7 +104,7 @@ def rank_cymatix(cymatix, query, n_cands):
     """Rank candidate indices by best gene score (desc); unretrieved appended last."""
     _eq, dom, ent = cymatix._prepare_query_signals(query, session_context=None,
                                                  expand_query=False)
-    cands = cymatix._retrieve(dom, ent, 400, query_text=query, include_cold=None,
+    cands = cymatix._retrieve(dom, ent, 400, query_text=query,
                             party_id="default", use_harmonic=False, use_sr=False)
     cands, _ = cymatix._apply_candidate_refiners(query, cands, 400, use_cymatics=False,
                                                use_harmonic_bin=False, use_tcm=True)

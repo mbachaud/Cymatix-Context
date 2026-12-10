@@ -14,7 +14,6 @@ def lexical_store(genome):
     genome._bm25_prefilter_enabled = False
     genome._bm25_shortlist_enabled = True
     genome._bm25_shortlist_size = 1
-    genome._dense_embedding_enabled = False
     genome._splade_enabled = False
     for gid, content in (
         ("winner", "quartz " * 20),
@@ -145,7 +144,6 @@ def test_return_expansion_and_real_blend_reintroduce_shortlist_loss(lexical_stor
     manager.genome = lexical_store
     manager.ribosome.backend = MockCompressorBackend()
     manager._use_cymatics = True
-    manager._blend_mode = "legacy"
     try:
         with capture_stages({"gold"}, enabled=False):
             off = manager.build_context("quartz", max_genes=2, read_only=True, ignore_delivered=True)
@@ -159,7 +157,10 @@ def test_return_expansion_and_real_blend_reintroduce_shortlist_loss(lexical_stor
         assert stages["retrieval_returned"]["gold_ids"] == ["gold"]
         assert report["stages"]["post_blend_scores"]["gold_ids"] == ["gold"]
         assert report["stages"]["post_blend_candidates"]["gold_ids"] == ["gold"]
-        assert on.retrieval_scores["gold"] > on.retrieval_scores["winner"]
+        # The scale_relative blend multiplies a score, so it cannot lift the
+        # zero-score expansion doc above the winner (the removed legacy
+        # additive blend could, #593 PR F); the capture still sees it.
+        assert on.retrieval_scores["gold"] <= on.retrieval_scores["winner"]
         assert on.retrieval_scores == off.retrieval_scores
         assert on.expressed_context == off.expressed_context
         assert on.expressed_gene_ids == off.expressed_gene_ids
@@ -172,27 +173,6 @@ def test_return_expansion_and_real_blend_reintroduce_shortlist_loss(lexical_stor
         manager.genome = original_store
         manager.close()
 
-
-def test_ann_cannot_claim_complete_lexical_admission_measurement(lexical_store):
-    from cymatix_context.retrieval.measurement import capture_stages
-
-    with capture_stages({"gold"}) as capture:
-        lexical_store.query_docs_ann("quartz", domains=["quartz"], entities=[], max_genes=2)
-    assert capture.report()["status"] == "not_captured"
-    assert capture.report()["unsupported"]
-
-
-def test_additive_capture_uses_eligible_scoring_map_not_legacy_publication(lexical_store):
-    from cymatix_context.retrieval.measurement import capture_stages
-
-    lexical_store._fusion_mode = "additive"
-    with capture_stages({"gold"}) as capture:
-        _query(lexical_store)
-    stages = capture.report()["retrievals"][0]["stages"]
-    assert stages["pre_shortlist"]["gold_ids"] == ["gold"]
-    assert stages["final_scoring"]["gold_ids"] == []
-    # Preserve the old additive publication behavior while naming it honestly.
-    assert "gold" in lexical_store.last_query_scores
 
 
 def test_prefiltered_raw_fetch_states_its_scope(lexical_store):

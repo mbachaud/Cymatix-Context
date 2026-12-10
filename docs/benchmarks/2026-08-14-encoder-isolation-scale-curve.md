@@ -1,5 +1,8 @@
 # 2026-08-14 — Encoder isolation scale curve (dense / SPLADE / PKI vs the lexical floor)
 
+> **Reproduction (#593).** BGE-M3 dense, SPLADE and PKI were removed after
+> 0.13.1. The arms below run only from tag `tombstone/encoders-v0.13.1`.
+
 **Question:** with abundant all-on data showing small or null layer effects, what does each
 encoder layer contribute *in isolation* — one layer enabled at a time over an all-off base —
 and how does that change with scale?

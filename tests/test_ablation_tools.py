@@ -184,17 +184,17 @@ def test_baseline_arm_is_always_valid():
 
 
 def test_signal_arm_valid_when_signal_present_at_baseline_and_gone_in_arm():
-    baseline = {"signal_keys": ["fts5", "splade"]}
+    baseline = {"signal_keys": ["fts5", "hebbian"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, detail = ladder.validate_arm(_arm("no_splade"), observed, baseline)
+    valid, detail = ladder.validate_arm(_arm("no_seeded_edges"), observed, baseline)
     assert valid is True
-    assert "splade" in detail
+    assert "hebbian" in detail
 
 
 def test_signal_arm_invalid_when_ablation_did_not_take():
-    baseline = {"signal_keys": ["fts5", "splade"]}
-    observed = {"signal_keys": ["fts5", "splade"]}
-    valid, detail = ladder.validate_arm(_arm("no_splade"), observed, baseline)
+    baseline = {"signal_keys": ["fts5", "hebbian"]}
+    observed = {"signal_keys": ["fts5", "hebbian"]}
+    valid, detail = ladder.validate_arm(_arm("no_seeded_edges"), observed, baseline)
     assert valid is False
     assert "did not take" in detail
 
@@ -204,26 +204,38 @@ def test_signal_arm_invalid_when_layer_never_fired_at_baseline():
     # and reporting the arm as a clean null would be a lie.
     baseline = {"signal_keys": ["fts5"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, detail = ladder.validate_arm(_arm("no_splade"), observed, baseline)
+    valid, detail = ladder.validate_arm(_arm("no_seeded_edges"), observed, baseline)
     assert valid is False
     assert "unfalsifiable" in detail
 
 
-def test_dense_arm_requires_only_one_of_its_signals_at_baseline():
-    # 'dense' and 'ann_dense_leg' come from different code paths; either one
-    # firing at baseline makes the arm falsifiable.
-    baseline = {"signal_keys": ["dense"]}
+def _two_signal_arm() -> ladder.Arm:
+    # The shipped two-signal arms (no_dense, then no_splade_no_pki) went with
+    # their encoders, and the PKI arms with the PKI tier (#593); the validator
+    # logic is still exercised here.
+    return ladder.Arm(
+        name="two_signal",
+        knobs={"retrieval.seeded_edges_enabled": False, "retrieval.sr_enabled": False},
+        gate="test-only",
+        validation=ladder.VALIDATION_SIGNAL,
+        expect_absent=("xenc_rerank", "hebbian"),
+    )
+
+
+def test_two_signal_arm_requires_only_one_of_its_signals_at_baseline():
+    # Either signal firing at baseline makes the combined arm falsifiable.
+    baseline = {"signal_keys": ["xenc_rerank"]}
     observed = {"signal_keys": ["fts5"]}
-    valid, _ = ladder.validate_arm(_arm("no_dense"), observed, baseline)
+    valid, _ = ladder.validate_arm(_two_signal_arm(), observed, baseline)
     assert valid is True
 
 
-def test_dense_arm_invalid_if_either_dense_signal_survives():
-    baseline = {"signal_keys": ["dense", "ann_dense_leg"]}
-    observed = {"signal_keys": ["ann_dense_leg"]}
-    valid, detail = ladder.validate_arm(_arm("no_dense"), observed, baseline)
+def test_two_signal_arm_invalid_if_either_signal_survives():
+    baseline = {"signal_keys": ["xenc_rerank", "hebbian"]}
+    observed = {"signal_keys": ["hebbian"]}
+    valid, detail = ladder.validate_arm(_two_signal_arm(), observed, baseline)
     assert valid is False
-    assert "ann_dense_leg" in detail
+    assert "hebbian" in detail
 
 
 def test_tier_contrib_arm_reads_tier_keys_not_signal_keys():
@@ -281,8 +293,10 @@ def test_cymatics_arm_validates_on_call_probe():
     assert "did not take" in detail
 
 
-def test_cold_tier_arm_validates_on_fired_flag():
-    arm = _arm("no_cold_tier")
+def test_cold_tier_validation_kind_validates_on_fired_flag():
+    # The no_cold_tier arm went with SEMA (#593); the validator stays.
+    arm = ladder.Arm(name="x", knobs={"context.cold_tier_enabled": False},
+                     validation=ladder.VALIDATION_COLD)
     valid, _ = ladder.validate_arm(arm, {"cold_tier_queries": 0}, {"cold_tier_queries": 4})
     assert valid is True
 
@@ -428,9 +442,6 @@ def test_run_arm_emits_per_query_only_when_flag_is_set(monkeypatch, per_query):
             self.synonym_map = {}
 
     fake_modules = {
-        "cymatix_context.backends.encoder_client": type(
-            "M", (), {"active_url": staticmethod(lambda: "")},
-        ),
         "cymatix_context.config": type(
             "M", (), {"load_config": staticmethod(lambda *a, **kw: _FakeCfg())},
         ),
@@ -452,10 +463,6 @@ def test_run_arm_emits_per_query_only_when_flag_is_set(monkeypatch, per_query):
 
     def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
         # run_arm imports these lazily inside the function body.
-        if name == "cymatix_context.backends" and "encoder_client" in (fromlist or ()):
-            return type("P", (), {
-                "encoder_client": fake_modules["cymatix_context.backends.encoder_client"],
-            })
         if name == "cymatix_context.scoring" and "cymatics" in (fromlist or ()):
             return type("P", (), {
                 "cymatics": fake_modules["cymatix_context.scoring.cymatics"],
@@ -559,9 +566,6 @@ def test_run_arm_splice_n_candidates_does_not_leak_across_needles(monkeypatch):
             self.synonym_map = {}
 
     fake_modules = {
-        "cymatix_context.backends.encoder_client": type(
-            "M", (), {"active_url": staticmethod(lambda: "")},
-        ),
         "cymatix_context.config": type(
             "M", (), {"load_config": staticmethod(lambda *a, **kw: _FakeCfg())},
         ),
@@ -581,10 +585,6 @@ def test_run_arm_splice_n_candidates_does_not_leak_across_needles(monkeypatch):
     real_import = __import__
 
     def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "cymatix_context.backends" and "encoder_client" in (fromlist or ()):
-            return type("P", (), {
-                "encoder_client": fake_modules["cymatix_context.backends.encoder_client"],
-            })
         if name == "cymatix_context.scoring" and "cymatics" in (fromlist or ()):
             return type("P", (), {
                 "cymatics": fake_modules["cymatix_context.scoring.cymatics"],
@@ -659,9 +659,6 @@ def test_run_arm_final_order_fields_do_not_leak_across_needles(monkeypatch):
             self.synonym_map = {}
 
     fake_modules = {
-        "cymatix_context.backends.encoder_client": type(
-            "M", (), {"active_url": staticmethod(lambda: "http://127.0.0.1:11439")},
-        ),
         "cymatix_context.config": type(
             "M", (), {"load_config": staticmethod(lambda *a, **kw: _FakeCfg())},
         ),
@@ -679,10 +676,6 @@ def test_run_arm_final_order_fields_do_not_leak_across_needles(monkeypatch):
     real_import = __import__
 
     def _fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "cymatix_context.backends" and "encoder_client" in (fromlist or ()):
-            return type("P", (), {
-                "encoder_client": fake_modules["cymatix_context.backends.encoder_client"],
-            })
         if name == "cymatix_context.scoring" and "cymatics" in (fromlist or ()):
             return type("P", (), {
                 "cymatics": fake_modules["cymatix_context.scoring.cymatics"],

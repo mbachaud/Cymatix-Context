@@ -6,8 +6,8 @@
   index. Back it up by copying the file; delete it to start fresh.
 - The server on `127.0.0.1:11437` and the optional supervisor on `:11438`. The
   supervisor can also run extra servers, one per `[[lanes]]` entry, each on its
-  own port and store (0.11.0). An optional encoder daemon takes `:11440` when
-  you route encoding out of process.
+  own port and store (0.11.0). An optional rerank server (`native/rerank-daemon`)
+  takes `:11440` when you score the cross-encoder rerank out of process.
 - This page is the *where things live* map. What the code does per turn is
   [Pipeline](Pipeline); what each retrieval signal is, is
   [Retrieval Dimensions](Retrieval-Dimensions).
@@ -17,13 +17,13 @@
 | Package | Purpose |
 |---|---|
 | `adapters/` | Cache, data-access layer, external retriever protocol |
-| `backends/` | Compressor (legacy: ribosome), BGE-M3 codec, cross-encoder rerank, DeBERTa, NLI, SEMA codec, SPLADE |
+| `backends/` | Compressor (legacy: ribosome), cross-encoder rerank, DeBERTa, NLI |
 | `cli/` | The `cymatix` CLI: query, packet, refresh-targets, ingest, document, neighbors, diag, config, status, mcp, compare, trace, serve |
 | `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
 | `okf/` | Open Knowledge Format (OKF v0.1) bundle reader, canonical digest, ingest adapter |
 | `pipeline/` | Tier logic and pipeline-stage helpers |
-| `retrieval/` | Expand, freshness gate, RRF/additive fusion, post-fusion rerank combinators, PLR, intent router, SR, seeded edges, COVER walk, query classifier, tie-break |
+| `retrieval/` | Expand, freshness gate, RRF fusion, post-fusion rerank combinators, PLR, intent router, SR, seeded edges, query classifier, tie-break |
 | `scoring/` | Cymatics, know-calibration, know-decision, know lanes model, ray-trace, TCM, blending |
 | `server/` | FastAPI app factory plus route modules (context, ingest, registry, admin, sync, trace) |
 | `storage/` | DDL, indexes, co-activation graph |
@@ -68,8 +68,8 @@ which keep their legacy spellings; the software meaning is on the left.
 | Documents — the primary node | `genes` |
 | Full-text index over document content | `genes_fts` (FTS5 virtual table) + `genes_fts_vocab` |
 | Tag index — the exact/prefix lookup tier | `promoter_index` |
-| Compound path-and-key lookup (Tier 0, opt-in) | `path_key_index` |
-| Sparse expansion terms (opt-in) | `splade_terms`, `splade_term_df` |
+| Compound path-and-key lookup (old stores only; the PKI tier was removed after 0.13.1) | `path_key_index` |
+| Sparse expansion terms (old stores only; SPLADE removed after 0.13.1) | `splade_terms`, `splade_term_df` |
 | Spectral co-activation edges | `harmonic_links` |
 | Shared-entity edges | `entity_graph` |
 | Semantic relations between documents | `gene_relations` |
@@ -90,12 +90,13 @@ signals read:
 - **Content** — the full original text, and a dense summary of it.
 - **Weighted term labels** and a **tag block** of domains and entities, both
   produced by the ingest tagger. These feed D1 and D2.
-- **Extracted key-value pairs**, which feed the path-key tier and the
-  health/ellipticity diagnostics.
-- **A 20-dimension SEMA vector** and, when the opt-in dense path is enabled, a
-  1024-dimension BGE-M3 vector. Both are NULL on documents ingested while their
-  ingest-time knob was off — see [Configuration](Configuration) for the
-  backfill scripts.
+- **Extracted key-value pairs**, which feed the health/ellipticity
+  diagnostics (they fed the path-key tier until it was removed after 0.13.1).
+- **Legacy vector columns.** Stores built on 0.13.1 or earlier may hold a
+  20-dimension SEMA vector and a 1024-dimension BGE-M3 vector. Both encoders
+  were removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)):
+  nothing writes these columns now, and of the two only the SEMA vector is
+  still read (by TCM, when present).
 - **Access metadata** — a ring buffer of recent access timestamps, a decay
   score, and the per-document co-activation list. This is D4.
 - **Provenance**, auto-populated at ingest from the source path: source kind
@@ -114,7 +115,7 @@ across all three** — the tier changes what gets queried, not what is kept.
 |---|---|---|---|
 | Hot | `chromatin = 0` | OPEN | Always queried |
 | Warm | `chromatin = 1` | EUCHROMATIN | Queried with hot |
-| Cold | `chromatin = 2` | HETEROCHROMATIN | Excluded; opt in with `[context] cold_tier_enabled` or a per-call `include_cold` |
+| Cold | `chromatin = 2` | HETEROCHROMATIN | Excluded. The opt-in cold tier that searched it by SEMA vector was removed after 0.13.1 (#593) |
 
 A density gate assigns the tier at ingest, and the working-set access rate can
 pull a document back toward hot as it gets used. Delta sync's tombstones are
@@ -239,9 +240,10 @@ Lane keys: [Configuration](Configuration); `cymatix compare` and
   [#377](https://github.com/mbachaud/Cymatix-Context/issues/377) ledger, gap
   not fixed). Prefer the unsharded engine for accuracy-sensitive corpora until
   that closes.
-- **Ports.** `11437` server, `11438` launcher, `11440` optional encoder daemon
-  (`[encoder_daemon] url`, empty by default = every seam encodes in-process;
-  `native/rerank-daemon` binds it by default for the rerank stage).
+- **Ports.** `11437` server, `11438` launcher, `11440` optional rerank server
+  (`[encoder_daemon] url`, empty by default = rerank scores in-process;
+  `native/rerank-daemon` binds it by default; after 0.13.1 the Python encoder
+  daemon that used to take this port is gone, #593).
   `11439` is the bench port and is deliberately distinct
   ([#376](https://github.com/mbachaud/Cymatix-Context/issues/376)). Extra
   lanes take the ports you declare; validation rejects duplicates and the

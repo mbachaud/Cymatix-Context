@@ -36,7 +36,7 @@ Tools exposed:
 
     Introspection / debugging:
       cymatix_gene_get        — fetch a single document by ID
-      cymatix_neighbors       — top-k SEMA neighbors for a query (light)
+      cymatix_neighbors       — kept for compatibility; always empty (SEMA removed, #593)
       cymatix_splice_preview  — dry-run retrieval pipeline (skip splice)
 
     Software-vocabulary aliases (per docs/ROSETTA.md; R4/#87 core-set
@@ -720,9 +720,10 @@ def cymatix_ingest(
 def cymatix_resonance(query: str, k: int = 10, downsample: int = 64) -> Dict[str, Any]:
     """Four-primitive introspection view for `query`.
 
-    Returns SEMA prime vector, cymatic spectrum (256 -> `downsample` bins),
-    top-k SEMA neighbors with per-neighbor cymatic similarity, and the
-    co-activation edges (legacy: harmonic_links) among those neighbors.
+    Returns the cymatic spectrum (256 -> `downsample` bins). The SEMA prime
+    vector, the top-k SEMA neighbors and the
+    co-activation edges (legacy: harmonic_links) among them were removed
+    with SEMA in #593: those fields stay in the response, always null/empty.
     Read-only; safe to call anytime without affecting retrieval state.
 
     Use this when you want to debug *why* a query is retrieving what it
@@ -1060,21 +1061,15 @@ def cymatix_gene_get(gene_id: str) -> Dict[str, Any]:
 
 
 # ── Tool: cymatix_neighbors ────────────────────────────────────────────
-# Lightweight top-k SEMA neighbors. Cheaper than cymatix_resonance when
-# the caller only wants "what's near this query in SEMA space?" without
-# the cymatic spectrum / harmonic edges.
+# Was a lightweight top-k SEMA neighbor search; SEMA was removed in #593.
 
 @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
-    """Top-k SEMA neighbors for a query (light version of cymatix_resonance) (legacy name — prefer cymatix_document_neighbors).
+    """Kept for compatibility: always returns no neighbors (legacy name — prefer cymatix_document_neighbors).
 
-    Returns {query, k, neighbors: [{gene_id, sema_cos_sim, preview,
-    path}], count}. No cymatic spectrum, no harmonic edges, no query
-    SEMA vector -- just the neighbor list.
-
-    Use this when debugging "which documents are semantically closest to X?"
-    and you don't need the full four-primitive introspection of
-    cymatix_resonance.
+    This was a top-k SEMA vector search. SEMA was removed in #593, so the
+    response is {query, k, neighbors: [], count: 0, note}. Use
+    cymatix_context or cymatix_document_preview to find related documents.
     """
     path = f"/debug/neighbors?query={urllib.request.quote(query)}&k={int(k)}"
     return _http("GET", path)
@@ -1090,7 +1085,7 @@ def cymatix_splice_preview(query: str, max_genes: int = 12) -> Dict[str, Any]:
     """Preview which documents WOULD be selected for a query's context window (legacy name — prefer cymatix_document_preview).
 
     Runs the cheap half of the /context pipeline: query keyword
-    extraction + multi-tier retrieve (tags, FTS, SEMA,
+    extraction + multi-tier retrieve (tags, FTS,
     harmonic boost, TCM tiebreaker, access-rate tiebreaker), then
     STOPS before the splice step.
 
@@ -1233,12 +1228,12 @@ def cymatix_document_fingerprint(
 
 @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
 def cymatix_document_neighbors(query: str, k: int = 10) -> Dict[str, Any]:
-    """Top-k co-activation neighbors for a query. Canonical alias for
-    ``cymatix_neighbors``.
+    """Kept for compatibility: always returns no neighbors. Canonical alias
+    for ``cymatix_neighbors``.
 
-    Returns {query, k, neighbors: [{gene_id, sema_cos_sim, preview,
-    path}], count}. Identical behavior to ``cymatix_neighbors`` -- prefer
-    this name in new code.
+    This was a top-k SEMA vector search; SEMA was removed in #593. The
+    response is {query, k, neighbors: [], count: 0, note}. Use
+    cymatix_context or cymatix_document_preview to find related documents.
     """
     path = f"/debug/neighbors?query={urllib.request.quote(query)}&k={int(k)}"
     return _http("GET", path)

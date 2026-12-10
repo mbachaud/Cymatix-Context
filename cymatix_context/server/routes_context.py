@@ -264,18 +264,13 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         ).strip().lower()
         decoder_override = data.get("decoder_mode")
         verbose = data.get("verbose", False)  # Agent-mode: include document citations
-        # Per-request cold-tier override (C.2 of B->C, 2026-04-10)
-        # None  = honor [context] cold_tier_enabled config flag
-        # True  = force cold-tier ON for this request
-        # False = force cold-tier OFF for this request
-        include_cold = data.get("include_cold")
-        if include_cold is not None:
-            include_cold = bool(include_cold)
+        # include_cold is still accepted in the body and ignored: the cold
+        # tier was removed with SEMA (#593).
 
         # session_context: optional dict carrying the caller's working
-        # context (active_project, active_files). Plumbed through to the
-        # path_key_index tier so PKI can fire on (project, key) pairs even
-        # when the user's natural query doesn't restate the project name.
+        # context (active_project, active_files). Its path tokens join the
+        # query's entity list, so the lexical tiers can match the project
+        # even when the user's natural query doesn't restate its name.
         session_context = data.get("session_context")
         if session_context is not None and not isinstance(session_context, dict):
             session_context = None  # ignore malformed input
@@ -424,7 +419,6 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         window = await cymatix.build_context_async(
             query,
             downstream_model=downstream_model,
-            include_cold=include_cold,
             session_context=session_context,
             party_id=cwola_party_id,
             prompt_tokens_hint=_prompt_tokens_hint,
@@ -632,11 +626,14 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 "moe_mode": window.metadata.get("moe_mode", False),
                 "budget_tier": window.metadata.get("budget_tier", "broad"),
                 "budget_tokens_est": window.metadata.get("budget_tokens_est", 15000),
-                # C.2 of B->C: cold-tier retrieval markers
-                "cold_tier_used": getattr(cymatix, "_last_cold_tier_used", False),
-                "cold_tier_count": getattr(cymatix, "_last_cold_tier_count", 0),
-                # Stage 4 (2026-05-08): calibration provenance
-                "ann_threshold_mode": config.retrieval.ann_threshold_mode,
+                # Deprecated fields, frozen: the cold tier was removed with
+                # SEMA (#593). Kept so the agent block keeps its shape.
+                "cold_tier_used": False,
+                "cold_tier_count": 0,
+                # Stage 4 (2026-05-08): calibration provenance. Deprecated
+                # field, frozen at its last default — the ANN threshold was
+                # removed with BGE-M3 dense retrieval (#593).
+                "ann_threshold_mode": "absolute",
                 "abstain_mode": config.abstain.mode,
                 # Stage 4 section 9 (issue #63) -- calibration staleness fields.
                 "calibration_age_days": _cal_age,
@@ -673,8 +670,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             log.debug("Agent metadata enrichment failed", exc_info=True)
 
         # CWoLa label logger (STATISTICAL_FUSION sect C2)
-        # Perf slice 1 (W0.2): this block runs SQLite writes plus an extra
-        # SEMA encode synchronously on the /context hot path (campaign
+        # Perf slice 1 (W0.2): this block runs SQLite writes synchronously
+        # on the /context hot path (campaign
         # serialization point; W2.4 moves the sweep off-path). Ring it as
         # its own stage, correlated to the pipeline's request id —
         # build_context ran on an executor thread, so the id must be
@@ -709,25 +706,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 expressed = window.expressed_gene_ids or []
                 top_gene = expressed[0] if expressed else None
 
-                # PWPC Phase 1 enrichment
-                query_sema_vec = None
-                top_candidate_sema_vec = None
-                try:
-                    codec = getattr(cymatix, "_sema_codec", None)
-                    if codec is not None:
-                        query_sema_vec = codec.encode(query)
-                    if top_gene:
-                        try:
-                            gene = cymatix.genome.get_doc(top_gene, query_scope=query_scope)
-                        except TypeError:
-                            if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
-                                raise
-                            gene = cymatix.genome.get_doc(top_gene)
-                        if gene is not None and gene.embedding:
-                            top_candidate_sema_vec = gene.embedding
-                except Exception:
-                    log.debug("CWoLa sema enrichment failed", exc_info=True)
-
+                # The PWPC Phase 1 SEMA enrichment (query_sema /
+                # top_candidate_sema) went with SEMA in #593; the columns
+                # stay and are written NULL.
                 import contextlib as _contextlib
                 with (_wl if _wl is not None else _contextlib.nullcontext()):
                     cwola.log_query(
@@ -738,8 +719,6 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                         tier_totals=cwola_tier_totals,
                         top_gene_id=top_gene,
                         ts=t0,
-                        query_sema=query_sema_vec,
-                        top_candidate_sema=top_candidate_sema_vec,
                     )
                     cwola.sweep_buckets(cymatix.genome.conn, now=_time.time())
         except Exception:
@@ -764,7 +743,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 {
                     "health": health.status,
                     "budget_tier": window.metadata.get("budget_tier", "broad"),
-                    "cold_tier_used": str(getattr(cymatix, "_last_cold_tier_used", False)),
+                    "cold_tier_used": "False",  # frozen: cold tier removed (#593)
                     "class": caller_model_class,
                     "agent": agent_label,
                 },
@@ -998,10 +977,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 status_code=400,
             )
 
-        include_cold = data.get("include_cold")
-        if include_cold is not None:
-            include_cold = bool(include_cold)
-
+        # include_cold is accepted and ignored (cold tier removed, #593).
         session_context = data.get("session_context")
         if session_context is not None and not isinstance(session_context, dict):
             session_context = None
@@ -1084,7 +1060,6 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 entities,
                 eval_budget,
                 query_text=query,
-                include_cold=include_cold,
                 party_id=party_id,
                 use_harmonic=use_harmonic,
                 use_sr=use_sr,
@@ -1246,8 +1221,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 "recommendation": "triage",
                 "hint": "Use tier fingerprints to decide which genes to fetch in full.",
                 "latency_ms": latency_ms,
-                "cold_tier_used": getattr(cymatix, "_last_cold_tier_used", False),
-                "cold_tier_count": getattr(cymatix, "_last_cold_tier_count", 0),
+                "cold_tier_used": False,  # frozen: cold tier removed (#593)
+                "cold_tier_count": 0,
                 "tier_totals": {k: round(v, 4) for k, v in sorted(tier_totals.items())},
             },
         }

@@ -121,12 +121,22 @@ def test_producible_inputs_follow_the_enabled_lanes(tmp_path: Path):
     off = tmp_path / "off.toml"
     off.write_text("[retrieval]\ndense_embedding_enabled = false\n", encoding="utf-8")
     assert producible_inputs(load_config(str(off))) == ALL - {"lexical_dense_agree"}
-    on = tmp_path / "on.toml"
-    on.write_text("[retrieval]\ndense_embedding_enabled = true\n", encoding="utf-8")
-    assert producible_inputs(load_config(str(on))) == ALL
+    # #593: the retired dense_embedding_enabled knob no longer produces a
+    # dense lane — BGE-M3 is gone, so setting it changes nothing.
+    retired = tmp_path / "retired.toml"
+    retired.write_text("[retrieval]\ndense_embedding_enabled = true\n", encoding="utf-8")
+    assert producible_inputs(load_config(str(retired))) == ALL - {"lexical_dense_agree"}
+    # Same for the retired splade_enabled knob (SPLADE removed, #593).
     splade = tmp_path / "splade.toml"
     splade.write_text("[ingestion]\nsplade_enabled = true\n", encoding="utf-8")
-    assert "lexical_dense_agree" in producible_inputs(load_config(str(splade)))
+    assert producible_inputs(load_config(str(splade))) == ALL - {"lexical_dense_agree"}
+    # And for the SEMA lanes, the last dense-type ones (SEMA and the cold
+    # tier removed, #593): no config can produce the input any more.
+    for section, line in (("context", "cold_tier_enabled = true"),
+                          ("ingestion", "sema_embed_on_ingest = true")):
+        p = tmp_path / f"{section}.toml"
+        p.write_text(f"[{section}]\n{line}\n", encoding="utf-8")
+        assert producible_inputs(load_config(str(p))) == ALL - {"lexical_dense_agree"}
 
 
 def test_an_input_the_calibration_was_not_fit_on_is_treated_as_unknown():

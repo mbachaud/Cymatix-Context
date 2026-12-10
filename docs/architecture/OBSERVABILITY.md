@@ -163,8 +163,6 @@ Two surfaces:
 | `cymatix_abstain_total` | counter | `gate` ∈ {floor_and_ratio, ratio_only}, `fusion_mode` | ABSTAIN gate in `pipeline/tier_logic.py` (#209 ph2) |
 | `cymatix_freshness_demotion_total` | counter | `status` ∈ {stale, missing, unknown, superseded} | freshness revalidation + supersession (#209 ph2) |
 | `cymatix_session_elided_total` | counter | — | elision-stub event count (#209 ph2) |
-| `cymatix_pki_candidates` | histogram | — | docs hit by ≥1 path_key_index pair per query (#209 ph2) |
-| `cymatix_pki_pairs_skipped_total` | counter | — | PKI pairs over the noise cutoff (#209 ph2) |
 | `cymatix_fingerprint_filtered_total` | counter | `cause` ∈ {floor, cap} | /fingerprint floor/cap outcomes (#209 ph2) |
 | `cymatix_ingest_vram_bytes` | gauge | — | CUDA memory per dense ingest batch (#209 ph2) |
 

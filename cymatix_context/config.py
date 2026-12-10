@@ -460,21 +460,14 @@ class IngestionConfig:
     # from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers.
     # Single-file ingests always stay in-process.
     ingest_workers: int = 0
-    # default aligned with shipped cymatix.toml (2026-06-12 default-honesty
-    # pass). NOTE #164 measured SPLADE at 0 pp recall@10 / 21.1% of disk on
-    # the 850K fixture, but the curve below ~50K genes is unresolved and the
-    # shipped toml (every bench this month) ran true — so toml wins here;
-    # the size-aware auto-disable knob below covers the enterprise cliff.
-    # Soft-fails to a no-op when torch/transformers are absent.
-    # 2026-08-16 default flip -> False: n=469 isolation receipts on the 829k
-    # blob measured query-side SPLADE over the full 147M-row expansion index
-    # as null-to-negative vs the lexical floor (pool -0.004, delivered
-    # -0.006, ~15% slower; both repeats identical), and the ingest-side A/B
-    # (nosplade bed) showed the expansion index contributes nothing
-    # passively — floors byte-identical across beds. Opt back in with
-    # [ingestion] splade_enabled = true. Receipts:
-    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-    splade_enabled: bool = False    # Phase 2: SPLADE sparse expansion at index time
+    # REMOVED (#593): SPLADE sparse expansion (ingest-time index and the
+    # query-time tier) is gone (default off since 2026-08-16; n=469 receipts
+    # measured it null-to-negative,
+    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still
+    # parsed so old configs load; true warns once that it is ignored. The
+    # SPLADE tuning knobs were deleted outright. Last tree with them: tag
+    # tombstone/encoders-v0.13.1.
+    splade_enabled: bool = False
     rerank_model: str = DEFAULT_RERANK_MODEL  # legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model. Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass)
     # colbert_enabled REMOVED (#219 slice 5, 2026-08-19): parsed since the
     # Phase-4 scaffold but ZERO readers ever shipped — a silent no-op knob.
@@ -496,42 +489,18 @@ class IngestionConfig:
     # hold 30.1% of postings at 200; link call 4.15 -> 0.42 ms at 85k).
     # 0 = disabled = legacy unbounded probe set.
     entity_autolink_hub_cutoff: int = 200
-    # Tier-0 PR-1 (2026-05-16): compute BGE-M3 dense vectors
-    # (genes.embedding_dense_v2) inline at ingest. This is purely the WRITE
-    # path — retrieval gates on [retrieval] dense_embedding_enabled
-    # (default false since 2026-08-15).
-    # 2026-08-19 default flip -> False (#371): at shipped retrieval defaults
-    # nothing reads embedding_dense_v2 (the sharded read path hard-wires
-    # dense off, sharding.py), so the inline ~2 GB BGE-M3 load was a dead
-    # write — structurally retrieval-neutral to drop. PR #379's harness
-    # smoke (run_ingest_throughput.py, 12 files, CPU encode): defaults
-    # 126.8 s wall / 4084 ms steady per-file / 3.47 GB peak RSS vs
-    # no_dense_ingest 20.9 s / 494 ms / 0.82 GB. Opt back in with
-    # [ingestion] dense_embed_on_ingest = true; re-enabling dense RETRIEVAL
-    # on a bed ingested while this was off additionally needs
-    # scripts/backfill_bgem3_v2.py to fill the missing vectors.
+    # REMOVED (#593): the inline BGE-M3 dense write at ingest is gone
+    # (default off since 2026-08-19, #371). Still parsed so old configs load;
+    # true warns once that it is ignored. Last tree with it: tag
+    # tombstone/encoders-v0.13.1.
     dense_embed_on_ingest: bool = False
-    # Issue #227 knob: compute the 20D ΣĒMA embedding at ingest (writes
-    # gene.embedding; False = the MiniLM model is never materialized and the
-    # Tier-4 sema_boost block is gated off — TCM falls back to its tag-hash/
-    # text path by design, #227).
-    # 2026-08-19 default flip -> False (#371): the consumer audit (PR #399)
-    # found the ONLY live retrieval-path consumer of gene.embedding at
-    # shipped defaults is the Tier-4 sema_boost re-rank (cymatics reads tags,
-    # cold tier is opt-in, freshness gate / packet know/PLR read no
-    # embeddings), and the deciding read-gate cell on the 829k bed at n=469,
-    # delivered basis (PR #400,
-    # benchmarks/dogfood/erb/receipts/sema_readgate_829k_n469.json) measured
-    # the flip as a wash: delivered 264/469 -> 265/469 (+1 needle), r@12 /
-    # fr@12 / median+mean rank byte-identical, 0 recall flips, 0 final-rank
-    # moves, abstain set byte-identical (16/469, all pre-existing). Riders:
-    # ~9.7 s cold start removed (the SEMA/MiniLM load was 97.7% of
-    # first-request latency, cold_start_postflip.json), ingest wall
-    # 835.9 s -> 761.5 s on the 1,181-file dogfood corpus, -0.48% bed bytes.
-    # Opt back in with [ingestion] sema_embed_on_ingest = true — new ingests
-    # then embed; docs ingested while the knob was off have NULL
-    # gene.embedding until scripts/backfill_sema.py (or re-ingest/
-    # consolidate).
+    # REMOVED (#593): the 20D SEMA (MiniLM) embedding at ingest and its
+    # Tier-4 sema_boost / sema_cold re-rank are gone (default off since
+    # 2026-08-19, #371: the 829k read-gate cell was a wash, +1 delivered
+    # needle, PR #399/#400). Still parsed so old configs load; true warns
+    # once that it is ignored. Stored genes.embedding vectors in old stores
+    # still read back onto Gene.embedding (TCM uses them); nothing writes
+    # new ones. Last tree with it: tag tombstone/encoders-v0.13.1.
     sema_embed_on_ingest: bool = False
     # WS2 (symbol graph): at ingest, index symbol definitions and emit
     # referencing-chunk -> defining-chunk SYMBOL_REF edges (code only).
@@ -548,45 +517,10 @@ class IngestionConfig:
     # sweep {4,16} + code-gating validation. Flipping the default is #231's
     # follow-up, not this PR's.
     symbol_graph: bool = False
-    # Issue #164 (size-aware SPLADE auto-toggle): SPLADE expansion's value
-    # follows a corpus-regime curve -- the v2 EnterpriseRAG-Onyx storage
-    # breakdown showed SPLADE at 21.1% of disk on the 850K-gene fixture
-    # while contributing 0 pp recall@10 vs SPLADE-off at the same scale
-    # (n=5 + 100q in-flight; see issue body). Below ~50K it's likely useful;
-    # above ~200K it's likely net-negative (disk + p95 + SQL fan-out).
-    # When BOTH thresholds are 0 (default) the toggle is disabled and the
-    # static ``splade_enabled`` value governs every upsert -- byte-identical
-    # to pre-#164 behaviour. Setting either threshold to a positive value
-    # opts the genome in:
-    #   - splade_auto_enable_below_genes > 0: force SPLADE ON when the
-    #     current gene_count is strictly below the threshold, even if
-    #     ``splade_enabled = false``. The "sparse-corpus rescue" arm.
-    #   - splade_auto_disable_above_genes > 0: force SPLADE OFF when the
-    #     current gene_count is strictly above the threshold, even if
-    #     ``splade_enabled = true``. The "enterprise-scale storage cliff"
-    #     arm.
-    # Both default 0 (opt-in) because the scale curve in #164 is not yet
-    # empirically resolved across the 10K-100K transition band; conservative
-    # defaults will land in a follow-up once the per-fixture sweep is wired
-    # to a head-to-head SPLADE-on/off ablation across that range.
-    splade_auto_enable_below_genes: int = 0
-    splade_auto_disable_above_genes: int = 0
     # Issue #207 (de-hardcoding wave 2, items 1-3). Defaults reproduce the prior
     # hardwired literals byte-for-byte; air-gap / mirror deployments repoint the
     # model IDs at a local mirror, and recall-ceiling tuning raises the caps.
-    #   item 1 — model IDs (were hardwired in splade_backend/sema). Dense
-    #   (BAAI/bge-m3) is deferred to a fast-follow: its codec is a process-wide
-    #   shared singleton (get_shared_codec) + the passage cap must stay
-    #   byte-identical between inline ingest and scripts/backfill_bgem3_v2.py.
-    splade_model: str = "naver/splade-cocondenser-ensembledistil"
-    sema_model: str = "all-MiniLM-L6-v2"
-    #   item 3 — silent recall ceiling (SPLADE was hardwired content[:1000]):
-    splade_content_cap: int = 1000   # chars SPLADE-encoded at ingest (storage/indexes.sync_splade_index)
-    # #207 dense fast-follow: the passage cap deferred above. Was hardwired
-    # PASSAGE_CHAR_CAP=2000 in backends/bgem3_codec.py; must stay byte-identical
-    # across all three encode paths (inline ingest, query-side store encode,
-    # scripts/backfill_bgem3_v2.py) — see BGEM3Codec module docstring.
-    dense_passage_char_cap: int = 2000   # chars BGE-M3-encoded per passage
+    # (Item 1, the SEMA model ID, went with SEMA in #593.)
     #   item 2 — citation shortener anchors (were literal 'sources'/'Projects' in
     #   context_manager): last occurrence of each, in list order, is the strip
     #   point. Add your ingest roots here for correct <GENE src=...> shortening.
@@ -612,17 +546,13 @@ class IngestionConfig:
 
 @dataclass
 class ContextConfig:
-    """Retrieval-time behavior for context_manager.
-
-    Cold-tier knobs were added 2026-04-10 (C.2 of B->C). Cold-tier is the
-    opt-in retrieval path that consults heterochromatin documents via SEMA
-    cosine similarity, returning their preserved content (only possible
-    after C.1 made compress_to_heterochromatin non-destructive).
-    """
-    cold_tier_enabled: bool = False         # Master opt-in for cold-tier fallthrough
-    cold_tier_min_hot_genes: int = 0        # Fall through when hot returns <= this many documents (0 = only on empty)
-    cold_tier_k: int = 3                    # Max cold-tier documents to retrieve per query
-    cold_tier_min_cosine: float = 0.15      # SEMA cosine floor (sparse 20-dim — see Genome.query_cold_tier)
+    """Retrieval-time behavior for context_manager."""
+    # REMOVED (#593, with SEMA): the opt-in cold tier searched heterochromatin
+    # documents by SEMA vector, so it went with the SEMA codec. Still parsed
+    # so old configs load; true warns once that it is ignored. The
+    # cold_tier_min_hot_genes / _k / _min_cosine tuning keys are deleted.
+    # Last tree with it: tag tombstone/encoders-v0.13.1.
+    cold_tier_enabled: bool = False
     fingerprint_mode_profile: str = "balanced"  # "fast" | "balanced" | "quality"
     # Issue #482: what decides an item's freshness. "clock" = age since last verification (legacy; a static store goes stale ~15 days after ingest). "source" = ask the source: unchanged on disk = verified, changed = needs refresh, not on this disk = unknown (not stale).
     freshness_basis: str = "clock"
@@ -735,70 +665,14 @@ class RetrievalConfig:
     # Documents sharing entity nodes with query terms get a score boost proportional
     # to entity overlap. Dark ship — flip to true for A/B.
     entity_graph_retrieval_enabled: bool = False
-    # Step 4 — BGE-M3 dense vectors + ANN threshold-based dynamic document counts
-    # (2026-05-08). Tier-0 PR-3 (2026-05-16) flipped this default to true:
-    # PR-1 computes embedding_dense_v2 at ingest and PR-3 decoupled dense
-    # recall from fusion_mode, so dense recall is now a shipped retrieval
-    # signal in both additive and RRF mode.
-    # 2026-08-15 default flip -> False: four-scale isolation receipts (100k/
-    # 250k/500k carves + 829k blob, n=469 confirm, every pair replicated)
-    # measured dense DISPLACING gold from the delivered top-k at every scale
-    # (final recall -0.20..-0.33 vs the lexical floor) while adding at most
-    # +0.02 pool recall. Opt back in per-store with
-    # [retrieval] dense_embedding_enabled = true. Receipts:
-    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
+    # REMOVED (#593): BGE-M3 dense retrieval and the ANN gate are gone
+    # (default off since 2026-08-15; four-scale isolation receipts measured
+    # dense displacing gold at every scale,
+    # docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still
+    # parsed so old configs load; true warns once that it is ignored. The
+    # dense/ANN tuning knobs were deleted outright. Last tree with them: tag
+    # tombstone/encoders-v0.13.1.
     dense_embedding_enabled: bool = False
-    # Stage 2 (2026-05-08): default dim raised from 256 -> 1024. Full BGE-M3
-    # Matryoshka. dim=256 collapsed random-pair cosine to ~0.6, sabotaging
-    # threshold semantics.
-    dense_embedding_dim: int = 1024
-    # #207 dense fast-follow (item 1, deferred from wave 2): the BGE-M3 model
-    # ID was hardwired across three encode paths — inline ingest
-    # (context_manager._get_dense_codec), query-side store encode
-    # (KnowledgeStore._encode_dense_v2_blob via get_shared_codec), and offline
-    # backfill (scripts/backfill_bgem3_v2.py). Default reproduces the prior
-    # literal byte-for-byte; air-gap / mirror deployments repoint at a local
-    # mirror. get_shared_codec's cache key is (model_name, dim, device), so a
-    # repointed model_name still gets its own cached singleton.
-    dense_model: str = "BAAI/bge-m3"
-    # Stage 4 / Issue #139 (2026-05-18): recalibrated 0.35 -> 0.58 for dim=1024.
-    # 0.35 was a dim-256 value. Measured over the dim-1024 BGE-M3 v2 vectors in
-    # the bench fixtures (17.5k docs, 200k random unrelated doc pairs):
-    # unrelated-pair cosine mean ~0.50, std ~0.066, p90 ~0.58. So 0.35 sat
-    # below the p1 noise floor (~0.36) and never cut; 0.58 sits just above the
-    # p90 of unrelated pairs.
-    ann_similarity_threshold: float = 0.58
-    ann_threshold_min_genes: int = 1
-    ann_threshold_max_genes: int = 12
-    # Stage 4 (2026-05-08): margin-over-random ANN calibration. Spec
-    # docs/specs/2026-05-08-stage-4-threshold-calibration.md §3-§6.
-    # ``"absolute"`` (default) keeps Stage-3 behavior byte-for-byte;
-    # ``"margin_over_random"`` reads the persisted threshold from the
-    # ``genome_calibration`` table (populated by
-    # ``scripts/calibrate_thresholds.py``).
-    ann_threshold_mode: str = "absolute"
-    ann_threshold_sigma_multiplier: float = 3.0
-    # Issue #214 (2026-06-12): dense pool floor. The margin-over-random
-    # calibration measures mu + sigma_mult*sigma over RANDOM gene pairs;
-    # embedding anisotropy can push that bound ABOVE every real query-doc
-    # cosine. Measured twice, independently: (a) cc-exchange
-    # embedding-upgrade L1b — calibrated threshold 0.779 vs corpus max
-    # query-doc cosine ~0.713 (golds 0.46-0.68), so 0/5000 pool docs cleared
-    # the gate by dense; (b) a 480-question ERB run with 70.0% never-surfaced
-    # golds (gold absent from top-10), matching an independent 67.2%
-    # measurement. A threshold that admits ZERO dense candidates is
-    # mis-calibration by definition, and pool membership is strictly upstream
-    # of fusion ranking — no re-weighting can recover a candidate the gate
-    # already dropped. When fewer than this many dense-scored candidates
-    # survive the ANN threshold cut (but the dense leg HAD scored
-    # candidates), the top-N dense hits by cosine are admitted into the pool
-    # anyway; they then compete normally in fusion scoring. 0 disables
-    # (legacy gate-only). See knowledge_store.apply_ann_gate.
-    dense_pool_floor_genes: int = 8
-    # Stage 2 (2026-05-08): dense recall pool size. Decoupled from
-    # ann_threshold_max_genes (the final cut). 500 hits ~3% of an 18.9k
-    # corpus per spec §4.
-    dense_pool_size: int = 500
     # Stage 3 (2026-05-08): Reciprocal Rank Fusion accumulator.
     # Spec: docs/specs/2026-05-08-stage-3-rrf-fusion.md.
     # v(N+1) flip (2026-07-06, J-space roadmap council): default is now
@@ -807,15 +681,17 @@ class RetrievalConfig:
     # measured rrf > additive +12pp gold_delivered on xl (0.74 vs 0.62;
     # docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md) — the
     # additive path mis-scales dense (×16 semantic arm) against the FTS
-    # bm25 cap (6.0). Set "additive" to restore the legacy
-    # ``gene_scores += tier_score`` accumulator until v(N+2) removes it.
-    # Issue #202: the per-tier weights below bind in BOTH fusion modes.
-    # Under "additive" they are the tier coefficients/caps themselves
-    # (defaults == the old inline literals); under "rrf" they are rank
-    # post-multipliers. Under "rrf" the abstain gates run ratio-only
+    # bm25 cap (6.0).
+    # Issue #202: the per-tier weights below are rank post-multipliers.
+    # The abstain gates run ratio-only
     # (pipeline/tier_logic.py skip_absolute_floors) because the absolute
     # floors were calibrated on additive scores.
-    fusion_mode: str = "rrf"                # "rrf" | "additive" (legacy)
+    # Additive fusion was REMOVED in #593 PR F (RRF has been the default
+    # since 2026-07-06; SIKE Run-2: +12pp gold_delivered). fusion_mode is
+    # still parsed so old configs load: "additive" warns once and is
+    # ignored, any other value but "rrf" fails at load. Last tree with
+    # additive fusion: tag tombstone/encoders-v0.13.1.
+    fusion_mode: str = "rrf"
     # rrf_k GRADUATED 60 → 20 (2026-08-28, wave-1 ranking-under-width,
     # docs/archive/superpowers/plans/2026-08-27-ranking-under-width-wave1.md): with
     # the all-classes eps_band map below, delivered_gold 0.555 → 0.630 and
@@ -846,33 +722,12 @@ class RetrievalConfig:
     # operator knows the arm mix — prefer rrf_gate_top_m on a mixed-arm store
     # (issue #260 v1; a per-arm dict floor is deferred).
     rrf_gate_min_score: float = 0.0
-    # W2.1 (2026-08-28): COVER-edge walk — query-time mass spread over the
-    # ingest-built gene_relations COVER graph (relation=5, entity-overlap
-    # kNN; 8.5M edges on the 947k v09x bed, previously zero query-time
-    # consumers). Grounding + pre-flight:
-    # docs/research/2026-08-28-wave2-semantic-ranking-graph-research.md
-    # (72% of static semantic gold within 2 hops of the head; 16/61 at one
-    # hop in a ~960-doc frontier). Ships INERT (enabled=False). When on,
-    # the walk runs on the RRF path only and enters ranking two ways, both
-    # confined per the wave-1 banding lesson: (a) a "cover_walk" rerank
-    # class applied ONLY when the query's effective combinator is eps_band
-    # (never a free additive), scaled by band_weight; (b) append-below-head:
-    # the top append_slots walk-rescued docs (mass >= append_min_mass, not
-    # already in the kept head) fill the LAST append_slots positions of the
-    # final top-k; displaced head docs slide below, they do not vanish.
-    # seed_m = walk seeds (top-M of the pure-fused order); degree_cap = hub
-    # guard (nodes above it are reachable but never expanded); frontier_cap
-    # bounds per-hop wavefront (SR precedent). Default flip is receipt-gated
-    # (w2_cover_walk arm).
+    # W2.1 COVER-edge walk: REMOVED (#593 PR E). Killed by receipt in PR
+    # #408 (walk mass went to hubs, not gold). cover_walk_enabled is still
+    # parsed so old configs load; true warns once that it is ignored. The
+    # cover_walk_* tuning keys are deleted. Last tree with it: tag
+    # tombstone/encoders-v0.13.1.
     cover_walk_enabled: bool = False
-    cover_walk_seed_m: int = 12
-    cover_walk_hops: int = 2
-    cover_walk_gamma: float = 0.5
-    cover_walk_degree_cap: int = 1000
-    cover_walk_frontier_cap: int = 2000
-    cover_walk_append_slots: int = 3
-    cover_walk_append_min_mass: float = 0.0
-    cover_walk_band_weight: float = 1.0
     # Issue #255 (PR-2, 2026-07-10): post-fusion rerank combinator. Under
     # fusion_mode=="rrf" the four rerank classes (authority / sema_boost /
     # party_attr / access_rate) combine with the fused RRF score via this
@@ -973,9 +828,10 @@ class RetrievalConfig:
     #                      floor (docs/research/2026-07-10-rerank-combinator-desktest.md §5)
     #                      but REJECTED for serving: delivery inverts on all 6
     #                      serving cells (see the receipt doc above).
-    blend_mode: str = "scale_relative"      # legacy (DEPRECATED-FOR-REMOVAL) | scale_relative (default) | off
+    # "legacy" was REMOVED in #593 PR F: still parsed, warns once, and runs
+    # scale_relative.
+    blend_mode: str = "scale_relative"      # scale_relative (default) | off
     fts5_weight: float = 12.0               # BM25-dominant RRF default (Probe 3b 10-bed receipt: +3.7pp macro r@12)
-    splade_weight: float = 3.5              # leading coeff == tier cap
     tag_exact_weight: float = 1.0           # reduced under BM25-dominant RRF
     tag_prefix_weight: float = 0.5          # reduced under BM25-dominant RRF
     # Issue #327 (2026-07-31 tagger A/B, docs/benchmarks/2026-07-31-tagger-
@@ -995,76 +851,26 @@ class RetrievalConfig:
     # side "scale, don't drop" verdict — the tag is not query signal, it
     # is index noise above this coverage.
     tag_df_cap: float = 0.0
-    # 2026-08-03 ERB step-test fix: the tag_df_cap discipline applied to
-    # SPLADE query terms — drop terms whose posting-list df exceeds this
-    # fraction of the corpus before the postings join (one real query
-    # vector touched 5.06M posting rows at 829k genes; flood terms carry
-    # score mass but no discrimination). 0.0 = off. Needs the
-    # splade_term_df counters (auto-maintained on ingest; older beds are
-    # capless until backfilled).
-    splade_df_cap_fraction: float = 0.0
-    # Issue #202: warm ΣĒMA boost (Tier 4 Mode A) weight — NEW knob; the
-    # additive literal was sim·2.0·scale and the tier previously had no
-    # weight knob at all (post-fusion additive under RRF, never fused).
-    # Default == old literal, so untouched configs are bit-identical.
-    sema_boost_weight: float = 2.0
-    sema_cold_weight: float = 3.0           # current sim·3.0 multiplier
     lex_anchor_weight: float = 0.75         # idf coeff; reduced under BM25-dominant RRF
     harmonic_weight: float = 1.0            # per-link weight; cap = 3.0 × this (3.0)
     # #431: execute oversized harmonic pools using temporary candidate
     # storage. Off until paired measurements on a populated link bed pass.
     harmonic_batching_enabled: bool = False
     entity_graph_weight: float = 0.5        # per-row bonus; cap = 4.0 × this (2.0)
-    dense_weight: float = 1.0               # Stage 2 dense recall, RRF participant
-    # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight. Under
-    # fusion_mode == "additive" a dense hit's cosine is scaled by this
-    # before entering the gene_scores accumulator. BM25-comparable
-    # (tag_exact_weight is 3.0). Unused under RRF.
-    #
-    # Issue #203 (closed 2026-07-03): the real-query sweep
-    # (``benchmarks/sweep_dense_additive_weight.py``, n=100 ERB queries
-    # per bed) found recall@10 monotone INCREASING in this weight —
-    # erb10k 0.58 (w=0) → 0.64 (w=6), erb50k 0.47 → 0.56, medium 0.23 →
-    # 0.40 — with zero gold evictions at any weight. The #138 H10q
-    # gold-eviction fear did not reproduce on enterprise-class queries.
-    # 4.0 stands; the raise-to-6.0 decision is deferred to the #205
-    # per-class retrieval profiles (w=6 may become the semantic-class
-    # value rather than a global default). ``0.0`` flips dense
-    # additively-off without disabling the dense write path or RRF
-    # participation.
-    dense_additive_weight: float = 4.0
-    # Tier-0 review fix (2026-05-16): noise floor for the additive-mode
-    # dense merge. A dense hit whose cosine is below this does not
-    # contribute to gene_scores (it is still kept as a candidate with
-    # negligible weight). Consistent with the cold tier's 0.15 min_cosine;
-    # deliberately gentle so it removes only noise-grade hits. Unused under RRF.
-    dense_additive_min_cosine: float = 0.15
-    # Semantic-wiring arm (2026-06-02; PRD docs/archive/prds/2026-06-02-semantic-wiring-arm.md).
-    # When query_type=="semantic" AND env CYMATIX_SEMANTIC_ARM=1, the per-shard
-    # dense term is scaled by semantic_dense_additive_weight (instead of
-    # dense_additive_weight) AND routing broadens to all healthy shards. The two
-    # fire together or not at all. Default-off (env unset) => byte-identical
-    # baseline; lexical/tag/SPLADE tiers are never touched (additive KEEP-BOTH).
-    semantic_dense_additive_weight: float = 16.0
-    semantic_broaden_routing: bool = True
-    pki_weight: float = 1.0                 # PKI tier, RRF participant
-    # 2026-08-17 default flip -> False (#370): the 829k exact-shipped-default
-    # confirm at full statistical power (n=469, delivered basis,
-    # benchmarks/dogfood/erb/receipts/postflip_default_confirm_829k.json)
-    # measured PKI on as -1 delivered needle vs no_pki (263/469 = 0.5608 vs
-    # 264/469 = 0.5629; r@12 0.6546 vs 0.6588) — null-to-hair-negative.
-    # Earlier n=30 cells: delivered-identical at 250k/500k/829k-probe, +1
-    # delivered needle at 100k (the one positive cell; isolation-curve
-    # finding 4). Opt back in per-store with [retrieval] pki_enabled = true.
-    # Receipts: docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md
-    pki_enabled: bool = False               # Tier-0 read gate; False skips path_key_index entirely
+    # Tier-0 path_key_index (PKI) read gate: REMOVED (#593 PR E). Off by
+    # default since 2026-08-17 (#370: -1 delivered needle at n=469).
+    # pki_enabled is still parsed so old configs load; true warns once that
+    # it is ignored. pki_weight is deleted, and ingest no longer writes
+    # path_key_index rows (the table stays readable on old stores). Last
+    # tree with it: tag tombstone/encoders-v0.13.1.
+    pki_enabled: bool = False
     # Note: filename_anchor_weight, sr_weight reuse their existing knobs above.
 
     # ── Sharded-retrieval fetch depth + co-activation budget (#222/#223) ──
     # These bind ONLY on the sharded read path (ShardRouter); blob mode never
     # constructs a router, so they are inert there. Threaded to the router via
-    # open_read_source -> ShardedGenomeAdapter -> ShardRouter (mirrors
-    # semantic_broaden_routing). Defaults reproduce the dark-shipped env-knob
+    # open_read_source -> ShardedGenomeAdapter -> ShardRouter. Defaults
+    # reproduce the dark-shipped env-knob
     # behaviour byte-for-byte and keep the sharded merge identical to today.
     #
     # #222 per-shard fetch depth: the router fetches max_genes * multiplier
@@ -1112,8 +918,8 @@ class RetrievalConfig:
     # ── Issue #341 — query-time cross-encoder rerank wiring ────────────
     # Stage 3 of the 7-stage pipeline (CLAUDE.md): an optional CPU/GPU
     # cross-encoder re-scores the retrieved candidate pool before splice.
-    # LIVE, not a seam stub: KnowledgeStore.query_docs_ann (pre-gate) and
-    # query_docs (post-fusion, dense-off profile) call it pre-cap and
+    # LIVE, not a seam stub: KnowledgeStore.query_docs (post-fusion) calls it
+    # pre-cap and
     # count-preserving — the store hands back the same number of documents
     # on both arms, only the membership/order changes. Ships DEFAULT-OFF
     # (rerank_enabled False reproduces the pre-#341 pipeline byte-for-byte);
@@ -1209,43 +1015,6 @@ class RetrievalConfig:
                         f"(expected one of {VALID_COMBINATORS})"
                     )
 
-        # W2.1: cover_walk knob bounds — fail loud at load, not silently at
-        # query time (house rule). gamma is a per-hop damping factor, so
-        # (0, 1]; degree_cap 0 is legal (expand nothing = 1-hop-receive
-        # only); append_slots 0 disables the append lane while keeping the
-        # band class.
-        if self.cover_walk_seed_m < 1:
-            raise ValueError(
-                f"[retrieval] cover_walk_seed_m must be >= 1, got {self.cover_walk_seed_m!r}"
-            )
-        if self.cover_walk_hops < 1:
-            raise ValueError(
-                f"[retrieval] cover_walk_hops must be >= 1, got {self.cover_walk_hops!r}"
-            )
-        if not (0.0 < self.cover_walk_gamma <= 1.0):
-            raise ValueError(
-                f"[retrieval] cover_walk_gamma must be in (0, 1], got {self.cover_walk_gamma!r}"
-            )
-        if self.cover_walk_degree_cap < 0:
-            raise ValueError(
-                f"[retrieval] cover_walk_degree_cap must be >= 0, got {self.cover_walk_degree_cap!r}"
-            )
-        if self.cover_walk_frontier_cap < 1:
-            raise ValueError(
-                f"[retrieval] cover_walk_frontier_cap must be >= 1, got {self.cover_walk_frontier_cap!r}"
-            )
-        if self.cover_walk_append_slots < 0:
-            raise ValueError(
-                f"[retrieval] cover_walk_append_slots must be >= 0, got {self.cover_walk_append_slots!r}"
-            )
-        if self.cover_walk_append_min_mass < 0:
-            raise ValueError(
-                f"[retrieval] cover_walk_append_min_mass must be >= 0, got {self.cover_walk_append_min_mass!r}"
-            )
-        if self.cover_walk_band_weight < 0:
-            raise ValueError(
-                f"[retrieval] cover_walk_band_weight must be >= 0, got {self.cover_walk_band_weight!r}"
-            )
 
         # Issue #341: rerank_enabled_by_class validation — mirrors the
         # rerank_combinator_by_class block above (unknown class key fails
@@ -1290,21 +1059,11 @@ class RetrievalConfig:
                 f"got {self.rerank_pair_text!r}"
             )
 
-        # blend_mode="legacy" deprecation (2026-07-13 council 3/3 CONCUR,
-        # follow-up to PR #282's default flip legacy -> scale_relative on
-        # the serving-profile receipt,
-        # docs/research/2026-07-12-blend-serving-receipt.md). scale_relative
-        # is the shipped default, so the only way to land on "legacy" here
-        # is an explicit [retrieval] blend_mode = "legacy" in TOML or a
-        # direct kwarg. Warn ONCE at this config-load seam — this runs once
-        # per RetrievalConfig construction, not per query. Removal
-        # conditions: cymatix_context/scoring/blend.py module docstring.
-        if self.blend_mode == "legacy":
-            log.warning(
-                "blend_mode='legacy' is deprecated (strictly dominated in "
-                "desk/overnight/serving receipts, 2026-07-12 serving-profile "
-                "A/B) and scheduled for removal; use 'scale_relative' "
-                "(default) or 'off' (lexical-only profiles)."
+        # #593 PR F: "additive" is a removed value (warns once at load and
+        # is ignored); anything else but "rrf" is a config error.
+        if self.fusion_mode not in ("rrf", "additive"):
+            raise ValueError(
+                f"[retrieval] fusion_mode must be 'rrf', got {self.fusion_mode!r}"
             )
 
 
@@ -1564,23 +1323,17 @@ class HeadroomConfig:
 
 @dataclass
 class EncoderDaemonConfig:
-    """[encoder_daemon] — optional shared BGE-M3/SPLADE/SEMA process (Fork 1 slice 1).
+    """[encoder_daemon] — remote cross-encoder rerank server (#593 keeps this).
 
-    ``url`` empty (default) means "off": every encoder seam (dense, SPLADE,
-    SEMA) runs in-process exactly as before — the off-state is the dataclass
-    default, so byte-identical-when-off holds for free. Set ``url`` to point
-    ``cymatix_context.backends.encoder_client`` at a running
-    ``cymatix_context.encoder_daemon`` process (e.g.
-    "http://127.0.0.1:11440"); leave it empty, or leave
-    ``CYMATIX_ENCODER_URL`` unset, to keep current behavior untouched.
-    Timeouts / batch windows / retry cooldowns are env-tunable constants in
-    ``encoder_client.py``, not config surface, for this slice.
-
-    The same URL routes the cross-encoder rerank seam
-    (``[retrieval] rerank_enabled``), so it can point at
-    ``native/rerank-daemon`` (#602), which serves ``/encode/rerank`` only. The
-    key is not retired by #593; its dense/SPLADE/SEMA routing goes away with
-    those encoders.
+    ``url`` (env ``CYMATIX_ENCODER_URL`` wins) points the cross-encoder
+    rerank seam (``[retrieval] rerank_enabled``, ``backends/rerank_backend``)
+    at a server for ``POST /encode/rerank``, such as
+    ``native/rerank-daemon`` (#602). Empty (the default) scores rerank
+    in-process. The Python ``cymatix_context.encoder_daemon`` and the dense,
+    SPLADE and SEMA remote paths were removed (#593; last tree with them:
+    tag ``tombstone/encoders-v0.13.1``), so nothing else reads this url.
+    Timeouts and the retry cooldown are env-tunable constants in
+    ``backends/encoder_client.py``.
     """
 
     url: str = ""
@@ -1606,18 +1359,15 @@ class Hardware:
     # layer can be pinned independently — GPU for fast benchmarking, CPU for
     # the cheaper-to-operate profile. "auto" inherits the global `device`
     # resolution. rerank_device is consumed when the pre-cap cross-encoder
-    # rerank lands.
-    dense_device: str = "auto"
-    splade_device: str = "auto"
-    sema_device: str = "auto"
+    # rerank lands. (sema_device went with SEMA in #593.)
     rerank_device: str = "auto"
     batch_sizes: Dict[str, int] = field(default_factory=dict)
     low_vram_threshold_gb: float = 4.0
-    # #219 slice 2: when true (default), heavy encoders (ΣĒMA MiniLM,
-    # DeBERTa rerank/splice) are armed lazily and load on FIRST USE; when
+    # #219 slice 2: when true (default), heavy encoders (DeBERTa
+    # rerank/splice) are armed lazily and load on FIRST USE; when
     # false, restore the pre-slice eager warmup at manager init for
-    # operators who want first-query latency paid at boot. SPLADE /
-    # BGE-M3 / spaCy were already first-use-lazy and ignore this knob.
+    # operators who want first-query latency paid at boot. spaCy was
+    # already first-use-lazy and ignores this knob.
     lazy_encoders: bool = True
 
 
@@ -1900,6 +1650,7 @@ _RETIRED_KNOBS = (
     ("ingestion.dense_embed_on_ingest", lambda c: bool(c.ingestion.dense_embed_on_ingest)),
     ("ingestion.splade_enabled", lambda c: bool(c.ingestion.splade_enabled)),
     ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
+    ("context.cold_tier_enabled", lambda c: bool(c.context.cold_tier_enabled)),
     # [encoder_daemon] url is NOT retired: it also points the cross-encoder
     # rerank seam at native/rerank-daemon (#602). Its dense/SPLADE/SEMA
     # routing goes away with those encoders, which are retired above.
@@ -1908,6 +1659,20 @@ _RETIRED_KNOBS = (
     ("retrieval.fusion_mode", lambda c: c.retrieval.fusion_mode == "additive"),
     ("retrieval.blend_mode", lambda c: c.retrieval.blend_mode == "legacy"),
 )
+
+# Retired knobs whose code path is already gone: the key still parses (so old
+# configs load) but nothing reads it, and the warning says so.
+_REMOVED_KNOBS = frozenset({
+    "retrieval.dense_embedding_enabled",    # PR B
+    "ingestion.dense_embed_on_ingest",      # PR B
+    "ingestion.splade_enabled",             # PR C
+    "ingestion.sema_embed_on_ingest",       # PR D
+    "context.cold_tier_enabled",            # PR D (searched by SEMA vector)
+    "retrieval.cover_walk_enabled",         # PR E
+    "retrieval.pki_enabled",                # PR E
+    "retrieval.fusion_mode",                # PR F ("additive")
+    "retrieval.blend_mode",                 # PR F ("legacy")
+})
 
 _RETIRED_WARNED: set = set()
 
@@ -1934,11 +1699,17 @@ def _warn_retired_knobs(cfg: CymatixConfig) -> CymatixConfig:
         if key in _RETIRED_WARNED:
             continue
         _RETIRED_WARNED.add(key)
-        msg = (
-            f"{key} is deprecated and will be removed in the next release "
-            f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
-            f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
-        )
+        if key in _REMOVED_KNOBS:
+            msg = (
+                f"{key} has been removed (issue {RETIRED_KNOBS_ISSUE}) and is "
+                f"ignored. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+            )
+        else:
+            msg = (
+                f"{key} is deprecated and will be removed in the next release "
+                f"(issue {RETIRED_KNOBS_ISSUE}). It still takes effect in this "
+                f"release. The last tree that has this path is tag {RETIRED_KNOBS_TAG}."
+            )
         log.warning(msg)
         warnings.warn(msg, DeprecationWarning, stacklevel=3)
     return cfg
@@ -2048,7 +1819,7 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
                 os.environ["CYMATIX_SERVER_RATE_LIMIT_RPM"],
             )
 
-    # Encoder daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
+    # Rerank daemon URL — same truthiness style as CYMATIX_SERVER_UPSTREAM:
     # an empty/unset env var never disables a toml-configured url; only a
     # non-empty value overrides.
     if os.environ.get("CYMATIX_ENCODER_URL"):
@@ -2210,8 +1981,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             trust_proxy_headers=bool(s.get("trust_proxy_headers", cfg.server.trust_proxy_headers)),
         )
 
-    # Encoder daemon (Fork 1 slice 1) — parsed BEFORE _apply_env_overrides so
-    # CYMATIX_ENCODER_URL can win over a toml value below.
+    # [encoder_daemon] (rerank-only since #593) — parsed BEFORE
+    # _apply_env_overrides so CYMATIX_ENCODER_URL can win over a toml value.
     if "encoder_daemon" in raw:
         e = raw["encoder_daemon"]
         _warn_unknown("encoder_daemon", e, EncoderDaemonConfig)
@@ -2297,6 +2068,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
                 i.get("build_sidecars_on_ingest", cfg.ingestion.build_sidecars_on_ingest)
             ),
             ingest_workers=int(i.get("ingest_workers", cfg.ingestion.ingest_workers)),
+            # Removed knob (#593): parsed so old configs load; warns, ignored.
             splade_enabled=i.get("splade_enabled", cfg.ingestion.splade_enabled),
             rerank_model=i.get("rerank_model", cfg.ingestion.rerank_model),
             entity_graph=i.get("entity_graph", cfg.ingestion.entity_graph),
@@ -2313,26 +2085,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
                 "sema_embed_on_ingest", cfg.ingestion.sema_embed_on_ingest
             ),
             symbol_graph=i.get("symbol_graph", cfg.ingestion.symbol_graph),
-            # Issue #164: size-aware SPLADE auto-toggle thresholds.
-            splade_auto_enable_below_genes=int(i.get(
-                "splade_auto_enable_below_genes",
-                cfg.ingestion.splade_auto_enable_below_genes,
-            )),
-            splade_auto_disable_above_genes=int(i.get(
-                "splade_auto_disable_above_genes",
-                cfg.ingestion.splade_auto_disable_above_genes,
-            )),
-            # Issue #207: de-hardcoded model IDs + SPLADE cap + citation anchors.
-            splade_model=i.get("splade_model", cfg.ingestion.splade_model),
-            sema_model=i.get("sema_model", cfg.ingestion.sema_model),
-            splade_content_cap=int(i.get(
-                "splade_content_cap", cfg.ingestion.splade_content_cap)),
+            # Issue #207: de-hardcoded citation anchors.
             citation_path_anchors=list(i.get(
                 "citation_path_anchors", cfg.ingestion.citation_path_anchors)),
-            # #207 dense fast-follow: passage cap shared across all three
-            # BGE-M3 encode paths.
-            dense_passage_char_cap=int(i.get(
-                "dense_passage_char_cap", cfg.ingestion.dense_passage_char_cap)),
             # Issue #207 item 5: deny-list extensibility.
             deny_list_extra=list(i.get(
                 "deny_list_extra", cfg.ingestion.deny_list_extra)),
@@ -2353,9 +2108,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
         cfg.context = ContextConfig(
             freshness_basis=basis,
             cold_tier_enabled=bool(c.get("cold_tier_enabled", cfg.context.cold_tier_enabled)),
-            cold_tier_min_hot_genes=int(c.get("cold_tier_min_hot_genes", cfg.context.cold_tier_min_hot_genes)),
-            cold_tier_k=int(c.get("cold_tier_k", cfg.context.cold_tier_k)),
-            cold_tier_min_cosine=float(c.get("cold_tier_min_cosine", cfg.context.cold_tier_min_cosine)),
             fingerprint_mode_profile=str(c.get("fingerprint_mode_profile", cfg.context.fingerprint_mode_profile)).lower(),
         )
 
@@ -2395,27 +2147,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             fts5_candidate_depth=int(r.get("fts5_candidate_depth", cfg.retrieval.fts5_candidate_depth)),
             entity_graph_retrieval_enabled=bool(r.get("entity_graph_retrieval_enabled", cfg.retrieval.entity_graph_retrieval_enabled)),
             symbol_expansion_cap=int(r.get("symbol_expansion_cap", cfg.retrieval.symbol_expansion_cap)),
+            # Removed knob (#593): parsed so old configs load; warns, ignored.
             dense_embedding_enabled=bool(r.get("dense_embedding_enabled", cfg.retrieval.dense_embedding_enabled)),
-            dense_embedding_dim=int(r.get("dense_embedding_dim", cfg.retrieval.dense_embedding_dim)),
-            # #207 dense fast-follow: BGE-M3 model ID.
-            dense_model=str(r.get("dense_model", cfg.retrieval.dense_model)),
-            ann_similarity_threshold=float(r.get("ann_similarity_threshold", cfg.retrieval.ann_similarity_threshold)),
-            ann_threshold_min_genes=int(r.get("ann_threshold_min_genes", cfg.retrieval.ann_threshold_min_genes)),
-            ann_threshold_max_genes=int(r.get("ann_threshold_max_genes", cfg.retrieval.ann_threshold_max_genes)),
-            # Stage 4 (2026-05-08) margin-over-random calibration mode.
-            ann_threshold_mode=str(r.get("ann_threshold_mode", cfg.retrieval.ann_threshold_mode)),
-            ann_threshold_sigma_multiplier=float(r.get(
-                "ann_threshold_sigma_multiplier",
-                cfg.retrieval.ann_threshold_sigma_multiplier,
-            )),
-            # Issue #214: dense pool floor — graceful degradation when a
-            # mis-calibrated ANN threshold gates the dense leg to zero.
-            dense_pool_floor_genes=int(r.get(
-                "dense_pool_floor_genes",
-                cfg.retrieval.dense_pool_floor_genes,
-            )),
-            # Stage 2 (2026-05-08): dense recall pool size, decoupled from final cut.
-            dense_pool_size=int(r.get("dense_pool_size", cfg.retrieval.dense_pool_size)),
             # Stage 3 (2026-05-08): RRF fusion. Default "additive" preserves
             # pre-Stage-3 behavior byte-for-byte. Flip to "rrf" for the new
             # rank-fusion path. Spec §7 deprecation timeline keeps both
@@ -2427,16 +2160,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             rrf_gate_enabled=bool(r.get("rrf_gate_enabled", cfg.retrieval.rrf_gate_enabled)),
             rrf_gate_top_m=int(r.get("rrf_gate_top_m", cfg.retrieval.rrf_gate_top_m)),
             rrf_gate_min_score=float(r.get("rrf_gate_min_score", cfg.retrieval.rrf_gate_min_score)),
-            # W2.1: COVER-edge walk. Default-inert (enabled=False).
+            # #593 PR E: retired switch, parsed so old configs load (ignored).
             cover_walk_enabled=bool(r.get("cover_walk_enabled", cfg.retrieval.cover_walk_enabled)),
-            cover_walk_seed_m=int(r.get("cover_walk_seed_m", cfg.retrieval.cover_walk_seed_m)),
-            cover_walk_hops=int(r.get("cover_walk_hops", cfg.retrieval.cover_walk_hops)),
-            cover_walk_gamma=float(r.get("cover_walk_gamma", cfg.retrieval.cover_walk_gamma)),
-            cover_walk_degree_cap=int(r.get("cover_walk_degree_cap", cfg.retrieval.cover_walk_degree_cap)),
-            cover_walk_frontier_cap=int(r.get("cover_walk_frontier_cap", cfg.retrieval.cover_walk_frontier_cap)),
-            cover_walk_append_slots=int(r.get("cover_walk_append_slots", cfg.retrieval.cover_walk_append_slots)),
-            cover_walk_append_min_mass=float(r.get("cover_walk_append_min_mass", cfg.retrieval.cover_walk_append_min_mass)),
-            cover_walk_band_weight=float(r.get("cover_walk_band_weight", cfg.retrieval.cover_walk_band_weight)),
             # Issue #255 (PR-2): post-fusion rerank combinator + its two
             # scale-free knobs. Default "additive" is byte-identical to the
             # shipped fused+rerank_additive finalization.
@@ -2461,31 +2186,15 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             # receipt); see the field docstring above for the full record.
             blend_mode=str(r.get("blend_mode", cfg.retrieval.blend_mode)),
             fts5_weight=float(r.get("fts5_weight", cfg.retrieval.fts5_weight)),
-            splade_weight=float(r.get("splade_weight", cfg.retrieval.splade_weight)),
             tag_exact_weight=float(r.get("tag_exact_weight", cfg.retrieval.tag_exact_weight)),
             tag_prefix_weight=float(r.get("tag_prefix_weight", cfg.retrieval.tag_prefix_weight)),
             # Issue #327: tag-tier IDF discipline (see field docstring).
             tag_idf_enabled=bool(r.get("tag_idf_enabled", cfg.retrieval.tag_idf_enabled)),
             tag_df_cap=float(r.get("tag_df_cap", cfg.retrieval.tag_df_cap)),
-            splade_df_cap_fraction=float(
-                r.get("splade_df_cap_fraction",
-                      cfg.retrieval.splade_df_cap_fraction)),
-            # Issue #202: warm ΣĒMA boost knob (new).
-            sema_boost_weight=float(r.get("sema_boost_weight", cfg.retrieval.sema_boost_weight)),
-            sema_cold_weight=float(r.get("sema_cold_weight", cfg.retrieval.sema_cold_weight)),
             lex_anchor_weight=float(r.get("lex_anchor_weight", cfg.retrieval.lex_anchor_weight)),
             harmonic_weight=float(r.get("harmonic_weight", cfg.retrieval.harmonic_weight)),
             harmonic_batching_enabled=bool(r.get("harmonic_batching_enabled", cfg.retrieval.harmonic_batching_enabled)),
             entity_graph_weight=float(r.get("entity_graph_weight", cfg.retrieval.entity_graph_weight)),
-            dense_weight=float(r.get("dense_weight", cfg.retrieval.dense_weight)),
-            # Tier-0 PR-3 (2026-05-16): additive-mode dense merge weight.
-            dense_additive_weight=float(r.get("dense_additive_weight", cfg.retrieval.dense_additive_weight)),
-            # Tier-0 review fix (2026-05-16): additive-mode dense merge noise floor.
-            dense_additive_min_cosine=float(r.get("dense_additive_min_cosine", cfg.retrieval.dense_additive_min_cosine)),
-            # Semantic-wiring arm (2026-06-02).
-            semantic_dense_additive_weight=float(r.get("semantic_dense_additive_weight", cfg.retrieval.semantic_dense_additive_weight)),
-            semantic_broaden_routing=bool(r.get("semantic_broaden_routing", cfg.retrieval.semantic_broaden_routing)),
-            pki_weight=float(r.get("pki_weight", cfg.retrieval.pki_weight)),
             pki_enabled=bool(r.get("pki_enabled", cfg.retrieval.pki_enabled)),
             # Issues #222/#223: sharded per-shard fetch depth + co-activation
             # reserved budget. Router-only knobs (blob mode ignores them);
@@ -2785,9 +2494,6 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
 
     cfg.hardware = Hardware(
         device=str(hardware_device),
-        dense_device=str(hw.get("dense_device", "auto")),
-        splade_device=str(hw.get("splade_device", "auto")),
-        sema_device=str(hw.get("sema_device", "auto")),
         rerank_device=str(hw.get("rerank_device", "auto")),
         batch_sizes=bs,
         low_vram_threshold_gb=float(hw.get("low_vram_threshold_gb", 4.0)),

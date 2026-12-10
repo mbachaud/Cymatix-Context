@@ -332,12 +332,10 @@ def _rank_of(router, gene_id):
 
 
 # ── #265 the capability guard ───────────────────────────────────────────
-def test_global_idf_suppressed_under_per_shard_rrf(idf_trap):
-    """Flag ON + per-shard RRF (production default): the splice is guarded off
-    and the router behaves identically to the flag being OFF (scalar path).
-
-    Undefined-under-RRF (#265): compare flag-ON-rrf against flag-OFF-rrf and
-    require byte-identical published scores — proving the splice never ran."""
+def test_global_idf_flag_is_a_no_op(idf_trap):
+    """The global-IDF splice was removed in #593 PR F (it needed additive
+    per-shard scoring): flag ON must publish byte-identical scores to flag
+    OFF."""
     os.environ[_GIDF] = "1"
     r_on = ShardRouter(idf_trap["main_path"])  # fusion default rrf
     on_ids = [g.gene_id for g in r_on.query_genes(**_Q, max_genes=8)]
@@ -357,24 +355,11 @@ def test_global_idf_suppressed_under_per_shard_rrf(idf_trap):
         )
 
 
-def test_global_idf_runs_under_additive(idf_trap):
-    """The guard is fusion-mode-scoped, not a blanket disable: pinning the
-    shards to additive re-enables the #182 splice (gold outranks wrong)."""
-    os.environ[_GIDF] = "1"
-    r = ShardRouter(idf_trap["main_path"], fusion_mode="additive")
-    try:
-        gr, ids = _rank_of(r, idf_trap["gold_id"])
-        wr, _ = _rank_of(r, idf_trap["wrong_id"])
-        assert gr is not None and wr is not None, f"both must be pooled: {ids}"
-        assert gr < wr, "global-IDF splice must lift gold above wrong under additive"
-    finally:
-        r.close()
 
-
-def test_global_idf_rrf_warns_once(idf_trap, caplog):
-    """A truthy flag under per-shard RRF logs the suppression notice once."""
+def test_global_idf_flag_warns_once(idf_trap, caplog):
+    """A truthy flag logs the removal notice once."""
     import cymatix_context.shard_router as sr
-    sr._GLOBAL_IDF_RRF_WARNED = False  # reset process-once latch for the test
+    sr._GLOBAL_IDF_WARNED = False  # reset process-once latch for the test
     os.environ[_GIDF] = "1"
     with caplog.at_level(logging.WARNING):
         r = ShardRouter(idf_trap["main_path"])
@@ -384,4 +369,4 @@ def test_global_idf_rrf_warns_once(idf_trap, caplog):
         finally:
             r.close()
     hits = [rec for rec in caplog.records if "CYMATIX_SHARD_GLOBAL_IDF" in rec.message]
-    assert len(hits) == 1, f"expected exactly one suppression warning, got {len(hits)}"
+    assert len(hits) == 1, f"expected exactly one removal warning, got {len(hits)}"

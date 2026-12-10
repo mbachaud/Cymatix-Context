@@ -23,7 +23,8 @@ Usage:
         --topk 12 --json-out benchmarks/results/ab_rerank.json
 
 Design record: docs/research/2026-07-09-scoring-combinator-exploration.md.
-Template: benchmarks/diag_rrf_tier_breadth.py.
+Template: benchmarks/diag_rrf_tier_breadth.py (removed with additive fusion
+in #593; it is on tag tombstone/encoders-v0.13.1).
 
 CAVEAT on strict-dominance inversions: ``last_tier_contributions`` carries the
 ADDITIVE-mode per-tier magnitudes (capped/weighted), NOT the RRF rank

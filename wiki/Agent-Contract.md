@@ -87,7 +87,7 @@ The full tuple, in wire order (clients that index into it depend on the order):
 | `sparse` | escalate | The top hit fell below the confidence floor | Retrieval saw something but does not trust its own match. Escalate or reframe |
 | `no_promoter_match` | escalate | Zero candidate documents came back at all | Tag vocabulary mismatch between query and corpus. See the `[synonyms]` note on [Troubleshooting](Troubleshooting) |
 | `stale` | refresh | Top-1's source mtime is newer than its last verification, or (under the default `[context] freshness_basis = "clock"`) its source is not on this disk | Re-read the paths in `refresh_targets`, then retry the same query |
-| `cold` | refresh | A sparse fall-through, but a cold-tier peek surfaced hits | Same loop — the answer is probably there, just demoted |
+| `cold` | refresh | A sparse fall-through, but a cold-tier peek surfaced hits. Not emitted after 0.13.1: the peek searched by SEMA vector and was removed with SEMA ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); the reason value stays in the schema | Same loop — the answer is probably there, just demoted |
 | `superseded` | refresh | Top-1 has a successor row | Re-read the successor source and retry |
 
 - **Escalate means the answer is not here; refresh means the answer is here but
@@ -145,6 +145,9 @@ The full tuple, in wire order (clients that index into it depend on the order):
 - The `agent` block on every `/context` response (not the packet routes)
   carries `ann_threshold_mode` and `abstain_mode`, so you can see *which*
   calibration set produced a response without a second `/health` round trip.
+  After 0.13.1 `ann_threshold_mode` is always `"absolute"` (deprecated; the ANN
+  gate it described was removed with BGE-M3,
+  [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)).
   Its `warnings` list adds `calibration_stale` and, when the calibration's
   recorded fit profile differs from what the enabled lanes can produce,
   `calibration_profile_mismatch`.

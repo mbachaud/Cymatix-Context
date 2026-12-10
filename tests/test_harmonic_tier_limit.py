@@ -99,11 +99,10 @@ def _add_batching_edges(g):
     g.conn.commit()
 
 
-@pytest.mark.parametrize("fusion_mode", ["additive", "rrf"])
 @pytest.mark.parametrize("weight", [0.0, 0.1, 1.0])
-def test_batching_above_real_limit_preserves_full_pool_scores(fusion_mode, weight, caplog):
+def test_batching_above_real_limit_preserves_full_pool_scores(weight, caplog):
     """Splitting both IN lists independently loses gA--gE; OR admits outsiders."""
-    g = make_store(fusion_mode=fusion_mode, harmonic_weight=weight)
+    g = make_store(harmonic_weight=weight)
     try:
         _add_batching_edges(g)
         expected = run_query(g)

@@ -57,4 +57,4 @@ def test_neighbors_empty_text_mode_explains_why():
     with patch("cymatix_context.cli.cmd_neighbors.open_session", return_value=sess):
         rc, out, _ = _run(["neighbors", "test"])
     assert rc == 0
-    assert "SEMA codec missing" in out or "no embeddings" in out
+    assert "SEMA neighbor search was removed" in out

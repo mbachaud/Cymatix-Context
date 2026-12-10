@@ -216,7 +216,13 @@ def _build_manager(*, historical_render_config: bool = True) -> CymatixContextMa
         # The original capture inherited these defaults (d288f9b / PR #47).
         # Later defaults deliberately changed retrieval and delivery. Pin only
         # the historical fixture's mode/settings; do not change shipped code.
-        cfg.retrieval.fusion_mode = "additive"
+        # The capture ran under additive fusion, which #593 (PR F) removed.
+        # Under RRF the ABSTAIN gate runs ratio-only at 1.5, and on this
+        # five-document seed set 15 archived deliveries sit just under it
+        # (which ones depends on PYTHONHASHSEED). Opening the ratio gate for
+        # this fixture reproduces the archived delivery set exactly
+        # (92 rows + the #602 gain, checked on hash seeds 0-3).
+        cfg.abstain.ratio_threshold_rrf_norm = 1.0
         cfg.budget.decoder_mode = "full"
         cfg.budget.expression_tokens = 6000
         cfg.budget.session_delivery_enabled = False
