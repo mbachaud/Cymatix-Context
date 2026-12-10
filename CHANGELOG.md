@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
+  upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
+  `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
+  leaves validation to the upstream cymatix server. `cymatix mcp serve
+  --http` on a non-loopback address now sends an unauthenticated `GET
+  /stats` to the upstream first and refuses to start unless it gets 401 or
+  403; an unreachable upstream also refuses. Loopback binds, and listeners
+  that set a local token, are unchanged and send no probe.
+
 ## 0.14.0 (2026-12-09)
 
 - **Breaking: the retired encoder paths and killed retrieval arms are

@@ -742,6 +742,7 @@ All process-level overrides use the `CYMATIX_` prefix and beat the TOML file.
 | `CYMATIX_TAGIDX`, `CYMATIX_TANTIVY` | Query time: `0` stops queries reading the `.tagidx` / `.tantivy` sidecar |
 | `CYMATIX_ADMIN_TOKEN` | Client side, not a server override: the bearer the MCP proxy and `cymatix compare` send. The server reads `[server] admin_token` |
 | `CYMATIX_MCP_HTTP_TOKEN` | Optional bearer for `cymatix mcp serve --http` (0.12.0): when set, a request without `Authorization: Bearer <token>` gets 401 |
+| `CYMATIX_MCP_ALLOW_NON_LOOPBACK`, `CYMATIX_MCP_FORWARD_AUTH` | Non-loopback `cymatix mcp serve --http` binds need `CYMATIX_MCP_ALLOW_NON_LOOPBACK=1` plus `CYMATIX_MCP_HTTP_TOKEN` or `CYMATIX_MCP_FORWARD_AUTH=1`. Forward-auth passes the caller's bearer to the upstream cymatix server, which validates it. Without a local token, a non-loopback forward-auth listener starts only if the upstream answers 401/403 to an unauthenticated `GET /stats` ([#618](https://github.com/mbachaud/Cymatix-Context/issues/618)) |
 | `CYMATIX_ALLOW_UNSIGNED_PLUGINS` | `1` loads unsigned directory plugins (0.12.0); otherwise only signed ones load |
 | `CYMATIX_LAUNCHER_UPDATE_CHECK` | `1` (or `true` / `yes` / `on`) turns on the launcher's PyPI update check. **Off by default since 0.12.0** ([#481](https://github.com/mbachaud/Cymatix-Context/issues/481)); before, it was on unless set to `0` |
 

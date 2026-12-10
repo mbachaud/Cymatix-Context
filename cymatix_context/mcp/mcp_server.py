@@ -1611,6 +1611,41 @@ def build_http_app() -> Any:
     return _IdentityASGI(inner, token, forward_auth=forward_auth)
 
 
+def _check_upstream_requires_auth(base_url: str) -> None:
+    """Refuse to start unless the upstream rejects an unauthenticated request (#618).
+
+    A forward-auth listener with no local token accepts any non-empty bearer
+    and leaves validation to the upstream cymatix server. ``GET /stats``
+    without credentials must come back 401 or 403; anything else (2xx, another
+    status, or no answer) means the access gate cannot be confirmed, so the
+    listener does not bind.
+    """
+    url = f"{base_url}/stats"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            status = resp.getcode()
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+    except (urllib.error.URLError, OSError) as exc:
+        raise ValueError(
+            f"could not verify that the upstream at {base_url} requires auth "
+            f"({exc}); a non-loopback CYMATIX_MCP_FORWARD_AUTH listener without "
+            "CYMATIX_MCP_HTTP_TOKEN starts only once the upstream answers 401/403 "
+            "to an unauthenticated GET /stats"
+        ) from exc
+    if status in (401, 403):
+        log.info("forward-auth: upstream %s requires auth (unauthenticated /stats -> %d)",
+                 base_url, status)
+        return
+    raise ValueError(
+        f"the upstream at {base_url} does not require auth (unauthenticated GET /stats "
+        f"-> {status}); a non-loopback CYMATIX_MCP_FORWARD_AUTH listener without "
+        "CYMATIX_MCP_HTTP_TOKEN would accept any bearer. Enable auth on the upstream "
+        "([server] require_auth = true) or set CYMATIX_MCP_HTTP_TOKEN"
+    )
+
+
 def serve_http(
     port: int,
     profile: str = "lean",
@@ -1620,6 +1655,7 @@ def serve_http(
 ) -> None:
     """Serve the MCP tools over streamable HTTP (loopback by default)."""
     global CYMATIX_URL
+    probe_upstream = False
     if host not in ("127.0.0.1", "localhost", "::1"):
         allow_non_loopback = os.environ.get("CYMATIX_MCP_ALLOW_NON_LOOPBACK", "").strip().lower() in (
             "1", "true", "yes", "on"
@@ -1633,6 +1669,8 @@ def serve_http(
                 "non-loopback MCP HTTP binds require CYMATIX_MCP_ALLOW_NON_LOOPBACK=1 "
                 "and CYMATIX_MCP_HTTP_TOKEN or CYMATIX_MCP_FORWARD_AUTH=1"
             )
+        # Without a local token, forward-auth makes the upstream the only gate.
+        probe_upstream = forward_auth and not http_token
     import uvicorn
 
     logging.basicConfig(
@@ -1641,6 +1679,8 @@ def serve_http(
     )
     if upstream_url:
         CYMATIX_URL = upstream_url.rstrip("/")
+    if probe_upstream:
+        _check_upstream_requires_auth(CYMATIX_URL)
     _apply_mcp_profile(mcp, profile)
     log.info("cymatix-mcp HTTP on %s:%d, profile=%s, proxying to %s",
              host, port, profile, CYMATIX_URL)
