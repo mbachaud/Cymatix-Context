@@ -128,8 +128,11 @@ scorerift = ["scorerift"]
 # Packet trace export (#493 phase 5): optional Parquet output and schema
 # validation. `cymatix trace export` itself needs neither.
 trace-export = ["datasets", "pyarrow", "jsonschema>=4"]
-# CPU-resident semantic compression for gene content. Headroom by Tejas Chopra
-# (https://github.com/chopratejas/headroom, Apache-2.0). See NOTICE.
+# Headroom by Tejas Chopra (https://github.com/chopratejas/headroom,
+# Apache-2.0), for the launcher's optional Headroom proxy ([headroom]), which
+# runs `python -m headroom.cli proxy` in this environment. Retrieval no longer
+# uses it: the Kompress splice compressors were removed and the splice stage
+# always runs the model-free trim (encoding/splice_trim.py). See NOTICE.
 codec = ["headroom-ai[proxy,code]>=0.5.21"]
 dev = [
     "pytest",

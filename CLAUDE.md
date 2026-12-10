@@ -47,7 +47,7 @@ A transparent OpenAI-compatible proxy that intercepts LLM requests and injects c
 1. **Extract** — heuristic keyword extraction from query (no model call)
 2. **Retrieve** — FTS5 lexical + tag lookup + synonym expansion + co-activation + cymatics 256-bin spectrum scoring, all algorithmic with no model inference, fused by Reciprocal Rank Fusion (`[retrieval] fusion_mode = "rrf"`). BGE-M3 dense recall, SPLADE sparse expansion and the SEMA (MiniLM) boost and cold tier were **removed in #593** (last tree with them: tag `tombstone/encoders-v0.13.1`; receipts showed each null or negative, see `docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md` and PR #399/#400)
 3. **Re-rank** — CPU model scores candidates by relevance (optional, off by default)
-4. **Splice** — CPU model compresses each candidate, keeping high-value fragments (batched)
+4. **Splice** — model-free query-aware trim cuts each candidate to the splice target, rescuing lines that hold query terms (`encoding/splice_trim.py`); an LLM compressor runs only when `[ribosome]` is enabled. The Headroom Kompress compressors were removed
 5. **Assemble** — join spliced parts, enforce token budget, attach per-document legibility headers (fired tiers, confidence marker, compression ratio), elide already-delivered documents via session working-set register
 6. **Persist** — pack query+response exchange into knowledge store (background)
 
@@ -64,7 +64,7 @@ After the repo restructure, `cymatix_context/` is organized into 17 sub-packages
 | `adapters/` | Cache, DAL, retriever abstractions |
 | `backends/` | Compressor (formerly ribosome), cross-encoder rerank, DeBERTa, NLI |
 | `cli/` | `cymatix` CLI: query, packet, ingest, gene, neighbors, diag, config, status |
-| `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
+| `encoding/` | Chunking, fragment encoding, legibility headers, splice trim |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
 | `okf/` | Open Knowledge Format (OKF v0.1) bundle reader, canonical digest, ingest adapter (`cymatix ingest --okf`) |
 | `pipeline/` | Tier logic, pipeline-stage helpers |

@@ -256,7 +256,7 @@ class BudgetConfig:
     # used (12 × 1000 chars ≈ 3000 tokens vs the default 7000). Any
     # positive value pins a fixed target; 1000 restores the exact
     # legacy query-agnostic floor. See context_manager.
-    # _compute_splice_target and encoding/headroom_bridge.
+    # _compute_splice_target and encoding/splice_trim.
     # _query_aware_trim (truncation keeps query-term lines either way).
     splice_target_chars: int = 0
     # -- Issue #207 item 4: budget-tier constants -> knobs (default-inert). -
