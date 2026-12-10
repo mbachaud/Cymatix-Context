@@ -793,7 +793,7 @@ enabled = true
 (dense recall, RRF fusion, margin-over-random ANN threshold). Since
 issue #202 each per-tier weight is a post-multiplier applied to
 `1 / (k + rank)` under RRF, the default since 2026-07-06 and the only
-fusion since the legacy additive accumulator was removed after 0.13.1
+fusion since the legacy additive accumulator was removed in 0.14.0
 (#593; `fusion_mode = "additive"` still parses, warns once and runs RRF).
 
 The full Stage-3 tier inventory (which tiers participate in RRF and
@@ -975,7 +975,7 @@ entity_graph_weight = 0.5
 **Migration notes.**
 
 - `fusion_mode` default flipped `"additive"` → `"rrf"` on 2026-07-06,
-  and the additive code path was removed after 0.13.1 (#593). An old
+  and the additive code path was removed in 0.14.0 (#593). An old
   `fusion_mode = "additive"` loads, warns once and runs RRF; last tree
   with it: tag `tombstone/encoders-v0.13.1`.
 - Under `"rrf"` the abstain/TIGHT/FOCUSED gates run **ratio-only**

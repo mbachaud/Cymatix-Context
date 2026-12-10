@@ -76,12 +76,12 @@
   spectrum, TCM session drift, ray-trace evidence, and an access-rate
   tiebreaker — plus a `party_id` scoping gate. Detail per signal:
   [Retrieval Dimensions](Retrieval-Dimensions).
-- **Removed after 0.13.1:** BGE-M3 dense recall (`[retrieval]
+- **Removed in 0.14.0:** BGE-M3 dense recall (`[retrieval]
   dense_embedding_enabled`, off since 2026-08-15) and SPLADE sparse
   expansion (`[ingestion] splade_enabled`, off since 2026-08-16), both
   removed in [#593](https://github.com/mbachaud/Cymatix-Context/issues/593).
 - The Tier-0 path-key index (`[retrieval] pki_enabled`, off since
-  2026-08-17) was removed after 0.13.1 in [#593](https://github.com/mbachaud/Cymatix-Context/issues/593). Each flip
+  2026-08-17) was removed in 0.14.0 in [#593](https://github.com/mbachaud/Cymatix-Context/issues/593). Each flip
   was receipt-gated; the receipts are on
   [Benchmarks and Receipts](Benchmarks-and-Receipts).
 - **Harmonic tier on large pools.** When a candidate pool would bind more
@@ -99,7 +99,7 @@
 - **Fusion.** Candidates are ranked by Reciprocal Rank Fusion, the default
   since 2026-07-06 — measured **+12pp gold-document delivery** over the legacy
   additive accumulator on the hardest internal bed (**0.74 vs 0.62**).
-  The additive accumulator was removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)):
+  The additive accumulator was removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)):
   `fusion_mode = "additive"` still parses, warns once and runs RRF.
 - **Wave-1 ranking default (0.9.1,
   [#407](https://github.com/mbachaud/Cymatix-Context/pull/407)):** `[retrieval]
@@ -122,8 +122,8 @@
      retrieval-path model stage; `[encoder_daemon] url` can move that model to
      a separate server such as `native/rerank-daemon`.
   2. **Post-fusion rerank classes** — algorithmic signals (authority, party
-     attribution, access rate; the SEMA `sema_boost` class was removed after
-     0.13.1, #593) that combine with the fused
+     attribution, access rate; the SEMA `sema_boost` class was removed in
+     0.14.0, #593) that combine with the fused
      score through a per-class combinator. `eps_band` lets them break ties only
      inside a relative band of the leader's fused score, so they cannot
      overturn a decisive fusion result.

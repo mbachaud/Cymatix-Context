@@ -80,8 +80,8 @@ block, lines 39–113.
 | `accel` ([`pyproject.toml:43`](../pyproject.toml)) | `orjson` fast-path for JSON encode/decode on the `/context` and `/ingest` paths. | Optional perf boost — small but always-on. |
 | `plr` ([`pyproject.toml`](../pyproject.toml)) | `numpy` + `joblib` + `scikit-learn` for the PLR query-confidence head (`[plr] enabled = true` ships on). | You want `plr_confidence` on `/context/packet`. Without it the head turns itself off. |
 | `rerank` ([`pyproject.toml`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` for the in-process cross-encoder rerank. The shipped model-free `"coverage"` rerank needs neither. | You set a neural `[retrieval] rerank_model` and no `[encoder_daemon] url`. |
-| `embeddings` ([`pyproject.toml`](../pyproject.toml)) | **Deprecated alias** (#593), kept for one release: installs `plr` + `rerank`. It used to pull `sentence-transformers` for the SEMA codec and BGE-M3 dense recall, both removed after 0.13.1. | Never for a new install; name `plr` / `rerank` instead. |
-| `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. After 0.13.1 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
+| `embeddings` ([`pyproject.toml`](../pyproject.toml)) | **Deprecated alias** (#593), kept for one release: installs `plr` + `rerank`. It used to pull `sentence-transformers` for the SEMA codec and BGE-M3 dense recall, both removed in 0.14.0. | Never for a new install; name `plr` / `rerank` instead. |
+| `cpu` ([`pyproject.toml:45`](../pyproject.toml)) | `spacy>=3.8` (+ `preshed!=3.0.14`) for the spaCy NER ingest tagger. | You set `[ingestion] tagger_impl = "spacy"`. From 0.13.2 the default tagger is rules-based and needs no extra. On 0.13.1 and earlier spaCy is the only tagger, so this extra (plus the pipeline download below) is needed for any ingest. |
 | `mcp` ([`pyproject.toml:49`](../pyproject.toml)) | `mcp>=2,<3` Python SDK for the MCP shim. Required for `python -m cymatix_context.mcp_server`. | You are integrating with Claude Code, Codex, Gemini CLI, Antigravity, or another MCP host. |
 | `nli` ([`pyproject.toml:54`](../pyproject.toml)) | `torch>=2.0` + `transformers>=4.30` standalone — the path used when `[ribosome] backend = "deberta"` for cross-encoder rerank or relation-graph NLI. | You explicitly flipped `[ribosome] backend = "deberta"` in `cymatix.toml`. Same libraries as `rerank`. |
 | `otel` ([`pyproject.toml:57`](../pyproject.toml)) | OpenTelemetry SDK + OTLP gRPC exporter + FastAPI instrumentation. Emits metrics, traces, and logs to the OTel collector at `localhost:4317`. | **Silently required by `start-cymatix-tray.bat`**, which sets `CYMATIX_OTEL_ENABLED=1` unconditionally. Without this extra the cymatix server starts and serves `/context`, but emits no telemetry — Grafana dashboards will be empty. See section 5. |
@@ -120,7 +120,7 @@ python -m spacy download en_core_web_sm-3.8.0 --direct
 explicitly documents intent and makes the line copy-paste safe even if
 the `all` bundle composition changes.
 
-After 0.13.1 the `spacy download` line is optional: the default rules
+From 0.13.2 the `spacy download` line is optional: the default rules
 tagger needs no model. It is required if you set
 `[ingestion] tagger_impl = "spacy"`, and on 0.13.1 and earlier, because the
 extras install the spaCy library but the `en_core_web_sm` pipeline is a
@@ -411,7 +411,7 @@ has bitten at least one operator.
 
 ### spaCy NER model (only with `tagger_impl = "spacy"`)
 
-After 0.13.1 the default `[ingestion] tagger_impl = "rules"` needs neither
+From 0.13.2 the default `[ingestion] tagger_impl = "rules"` needs neither
 spaCy nor this model; this section applies only if you opt back into
 `tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). On 0.13.1 and
 earlier it applies to every install.
@@ -533,17 +533,17 @@ that need explicit operator action after `pip install -e .[...]`. These
 actions are idempotent; running them twice is a no-op once they
 converge.
 
-### BGE-M3 dense vectors (removed after 0.13.1)
+### BGE-M3 dense vectors (removed in 0.14.0)
 
 Stage 2 made BGE-M3 dense retrieval a parallel recall source, which needed
 every document's `embedding_dense_v2` column filled by
 `scripts/backfill_bgem3_v2.py`. Dense was switched off by default on
 2026-08-15 (four-scale isolation receipts measured it displacing gold) and,
-after 0.13.1, removed together with the backfill script
+from 0.14.0, removed together with the backfill script
 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). No action is
 needed: `[retrieval] dense_embedding_enabled` is ignored (it warns once if
 set), and existing stores keep their `embedding_dense_v2` column and open
-unchanged. On 0.13.1 and earlier, the runbook is in this file at tag
+unchanged. On 0.13.3 and earlier, the runbook is in this file at tag
 `tombstone/encoders-v0.13.1`.
 
 ### Threshold calibration (optional)
@@ -568,9 +568,9 @@ classifier class and derives per-class floors from them. It outputs:
 - `calibration_report.json` with full provenance (report `version` 2).
   `--genome` is optional and only recorded in the report.
 
-On 0.13.1 and earlier the script also computed a margin-over-random ANN
+On 0.13.3 and earlier the script also computed a margin-over-random ANN
 cosine cutoff from the store's dense vectors and wrote it to the
-`genome_calibration` table; that half went with BGE-M3 after 0.13.1 (#593).
+`genome_calibration` table; that half went with BGE-M3 in 0.14.0 (#593).
 
 After pasting, flip the mode in `cymatix.toml`:
 
@@ -592,7 +592,7 @@ be omitted — runtime falls back to `[abstain.default]`. Without
 See
 [`docs/specs/2026-05-08-stage-4-threshold-calibration.md`](specs/2026-05-08-stage-4-threshold-calibration.md)
 §3 + §6. (Its `ann_threshold_mode = "margin_over_random"` step applied to the
-ANN gate, which was removed with BGE-M3 after 0.13.1.)
+ANN gate, which was removed with BGE-M3 in 0.14.0.)
 
 ### Confidence calibration (optional, recommended after Stage 1 bench output exists)
 

@@ -27,7 +27,7 @@ cymatix packet "edit the splice step" --task-type edit --json   # 3. agent bundl
 cymatix-server                                       # 4. proxy on 127.0.0.1:11437
 ```
 
-On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: install `cymatix-context[cpu,mcp]` and run `python -m spacy download en_core_web_sm`. From 0.13.2, opt back into the spaCy tagger by installing `cymatix-context[cpu]`, running that download, and setting `[ingestion] tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). The two taggers write different tags, so re-ingest after switching; every benchmark bed below was built with spaCy. Dense recall was turned off on 2026-08-15 ([receipts](docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md)) and removed after 0.13.1; the `embeddings` extra is now a deprecated alias for `plr` + `rerank`.
+On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: install `cymatix-context[cpu,mcp]` and run `python -m spacy download en_core_web_sm`. From 0.13.2, opt back into the spaCy tagger by installing `cymatix-context[cpu]`, running that download, and setting `[ingestion] tagger_impl = "spacy"` (or `CYMATIX_TAGGER_IMPL=spacy`). The two taggers write different tags, so re-ingest after switching; every benchmark bed below was built with spaCy. Dense recall was turned off on 2026-08-15 ([receipts](docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md)) and removed in 0.14.0; the `embeddings` extra is now a deprecated alias for `plr` + `rerank`.
 
 ## Proof
 

@@ -45,7 +45,7 @@ install two or three extras, not `[all]`.
 | `cpu` | The spaCy NER ingest tagger | You set `[ingestion] tagger_impl = "spacy"`. On 0.13.1 and earlier spaCy is the only tagger, so it is needed for any ingest; from 0.13.2 the default rules tagger needs no extra |
 | `plr` | `numpy` + `joblib` + `scikit-learn` for the PLR query-confidence head (`[plr] enabled = true` ships on) | You want `plr_confidence` on `/context/packet`; without it the head turns itself off |
 | `rerank` | `torch` + `transformers` for the in-process cross-encoder rerank (the shipped model-free `"coverage"` rerank needs neither) | You set a neural `[retrieval] rerank_model` and no `[encoder_daemon] url` |
-| `embeddings` | **Deprecated alias** (#593): installs `plr` + `rerank`. It used to pull `sentence-transformers` for SEMA and BGE-M3 dense, both removed after 0.13.1 | Never for a new install; name `plr` / `rerank` instead |
+| `embeddings` | **Deprecated alias** (#593): installs `plr` + `rerank`. It used to pull `sentence-transformers` for SEMA and BGE-M3 dense, both removed in 0.14.0 | Never for a new install; name `plr` / `rerank` instead |
 | `mcp` | `python -m cymatix_context.mcp_server` | Claude Code, Codex, Gemini CLI, Antigravity, or any MCP host |
 | `ast` | Tree-sitter chunking for Python / Rust / JS / TS | You ingest source code, not just prose |
 | `nli` | Standalone `torch` + `transformers` for the DeBERTa backend | You flipped the compressor backend to `"deberta"` |
@@ -134,10 +134,10 @@ For a headless proxy instead of the CLI, the lean set is
   `enabled = true` and `roots = [...]` — default off, it runs inside the
   server, and `GET /sync/status` reports it
   ([#473](https://github.com/mbachaud/Cymatix-Context/pull/473), 0.11.0).
-- **No dense vectors are written at ingest.** On 0.13.1 and earlier
+- **No dense vectors are written at ingest.** On 0.13.3 and earlier
   `[ingestion] dense_embed_on_ingest` was off by default (since 2026-08-19,
-  [#371](https://github.com/mbachaud/Cymatix-Context/issues/371)); after
-  0.13.1 BGE-M3 dense is removed entirely
+  [#371](https://github.com/mbachaud/Cymatix-Context/issues/371)); from
+  0.14.0 BGE-M3 dense is removed entirely
   ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) and the
   knob is ignored.
 

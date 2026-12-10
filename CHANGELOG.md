@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+## 0.14.0 (2026-12-09)
+
+- **Breaking: the retired encoder paths and killed retrieval arms are
+  removed (#593, PRs #595, #597, #606, #611, #615, #616).** BGE-M3 dense,
+  SPLADE, SEMA and the cold tier, the COVER walk, the PKI tier, additive
+  fusion, the legacy blend and the Python encoder daemon are gone. All were
+  off by default, and 0.13.2 deprecated their switches. Each switch still
+  parses, is ignored, and warns once (`_REMOVED_KNOBS`); old stores open
+  unchanged. Their tuning keys are gone and now load as unknown keys. The
+  `[encoder_daemon] url` stays, rerank only, for `native/rerank-daemon`. The
+  last tree with the removed code is tag `tombstone/encoders-v0.13.1`, and
+  0.13.3 is the last release that ships it. The `embeddings` extra is a
+  deprecated alias for the new `plr` + `rerank` extras. Entries per PR
+  follow.
+  **Receipt (release board, 10 lean beds, BASELINES row
+  `2026-12-09-v0140-release-board`, 7,039 questions):** at shipped defaults
+  0.14.0 matches beta before the removals exactly on every question of all
+  10 beds (same bed copies and sidecars: 0 rank and 0 delivered-id
+  differences). The opt-in accuracy arms still run on 0.14.0 and reproduce
+  the 2026-12-08 sweep within ±1 delivered per bed: bge-reranker-v2-m3 with
+  `query_window` delivers +527/−224 over the fast default, and with the
+  cascade +643/−267 (lean ERB .770 → .826; CodeRAG docs loses,
+  .309 → .262).
+- **EXPERIMENTAL: per-request retrieval profiles (#625).** A caller can name
+  a `[retrieval_profiles.<name>]` bundle with `retrieval_profile` on `POST
+  /context`, `POST /context/packet` and the MCP context tools. That one
+  request runs with the bundle's allowlisted query-time `[retrieval]` /
+  `[budget]` knobs on the same store and sidecar; concurrent requests keep
+  the configured values. Only `[retrieval_profiles.default]` (no knobs)
+  ships. Unknown keys and keys bound at ingest, store construction or
+  sidecar build fail the config load; an unknown profile name returns 400.
+  Deliveries under a named profile are elided only against that profile's
+  own earlier deliveries. With no profile named, lean ERB 947k is
+  per-question exact against beta before the change. The allowlist dropped
+  `pki_weight`, `sema_boost_weight` and `dense_weight` in this release,
+  along with the tiers they weighted.
+- **Saved opt-in accuracy profile and the 2026-12-08 retrieval config sweep
+  (#626).** `benchmarks/dogfood/erb/configs/accuracy_bge_m3_qw_cascade.toml`
+  runs bge-reranker-v2-m3 through the Rust rerank daemon with
+  `rerank_pair_text = "query_window"`, the 24 → 50 → 200 cascade and a 200
+  BM25 shortlist. It is not a default. Write-up:
+  `docs/benchmarks/2026-12-08-retrieval-config-sweep.md`; the profile is
+  regenerated from this release's `cymatix.toml`, so it sets no removed key.
+- **Rust rerank daemon: opt-in `--length-sort` (#627).** Default off. It
+  scores a request's pairs in length order so batches pad less, then
+  restores request order. CosQA with the accuracy profile: p50 376 → 297
+  ms, first-gold rank unchanged on 500 of 500 questions.
+- **Fixed: know-confidence fitting on scikit-learn 1.10 (#628).** 1.10
+  removed `LogisticRegression(penalty=...)`; both fit sites use the
+  defaults, which give the same model on 1.9 and 1.10. CI pins
+  `scikit-learn>=1.9,<1.11`.
 - **Removed: additive fusion and the legacy blend (#593, PR F).** RRF has
   been the default since 2026-07-06 (SIKE Run-2: +12pp gold-document
   delivery over additive), and `scale_relative` the default blend since

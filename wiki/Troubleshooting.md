@@ -42,8 +42,8 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   `python -c "import cymatix_context; print(cymatix_context.CpuTagger)"`. On
   0.13.1 and earlier a `None` means `spacy` or the pipeline is missing; from
   0.13.2 the class imports without spaCy, so a `None` points at another
-  import failure in the server log. On 0.13.1 and earlier the proxy also
-  wanted `embeddings` for the SEMA cache; SEMA was removed after 0.13.1
+  import failure in the server log. On 0.13.3 and earlier the proxy also
+  wanted `embeddings` for the SEMA cache; SEMA was removed in 0.14.0
   (#593), so that reason is gone.
 
 ### `cymatix.toml` is malformed
@@ -154,7 +154,7 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   `ingestion.dense_embed_on_ingest`) has been removed and is ignored, and
   `/admin/config-dump` lists it under `deprecated_knobs_set`.
 - **Fix.** Delete the key from `cymatix.toml`. BGE-M3 dense retrieval was
-  removed after 0.13.1
+  removed in 0.14.0
   ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); it had been
   off by default since 2026-08-15. A config that sets one of the deleted dense
   or ANN tuning keys (`dense_model`, `ann_threshold_mode`, ...) gets the
@@ -258,7 +258,7 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   auto-creates on first use.
 - **Fusion mode.** The default is `"rrf"` (since 2026-07-06; +12pp
   gold-document delivery over additive on the hardest internal bed, 0.74 vs
-  0.62). The legacy additive accumulator was removed after 0.13.1 (#593);
+  0.62). The legacy additive accumulator was removed in 0.14.0 (#593);
   `"additive"` still parses, warns once and runs RRF. Under RRF the abstain gates run ratio-only —
   the absolute floors were calibrated for additive.
 - **Sharded corpora.** The sharded adapter trails the unsharded engine by

@@ -25,7 +25,7 @@
 | `cymatix refresh-targets "<text>"` | The reread plan only, no evidence items |
 | `cymatix document get <id>` *(legacy: `cymatix gene get`)* | Full document model — content, tags, signals, fragments, lifecycle tier, embedding |
 | `cymatix document preview <id>` *(legacy: `cymatix gene preview`)* | Content-only char-capped snippet for a cheap relevance check |
-| `cymatix neighbors "<text>"` | Kept for compatibility; always empty after 0.13.1 (it was a SEMA vector search, removed in #593) |
+| `cymatix neighbors "<text>"` | Kept for compatibility; always empty from 0.14.0 (it was a SEMA vector search, removed in #593) |
 | `cymatix ingest <path>` | Add a file or directory to the knowledge store |
 | `cymatix status` | Store reachable, config valid, optional server probe |
 | `cymatix diag corpus` | Corpus shape: documents, fragments, tier mix, compression ratio, staleness |
@@ -89,7 +89,7 @@ same flags, but `--task-type` defaults to `edit` (the usual caller).
 preview budget, default 240.
 
 **`cymatix neighbors "<text>" [--k N] [--json]`** — `--k` defaults to 10.
-After 0.13.1 it always returns `count: 0` with **no error**: it was a SEMA
+From 0.14.0 it always returns `count: 0` with **no error**: it was a SEMA
 vector search, and SEMA was removed
 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). The
 command and its `--json` shape stay so scripts keep working.
@@ -104,7 +104,7 @@ command and its `--json` shape stay so scripts keep working.
 | `--no-default-excludes` | Walk vendored and generated trees too (`.venv`, `node_modules`, `.git`, `__pycache__`, `dist`, `build`, …). Off by default — ingesting a virtualenv poisons the store with third-party source |
 | `--okf` | Treat the path as an OKF v0.1 knowledge bundle directory. Walks every non-reserved `.md` file itself; `--recursive` / `--ext` do not apply |
 | `--bundle-id ID` | Override the OKF bundle id (default: the directory name). `--okf` only |
-| `--deterministic` | Accepted and ignored after 0.13.1: ingest writes no float embeddings at all since SEMA was removed (#593). On 0.13.1 and earlier it skipped SEMA encodes. `--okf` only |
+| `--deterministic` | Accepted and ignored from 0.14.0: ingest writes no float embeddings at all since SEMA was removed (#593). On 0.13.3 and earlier it skipped SEMA encodes. `--okf` only |
 | `--workers N` | Tag N files at once in worker processes; writes stay in one process in file order, so the store is the same as a serial ingest. Without the flag: `[ingestion] ingest_workers`, `0` (size to the machine) from 0.13.2. `1` = serial. Single files stay in-process |
 | `--no-defer-indexes` | Keep secondary indexes live. By default (0.13.2) a parallel run of 50 or more files drops them and rebuilds them once at the end |
 | `--no-sidecars` | Skip building `<db>.tagidx` + `<db>.tantivy` after ingest. Built by default from 0.13.2 when `cymatix_native` is installed; a fresh `.tantivy` moves query-time BM25 from FTS5 to Tantivy |
@@ -208,7 +208,7 @@ The shapes:
 | `refresh-targets` | `{ refresh_targets: [...], count: int }`. The rows are the same `RefreshTarget` objects `POST /context/refresh-plan` returns; the HTTP envelope is `{ query, task_type, refresh_targets, response_mode }` |
 | `document get` | The full document model |
 | `document preview` | `{ gene_id, preview, truncated, total_chars, path }` |
-| `neighbors` | `{ query, k, neighbors: [], count: 0 }` after 0.13.1 (SEMA removed, #593). Same shape as `GET /debug/neighbors` |
+| `neighbors` | `{ query, k, neighbors: [], count: 0 }` from 0.14.0 (SEMA removed, #593). Same shape as `GET /debug/neighbors` |
 
 Two things to branch on, in order:
 
@@ -273,7 +273,7 @@ staleness:
 - `tier_distribution` — the lifecycle mix. `open` is full content, `euchromatin`
   is summarized, `heterochromatin` is cold (content preserved but demoted by
   the density gate, and not retrieved by default; the opt-in cold tier that
-  searched it was removed after 0.13.1).
+  searched it was removed in 0.14.0).
 - `compression_ratio` — raw characters over compressed characters across the
   whole store.
 - `staleness` — best-effort, from the store's health summary. Prints
@@ -295,7 +295,7 @@ Exit **0** success, **1** if the stats call failed.
   `cymatix-server` and hit [HTTP API](HTTP-API) instead.
 - `[hardware] lazy_encoders = true` (the default) keeps the cost down by
   deferring heavy encoder construction to first use. The SEMA, SPLADE and
-  dense encoders were removed after 0.13.1, so the default retrieval path
+  dense encoders were removed in 0.14.0, so the default retrieval path
   constructs no encoder at all.
 - `cymatix --help` deliberately does not import the retrieval stack:
   subcommand modules import their dependencies lazily inside `run()`.

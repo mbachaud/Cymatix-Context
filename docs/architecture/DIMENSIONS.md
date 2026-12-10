@@ -81,7 +81,7 @@
 
 Auxiliary tiers not counted as separate D-lanes:
 
-- The `path_key_index` Tier 0 compound retrieval (off by default since 2026-08-17) was removed after 0.13.1 (#593).
+- The `path_key_index` Tier 0 compound retrieval (off by default since 2026-08-17) was removed in 0.14.0 (#593).
 - `filename_anchor` is a lexical boost enabled by default (`[retrieval] filename_anchor_enabled = true`).
 - SR is an optional graph-expansion path under D8, disabled by default (`[retrieval] sr_enabled = false`).
 

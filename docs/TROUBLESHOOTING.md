@@ -114,7 +114,7 @@ encoders, taggers, the launcher, and the codec live behind optional
 extras declared in `pyproject.toml` lines 38-97. The package
 `__init__.py` soft-imports `CpuTagger` so the import does not crash, but
 downstream features silently degrade. (The SEMA cache that made the proxy
-want `embeddings` was removed after 0.13.1, #593.)
+want `embeddings` was removed in 0.14.0, #593.)
 
 **Fix.**
 
@@ -133,7 +133,7 @@ want `embeddings` was removed after 0.13.1, #593.)
 
 2. Only with `[ingestion] tagger_impl = "spacy"`, or on 0.13.1 and earlier
    where spaCy is the only tagger: keep `cpu` in the extras above and download
-   the spaCy model the tagger loads. After 0.13.1 the default rules tagger
+   the spaCy model the tagger loads. From 0.13.2 the default rules tagger
    needs neither, so `cpu` can be dropped from the lines above.
    ```bash
    python -m spacy download en_core_web_sm
@@ -147,7 +147,7 @@ python -c "import cymatix_context; print(cymatix_context.CpuTagger)"
 ```
 Expected: `<class 'cymatix_context.tagger.CpuTagger'>`. On 0.13.1 and
 earlier a `None` means the `spacy` extra is missing or `en_core_web_sm` is
-not installed. After 0.13.1 the class imports without spaCy, so a `None`
+not installed. From 0.13.2 the class imports without spaCy, so a `None`
 points at another import failure (check the server log); with
 `tagger_impl = "spacy"`, a missing library or pipeline shows up at the first
 ingest instead (see the spaCy section below).
@@ -519,7 +519,7 @@ been removed and is ignored, and `/admin/config-dump` lists it under
 `deprecated_knobs_set`.
 
 **Cause.** BGE-M3 dense retrieval, its ingest-time write and
-`scripts/backfill_bgem3_v2.py` were removed after 0.13.1
+`scripts/backfill_bgem3_v2.py` were removed in 0.14.0
 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). Dense had
 been off by default since 2026-08-15.
 
@@ -660,7 +660,7 @@ catch up.
 
 **Applies to** `[ingestion] tagger_impl = "spacy"` (or
 `CYMATIX_TAGGER_IMPL=spacy`), and to every install on 0.13.1 and earlier.
-After 0.13.1 the default rules tagger has no model to download; if you did
+From 0.13.2 the default rules tagger has no model to download; if you did
 not opt into spaCy, check that `CYMATIX_TAGGER_IMPL` is unset. Another way
 out is to go back to the rules tagger, then re-ingest anything you need to
 compare, because the two taggers build different stores.

@@ -150,7 +150,7 @@ resolve to the same document model — see [`docs/ROSETTA.md`](../ROSETTA.md).
 ### `cymatix neighbors "<text>" [--k N] [--json]`
 
 Kept for compatibility. It was a top-k SEMA vector search; SEMA was removed
-after 0.13.1 (#593), so it always returns no neighbors (`count: 0`, exit 0).
+in 0.14.0 (#593), so it always returns no neighbors (`count: 0`, exit 0).
 
 - `--k N` — accepted (default 10).
 - `--json` — `{ query, k, neighbors: [], count: 0 }`. Same shape as the

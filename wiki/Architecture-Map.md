@@ -68,8 +68,8 @@ which keep their legacy spellings; the software meaning is on the left.
 | Documents — the primary node | `genes` |
 | Full-text index over document content | `genes_fts` (FTS5 virtual table) + `genes_fts_vocab` |
 | Tag index — the exact/prefix lookup tier | `promoter_index` |
-| Compound path-and-key lookup (old stores only; the PKI tier was removed after 0.13.1) | `path_key_index` |
-| Sparse expansion terms (old stores only; SPLADE removed after 0.13.1) | `splade_terms`, `splade_term_df` |
+| Compound path-and-key lookup (old stores only; the PKI tier was removed in 0.14.0) | `path_key_index` |
+| Sparse expansion terms (old stores only; SPLADE removed in 0.14.0) | `splade_terms`, `splade_term_df` |
 | Spectral co-activation edges | `harmonic_links` |
 | Shared-entity edges | `entity_graph` |
 | Semantic relations between documents | `gene_relations` |
@@ -91,10 +91,10 @@ signals read:
 - **Weighted term labels** and a **tag block** of domains and entities, both
   produced by the ingest tagger. These feed D1 and D2.
 - **Extracted key-value pairs**, which feed the health/ellipticity
-  diagnostics (they fed the path-key tier until it was removed after 0.13.1).
+  diagnostics (they fed the path-key tier until it was removed in 0.14.0).
 - **Legacy vector columns.** Stores built on 0.13.1 or earlier may hold a
   20-dimension SEMA vector and a 1024-dimension BGE-M3 vector. Both encoders
-  were removed after 0.13.1 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)):
+  were removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)):
   nothing writes these columns now, and of the two only the SEMA vector is
   still read (by TCM, when present).
 - **Access metadata** — a ring buffer of recent access timestamps, a decay
@@ -115,7 +115,7 @@ across all three** — the tier changes what gets queried, not what is kept.
 |---|---|---|---|
 | Hot | `chromatin = 0` | OPEN | Always queried |
 | Warm | `chromatin = 1` | EUCHROMATIN | Queried with hot |
-| Cold | `chromatin = 2` | HETEROCHROMATIN | Excluded. The opt-in cold tier that searched it by SEMA vector was removed after 0.13.1 (#593) |
+| Cold | `chromatin = 2` | HETEROCHROMATIN | Excluded. The opt-in cold tier that searched it by SEMA vector was removed in 0.14.0 (#593) |
 
 A density gate assigns the tier at ingest, and the working-set access rate can
 pull a document back toward hot as it gets used. Delta sync's tombstones are
@@ -242,7 +242,7 @@ Lane keys: [Configuration](Configuration); `cymatix compare` and
   that closes.
 - **Ports.** `11437` server, `11438` launcher, `11440` optional rerank server
   (`[encoder_daemon] url`, empty by default = rerank scores in-process;
-  `native/rerank-daemon` binds it by default; after 0.13.1 the Python encoder
+  `native/rerank-daemon` binds it by default; from 0.14.0 the Python encoder
   daemon that used to take this port is gone, #593).
   `11439` is the bench port and is deliberately distinct
   ([#376](https://github.com/mbachaud/Cymatix-Context/issues/376)). Extra

@@ -475,7 +475,7 @@ receipt.
   slice is `delivered_gold_rate`. The correction addendum republishes the tables
   on the delivered basis. Dense's harm and the lexical-floor finding **hold**;
   SPLADE's one apparent win **inverts**.
-- **None of these can be re-enabled after 0.13.1.** Dense, SPLADE and SEMA
+- **None of these can be re-enabled from 0.14.0.** Dense, SPLADE and SEMA
   were removed ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593));
   existing beds keep their vectors and expansion tables and open unchanged.
   Reproduce these receipts from tag `tombstone/encoders-v0.13.1`.
@@ -506,8 +506,8 @@ receipt.
 - **Fusion.** Reciprocal Rank Fusion has been the default ranker since
   2026-07-06 — **+12pp gold-document delivery** over the legacy additive
   accumulator on the hardest internal bed (**0.74 vs 0.62**). Mechanism: [Retrieval
-  Dimensions](Retrieval-Dimensions). The additive accumulator was removed after
-  0.13.1 (#593).
+  Dimensions](Retrieval-Dimensions). The additive accumulator was removed in
+  0.14.0 (#593).
 - **Cross-encoder rerank** ([#341](https://github.com/mbachaud/Cymatix-Context/issues/341))
   ships default-off deliberately: it pays only on populations with near-cutoff
   rerank headroom, and costs ~270–560 ms/query on a GPU daemon at 829k documents
@@ -595,7 +595,7 @@ From the 2026-08-09 receipt invalidations onward, the ledger enforces:
   2 — because they certify what an untouched install does. The standard bench
   profile (encoder daemon on, per-box worker counts) is for *comparative* work and
   is a documented exception, not the release path. (The Python encoder daemon
-  was removed after 0.13.1, #593; receipts that ran it reproduce from tag
+  was removed in 0.14.0, #593; receipts that ran it reproduce from tag
   `tombstone/encoders-v0.13.1`.)
 
 Receipts live in a private receipts archive kept by the maintainer. It stays

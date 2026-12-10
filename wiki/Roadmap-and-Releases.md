@@ -12,12 +12,28 @@
   [`docs/ROADMAP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROADMAP.md)** —
   the sequencing layer that says which track a piece of work sits under.
 - **Install from PyPI:** `pip install cymatix-context`. Released versions are
-  git-tagged (`v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
+  git-tagged (`v0.14.0`, `v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
   `v0.11.3`, …) on the repository; pre-releases (`vX.Y.ZbN`, cut from
   `beta`) install with `pip install --pre cymatix-context`.
-- This wiki documents **v0.13.3** (2026-12-08), the newest published
+- This wiki documents **v0.14.0** (2026-12-09), the newest published
   release. Each item below carries its PR or issue number. Sections run
   newest first.
+
+## 0.14.0 (2026-12-09) — release contents
+
+Published on PyPI and GitHub, tag `v0.14.0`. **Breaking for anyone who
+turned on a retired path; no change at shipped defaults.** The removed paths
+were all off by default, and their switches still parse, are ignored, and
+warn once.
+
+| Thread | What it is | Default impact |
+|---|---|---|
+| Release gate | Two-phase board on the 10 lean beds (7,039 questions). Beta before the removals and 0.14.0 run on the same bed copies and sidecars: **per-question EXACT on all 10 beds** at shipped defaults. The opt-in accuracy arms (bge-reranker-v2-m3, `query_window`, with and without the 24 → 50 → 200 cascade) reproduce the 2026-12-08 sweep within ±1 delivered per bed. BASELINES row `2026-12-09-v0140-release-board` | None |
+| Removals ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593): [#595](https://github.com/mbachaud/Cymatix-Context/pull/595), [#597](https://github.com/mbachaud/Cymatix-Context/pull/597), [#606](https://github.com/mbachaud/Cymatix-Context/pull/606), [#611](https://github.com/mbachaud/Cymatix-Context/pull/611), [#615](https://github.com/mbachaud/Cymatix-Context/pull/615), [#616](https://github.com/mbachaud/Cymatix-Context/pull/616)) | BGE-M3 dense and the ANN gate, SPLADE, SEMA and the cold tier, the COVER walk, the PKI tier, additive fusion, the legacy blend, global-IDF splice and the Python encoder daemon. `[encoder_daemon] url` stays for rerank through `native/rerank-daemon`. Old stores open unchanged. The `embeddings` extra is a deprecated alias for the new `plr` + `rerank` extras. Last tree with the removed code: tag `tombstone/encoders-v0.13.1`; last release: 0.13.3 | None at defaults; a config that enabled one of them now runs without it and warns |
+| Per-request retrieval profiles ([#625](https://github.com/mbachaud/Cymatix-Context/pull/625)) | EXPERIMENTAL `[retrieval_profiles.<name>]` bundles of allowlisted query-time knobs, named per request on `/context`, `/context/packet` and the MCP context tools. Only `default` (no knobs) ships | None |
+| Saved accuracy profile and config sweep ([#626](https://github.com/mbachaud/Cymatix-Context/pull/626)) | `benchmarks/dogfood/erb/configs/accuracy_bge_m3_qw_cascade.toml` plus the 2026-12-08 sweep write-up. Opt-in; needs the rerank daemon on a GPU | None |
+| Rerank daemon `--length-sort` ([#627](https://github.com/mbachaud/Cymatix-Context/pull/627)) | Opt-in: scores pairs in length order so batches pad less | Daemon only, off by default |
+| scikit-learn 1.10 ([#628](https://github.com/mbachaud/Cymatix-Context/pull/628)) | The know-confidence fit no longer passes `penalty`; same model on 1.9 and 1.10 | None |
 
 ## 0.13.3 (2026-12-08) — release contents
 

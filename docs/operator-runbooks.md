@@ -936,7 +936,7 @@ significant changes to the knowledge store corpus.
 
 ## Runbook 10: `path_key_index` drop/reclaim (#370)
 
-The PKI read tier was off by default from PR #381 and removed after 0.13.1
+The PKI read tier was off by default from PR #381 and removed in 0.14.0
 (#593): nothing reads or writes `path_key_index` any more. A store built
 on 0.13.1 or earlier still holds the rows on disk (8.56 GB, 18.5% of the
 829k blob bed). `drop=true` on `/admin/compact-pki` drops the table
