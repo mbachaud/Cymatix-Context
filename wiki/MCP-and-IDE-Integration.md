@@ -111,6 +111,13 @@ cymatix mcp serve --http --profile remote-read   # read tools only
 - **The headers are labels, not authentication.** To require a credential,
   set `CYMATIX_MCP_HTTP_TOKEN` when serving; a request without
   `Authorization: Bearer <token>` then gets 401.
+- **Non-loopback binds are opt-in.** They need
+  `CYMATIX_MCP_ALLOW_NON_LOOPBACK=1` and either `CYMATIX_MCP_HTTP_TOKEN` or
+  `CYMATIX_MCP_FORWARD_AUTH=1`. Forward-auth passes each caller's bearer to
+  the upstream cymatix server, which validates it, so the MCP layer accepts
+  any non-empty bearer. For that reason a non-loopback forward-auth listener
+  with no local token probes the upstream at startup and refuses to start
+  unless an unauthenticated `GET /stats` gets 401 or 403 (#618).
 - **No shared working set.** Over HTTP a caller's `session_id` is ignored and
   session delivery elision is off (`ignore_delivered`), so remote clients
   never share or touch another session's delivered set.
