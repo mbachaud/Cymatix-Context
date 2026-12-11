@@ -493,6 +493,13 @@ the repo yet.
   needles (+7/−10). It only matters on stores that have
   the sidecar. `CYMATIX_SHORTLIST_RESCUE_MIN_TERMS` and
   `CYMATIX_SHORTLIST_RESCUE_FTS5_FALLBACK` override the two keys.
+- **A long query's title counts extra (unreleased, #620).** For a multi-line
+  query with at least `query_title_min_terms = 24` distinct search terms, such
+  as a pasted bug report, the first line's BM25 score is added again, times
+  `query_title_weight = 3.0`, so the body does not drown it out. The first
+  line needs at least three search terms and at most half of the query's.
+  Other queries are unaffected. Set the weight to 0 to turn it off; see
+  `docs/benchmarks/BASELINES.md` row `2026-12-11-query-title-weight`.
 - **New Tantivy sidecars use the v2 schema.** `tantivy_schema = "v2"` builds
   three fields: `body_exact` (as v1), `body_stem` (English stemmer) and `meta`
   (gene id plus source path parts), weighted at query time by
