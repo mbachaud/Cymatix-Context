@@ -960,7 +960,7 @@ class RetrievalConfig:
     # Long multi-line queries (bug reports): the first line's BM25 score is
     # added again, times this, so the body does not drown the title out
     # (#620). 0 = off. One-line and short queries are never affected.
-    query_title_weight: float = 2.0
+    query_title_weight: float = 3.0
     # Distinct search terms a query needs before its first line counts as a
     # title for query_title_weight.
     query_title_min_terms: int = 24
