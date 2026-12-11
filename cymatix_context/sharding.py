@@ -678,6 +678,8 @@ def build_genome_kwargs(config) -> dict:
         filing_scope_enabled=retrieval.filing_scope_enabled,
         long_query_fts5_min_terms=retrieval.long_query_fts5_min_terms,
         long_query_fts5_fallback=retrieval.long_query_fts5_fallback,
+        query_title_weight=retrieval.query_title_weight,
+        query_title_min_terms=retrieval.query_title_min_terms,
         tantivy_boosts=(
             float(retrieval.tantivy_exact_boost),
             float(retrieval.tantivy_stem_boost),

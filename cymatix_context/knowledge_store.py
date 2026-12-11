@@ -46,6 +46,7 @@ from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
+from .retrieval.query_title import TITLE_FETCH_DEPTH, fuse_title_hits, query_title_terms
 from .retrieval.profiles import (
     RetrievalOverride,
     active_profile,
@@ -993,6 +994,10 @@ class KnowledgeStore:
         filing_scope_enabled: bool = False,
         long_query_fts5_min_terms: int = 10,
         long_query_fts5_fallback: bool = False,
+        # #620: extra weight for a long query's title line (0 = off); see
+        # retrieval/query_title.py. Config ships it on; a bare store does not.
+        query_title_weight: float = 0.0,
+        query_title_min_terms: int = 24,
         # (exact, stem, meta) field boosts for v2 Tantivy sidecars; v1 ignores them.
         tantivy_boosts: Tuple[float, float, float] = (1.0, 0.35, 0.5),
         # DI seam: a (query, texts) -> scores callable. None (the default)
@@ -1127,6 +1132,8 @@ class KnowledgeStore:
         self._filing_scope_enabled: bool = bool(filing_scope_enabled)
         self._long_query_fts5_min_terms: int = int(long_query_fts5_min_terms)
         self._long_query_fts5_fallback: bool = bool(long_query_fts5_fallback)
+        self._query_title_weight: float = float(query_title_weight)
+        self._query_title_min_terms: int = int(query_title_min_terms)
         self._tantivy_boosts: Tuple[float, float, float] = tuple(float(b) for b in tantivy_boosts)
         self._rerank_scorer: Optional[Callable[[str, List[str]], List[float]]] = (
             rerank_scorer
@@ -3718,12 +3725,31 @@ class KnowledgeStore:
             from .scoring.filing_scope import resolve_filing_scope_gene_ids
             _filing_scope_ids = resolve_filing_scope_gene_ids(self, query_text)
 
+        # #620: a long query's title line, scored again on top of the full query.
+        _title_weight = self._query_title_weight
+        _title_terms = (
+            query_title_terms(query_text, _fts_terms, self._query_title_min_terms)
+            if _title_weight > 0 and query_text else []
+        )
+
+        def _tantivy_search(n: int):
+            if not _title_terms:
+                return _native.bm25_search(_tantivy_dir, _fts_terms, n, **self._tantivy_boost_kwargs())
+            found = [
+                _native.bm25_search(
+                    _tantivy_dir, terms, max(n, TITLE_FETCH_DEPTH), **self._tantivy_boost_kwargs())
+                for terms in (_fts_terms, _title_terms)
+            ]
+            if found[0] is None or found[1] is None:
+                return None
+            return fuse_title_hits(found[0], found[1], _title_weight, n)
+
         def _run_fts_fetch(conn):
             if _tantivy_dir is not None:
                 _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
                 if _filing_scope_ids is not None:
                     _fetch_n = max(_fetch_n, 2000)
-                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n, **self._tantivy_boost_kwargs())
+                hits = _tantivy_search(_fetch_n)
                 if hits is not None:
                     if _filing_scope_ids is not None:
                         _scoped_hits = [(g, s) for g, s in hits if g in _filing_scope_ids]
@@ -3744,6 +3770,18 @@ class KnowledgeStore:
                 ).fetchall()
                 if _scoped_rows:
                     return _scoped_rows
+            if _title_terms:
+                _title_query = " OR ".join(f'"{t}"' for t in _title_terms)
+                _depth = max(_fts_sql_limit, TITLE_FETCH_DEPTH)
+                _full, _title = (
+                    [(r["gene_id"], r["rank"])
+                     for r in conn.execute(_fts_sql, (q, *_prefilter_params, _depth)).fetchall()]
+                    for q in (_fts_query, _title_query)
+                )
+                return [
+                    {"gene_id": gid, "rank": rank}
+                    for gid, rank in fuse_title_hits(_full, _title, _title_weight, _fts_sql_limit)
+                ]
             return conn.execute(_fts_sql, _fts_params).fetchall()
 
         _fts_fut = (
