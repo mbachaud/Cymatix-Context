@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Fixed: SWE-bench and MULoc found fewer answers since 0.13.2 (#620).**
+  0.13.2 stopped counting a query's lead words twice in text search, so a bug
+  report's long body drowned out its title. `[retrieval] query_title_weight`
+  (new, default 3.0; 0 turns it off) adds the first line's own BM25 score
+  back. It applies only to multi-line queries with at least
+  `query_title_min_terms` (24) distinct search terms; every other query runs
+  the same search as before.
+  **Receipt (BASELINES row `2026-12-11-query-title-weight`, 10 lean beds,
+  7,039 questions):** SWE-bench 290 → 345 of 489 (0.13.1: 312) and MULoc
+  277 → 340 of 680 (0.13.1: 329); the other eight beds deliver the same gold.
+  The weight was chosen on these same questions, so expect a smaller gain on
+  new ones.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
