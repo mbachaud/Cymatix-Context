@@ -10,13 +10,19 @@ threshold in a judge_packets.py run. Each round, batch-wise:
 4. The judge scores both new packets against the ORIGINAL question (qtype reused from
    the judge run; items shuffled with a fixed seed; no rankings sent).
 
-A needle stops at the first "know" (packet p >= threshold); after --rounds it ends as
-"I don't know". Truth (gold in the delivered packet) is computed locally, never sent.
-Every stage is written to <out>/round_<r>/ and skipped on rerun.
+A needle stops at the first "know" in a rephrase round (packet p >= --rescue-threshold,
+which defaults to --threshold); after --rounds it ends as "I don't know". --threshold
+picks the start set only. Truth (gold in the delivered packet) is computed locally,
+never sent. Every stage is written to <out>/round_<r>/ and skipped on rerun.
+
+--reuse-round1 DIR copies round_1/ from an earlier run over the same start set: round 1
+does not depend on the rescue bar (every start needle is rephrased, retrieved and judged),
+so a stricter-bar rerun reuses those exact queries and judge calls instead of redrawing them.
 
 Usage:
   python -I rephrase_loop.py --judge-dir JUDGE_RUN --complementarity RECEIPT.json \
-      --bed BED.db --out OUT [--threshold 0.7] [--rounds 2] [--limit N]
+      --bed BED.db --out OUT [--threshold 0.7] [--rescue-threshold 0.99] [--rounds 2] \
+      [--reuse-round1 EARLIER_OUT] [--limit N]
 """
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -69,6 +76,8 @@ def main() -> int:
     ap.add_argument("--bed", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--threshold", type=float, default=0.7)
+    ap.add_argument("--rescue-threshold", type=float, default=None)
+    ap.add_argument("--reuse-round1", default="")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--judge-model", default="subq-snap-1.3")
@@ -78,6 +87,8 @@ def main() -> int:
     ap.add_argument("--reasoning-effort", default="low")
     ap.add_argument("--max-item-chars", type=int, default=8000)
     a = ap.parse_args()
+    if a.rescue_threshold is None:
+        a.rescue_threshold = a.threshold
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -102,6 +113,26 @@ def run(a, out: Path) -> int:
                    if r["packets"]["lex12"]["p"] < a.threshold and r["packets"]["sem24"]["p"] < a.threshold)
     if a.limit:
         start = start[: a.limit]
+    reused = None
+    if a.reuse_round1:
+        src = Path(a.reuse_round1)
+        prev = sorted(src.glob("manifest_*.json"))
+        if not prev:
+            print(f"ERROR: no manifest in {src}", file=sys.stderr)
+            return 5
+        pm = json.loads(prev[-1].read_text(encoding="utf-8"))
+        if pm.get("judge_dir") != str(jdir) or pm.get("threshold") != a.threshold \
+                or pm.get("start_n") != len(start) or pm.get("judge", {}).get("model") != a.judge_model:
+            print("ERROR: --reuse-round1 run differs in judge dir, start threshold, start set size "
+                  "or judge model", file=sys.stderr)
+            return 5
+        missing = [n for n in start if not (src / "round_1" / "judge" / f"{n}.json").exists()]
+        if missing:
+            print(f"ERROR: --reuse-round1 lacks round-1 judge files for {len(missing)} needles", file=sys.stderr)
+            return 5
+        if not (out / "round_1").exists():
+            shutil.copytree(src / "round_1", out / "round_1")
+        reused = {"from": str(src), "manifest": prev[-1].name}
     subq_key = key_from_env("SUBQUADRATIC_API_KEY")
     judge_key = key_from_env(a.judge_key_env)
     if not subq_key or not judge_key:
@@ -126,7 +157,8 @@ def run(a, out: Path) -> int:
         "git_head": subprocess.run(["git", "-C", str(HERE), "rev-parse", "HEAD"], capture_output=True,
                                    text=True, timeout=20, creationflags=NO_WINDOW).stdout.strip(),
         "judge_dir": str(jdir), "complementarity": a.complementarity, "bed_for_text": a.bed,
-        "threshold": a.threshold, "rounds": a.rounds, "start_n": len(start),
+        "threshold": a.threshold, "rescue_threshold": a.rescue_threshold, "reused_round1": reused,
+        "rounds": a.rounds, "start_n": len(start),
         "judge": {"url": a.judge_url, "model": a.judge_model, "question": "original question"},
         "rephrase": {"url": SUBQ_CHAT, "model": a.rephrase_model, "reasoning_effort": a.reasoning_effort,
                      "system": REPHRASE_SYSTEM},
@@ -142,7 +174,8 @@ def run(a, out: Path) -> int:
                  "p_sem": base[n]["packets"]["sem24"]["p"]}] for n in start}
     active = list(start)
     sem = SemanticSearch(comp["vectors"])
-    print(f"start: {len(start)} needles at threshold {a.threshold}", flush=True)
+    print(f"start: {len(start)} needles at threshold {a.threshold}, rescue at {a.rescue_threshold}"
+          f"{', round 1 reused from ' + reused['from'] if reused else ''}", flush=True)
     for r in range(1, a.rounds + 1):
         if not active:
             break
@@ -207,12 +240,13 @@ def run(a, out: Path) -> int:
             L, S = rec["packets"]["lex12"], rec["packets"]["sem24"]
             hist[n].append({"query": rp[n]["query"], "lex_ids": L["ids"], "sem_ids": S["ids"],
                             "p_lex": L["p"], "p_sem": S["p"]})
-            if L["p"] < a.threshold and S["p"] < a.threshold:
+            if L["p"] < a.rescue_threshold and S["p"] < a.rescue_threshold:
                 still.append(n)
         print(f"round {r}: judged {len(active)}, rescued {len(active) - len(still)}, still IDK {len(still)}",
               flush=True)
         active = still
-    s = summarize(out, start, gold, a.threshold, a.rounds, base)
+    s = summarize(out, start, gold, a.rescue_threshold, a.rounds, base)
+    s["start_threshold"] = a.threshold
     (out / "summary.json").write_text(json.dumps(s, indent=1), encoding="utf-8")
     print("SUMMARY", json.dumps({k: v for k, v in s.items() if k != "per_needle"}), flush=True)
     return 0
