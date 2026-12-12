@@ -1,0 +1,10 @@
+{
+  "name": "cymatix-context",
+  "displayName": "Cymatix Context",
+  "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
+  "suggestedPrompts": [
+    "Check Cymatix server health and list active agent sessions",
+    "Retrieve architectural context from Cymatix before exploring the codebase",
+    "Build a freshness-labeled context packet to verify edit safety"
+  ]
+}

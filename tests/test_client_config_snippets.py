@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARED_GUIDE = ROOT / "docs/clients/cymatix-context.md"
 GUIDES = {
     "claude-code": ROOT / "docs/clients/claude-code.md",
+    "claude-desktop": ROOT / "docs/clients/claude-desktop.md",
     "codex": ROOT / "docs/clients/codex.md",
     "gemini-cli": ROOT / "docs/clients/gemini-cli.md",
     "antigravity": ROOT / "docs/clients/antigravity.md",
@@ -21,10 +22,11 @@ GUIDES = {
 
 NATIVE_MCP_DESTINATIONS = {
     "claude-code": (".mcp.json", "~/.claude.json"),
+    "claude-desktop": ("claude_desktop_config.json",),
     "codex": (".codex/config.toml", "~/.codex/config.toml"),
 }
 
-TRI_STATE_GUIDES = ("claude-code", "gemini-cli", "antigravity")
+TRI_STATE_GUIDES = ("claude-code", "claude-desktop", "gemini-cli", "antigravity")
 SAFE_MERGE_GUIDES = tuple(GUIDES)
 STATUS_GUIDES = tuple(GUIDES)
 
@@ -123,6 +125,7 @@ def test_examples_have_no_machine_local_values(path):
         "<user>",
         "<agent-handle>",
         "claude-code",
+        "claude-desktop",
         "codex",
         "gemini",
         "gemini-cli",

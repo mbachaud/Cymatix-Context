@@ -5,6 +5,26 @@ and [Gemini CLI MCP](https://github.com/google-gemini/gemini-cli/blob/main/docs/
 (accessed 2026-08-27). See the [shared overview](cymatix-context.md) for
 identity and readiness semantics.
 
+## Quick install (Gemini CLI extension or CLI)
+
+This repository ships `gemini-extension.json` at the root, so you can install
+or link Cymatix Context directly as a native Gemini CLI extension:
+
+```bash
+# Install from GitHub
+gemini extensions install https://github.com/mbachaud/Cymatix-Context
+
+# Or link a local checkout for development
+gemini extensions link .
+```
+
+Or write `.gemini/settings.json` and install the shared skill via the Cymatix
+CLI:
+
+```bash
+cymatix mcp install --host gemini-cli --with-skill
+```
+
 ## Install the shared skill
 
 Copy the canonical artifact unchanged to one of these workspace or user

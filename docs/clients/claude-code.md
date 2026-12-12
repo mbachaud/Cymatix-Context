@@ -8,6 +8,16 @@ the [`cymatix-context` overview](cymatix-context.md).
 Related operator references: [session registry](../architecture/SESSION_REGISTRY.md),
 [skills bundle](../ops/SKILLS_BUNDLE.md), and [vault status](../ops/OBSIDIAN_VAULT_STATUS.md).
 
+## Quick install (plugin or CLI)
+
+This repository ships a native Claude Code plugin manifest (`.claude-plugin/plugin.json`
+and `.claude-plugin/marketplace.json`) that bundles both `skills/cymatix-context/SKILL.md`
+and the canonical MCP entry. You can also install both via the CLI:
+
+```bash
+cymatix mcp install --host claude-code --with-skill
+```
+
 ## Install the shared skill
 
 Copy the one canonical artifact to either supported destination:

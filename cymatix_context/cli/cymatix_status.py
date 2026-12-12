@@ -1022,7 +1022,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--launcher-url", default=DEFAULT_LAUNCHER_URL)
     parser.add_argument(
         "--host",
-        choices=("auto", "claude-code", "codex", "gemini-cli", "antigravity"),
+        choices=("auto", "claude-code", "claude-desktop", "codex", "gemini-cli", "antigravity"),
         default="auto",
     )
     parser.add_argument("--mcp-config", type=Path, default=None)
