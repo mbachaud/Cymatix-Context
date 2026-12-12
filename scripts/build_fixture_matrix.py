@@ -358,6 +358,32 @@ def _chunk_and_tag_file(args: tuple[str, str]) -> list[dict]:
 # ── File discovery iterator (drop-in for ingest_tree's walk) ─────────────
 
 
+def _name_order(name: str) -> tuple[str, str]:
+    """Sort key matching NTFS directory order: case-insensitive by the
+    upper-cased name (so ``_`` sorts after letters, as on NTFS), with the
+    exact name as a tie-break so case-sensitive filesystems stay stable."""
+    return (name.upper(), name)
+
+
+def _walk_sorted(root: str):
+    """``os.walk`` with each directory's subdirs and files in a fixed order.
+
+    ``os.walk`` lists entries in filesystem order: alphabetical on NTFS,
+    hash order on ext4. Identical files collapse to one document that keeps
+    the path of the file ingested last, and its domain tags come from that
+    path, so an unsorted walk builds a different bed from the same corpus on
+    Linux than on Windows. Sorting with :func:`_name_order` makes every
+    filesystem walk in the NTFS order existing beds were built in.
+
+    ``dirnames`` is sorted in place, so callers can still prune it with
+    ``dirnames[:] = ...`` to control the descent.
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort(key=_name_order)
+        filenames.sort(key=_name_order)
+        yield dirpath, dirnames, filenames
+
+
 def _estimate_eligible_bytes(
     root: str,
     skip_dirs: set[str],
@@ -380,7 +406,7 @@ def _estimate_eligible_bytes(
         return 0, 0
     eligible_files = 0
     eligible_bytes = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in _walk_sorted(root):
         dirnames[:] = [d for d in dirnames if d not in skip_dirs]
         for fname in filenames:
             ext = os.path.splitext(fname)[1].lower()
@@ -419,7 +445,7 @@ def _iter_ingestable_files(
             stats["missing_roots"].append(root)
             continue
         log.info("=== Discovering %s ===", root)
-        for dirpath, dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in _walk_sorted(root):
             dirnames[:] = [d for d in dirnames if d not in skip_dirs]
             for fname in filenames:
                 ext = os.path.splitext(fname)[1].lower()
@@ -1224,7 +1250,7 @@ def ingest_tree(
 
     log.info("=== Ingesting %s ===", root)
 
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in _walk_sorted(root):
         dirnames[:] = [d for d in dirnames if d not in skip_dirs]
 
         for fname in filenames:
@@ -2176,7 +2202,7 @@ def _assert_shard_coverage(
     for root in roots:
         if not os.path.exists(root):
             continue
-        for dirpath, dirnames, filenames in os.walk(root):
+        for dirpath, dirnames, filenames in _walk_sorted(root):
             dirnames[:] = [d for d in dirnames if d not in skip_dirs]
             dpath = os.path.normpath(dirpath)
             covered = dir_covered.get(dpath)
