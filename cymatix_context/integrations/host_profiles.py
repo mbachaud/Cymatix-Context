@@ -11,13 +11,14 @@ from datetime import date
 import json
 import logging
 from pathlib import Path
+import sys
 import tomllib
 from typing import Literal, Mapping
 
 
 log = logging.getLogger(__name__)
 
-HostId = Literal["claude-code", "codex", "gemini-cli", "antigravity"]
+HostId = Literal["claude-code", "claude-desktop", "codex", "gemini-cli", "antigravity"]
 HostSelection = HostId | Literal["unknown", "ambiguous"]
 Scope = Literal["workspace", "user"]
 ConfigFormat = Literal["json", "toml"]
@@ -26,6 +27,7 @@ ActivationState = Literal["enabled", "disabled", "unknown"]
 
 _PROFILE_IDS: tuple[HostId, ...] = (
     "claude-code",
+    "claude-desktop",
     "codex",
     "gemini-cli",
     "antigravity",
@@ -35,6 +37,14 @@ _COMMAND = "python"
 _ARGS = ["-m", "cymatix_context.mcp_server"]
 _LOCAL_URL = "http://127.0.0.1:11437"
 _SKILL_FILE = "SKILL.md"
+
+
+def _claude_desktop_relative_path(platform: str = sys.platform) -> str:
+    if platform == "win32":
+        return "AppData/Roaming/Claude/claude_desktop_config.json"
+    if platform == "darwin":
+        return "Library/Application Support/Claude/claude_desktop_config.json"
+    return ".config/Claude/claude_desktop_config.json"
 
 
 @dataclass(frozen=True)
@@ -121,6 +131,26 @@ HOST_PROFILES: tuple[HostProfile, ...] = (
         verify_guidance="Run `claude mcp get cymatix-context`, `claude mcp list`, or `/mcp`.",
     ),
     HostProfile(
+        id="claude-desktop",
+        display_name="Claude Desktop",
+        config_format="json",
+        config_candidates=(
+            ConfigCandidate("user", _claude_desktop_relative_path()),
+        ),
+        skill_candidates=(
+            ConfigCandidate("user", ".claude/skills/cymatix-context/SKILL.md"),
+        ),
+        agent_kind="claude-desktop",
+        mcp_host="claude-desktop",
+        source_urls=(
+            "https://modelcontextprotocol.io/quickstart/user",
+            "https://github.com/modelcontextprotocol/mcpb",
+        ),
+        accessed_on=date(2026, 12, 12),
+        restart_guidance="Restart Claude Desktop (fully quit and reopen) after MCP or extension changes.",
+        verify_guidance="Check Settings > Developer (or Extensions) in Claude Desktop and call `cymatix_health`.",
+    ),
+    HostProfile(
         id="codex",
         display_name="Codex",
         config_format="toml",
@@ -173,11 +203,15 @@ HOST_PROFILES: tuple[HostProfile, ...] = (
         config_format="json",
         config_candidates=(
             ConfigCandidate("workspace", ".agents/mcp_config.json"),
+            ConfigCandidate("workspace", ".agents/plugins/cymatix-context/mcp_config.json"),
             ConfigCandidate("user", ".gemini/config/mcp_config.json"),
+            ConfigCandidate("user", ".gemini/config/plugins/cymatix-context/mcp_config.json"),
         ),
         skill_candidates=(
             ConfigCandidate("workspace", ".agents/skills/cymatix-context/SKILL.md"),
+            ConfigCandidate("workspace", ".agents/plugins/cymatix-context/skills/cymatix-context/SKILL.md"),
             ConfigCandidate("user", ".gemini/config/skills/cymatix-context/SKILL.md"),
+            ConfigCandidate("user", ".gemini/config/plugins/cymatix-context/skills/cymatix-context/SKILL.md"),
         ),
         agent_kind="gemini",
         mcp_host="antigravity",
@@ -313,8 +347,8 @@ def _activation_state(
 ) -> tuple[ActivationState, str | None]:
     if entry is None:
         return "unknown", None
-    if profile.id == "claude-code":
-        # A file cannot prove approval or connection in Claude Code.
+    if profile.id in {"claude-code", "claude-desktop"}:
+        # A file cannot prove approval or connection in Claude hosts.
         return "unknown", None
     if profile.id == "codex":
         value = entry.get("enabled", True)
@@ -470,6 +504,8 @@ def profile_for_config_path(path: Path) -> HostProfile | None:
     parent = path.parent.name.lower()
     if name in {".mcp.json", ".claude.json"}:
         return get_profile("claude-code")
+    if name == "claude_desktop_config.json":
+        return get_profile("claude-desktop")
     if name.endswith(".toml"):
         return get_profile("codex")
     if name == "settings.json" and parent == ".gemini":
@@ -632,6 +668,25 @@ def render_mcp_snippet(profile_id: str) -> str:
     return f"```json\n{rendered}\n```"
 
 
+def load_canonical_skill_text() -> str:
+    """Return the canonical ``skills/cymatix-context/SKILL.md`` contents.
+
+    Works both from a source repository checkout and from an installed wheel
+    (where ``pyproject.toml`` bundles the file under ``cymatix_context/_bundled/``).
+    """
+    pkg_dir = Path(__file__).resolve().parent.parent
+    candidates = (
+        pkg_dir.parent / "skills" / "cymatix-context" / _SKILL_FILE,
+        pkg_dir / "_bundled" / "skills" / "cymatix-context" / _SKILL_FILE,
+    )
+    for path in candidates:
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    raise FileNotFoundError(
+        "Canonical cymatix-context SKILL.md not found in source tree or installed package."
+    )
+
+
 __all__ = [
     "ActivationState",
     "ConfigCandidate",
@@ -649,6 +704,7 @@ __all__ = [
     "discover_profile",
     "discover_skill",
     "get_profile",
+    "load_canonical_skill_text",
     "parse_host_config",
     "profile_for_config_path",
     "render_mcp_snippet",

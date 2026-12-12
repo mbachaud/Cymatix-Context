@@ -49,14 +49,25 @@ The adapter carries these eight independent identity variables:
 | `CYMATIX_MCP_HANDLE` | Live session handle |
 | `CYMATIX_MCP_HOST` | Host application |
 
-The four supported profile identity rows are:
+The five supported profile identity rows are:
 
 | Profile | `CYMATIX_AGENT_KIND` | `CYMATIX_MCP_HOST` |
 | --- | --- | --- |
 | Claude Code | `claude-code` | `claude-code` |
+| Claude Desktop | `claude-desktop` | `claude-desktop` |
 | Codex | `codex` | `codex` |
 | Gemini CLI | `gemini` | `gemini-cli` |
 | Antigravity | `gemini` | `antigravity` |
+
+## Native plugin and extension packaging
+
+| Vendor / App | Native bundle / manifest | One-command CLI setup |
+| --- | --- | --- |
+| Anthropic — Claude Code | `.claude-plugin/plugin.json` + `marketplace.json` | `cymatix mcp install --host claude-code --with-skill` |
+| Anthropic — Claude Desktop | `.mcpb` (`python scripts/build_mcpb.py`) | `cymatix mcp install --host claude-desktop --with-skill` |
+| OpenAI — Codex / ChatGPT Desktop | `.codex-plugin/plugin.json` + `deploy/codex/mcp.json` | `cymatix mcp install --host codex --with-skill` |
+| Google — Antigravity | `deploy/antigravity-plugin/plugin.json` | `cymatix mcp install-plugin --host antigravity` |
+| Google — Gemini CLI | `gemini-extension.json` (`gemini extensions link .`) | `cymatix mcp install --host gemini-cli --with-skill` |
 
 ### Model fields
 
@@ -154,7 +165,8 @@ timestamped same-directory backup. Re-enable only after health and the smoke
 test succeed. Native fallback remains clean: leave MCP disabled and continue
 with the repository's normal CLI, search, and file tools.
 
-See the [Claude Code](claude-code.md), [Codex](codex.md),
-[Gemini CLI](gemini-cli.md), and [Antigravity](antigravity.md) guides for
-native destinations, generated snippets, activation semantics, and reversible
-commands.
+See the [Claude Code](claude-code.md), [Claude Desktop](claude-desktop.md),
+[Codex](codex.md), [Gemini CLI](gemini-cli.md), [Antigravity](antigravity.md),
+and [Additional AI Clients](additional-hosts.md) (T3 Code, Grok Build, Pi,
+Perplexity Desktop, OpenCode, Roo Code, Cline) guides for native destinations,
+generated snippets, activation semantics, and reversible commands.

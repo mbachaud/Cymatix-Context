@@ -1,0 +1,18 @@
+{
+  "name": "cymatix-context",
+  "version": "0.14.0",
+  "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
+  "skills": "./skills/",
+  "mcpServers": "./deploy/codex/mcp.json",
+  "extensions": {
+    "com.openai": {
+      "displayName": "Cymatix Context",
+      "category": "Developer Tools",
+      "starterPrompts": [
+        "Check Cymatix server health and summarize active agent sessions",
+        "Query Cymatix for architectural context on how retrieval and compression work",
+        "Build a freshness-checked context packet before editing a core module"
+      ]
+    }
+  }
+}

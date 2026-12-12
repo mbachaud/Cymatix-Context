@@ -5,6 +5,23 @@ and [Codex MCP](https://learn.chatgpt.com/docs/extend/mcp) (accessed 2026-08-27)
 The [shared overview](cymatix-context.md) defines the cross-host tool and
 status contract.
 
+## Quick install (plugin or CLI)
+
+This repository ships an OpenAI Codex / ChatGPT Desktop plugin manifest
+(`.codex-plugin/plugin.json` + `deploy/codex/mcp.json`) that bundles both
+`skills/cymatix-context/SKILL.md` and the canonical STDIO MCP server. You can
+also write `.codex/config.toml` and install the shared skill in one command:
+
+```bash
+cymatix mcp install --host codex --with-skill
+```
+
+For the **ChatGPT Desktop app** (Settings → Plugins → MCPs → **+ Add server**),
+configure either STDIO (`python -m cymatix_context.mcp_server` with
+`CYMATIX_MCP_URL=http://127.0.0.1:11437`, `CYMATIX_MCP_HOST=codex`,
+`CYMATIX_AGENT_KIND=codex`) or loopback Streamable HTTP
+(`cymatix mcp serve --http`, endpoint `http://127.0.0.1:11441/mcp`).
+
 ## Install the shared skill
 
 Copy the canonical `SKILL.md` unchanged to either supported destination:

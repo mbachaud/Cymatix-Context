@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "cymatix-context": {
+      "command": "python",
+      "args": [
+        "-m",
+        "cymatix_context.mcp_server"
+      ],
+      "disabled": false,
+      "env": {
+        "CYMATIX_MCP_URL": "http://127.0.0.1:11437",
+        "CYMATIX_AGENT_KIND": "gemini",
+        "CYMATIX_MCP_HOST": "antigravity"
+      }
+    }
+  }
+}

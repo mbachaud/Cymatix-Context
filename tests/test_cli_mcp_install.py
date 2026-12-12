@@ -287,3 +287,137 @@ def test_mcp_http_sends_bearer_token_when_set(monkeypatch):
     monkeypatch.delenv("CYMATIX_ADMIN_TOKEN")
     mcp_server._http("GET", "/health")
     assert seen["auth"] is None
+
+
+def test_install_sets_codex_enabled_and_antigravity_disabled_false(tmp_path):
+    assert _run(tmp_path, "--host", "codex") == output.EXIT_OK
+    codex_cfg = tomllib.loads((tmp_path / "home" / ".codex" / "config.toml").read_text(encoding="utf-8"))
+    assert codex_cfg["mcp_servers"]["cymatix-context"]["enabled"] is True
+
+    assert _run(tmp_path, "--host", "antigravity") == output.EXIT_OK
+    ag_cfg = _servers(tmp_path / "home" / ".gemini" / "config" / "mcp_config.json")
+    assert ag_cfg["cymatix-context"]["disabled"] is False
+
+
+@pytest.mark.parametrize("host,expected_rel", [
+    ("claude-code", "ws/.claude/skills/cymatix-context/SKILL.md"),
+    ("codex", "home/.agents/skills/cymatix-context/SKILL.md"),
+    ("gemini-cli", "home/.gemini/skills/cymatix-context/SKILL.md"),
+    ("antigravity", "home/.gemini/config/skills/cymatix-context/SKILL.md"),
+])
+def test_install_with_skill_writes_canonical_skill(tmp_path, host, expected_rel):
+    from cymatix_context.integrations.host_profiles import discover_skill, load_canonical_skill_text
+
+    assert _run(tmp_path, "--host", host, "--with-skill") == output.EXIT_OK
+    skill_path = tmp_path / expected_rel
+    assert skill_path.is_file()
+    assert skill_path.read_text(encoding="utf-8") == load_canonical_skill_text()
+
+    report = discover_skill(get_profile(host), workspace=tmp_path / "ws", home=tmp_path / "home")
+    assert report.installation == "present"
+    assert report.path == skill_path
+
+
+def test_install_skill_subcommand_dry_run_and_idempotent(tmp_path, capsys):
+    rc = cmd_mcp.run([
+        "install-skill", "--host", "claude-desktop",
+        "--workspace", str(tmp_path / "ws"),
+        "--home", str(tmp_path / "home"),
+        "--dry-run",
+    ])
+    assert rc == output.EXIT_OK
+    target = tmp_path / "home" / ".claude" / "skills" / "cymatix-context" / "SKILL.md"
+    assert not target.exists()
+
+    rc = cmd_mcp.run([
+        "install-skill", "--host", "claude-desktop",
+        "--workspace", str(tmp_path / "ws"),
+        "--home", str(tmp_path / "home"),
+    ])
+    assert rc == output.EXIT_OK
+    assert target.is_file()
+
+    # Re-running is idempotent and creates no backup when unchanged.
+    rc = cmd_mcp.run([
+        "install-skill", "--host", "claude-desktop",
+        "--workspace", str(tmp_path / "ws"),
+        "--home", str(tmp_path / "home"),
+    ])
+    assert rc == output.EXIT_OK
+    assert "already up to date" in capsys.readouterr().out
+    assert list(target.parent.glob("SKILL.md.bak-*")) == []
+
+
+def test_install_plugin_antigravity_creates_discoverable_bundle(tmp_path):
+    from cymatix_context.integrations.host_profiles import discover_host_config, discover_skill
+
+    rc = cmd_mcp.run([
+        "install-plugin", "--host", "antigravity",
+        "--workspace", str(tmp_path / "ws"),
+        "--home", str(tmp_path / "home"),
+    ])
+    assert rc == output.EXIT_OK
+
+    plugin_dir = tmp_path / "home" / ".gemini" / "config" / "plugins" / "cymatix-context"
+    manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "cymatix-context"
+    assert (plugin_dir / "mcp_config.json").is_file()
+    assert (plugin_dir / "skills" / "cymatix-context" / "SKILL.md").is_file()
+
+    profile = get_profile("antigravity")
+    parsed, _ = discover_host_config(profile, workspace=tmp_path / "ws", home=tmp_path / "home")
+    skill = discover_skill(profile, workspace=tmp_path / "ws", home=tmp_path / "home")
+    assert parsed.configuration == "canonical"
+    assert parsed.activation == "enabled"
+    assert skill.installation == "present"
+
+
+def test_install_t3_code_grok_build_pi_roo_cline_with_skill(tmp_path):
+    # T3 Code (JSON user settings + ~/.agents/skills)
+    assert _run(tmp_path, "--host", "t3-code", "--with-skill") == output.EXIT_OK
+    t3_entry = _servers(tmp_path / "home" / ".t3" / "userdata" / "settings.json")["cymatix-context"]
+    assert t3_entry["env"]["CYMATIX_MCP_HOST"] == "t3-code"
+    assert (tmp_path / "home" / ".agents" / "skills" / "cymatix-context" / "SKILL.md").is_file()
+
+    # Grok Build (TOML ~/.grok/config.toml + ~/.grok/skills)
+    assert _run(tmp_path, "--host", "grok-build", "--with-skill") == output.EXIT_OK
+    grok_cfg = tomllib.loads((tmp_path / "home" / ".grok" / "config.toml").read_text(encoding="utf-8"))
+    grok_entry = grok_cfg["mcp_servers"]["cymatix-context"]
+    assert grok_entry["command"] == "python"
+    assert grok_entry["env"]["CYMATIX_MCP_HOST"] == "grok-build"
+    assert grok_entry["env"]["CYMATIX_AGENT_KIND"] == "grok"
+    assert (tmp_path / "home" / ".grok" / "skills" / "cymatix-context" / "SKILL.md").is_file()
+
+    # Pi Coding Agent (JSON ~/.pi/agent/mcp.json + ~/.pi/skills)
+    assert _run(tmp_path, "--host", "pi", "--with-skill") == output.EXIT_OK
+    pi_entry = _servers(tmp_path / "home" / ".pi" / "agent" / "mcp.json")["cymatix-context"]
+    assert pi_entry["env"]["CYMATIX_MCP_HOST"] == "pi"
+    assert (tmp_path / "home" / ".pi" / "skills" / "cymatix-context" / "SKILL.md").is_file()
+
+    # Roo Code (workspace .roo/mcp.json + .roo/skills)
+    assert _run(tmp_path, "--host", "roo-code", "--with-skill") == output.EXIT_OK
+    roo_entry = _servers(tmp_path / "ws" / ".roo" / "mcp.json")["cymatix-context"]
+    assert roo_entry["env"]["CYMATIX_MCP_HOST"] == "roo-code"
+    assert (tmp_path / "ws" / ".roo" / "skills" / "cymatix-context" / "SKILL.md").is_file()
+
+    # Cline (user ~/.cline/data/settings/cline_mcp_settings.json, disabled=False)
+    assert _run(tmp_path, "--host", "cline", "--with-skill") == output.EXIT_OK
+    cline_entry = _servers(
+        tmp_path / "home" / ".cline" / "data" / "settings" / "cline_mcp_settings.json"
+    )["cymatix-context"]
+    assert cline_entry["disabled"] is False
+    assert cline_entry["env"]["CYMATIX_MCP_HOST"] == "cline"
+
+
+def test_install_opencode_uses_nested_mcp_servers_and_command_array(tmp_path):
+    assert _run(tmp_path, "--host", "opencode", "--with-skill") == output.EXIT_OK
+    target = tmp_path / "home" / ".config" / "opencode" / "opencode.json"
+    data = json.loads(target.read_text(encoding="utf-8"))
+    assert "mcpServers" not in data
+    entry = data["mcp"]["servers"]["cymatix-context"]
+    assert entry["type"] == "local"
+    assert entry["command"] == ["python", "-m", "cymatix_context.mcp_server"]
+    assert entry["environment"]["CYMATIX_MCP_URL"] == "http://127.0.0.1:11437"
+    assert entry["environment"]["CYMATIX_MCP_HOST"] == "opencode"
+
+
