@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Fixed: bench beds built from the same corpus differed between Windows
+  and Linux.** `scripts/build_fixture_matrix.py` walked corpus folders in
+  filesystem order (alphabetical on NTFS, hash order on ext4). Identical
+  files collapse to one document that keeps the path of the file ingested
+  last, and its domain tags come from that path, so a Linux build kept
+  different paths and tags for duplicated files. The builder now sorts each
+  folder's subfolders and files in NTFS order, so Linux builds match
+  Windows ones. Windows builds should not change, since NTFS already lists
+  ASCII names in this order; no Windows rebuild was run to confirm it.
+  **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
+  different tags from the Windows bed went from 2,236 to 8.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
