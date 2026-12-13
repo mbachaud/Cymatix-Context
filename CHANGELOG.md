@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Added (opt-in): a per-source cap on the delivered seats.** `[budget]
+  seat_per_source_cap = N` keeps at most N chunks per source when the seats
+  are filled, and `seat_cap_pool` (default 64) retrieves deeper while the cap
+  is on so the freed seats refill from other sources. Default 0 keeps the
+  0.14.0 seats.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and

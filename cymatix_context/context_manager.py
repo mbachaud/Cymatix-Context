@@ -2055,6 +2055,15 @@ class CymatixContextManager:
             # Explicit caller cap (CymatixSession.query(k=...)) overrides the
             # static [budget] max_genes_per_turn for this call only.
             max_genes = max(1, int(max_genes))
+        # Per-source seat cap: retrieve a deeper pool so the cap can refill
+        # seats with other sources; the pool is cut back to the unwidened
+        # max_genes after the cap (the candidate refiners truncate to
+        # max_genes, so that is the legacy post-refiner pool length).
+        _seat_pool_len = max_genes
+        _seat_src_cap = int(getattr(self.config.budget, "seat_per_source_cap", 0) or 0)
+        if _seat_src_cap > 0:
+            _deep = int(getattr(self.config.budget, "seat_cap_pool", 64) or 64)
+            max_genes = max(max_genes, -(-_deep // 2))
 
         # ABSTAIN gate enable-state: config flag AND no env override.
         # Resolved per-call so CYMATIX_ABSTAIN_DISABLE flips without restart.
@@ -2303,6 +2312,17 @@ class CymatixContextManager:
         from .pipeline.tier_logic import apply_budget_tiers as _apply_tiers
         _cls_floors = self._floors_for(cls_for_floors)
         _budget_cfg = self.config.budget
+        # Per-source seat cap: at most N chunks per source, in the final
+        # order, before the tier cut and the delivered-seat floor.
+        if _seat_src_cap > 0 and candidates:
+            _per_src: Dict[str, int] = {}
+            _kept = []
+            for _g in candidates:
+                _s = _g.source_id or _g.gene_id
+                if _per_src.get(_s, 0) < _seat_src_cap:
+                    _kept.append(_g)
+                    _per_src[_s] = _per_src.get(_s, 0) + 1
+            candidates = _kept[:_seat_pool_len]
         _abstain_cfg = getattr(self.config, "abstain", None) or AbstainConfig()
         _tier = _apply_tiers(
             candidates,
