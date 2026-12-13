@@ -96,7 +96,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 |---|---|---|
 | `[compressor]` *(legacy `[ribosome]`)* | The optional compression / enrichment layer. Off the retrieval hot path entirely. | `enabled = false`, `backend = "none"` (only `"litellm"` and `"deberta"` are honored when enabled; anything else, including `"claude"` and legacy `"ollama"`, dispatches the no-op DisabledBackend), `model = "gemma4:e2b"`, `timeout = 120`, `query_expansion_enabled = false` |
 | `[hardware]` | Device picker and per-model batch-size policy. | `device = "auto"` (cuda → rocm → mps → cpu), `batch_sizes = "auto"`, `low_vram_threshold_gb = 4.0`, `lazy_encoders = true` |
-| `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)*, `tight_packet_enabled = false` *(0.13.2, opt-in)*, `seat_per_source_cap = 0`, `seat_cap_pool = 64` *(after 0.14.0, opt-in: at most N chunks per source in the delivered seats)* |
+| `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)*, `tight_packet_enabled = false` *(0.13.2, opt-in)*, `seat_per_source_cap = 1`, `seat_cap_pool = 64` *(after 0.14.0; one chunk per source in the delivered seats, 0 = legacy seats)* |
 | `[session]` | Session and party attribution fallbacks for the CWoLa label logger. | `default_party_id = "default"`, `synthetic_session_enabled = true`, `synthetic_session_window_s = 300` |
 | `[knowledge_store]` *(legacy `[genome]`)* | Store path, compaction cadence, write durability. | `path = "genomes/main/genome.db"`, `compact_interval = 3600`, `cold_start_threshold = 10`, `replicas = []`, `synchronous = "NORMAL"` (WAL-safe; skips SQLite's per-commit fsync) |
 | `[server]` | HTTP bind, chat upstream, and the two admin-surface hardening knobs. | `host = "127.0.0.1"`, `port = 11437`, `upstream = "http://localhost:11434"`, `upstream_timeout = 180`, `admin_token = ""`, `swap_db_roots = []`, `bench_enabled = false`, `bench_port = 11439` |
@@ -212,20 +212,34 @@ mitigation has not landed.
 
 ## New after 0.14.0
 
-### `[budget] seat_per_source_cap` — a per-source cap on the seats (opt-in)
+### `[budget] seat_per_source_cap` — one chunk per source in the seats
 
 ```toml
 [budget]
-seat_per_source_cap = 0   # 0 = legacy seats; 1 = at most one chunk per source
+seat_per_source_cap = 1   # default after 0.14.0; 0 = legacy seats
 seat_cap_pool = 64        # retrieval depth used while the cap is on
 ```
 
-- With N > 0 the delivered seats take at most N chunks per source, in the
-  final ranking order, before the tier cut and the delivered-seat floor.
+- The 12 delivered seats used to fill with several chunks of the same file. With
+  the cap at 1, the seats take at most one chunk per source, in the final
+  ranking order, before the tier cut and the delivered-seat floor. A higher N
+  allows N chunks per source.
 - To refill the seats it frees, retrieval runs deeper while the cap is on:
   `max_genes` is raised to `seat_cap_pool / 2` (32), then the list is cut back
-  to the usual length after the cap. The packet keeps its seat count and size.
-- Off by default; the flip is a separate change with its own receipt.
+  to the usual length after the cap. The packet stays 12 seats and the same
+  size.
+- **Measured on the 10 beds of the v0.14.0 board** (shipped config, cap 0 vs
+  1, 7,017 questions): delivered gold **+40/−0**, held-out +18/−0. SWE-bench
+  0.593 → 0.626 (+16/−0), MULoc 0.407 → 0.429 (+15/−0), CodeRAG docs
+  0.309 → 0.319 (+7/−0), ERB 947k +1, LoCoMo +1; the other five beds are
+  unchanged. Packet chars within 1 %. Receipt:
+  `docs/benchmarks/2026-12-13-seat-per-source-cap.md`.
+- **Cost:** p50 latency rises by about 15–60 % (7–101 ms on that run) from the
+  deeper retrieval. `seat_cap_pool` lower trades some of the gain for speed;
+  it was not swept.
+- 0.14.0 and earlier have no cap. `seat_per_source_cap = 0` restores the
+  legacy seats and skips the deeper retrieval. Answer quality with the more
+  varied packet is not graded yet.
 
 ## New in 0.9.1
 

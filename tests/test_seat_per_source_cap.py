@@ -4,8 +4,8 @@
 final-ordered candidate list before the tier cut and the 12-seat floor, so the
 seats fill with distinct sources. With the cap on, retrieval first gathers a
 deeper pool (``seat_cap_pool``, default 64) so capped seats refill from other
-sources; the pool is cut back to the usual length after the cap. Opt-in:
-cap 0 (legacy: no cap, pool untouched), pool 64.
+sources; the pool is cut back to the usual length after the cap. Shipped
+default: cap 1, pool 64. 0 = legacy (no cap, pool untouched).
 """
 import pytest
 
@@ -16,22 +16,22 @@ from cymatix_context.config import (
 
 def test_shipped_defaults():
     b = BudgetConfig()
-    assert b.seat_per_source_cap == 0
+    assert b.seat_per_source_cap == 1
     assert b.seat_cap_pool == 64
 
 
 def test_loader_reads_keys(tmp_path):
     p = tmp_path / "c.toml"
-    p.write_text("[budget]\nseat_per_source_cap = 1\nseat_cap_pool = 40\n", encoding="utf-8")
+    p.write_text("[budget]\nseat_per_source_cap = 0\nseat_cap_pool = 40\n", encoding="utf-8")
     b = load_config(str(p)).budget
-    assert b.seat_per_source_cap == 1
+    assert b.seat_per_source_cap == 0
     assert b.seat_cap_pool == 40
 
 
 def test_loader_default_when_absent(tmp_path):
     p = tmp_path / "c.toml"
     p.write_text("[budget]\n", encoding="utf-8")
-    assert load_config(str(p)).budget.seat_per_source_cap == 0
+    assert load_config(str(p)).budget.seat_per_source_cap == 1
 
 
 def test_validation():
