@@ -229,7 +229,15 @@ class BudgetConfig:
     # fewer than the legacy seats. 0 = legacy seat cap. Opt-in, unreceipted
     # (ERB c580 no-floor arms delivered exactly 8 chunks on 268/470 needles).
     classifier_cap_ref_chars: int = 0
-    abstain_enabled: bool = True       # NEW — see docs/specs/2026-05-02-abstain-tier-design.md
+    # Per-source cap on the delivered seats: keep at most N chunks per source
+    # from the final-ordered candidates before the tier cut and the seat floor,
+    # so the seats fill with distinct sources. 0 = legacy (opt-in).
+    seat_per_source_cap: int = 0
+    # With seat_per_source_cap > 0: retrieve this many candidates before the
+    # cap (max_genes is raised to ceil(pool / 2)), then cut back to the usual
+    # pool length, so capped seats refill from other sources.
+    seat_cap_pool: int = 64
+    abstain_enabled: bool = True      # NEW — see docs/specs/2026-05-02-abstain-tier-design.md
     # Foveated-splice (BROAD tier only). Off by default for the measurement
     # period — see docs/specs/2026-05-03-foveated-splice-design.md §6.3 and
     # docs/plans/2026-05-05-foveated-splice.md. Flip to True only after the
@@ -285,6 +293,10 @@ class BudgetConfig:
             )
         if self.classifier_cap_ref_chars < 0:
             raise ValueError("[budget] classifier_cap_ref_chars must be >= 0 (0 = legacy seat cap)")
+        if self.seat_per_source_cap < 0:
+            raise ValueError("[budget] seat_per_source_cap must be >= 0 (0 = off)")
+        if self.seat_cap_pool < 1:
+            raise ValueError("[budget] seat_cap_pool must be >= 1")
         if self.tier_tight_chars < 0 or self.tier_focused_chars < 0:
             raise ValueError("[budget] tier_tight_chars / tier_focused_chars must be >= 0 (0 = legacy seats)")
 
@@ -1924,6 +1936,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             tier_tight_chars=int(b.get("tier_tight_chars", cfg.budget.tier_tight_chars)),
             tier_focused_chars=int(b.get("tier_focused_chars", cfg.budget.tier_focused_chars)),
             classifier_cap_ref_chars=int(b.get("classifier_cap_ref_chars", cfg.budget.classifier_cap_ref_chars)),
+            seat_per_source_cap=int(b.get("seat_per_source_cap", cfg.budget.seat_per_source_cap)),
+            seat_cap_pool=int(b.get("seat_cap_pool", cfg.budget.seat_cap_pool)),
             abstain_enabled=bool(b.get("abstain_enabled", cfg.budget.abstain_enabled)),
             foveated_enabled=bool(b.get("foveated_enabled", cfg.budget.foveated_enabled)),
             foveated_alpha=float(b.get("foveated_alpha", cfg.budget.foveated_alpha)),

@@ -96,7 +96,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 |---|---|---|
 | `[compressor]` *(legacy `[ribosome]`)* | The optional compression / enrichment layer. Off the retrieval hot path entirely. | `enabled = false`, `backend = "none"` (only `"litellm"` and `"deberta"` are honored when enabled; anything else, including `"claude"` and legacy `"ollama"`, dispatches the no-op DisabledBackend), `model = "gemma4:e2b"`, `timeout = 120`, `query_expansion_enabled = false` |
 | `[hardware]` | Device picker and per-model batch-size policy. | `device = "auto"` (cuda → rocm → mps → cpu), `batch_sizes = "auto"`, `low_vram_threshold_gb = 4.0`, `lazy_encoders = true` |
-| `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)*, `tight_packet_enabled = false` *(0.13.2, opt-in)* |
+| `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)*, `tight_packet_enabled = false` *(0.13.2, opt-in)*, `seat_per_source_cap = 0`, `seat_cap_pool = 64` *(after 0.14.0, opt-in: at most N chunks per source in the delivered seats)* |
 | `[session]` | Session and party attribution fallbacks for the CWoLa label logger. | `default_party_id = "default"`, `synthetic_session_enabled = true`, `synthetic_session_window_s = 300` |
 | `[knowledge_store]` *(legacy `[genome]`)* | Store path, compaction cadence, write durability. | `path = "genomes/main/genome.db"`, `compact_interval = 3600`, `cold_start_threshold = 10`, `replicas = []`, `synchronous = "NORMAL"` (WAL-safe; skips SQLite's per-commit fsync) |
 | `[server]` | HTTP bind, chat upstream, and the two admin-surface hardening knobs. | `host = "127.0.0.1"`, `port = 11437`, `upstream = "http://localhost:11434"`, `upstream_timeout = 180`, `admin_token = ""`, `swap_db_roots = []`, `bench_enabled = false`, `bench_port = 11439` |
@@ -209,6 +209,23 @@ latency regression — dense's ANN gate was load-bearing as a candidate-list cap
 — ×2.5–2.6 at 100k fragments, shrinking to ×1.09–1.38 at the 829k operating
 point ([#374](https://github.com/mbachaud/Cymatix-Context/issues/374)); the
 mitigation has not landed.
+
+## New after 0.14.0
+
+### `[budget] seat_per_source_cap` — a per-source cap on the seats (opt-in)
+
+```toml
+[budget]
+seat_per_source_cap = 0   # 0 = legacy seats; 1 = at most one chunk per source
+seat_cap_pool = 64        # retrieval depth used while the cap is on
+```
+
+- With N > 0 the delivered seats take at most N chunks per source, in the
+  final ranking order, before the tier cut and the delivered-seat floor.
+- To refill the seats it frees, retrieval runs deeper while the cap is on:
+  `max_genes` is raised to `seat_cap_pool / 2` (32), then the list is cut back
+  to the usual length after the cap. The packet keeps its seat count and size.
+- Off by default; the flip is a separate change with its own receipt.
 
 ## New in 0.9.1
 
