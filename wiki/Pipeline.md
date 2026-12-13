@@ -207,6 +207,14 @@
   gained on four beds with zero losses (+6/−0 to +11/−0), recall@12
   unchanged, about 5% more characters per packet. Set `false` for the legacy
   6-seat FOCUSED cut.
+- **One chunk per source in the seats** (`[budget] seat_per_source_cap`,
+  default **1** after 0.14.0, with `seat_cap_pool = 64`). Before the tier cut
+  and the seat floor, the final order keeps at most one chunk per source;
+  retrieval runs 32 deep while the cap is on so the freed seats refill from
+  other sources, then the list is cut back. v0.14.0 board, 10 beds: delivered
+  +40/−0 (SWE-bench +16, MULoc +15, CodeRAG docs +7), same packet size,
+  p50 latency up about 15–60 %. `0` = legacy seats
+  ([receipt](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-13-seat-per-source-cap.md)).
 - **Other 0.10.0 opt-ins at this stage**, all default off and all gated on
   [#469](https://github.com/mbachaud/Cymatix-Context/issues/469):
   - `[budget] full_text_delivery` delivers complete stored bodies plus up to

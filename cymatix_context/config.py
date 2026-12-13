@@ -231,8 +231,10 @@ class BudgetConfig:
     classifier_cap_ref_chars: int = 0
     # Per-source cap on the delivered seats: keep at most N chunks per source
     # from the final-ordered candidates before the tier cut and the seat floor,
-    # so the seats fill with distinct sources. 0 = legacy (opt-in).
-    seat_per_source_cap: int = 0
+    # so the seats fill with distinct sources. 1 since 2026-12-13 (10-bed board
+    # product path, held-out +18/-0 at matched chars; receipt
+    # docs/benchmarks/2026-12-13-seat-per-source-cap.md). 0 = legacy.
+    seat_per_source_cap: int = 1
     # With seat_per_source_cap > 0: retrieve this many candidates before the
     # cap (max_genes is raised to ceil(pool / 2)), then cut back to the usual
     # pool length, so capped seats refill from other sources.

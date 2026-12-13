@@ -91,6 +91,8 @@ wire_format = "legacy"                  # "canonical" enables software vocabular
 tier_seat_floor_enabled = true          # #430 floor TIGHT/FOCUSED cuts at min_delivered_docs — ON since 2026-12-02 (#469 gate, [seat-floor-flip]): ERB 947k +6/−0 to +11/−0 delivered on four beds, r@12 unchanged, ~+5% chars/packet; false = legacy 6-seat FOCUSED cut
 tight_packet_enabled = false            # Opt-in dynamic r@1..2 tight-packet pruning (targets <1.0 invalid extra docs/query); env CYMATIX_TIGHT_PACKET=1 also enables
 max_genes_per_turn = 12
+seat_per_source_cap = 1                 # one chunk per source in the delivered seats (after 0.14.0): v0.14 board +40/-0 delivered, same chars, p50 +15-60 %; 0 = legacy seats
+seat_cap_pool = 64                      # retrieval depth while the cap is on (max_genes raised to pool/2, cut back after the cap)
 max_fingerprints_per_turn = 40          # navigation-first fingerprint payload cap (final returned count, not frontier width)
 splice_aggressiveness = 0.3             # 0=keep all, 1=ruthless trim (lower preserves more literal detail)
 decoder_mode = "condensed"              # "full"|"condensed"|"minimal"|"none" (none saves ~750 tokens for API models)

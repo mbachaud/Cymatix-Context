@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Changed default: one chunk per source in the delivered seats.**
+  `[budget] seat_per_source_cap` now ships at **1** (with `seat_cap_pool =
+  64`, so retrieval runs 32 deep while the cap is on and the freed seats
+  refill from other sources). Packet size is unchanged; p50 latency rises by
+  about 15–60 %. `seat_per_source_cap = 0` restores the 0.14.0 seats.
+  **Receipt (BASELINES row `2026-12-13-seat-per-source-cap`, the 10 v0.14.0
+  board beds, 7,017 questions):** delivered gold +40/−0 (held-out +18/−0):
+  SWE-bench 0.593 → 0.626, MULoc 0.407 → 0.429, CodeRAG docs 0.309 → 0.319,
+  ERB 947k and LoCoMo +1 each, five beds unchanged.
 - **Added (opt-in): a per-source cap on the delivered seats.** `[budget]
   seat_per_source_cap = N` keeps at most N chunks per source when the seats
   are filled, and `seat_cap_pool` (default 64) retrieves deeper while the cap
