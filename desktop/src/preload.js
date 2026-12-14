@@ -15,4 +15,5 @@ contextBridge.exposeInMainWorld('cymatix', {
   setLaunchAtLogin: (enabled) => ipcRenderer.invoke('cymatix:set-login', Boolean(enabled)),
   getTrayPrefs: () => ipcRenderer.invoke('cymatix:get-tray-prefs'),
   setTrayPrefs: (patch) => ipcRenderer.invoke('cymatix:set-tray-prefs', patch),
+  restartEngine: () => ipcRenderer.invoke('cymatix:restart-engine'),
 });
