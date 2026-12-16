@@ -19,7 +19,7 @@
 | `adapters/` | Cache, data-access layer, external retriever protocol |
 | `backends/` | Compressor (legacy: ribosome), cross-encoder rerank, DeBERTa, NLI |
 | `cli/` | The `cymatix` CLI: query, packet, refresh-targets, ingest, document, neighbors, diag, config, status, mcp, compare, trace, serve |
-| `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
+| `encoding/` | Chunking, fragment encoding, legibility headers, splice trim |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
 | `okf/` | Open Knowledge Format (OKF v0.1) bundle reader, canonical digest, ingest adapter |
 | `pipeline/` | Tier logic and pipeline-stage helpers |
