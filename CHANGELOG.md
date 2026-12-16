@@ -41,7 +41,21 @@
   `launcher` and `plugins` extras. Note: no plugin publisher key is trusted
   yet (`plugins/trusted_keys.py` is empty), so installs are refused until
   one is added.
-
+- **Security: the launcher's plugin routes now check the client address, not
+  only the `Host` header.** On a launcher started with a non-loopback
+  `--host` and no `CYMATIX_LAUNCHER_TOKEN`, a remote client that sent `Host:
+  localhost` could reach `/api/plugin-manager/*` and `/api/plugins/*` and see
+  plugin panels. These now need a loopback client address as well, with or
+  without a launcher token. The default `127.0.0.1` bind was not reachable
+  this way. The core dashboard still serves a non-loopback `--host`.
+- **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
+  upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
+  `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
+  leaves validation to the upstream cymatix server. `cymatix mcp serve
+  --http` on a non-loopback address now sends an unauthenticated `GET
+  /stats` to the upstream first and refuses to start unless it gets 401 or
+  403; an unreachable upstream also refuses. Loopback binds, and listeners
+  that set a local token, are unchanged and send no probe.
 - **Fixed: bench beds built from the same corpus differed between Windows
   and Linux.** `scripts/build_fixture_matrix.py` walked corpus folders in
   filesystem order (alphabetical on NTFS, hash order on ext4). Identical
@@ -53,14 +67,6 @@
   ASCII names in this order; no Windows rebuild was run to confirm it.
   **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
   different tags from the Windows bed went from 2,236 to 8.
-- **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
-  upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
-  `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
-  leaves validation to the upstream cymatix server. `cymatix mcp serve
-  --http` on a non-loopback address now sends an unauthenticated `GET
-  /stats` to the upstream first and refuses to start unless it gets 401 or
-  403; an unreachable upstream also refuses. Loopback binds, and listeners
-  that set a local token, are unchanged and send no probe.
 - **Fixed: long queries could return different results from one process to
   the next.** The filename anchor uses at most 64 distinct query terms and
   picked them in set order, which follows Python's per-process hash seed. It

@@ -1,26 +1,26 @@
 """``/api/plugin-manager/*``: the JSON surface of the dashboard's Plugins page.
 
 Kept off ``/api/plugins/<name>/...``, which belongs to the plugins
-themselves. Every route needs a loopback Host header (DNS-rebinding guard);
-every state-changing route also needs ``X-Cymatix-Action: 1`` (CSRF guard),
-the same header the rest of the dashboard sends on POST.
+themselves. Every route needs a loopback client address and a loopback Host
+header (see ``loopback.py``), with or without a launcher token; every
+state-changing route also needs ``X-Cymatix-Action: 1`` (CSRF guard), the same
+header the rest of the dashboard sends on POST.
 """
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
-from urllib.parse import urlparse
+from typing import List
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from ..plugins.account import AccountError, KeyringUnavailable
 from ..plugins.manager import ManagerError, PluginManager
+from .loopback import non_local_reason
 
 log = logging.getLogger(__name__)
 
 PREFIX = "/api/plugin-manager"
-_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 
 _STATUS = {
     "unavailable": 400, "bad_name": 400, "config_error": 400,
@@ -31,16 +31,6 @@ _STATUS = {
     "verify_failed": 422, "bad_bundle": 422, "too_large": 422,
     "network": 502, "http_error": 502, "io_error": 500,
 }
-
-
-def _loopback(value: Optional[str]) -> bool:
-    if not value:
-        return False
-    try:
-        host = urlparse("//" + value.strip()).hostname
-    except ValueError:
-        return False
-    return host is not None and host.lower() in _LOOPBACK
 
 
 def _error(exc: ManagerError, manager: PluginManager) -> JSONResponse:
@@ -71,8 +61,9 @@ def install_plugin_manager_routes(app: FastAPI, manager: PluginManager, plugin_l
         path = request.url.path
         if path != PREFIX and not path.startswith(PREFIX + "/"):
             return await call_next(request)
-        if not _loopback(request.headers.get("host")):
-            return JSONResponse({"error": "non-loopback host"}, status_code=403)
+        reason = non_local_reason(request)
+        if reason:
+            return JSONResponse({"error": reason}, status_code=403)
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-cymatix-action") != "1":
             return JSONResponse({"error": "plugin manager action requires X-Cymatix-Action header"},
                                 status_code=403)
