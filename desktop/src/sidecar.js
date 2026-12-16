@@ -68,6 +68,7 @@ class LauncherSidecar extends EventEmitter {
     this.stopping = false;
     this.attempt = 0;
     this.restartTimer = null;
+    this.restarting = false;
     this._stderr = [];
   }
 
@@ -150,6 +151,21 @@ class LauncherSidecar extends EventEmitter {
     const res = await this.fetchFn(`${this.baseUrl}${urlPath}`, init);
     if (!res.ok) throw new Error(`${method} ${urlPath} -> HTTP ${res.status}`);
     return res.json();
+  }
+
+  // Stop the launcher (and the lanes it owns), then start a fresh one with
+  // the same token. Plugins are discovered at launcher start, so this is how
+  // an install, uninstall, enable or disable takes effect. Resolves with the
+  // new READY info; 'ready' is emitted as on any start.
+  async restart({ timeoutMs = 20000 } = {}) {
+    if (this.restarting) throw new Error('already restarting');
+    this.restarting = true;
+    try {
+      await this.stop({ timeoutMs });
+      return await this.start();
+    } finally {
+      this.restarting = false;
+    }
   }
 
   // Ask the launcher to stop the lanes it owns and exit; kill it if it has

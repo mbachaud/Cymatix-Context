@@ -149,6 +149,41 @@ test('stop asks the launcher to shut down and does not restart', async () => {
   assert.equal(spawned.length, 1, 'no restart after a requested stop');
 });
 
+test('restart stops the launcher, then starts a fresh one and emits ready', async () => {
+  const { sidecar, spawned, calls } = harness();
+  const ready = sidecar.start();
+  spawned[0].child.stdout.write('CYMATIX_LAUNCHER_READY {"port": 50123}\n');
+  await ready;
+  const readies = [];
+  sidecar.on('ready', (info) => readies.push(info.port));
+  const restarted = sidecar.restart({ timeoutMs: 1000 });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls[0].url, 'http://127.0.0.1:50123/api/shutdown');
+  assert.equal(spawned.length, 1, 'no new launcher before the old one exits');
+  spawned[0].child.emit('exit', 0, null);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(spawned.length, 2, 'a fresh launcher was spawned');
+  assert.equal(spawned[1].opts.env.CYMATIX_LAUNCHER_TOKEN, 'tok-123', 'same token, so the cookie still works');
+  spawned[1].child.stdout.write('CYMATIX_LAUNCHER_READY {"port": 50999}\n');
+  const info = await restarted;
+  assert.equal(info.port, 50999);
+  assert.deepEqual(readies, [50999]);
+  assert.equal(sidecar.baseUrl, 'http://127.0.0.1:50999');
+});
+
+test('restart while a restart is running is refused', async () => {
+  const { sidecar, spawned } = harness();
+  const ready = sidecar.start();
+  spawned[0].child.stdout.write('CYMATIX_LAUNCHER_READY {"port": 50123}\n');
+  await ready;
+  const first = sidecar.restart({ timeoutMs: 1000 });
+  await assert.rejects(sidecar.restart({ timeoutMs: 1000 }), /already restarting/);
+  spawned[0].child.emit('exit', 0, null);
+  await new Promise((r) => setImmediate(r));
+  spawned[1].child.stdout.write('CYMATIX_LAUNCHER_READY {"port": 50124}\n');
+  await first;
+});
+
 test('stderr tail is kept for diagnostics', async () => {
   const { sidecar, spawned } = harness();
   sidecar.start().catch(() => {});

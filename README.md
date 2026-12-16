@@ -52,8 +52,8 @@ On 0.13.1 and earlier, spaCy is the only tagger and ingest fails without it: ins
 | `ast` | tree-sitter code chunking and the opt-in `symbol_graph` | tree-sitter + Python, Rust, JS, TS grammars |
 | `nli` | The DeBERTa compressor backend and relation-graph NLI | torch, transformers |
 | `otel` | OpenTelemetry traces, metrics and logs (`CYMATIX_OTEL_ENABLED=1`) | OTel SDK + OTLP exporter |
-| `plugins` | Signature checks for directory plugins | cryptography, platformdirs |
-| `launcher`, `launcher-native`, `launcher-tray` | The supervisor UI, its native window, and the system tray (pystray, LGPL-3) | jinja2, psutil, pywebview, pystray |
+| `plugins` | Signature checks for directory plugins, and the OS keyring for the optional Cymatix account sign-in | cryptography, platformdirs, keyring |
+| `launcher`, `launcher-native`, `launcher-tray` | The supervisor UI, its native window, and the system tray (pystray, LGPL-3) | jinja2, psutil, keyring, pywebview, pystray |
 | `accel` | Faster JSON | orjson |
 | `trace-export` | Parquet export for packet traces | datasets, pyarrow, jsonschema |
 | `scorerift` | The ScoreRift bridge | scorerift |
