@@ -64,7 +64,7 @@ def _manager(env, plugins=None, **cfg_kw):
     )
 
 
-def _client(env, plugins=None, manager=None):
+def _client(env, plugins=None, manager=None, peer="127.0.0.1", **kw):
     store = MagicMock()
     sup = MagicMock()
     sup.cymatix_host = "127.0.0.1"
@@ -75,8 +75,8 @@ def _client(env, plugins=None, manager=None):
     collector = MagicMock()
     collector.collect.side_effect = lambda: {"cymatix": {"running": False, "host": "127.0.0.1", "port": 11437}}
     app = create_app(store=store, supervisor=sup, collector=collector, plugins=plugins,
-                     plugin_manager=manager or _manager(env, plugins))
-    return TestClient(app)
+                     plugin_manager=manager or _manager(env, plugins), **kw)
+    return TestClient(app, client=(peer, 50000))
 
 
 def _ep(name="pip-thing", status="loaded"):
@@ -97,6 +97,47 @@ def test_non_loopback_host_is_refused_for_reads(env):
     c = _client(env)
     r = c.get(f"{P}/state", headers={"Host": "evil.example"})
     assert r.status_code == 403
+
+
+@pytest.mark.parametrize("peer", ["192.168.1.50", "::ffff:192.168.1.50"])
+@pytest.mark.parametrize("method,path", [
+    ("GET", "state"),
+    ("GET", "catalog"),
+    ("POST", "account/signin/start"),
+    ("POST", "account/signin/poll"),
+    ("POST", "account/signin/cancel"),
+    ("POST", "account/signout"),
+    ("POST", "plugins/pip-thing/enable"),
+    ("POST", "plugins/pip-thing/disable"),
+    ("POST", "plugins/cymatix-pro/install"),
+    ("POST", "plugins/cymatix-pro/update"),
+    ("POST", "plugins/cymatix-pro/uninstall"),
+])
+def test_remote_peer_with_loopback_host_is_refused(env, peer, method, path):
+    before = env["config_path"].read_text("utf-8")
+    c = _client(env, plugins=[_ep()], peer=peer)
+    r = c.request(method, f"{P}/{path}", headers={"Host": "localhost", "X-Cymatix-Action": "1"})
+    assert r.status_code == 403
+    assert r.json() == {"error": "non-loopback client"}
+    assert env["server"].requests == []
+    assert env["config_path"].read_text("utf-8") == before
+
+
+@pytest.mark.parametrize("peer", ["::1", "::ffff:127.0.0.1"])
+def test_loopback_peer_spellings_are_accepted(env, peer):
+    c = _client(env, plugins=[_ep()], peer=peer)
+    assert c.get(f"{P}/state", headers=HOST).status_code == 200
+    assert c.post(f"{P}/plugins/pip-thing/disable", headers=ACTION).status_code == 200
+
+
+def test_launcher_token_does_not_replace_the_peer_check(env):
+    auth = {**ACTION, "Authorization": "Bearer s3cret"}
+    remote = _client(env, peer="192.168.1.50", token="s3cret")
+    assert remote.get(f"{P}/state", headers=HOST).status_code == 401
+    assert remote.get(f"{P}/state", headers=auth).status_code == 403
+    local = _client(env, token="s3cret")
+    assert local.get(f"{P}/state", headers=HOST).status_code == 401
+    assert local.get(f"{P}/state", headers=auth).status_code == 200
 
 
 # ── state ─────────────────────────────────────────────────────────────
