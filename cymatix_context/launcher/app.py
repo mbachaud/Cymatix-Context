@@ -72,6 +72,7 @@ DEFAULT_PROMETHEUS_URL = "http://127.0.0.1:9090/graph"
 if TYPE_CHECKING:
     from ..bench.runner import BenchRunner
     from ..plugins.loader import LoadedPlugin
+    from ..plugins.manager import PluginManager
     from .observability_control import ObservabilityControl
     from .observability_supervisor import ObservabilitySupervisor
 
@@ -116,6 +117,7 @@ def create_app(
     plugins: Optional[List["LoadedPlugin"]] = None,
     plugin_services: Optional["PluginServiceSupervisor"] = None,
     bench_runner: Optional["BenchRunner"] = None,
+    plugin_manager: Optional["PluginManager"] = None,
 ) -> FastAPI:
     """Build the launcher FastAPI app.
 
@@ -306,6 +308,12 @@ def create_app(
     plugin_list = list(plugins or [])
     _install_plugin_support(app, plugin_list, plugin_services)
     install_bench_routes(app, active_bench_runner)
+    from ..plugins.manager import build_default_manager
+    from .routes_plugins import install_plugin_manager_routes
+
+    install_plugin_manager_routes(
+        app, plugin_manager or build_default_manager(plugin_list), plugin_list,
+    )
 
     if token:  # added after the plugin & bench guards, so it is the outermost middleware
         expected = f"Bearer {token}"

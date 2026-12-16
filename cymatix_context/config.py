@@ -355,6 +355,7 @@ class PluginsConfig:
     enabled: bool = True                # False = no discovery at all; nothing is imported.
     disabled: List[str] = field(default_factory=list)  # Plugin names to skip (reported as skipped, never imported past discovery).
     dir: str = ""                       # Plugin directory override. "" = <user data dir>/cymatix/plugins.
+    account_base: str = "https://cymatix.tech"  # Account service for the launcher's Plugins page: optional sign-in, plugin catalog and bundle downloads. https only (plain http only to localhost). Core never calls it unless the Plugins page is used.
 
 
 @dataclass
@@ -2013,6 +2014,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             enabled=bool(pl.get("enabled", d.enabled)),
             disabled=[str(n) for n in pl.get("disabled", d.disabled)],
             dir=str(pl.get("dir", d.dir)),
+            account_base=str(pl.get("account_base", d.account_base)),
         )
 
     if "lanes" in raw:

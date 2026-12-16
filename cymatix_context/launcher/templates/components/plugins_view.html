@@ -1,0 +1,30 @@
+{# Plugins page (sibling of #panels so the 2 s poll never clobbers it). Filled
+   by static/plugins.js from /api/plugin-manager/*; catalog text is untrusted
+   and is only ever set as textContent. #}
+<section id="plugins-view" class="plugins-view" data-plugins-view hidden>
+  <div class="panel panel--health-warning plugins-restart" data-pm-restart hidden>
+    <p>Plugin changes apply after Cymatix restarts.</p>
+    <button type="button" class="btn btn--mini" data-pm-act="restart" data-pm-needs-bridge>Restart to apply</button>
+    <span class="muted" data-pm-no-bridge>Restart the launcher to apply them.</span>
+  </div>
+
+  <article class="panel plugins-panel">
+    <h2 class="panel-title">Cymatix account <span class="muted panel-title__hint">optional: needed only for add-ons that require one</span></h2>
+    <div data-pm-account><p class="muted">Loading…</p></div>
+  </article>
+
+  <article class="panel plugins-panel">
+    <h2 class="panel-title">Installed</h2>
+    <div data-pm-installed><p class="muted">Loading…</p></div>
+    <p class="muted plugins-hint" data-pm-paths></p>
+  </article>
+
+  <article class="panel plugins-panel">
+    <h2 class="panel-title">Available
+      <button type="button" class="btn btn--mini plugins-refresh" data-pm-act="refresh-catalog">Refresh</button>
+    </h2>
+    <div data-pm-available><p class="muted">Open this tab to load the catalog.</p></div>
+  </article>
+
+  <p class="muted plugins-status" data-pm-status aria-live="polite"></p>
+</section>

@@ -112,7 +112,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[plr]` | The PLR query-confidence head that decorates `/context/packet`. | `enabled = true`, `model_path = "training/models/stacked_plr.joblib"`, `expected_sha256 = ""` (empty trusts the trainer's `.sha256` sidecar), `high_risk_threshold = 0.5` |
 | `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `calibrated_at` / `calibrated_on_n` written by `scripts/calibrate_know_confidence.py`, `stale_after_days = 30`. Opt-in since 0.11.1/0.11.2: `model = "legacy"` (or `"lanes"`), `lanes_intercept`, `lanes_betas`, `lanes_platt_a = 1.0`, `lanes_platt_b = 0.0`, `lanes_ce_model = ""`, `neutral` / `fitted_inputs` (unset) |
 | `[sync]` | In-process delta sync of tracked folders (0.11.0). | `enabled = false`, `roots = []`, `include` (same extension set as `cymatix ingest`), `exclude` (`.git`, `node_modules`, `.venv`, …), `interval_s = 30`, `max_delete_fraction = 0.2`, `max_files_per_pass = 200`, `max_file_bytes = 2000000` |
-| `[plugins]` | Optional add-ons found through the `cymatix.plugins` entry-point group or the plugin directory (0.12.0). Core works the same with none installed. | `enabled = true` (`false` = no discovery, nothing imported), `disabled = []` (names to skip), `dir = ""` (= `<user data dir>/cymatix/plugins`) |
+| `[plugins]` | Optional add-ons found through the `cymatix.plugins` entry-point group or the plugin directory (0.12.0). Core works the same with none installed. | `enabled = true` (`false` = no discovery, nothing imported), `disabled = []` (names to skip), `dir = ""` (= `<user data dir>/cymatix/plugins`), `account_base = "https://cymatix.tech"` (after 0.14.0: account service for the launcher's Plugins page) |
 | `[mem_sync]` | Auto-sync of a watched notes directory into the store. Consumed by `scripts/run_mem_sync.py`, not by the server. | `enabled = false`, `watch_dirs = []`, `sync_interval_s = 60`, `agent_kind = "claude-code"` |
 | `[synonyms]` | Query-keyword → tag expansion. Flat `key = [values]` map; read once at start. | Ships ~40 rows (`cache`, `auth`, `db`, `api`, …). **Add your own project vocabulary here** — see the note below |
 | `[abstain]` | Confidence floors for the ABSTAIN tier. | `mode = "global"` (legacy hard-coded floors, byte-for-byte), `ratio_threshold = 1.8` (additive), `ratio_threshold_rrf_norm = 1.5` (RRF). `"per_classifier"` requires an `[abstain.default]` sub-table |
@@ -604,6 +604,7 @@ are not a default-flip receipt, are on
 enabled = true     # false = no discovery at all; nothing is imported
 disabled = []      # plugin names to skip (reported as skipped)
 dir = ""           # "" = <user data dir>/cymatix/plugins
+account_base = "https://cymatix.tech"   # after 0.14.0: Plugins page account service
 ```
 
 - Add-ons come from installed packages (entry-point group
@@ -621,6 +622,48 @@ dir = ""           # "" = <user data dir>/cymatix/plugins
 - Both trays (Python and Electron) show plugin menu items. A loaded plugin
   that reports a warn or error status turns a green tray icon amber, never
   red.
+
+#### The Plugins page (after 0.14.0)
+
+The launcher dashboard has a **Plugins** tab (the desktop tray also has a
+**Plugins…** entry). It lists what `cymatix plugins list` shows, enables
+and disables plugins by editing `disabled` in the `cymatix.toml` the
+launcher reads (`CYMATIX_CONFIG`, else `./cymatix.toml`), and installs,
+updates and uninstalls directory plugins. Plugins are discovered when the
+launcher starts, so every change waits for a restart: the desktop app shows
+a **Restart to apply** button that restarts the engine; under the headless
+or browser launcher, restart `cymatix-launcher` yourself.
+
+- **Signing in is optional.** Core works fully without it. A sign-in is a
+  device flow against `account_base`: the page shows a code, opens the
+  verify page in your browser, and polls until you approve. The account
+  token is stored only in the OS keyring (service `cymatix`, key
+  `account-token`), never in `cymatix.toml` or the logs. Sign-in needs the
+  `keyring` package (in the `launcher` and `plugins` extras after 0.14.0)
+  and a real OS keyring; without one the page says so and everything else
+  still works.
+- **Available** lists `{account_base}/api/plugins/catalog` (fetched with no
+  credentials, cached ten minutes). A plugin that needs Pro shows *Sign in*
+  when signed out, *Install* when signed in, and *Get Pro* once a download
+  is refused with `no_entitlement`.
+- **Install verifies before it unpacks.** The bundle is unpacked into a
+  staging folder next to the plugin directory and checked with the same
+  signature and file-hash code the loader runs (signed manifest, every file
+  under `src/` listed and matching, no symlinks or path traversal, manifest
+  name and version matching the request). Only then is it renamed into the
+  plugin directory. A refused bundle leaves the plugin directory untouched.
+  A signature is always required here; `CYMATIX_ALLOW_UNSIGNED_PLUGINS`
+  does not apply. A plugin installed with pip shows *Installed with pip*
+  and is updated or removed with pip.
+- `account_base` must be `https://`, or plain `http://` to `localhost` /
+  `127.0.0.1` for development. Any other value turns sign-in and the
+  catalog off (the page shows why); core is unaffected.
+- Launcher routes, all under `/api/plugin-manager/`: `GET state`,
+  `GET catalog[?refresh=1]`, `POST account/signin/start`,
+  `POST account/signin/poll`, `POST account/signin/cancel`,
+  `POST account/signout`, `POST plugins/{name}/{enable|disable|install|update|uninstall}`.
+  Every route needs a loopback `Host`; every `POST` also needs
+  `X-Cymatix-Action: 1`.
 
 ### `[retrieval_profiles.<name>]`: per-request retrieval profiles (experimental)
 
