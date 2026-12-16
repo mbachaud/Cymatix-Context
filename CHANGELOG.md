@@ -18,6 +18,14 @@
   yet (`plugins/trusted_keys.py` is empty), so installs are refused until
   one is added.
 
+- **Fixed: the server could freeze for good when `/stats` met an ingest.** The
+  commit counter was a SQLite trace callback on the write connection. SQLite
+  ran it with the connection locked while it waited for Python's GIL, and any
+  other thread entering that connection held the GIL while it waited for the
+  lock. Seen live with folder sync (`[sync]`) running; #563 was the same
+  deadlock from the cover-index build. Commits are now counted by the
+  connection class, with no callback, and `/stats` and `/health/history` read
+  the health log through a reader connection.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and

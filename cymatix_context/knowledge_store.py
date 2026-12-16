@@ -30,7 +30,7 @@ from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .request_scoped import LastQueryValue, own_last
-from .serialized_conn import SerializedConnection
+from .serialized_conn import CommitCountingConnection, SerializedConnection
 from .accel import (
     json_loads,
     json_dumps,
@@ -1250,12 +1250,12 @@ class KnowledgeStore:
         self.last_rerank_diag: Dict[str, int] = {}
         # Perf slice 1 (W0.3): every COMMIT executed on the writer connection,
         # including raw conn.commit() calls from call sites that bypass
-        # _write_lock (Registry, session_delivery, cwola). Uses the sqlite3
-        # authorizer-free trace hook so no caller has to cooperate. Counter
+        # _write_lock (Registry, session_delivery, cwola). Counted by the
+        # connection class (_open_writer_conn), so no caller has to cooperate
+        # and no SQLite callback re-enters Python on a shared connection. Counter
         # is process-cumulative; per-request deltas are computed by the
         # pipeline ring. Approximate under concurrent writers by design.
         self.commit_count: int = 0
-        self._install_commit_trace()
         # Memoized corpus size for IDF weighting (refreshed every
         # _CORPUS_SIZE_TTL seconds). Prevents the IDF denominator from
         # collapsing to the scored-candidate count on every query.
@@ -1497,8 +1497,8 @@ class KnowledgeStore:
 
         Boot, vacuum() and the refresh() fallback all open through here, so a
         reopen cannot silently drop synchronous / cache_size / mmap_size back
-        to SQLite's defaults (tech-debt audit 2026-10-22, finding 9). The
-        caller installs the commit trace.
+        to SQLite's defaults (tech-debt audit 2026-10-22, finding 9), or
+        stop ``commit_count``.
         """
         if self.path == ":memory:":
             # Issue #505: reads share this one connection (see read_conn), so
@@ -1511,7 +1511,11 @@ class KnowledgeStore:
             if _store_lock is not None:
                 conn.serial_lock = _store_lock
         else:
-            conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+            conn = sqlite3.connect(
+                self.path, check_same_thread=False, timeout=30,
+                factory=CommitCountingConnection,
+            )
+        conn.on_commit = self._note_commit
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(f"PRAGMA busy_timeout={WRITER_BUSY_MS}")  # retry on lock
@@ -4889,31 +4893,9 @@ class KnowledgeStore:
             _measurement.record("retrieval_returned", (g.gene_id for g in result[:limit]))
         return result[:limit]
 
-    def _trace_commit(self, sql: str) -> None:
-        """sqlite3 trace hook on the writer connection (W0.3).
-
-        Counts every COMMIT — conn.commit() surfaces here as the literal
-        statement "COMMIT" — so unlocked committers that bypass
-        _write_lock are counted without any call-site cooperation.
-        """
-        try:
-            if sql.lstrip()[:6].upper() == "COMMIT":
-                self.commit_count += 1
-        except Exception:
-            pass
-
-    def _install_commit_trace(self) -> None:
-        """(Re)register the commit trace hook on the CURRENT self.conn.
-
-        Must be called at every site that rebinds self.conn (init, the
-        refresh() bad-connection fallback, the vacuum() reopen) — the hook
-        lives on the connection object, so a reopen without this call
-        silently freezes commit_count for the rest of the process.
-        """
-        try:
-            self.conn.set_trace_callback(self._trace_commit)
-        except Exception:
-            log.debug("commit trace callback unavailable", exc_info=True)
+    def _note_commit(self) -> None:
+        """``on_commit`` of the writer connection (W0.3)."""
+        self.commit_count += 1
 
     def _load_genes_by_ids(self, gene_ids: list[str]) -> dict[str, Gene]:
         """Bulk-load Document objects by id (the lex rerank path fetches
@@ -5672,7 +5654,8 @@ class KnowledgeStore:
 
     def health_history(self, limit: int = 50) -> List[Dict]:
         """Return recent health signals, newest first."""
-        rows = self.conn.execute(
+        # read_conn: /health/history must not queue behind an ingest on the writer.
+        rows = self.read_conn.execute(
             "SELECT timestamp, query, ellipticity, coverage, density, freshness, "
             "genes_expressed, genes_available, status "
             "FROM health_log ORDER BY id DESC LIMIT ?",
@@ -5695,7 +5678,9 @@ class KnowledgeStore:
 
     def health_summary(self) -> Dict:
         """Aggregate health stats across all logged queries."""
-        cur = self.conn.cursor()
+        # read_conn: /stats runs this on the event loop, so it must not wait on
+        # an ingest that is using the writer.
+        cur = self.read_conn.cursor()
         total = cur.execute("SELECT COUNT(*) FROM health_log").fetchone()[0]
         if total == 0:
             return {"total_queries": 0, "avg_ellipticity": 0, "status_counts": {}}
@@ -5793,7 +5778,6 @@ class KnowledgeStore:
                 except Exception:
                     pass
                 self.conn = self._open_writer_conn()
-                self._install_commit_trace()
 
     # ── Close ───────────────────────────────────────────────────────
 
@@ -5929,7 +5913,6 @@ class KnowledgeStore:
 
             # Reopen the long-lived connection
             self.conn = self._open_writer_conn()
-            self._install_commit_trace()
 
         after = os.path.getsize(path) if os.path.exists(path) else 0
         reclaimed = before - after
