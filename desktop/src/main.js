@@ -139,14 +139,40 @@ function showWindow() {
 
 // ── engine ────────────────────────────────────────────────────────────
 
+// Dashboard tab to open after the next (re)start: the port changes on a
+// restart, so the tab saved in the old origin's storage is not seen.
+let nextTab = '';
+
 async function onEngineReady() {
   const base = sidecar.baseUrl;
   log('launcher ready at', base);
   await session.defaultSession.cookies.set({
     url: base, name: TOKEN_COOKIE, value: sidecar.token, httpOnly: true, sameSite: 'strict',
   });
-  if (win) await win.loadURL(`${base}/?embedded=1`);
+  const hash = nextTab ? `#${nextTab}` : '';
+  nextTab = '';
+  if (win) await win.loadURL(`${base}/?embedded=1${hash}`);
   poll();
+}
+
+// Plugins are discovered when the launcher starts: restarting it is how the
+// Plugins page applies an install, uninstall, enable or disable.
+function restartEngine() {
+  if (!sidecar || sidecar.restarting) return;
+  nextTab = 'plugins';
+  setHealth('error');
+  showLoading('Restarting Cymatix to apply plugin changes…');
+  sidecar.restart().catch((err) => {
+    log('restart failed', err.message);
+    showLoading('Cymatix could not restart.', String(err.message || err));
+  });
+}
+
+function openPlugins() {
+  showWindow();
+  if (win && sidecar && sidecar.baseUrl) {
+    win.loadURL(`${sidecar.baseUrl}/?embedded=1#plugins`).catch((err) => log('open plugins', err));
+  }
 }
 
 async function startEngine() {
@@ -256,6 +282,7 @@ function buildTrayMenu() {
     { label: 'Hide to tray', click: () => { if (win) win.hide(); } },
     { type: 'separator' },
     { label: 'Lanes', submenu: laneItems },
+    { label: 'Plugins…', click: openPlugins },
     ...pluginTrayItems(pluginsPayload, pluginAction),
     {
       label: 'Minimize to tray',
@@ -362,6 +389,11 @@ function registerIpc() {
       args: on && prefs.startMinimized ? ['--hidden'] : [],
     });
     return { message: on ? 'Cymatix will start at login.' : 'Start at login turned off.' };
+  }));
+  // Reply first, then restart: the page that asked is about to be replaced.
+  ipcMain.handle('cymatix:restart-engine', guard(() => {
+    setImmediate(restartEngine);
+    return { message: 'Restarting Cymatix…' };
   }));
   ipcMain.handle('cymatix:get-tray-prefs', guard(() => ({ ...prefs })));
   ipcMain.handle('cymatix:set-tray-prefs', guard((patch) => {
