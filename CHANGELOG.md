@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **Removed: the Headroom Kompress splice compressors.** The splice stage
+  sent any over-budget document to Headroom's Kompress model (or its log,
+  diff and code compressors) whenever `headroom-ai` was importable, which
+  the `codec` and `all` extras install. Every published board ran with them
+  off (`CYMATIX_DISABLE_HEADROOM=1`), so the shipped path and the measured
+  path could differ. The splice stage now always runs the model-free
+  query-aware trim, moved unchanged to `encoding/splice_trim.py`;
+  `encoding/headroom_bridge.py` re-exports it for old imports.
+  `CYMATIX_DISABLE_HEADROOM` is no longer read, and `/admin/components` no
+  longer lists a `headroom` decoder. The launcher's optional Headroom proxy
+  (`[headroom]`) is unchanged, and the `codec` extra still installs it.
+  **Receipt (BASELINES row `2026-12-10-remove-kompress`):** with
+  `headroom-ai` installed and `CYMATIX_DISABLE_HEADROOM` unset, all 10 board
+  beds (7,039 questions) are EXACT against beta run with Kompress off: 0
+  differences in first-gold rank, delivered ids, delivered characters and
+  delivered gold.
+- **Docs: README refreshed for v0.14.** The tests badge reads 5,900+ and a
+  v0.14 release badge replaces the LLM-free pipeline badge. The proof text
+  and full board cite the v0.14.0 release board. New sections: Dependencies
+  (core, native kernels, and a collapsed table of extras, opt-in retrieval
+  paths and `[ingestion]` settings), a readiness checklist, and License and
+  built on. The gotchas are re-checked, collapsed and extended; the pipeline
+  diagram drops the removed additive fusion and, after #632, Kompress;
+  "How this was built" is removed. No code or default changes.
 - **Added: a Plugins page in the launcher dashboard and desktop app.** A new
   **Plugins** tab (and a **Plugins…** tray entry in the desktop app) lists
   installed plugins, enables or disables them (`[plugins] disabled` in
@@ -17,7 +41,6 @@
   `launcher` and `plugins` extras. Note: no plugin publisher key is trusted
   yet (`plugins/trusted_keys.py` is empty), so installs are refused until
   one is added.
-
 - **Fixed: the server could freeze for good when `/stats` met an ingest.** The
   commit counter was a SQLite trace callback on the write connection. SQLite
   ran it with the connection locked while it waited for Python's GIL, and any
@@ -26,6 +49,13 @@
   deadlock from the cover-index build. Commits are now counted by the
   connection class, with no callback, and `/stats` and `/health/history` read
   the health log through a reader connection.
+- **Security: the launcher's plugin routes now check the client address, not
+  only the `Host` header.** On a launcher started with a non-loopback
+  `--host` and no `CYMATIX_LAUNCHER_TOKEN`, a remote client that sent `Host:
+  localhost` could reach `/api/plugin-manager/*` and `/api/plugins/*` and see
+  plugin panels. These now need a loopback client address as well, with or
+  without a launcher token. The default `127.0.0.1` bind was not reachable
+  this way. The core dashboard still serves a non-loopback `--host`.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and

@@ -891,19 +891,8 @@ def create_app(
 
 
 _PLUGIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _PLUGIN_ERROR = {"error": "plugin error"}
 _PANEL_UNAVAILABLE = '<p class="muted">Plugin panel unavailable</p>'
-
-
-def _is_loopback_host_header(value: Optional[str]) -> bool:
-    if not value:
-        return False
-    try:
-        host = urlparse("//" + value.strip()).hostname
-    except ValueError:
-        return False
-    return host is not None and host.lower() in _LOOPBACK_HOSTS
 
 
 def _install_plugin_support(
@@ -922,6 +911,7 @@ def _install_plugin_support(
 
     from ..plugins.api import MenuItem, Panel
     from ..plugins.loader import call_hook
+    from .loopback import non_local_reason
 
     def _find(name: str) -> Optional["LoadedPlugin"]:
         for lp in plugin_list:
@@ -967,10 +957,12 @@ def _install_plugin_support(
                     {"error": "plugin action requires X-Cymatix-Action header"},
                     status_code=403,
                 )
-        # Every method: a DNS-rebinding page must not read plugin data either.
+        # Every method: neither a DNS-rebinding page nor a remote client may read
+        # plugin data. A launcher token is checked as well, not instead.
         # Scoped to plugin paths; the core dashboard may serve a non-loopback --host.
-        if not _is_loopback_host_header(request.headers.get("host")):
-            return JSONResponse({"error": "non-loopback host"}, status_code=403)
+        reason = non_local_reason(request)
+        if reason:
+            return JSONResponse({"error": reason}, status_code=403)
         if path == "/api/plugins":
             return await call_next(request)
         name = path[len("/api/plugins/"):].split("/", 1)[0]
@@ -1046,8 +1038,9 @@ def _install_plugin_support(
     # -- dashboard panels --------------------------------------------------
     def plugin_panels(request: Request) -> List[dict]:
         # Panels may hold add-on secrets (e.g. a one-time code): render them only
-        # for a loopback Host, so a DNS-rebinding page gets the core panels alone.
-        if not _is_loopback_host_header(request.headers.get("host")):
+        # for a local request, so a DNS-rebinding page or a remote client gets
+        # the core panels alone.
+        if non_local_reason(request):
             return []
         out: List[dict] = []
         for lp in plugin_list:

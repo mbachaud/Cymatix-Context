@@ -84,8 +84,8 @@
       <text x="310" y="311">CPU cross-encoder scores the candidate list</text>
       <text x="310" y="326">optional &#8212; off at shipped defaults</text>
 
-      <text x="310" y="379">Headroom Kompress (CPU) or LLM compressor</text>
-      <text x="310" y="394">optional &#8212; off at shipped defaults</text>
+      <text x="310" y="379">Query-aware trim, or an opt-in LLM compressor</text>
+      <text x="310" y="394">model-free at shipped defaults</text>
 
       <text x="310" y="440">token budget + per-document legibility headers</text>
       <text x="310" y="455">+ freshness gate (Stage 7): stale / cold / superseded</text>

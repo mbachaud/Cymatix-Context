@@ -1,0 +1,270 @@
+{
+ "row": "2026-12-10-remove-kompress",
+ "head": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+ "head_label": "refactor/remove-kompress: beta 5ef27f10 + the Kompress removal commit",
+ "comparator": {
+  "cell": "2026-12-09-filename-anchor-hashseed head-s0",
+  "git_sha": "82414bce306b39537025c659a179fa80743b927d",
+  "env": "CYMATIX_DISABLE_HEADROOM=1"
+ },
+ "env_under_test": {
+  "CYMATIX_DISABLE_HEADROOM": "unset (dropped from the runner env)",
+  "headroom-ai": "0.32.1 installed in the bench venv F:/tmp/venv-v0130-bench",
+  "PYTHONHASHSEED": "0",
+  "CYMATIX_DISABLE_LEARN": "1",
+  "CYMATIX_TANTIVY": "1",
+  "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+  "encoder_daemon": "off",
+  "workers": 1,
+  "native_site": "F:/tmp/witness-v0132-2026-12-07/native_site (ABI 10, same as comparator)",
+  "beds": "F:/tmp/v014-board-2026-12-09/beds (same copies and v2 sidecars as comparator)"
+ },
+ "config": "shipped cymatix.toml (sha256 ce3599da...; differs from comparator f59dfc89... by one comment line)",
+ "runner": "F:/tmp/rm-kompress-2026-12-10/{run_cell.ps1, head-s0/sweep.py, compare_rm.py}",
+ "criterion": "Remove-Kompress receipt: head (Kompress code removed, CYMATIX_DISABLE_HEADROOM unset, headroom-ai\ninstalled) against the fa-hashseed head-s0 cell (beta tip 82414bce tree, CYMATIX_DISABLE_HEADROOM=1).\n\nPass criterion, fixed before the run: on every one of the 10 beds, per question,\n  final_rank_of_first_gold, delivered_gene_ids and delivered_chars are identical.\ndelivered_chars is the packet text length after splice and assembly, so a Kompress-compressed\ndocument would show up there even when ids and ranks match.",
+ "pass": true,
+ "questions": 7039,
+ "beds": {
+  "locomo": {
+   "n": 2378,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.5630782169890665,
+   "delivered_rate_new": 0.5630782169890665,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\locomo\\sweep_locomo_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "0eaeb551e9a6464a2678429bb9f5316a11055fb95a075afadef8d6e12d0edb8c",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\locomo\\sweep_locomo_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "6439cea1bc3cd4b709f9f096ca90df85a14502f02c2e8b22578750581d134b7b",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "coderag_solutions": {
+   "n": 663,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 1.0,
+   "delivered_rate_new": 1.0,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "19be0fb3b40f2c36732de1d85333a80607b6fa4c44ccd5c12e6697faf8a55ca7",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "caecab53bf131d352f340c053a326b75d44e32d0c445e8c3c694d4ae3e4790b8",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "cosqa": {
+   "n": 500,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.496,
+   "delivered_rate_new": 0.496,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "e235c6986539eb1c7472d9443620a76fe6d956214444003db02fbafeab32a47d",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "5bd83fa532b0ace1a19e36353d04eac1cc958e7b6aecc68cb4cdb12834c68639",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "coderag_docs": {
+   "n": 709,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.31029619181946405,
+   "delivered_rate_new": 0.31029619181946405,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "756ee1208a4e418a0f01f3d674e06191990e697d46a203cc3bcc4d01901262eb",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "d5051ab5b97fa400ac4cd57b67a41355e9f3d8b4b4f10dcfa250366f4fbafbbc",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "financebench": {
+   "n": 150,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.16,
+   "delivered_rate_new": 0.16,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\financebench\\sweep_financebench_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "57ecadf5cac2c103344a1daca88deb4e0dfa8d1d712c31e93f42951a102e1b76",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\financebench\\sweep_financebench_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "adbe5d9aca422967fde4877bec07375fc3b6859549914930284acf27f3d93c57",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "enronqa_v2": {
+   "n": 500,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.948,
+   "delivered_rate_new": 0.948,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "977e450e55e3e642b3de58829ee1df5cf32904df7953cae88240f38759ac47ce",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "7b504def10a646c55c437e55089c95492794a80984010acac7b119c43ced09a4",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "swebench": {
+   "n": 489,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.5930470347648262,
+   "delivered_rate_new": 0.5930470347648262,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\swebench\\sweep_swebench_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "7cf4a5aff352a33d816d774b1f2dcaf21ca680f03d92fcdc80400a2885794228",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\swebench\\sweep_swebench_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "d8f4dc940c8cb1a38048b65b089a1bd972cbad9a976ba67dc15bdd76a02aa990",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "muloc": {
+   "n": 680,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.4073529411764706,
+   "delivered_rate_new": 0.4073529411764706,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\muloc\\sweep_muloc_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "33b35895993d96d18033af7622acf4cf92c532e4a41adc8feeaf6eb0135edd0d",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\muloc\\sweep_muloc_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "4d6c0c5fdc924727f84bb11cd96645ee4de72f7de7ffc0e873c93f66633ad902",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "enronqa_padded": {
+   "n": 500,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.886,
+   "delivered_rate_new": 0.886,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "bc9ef3165139c41a19a7088fc06dbb41d4d13b14c609b8b120691da7e28ffd98",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "78b996052993168637d43a7e89a20ed6fd0ab6c6f038e7fb153d478f11802e75",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  },
+  "erb947k_lean": {
+   "n": 470,
+   "same_needles": true,
+   "diffs": {
+    "final_rank_of_first_gold": 0,
+    "delivered_gene_ids": 0,
+    "delivered_chars": 0,
+    "delivered_gold": 0
+   },
+   "exact": true,
+   "delivered_rate_ref": 0.7702127659574468,
+   "delivered_rate_new": 0.7702127659574468,
+   "ref": {
+    "receipt": "F:\\tmp\\fa-hashseed-2026-12-09\\head-s0\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-09-fa-head-s0.json",
+    "sha256": "b169d9bc8383fbe42ce9c693263cee2dc8759bc844a1983feca29e590ab26cae",
+    "git_sha": "82414bce306b39537025c659a179fa80743b927d"
+   },
+   "new": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "50829ee3d767e9f88097d36a1c1313bd2a74484f8ea32098c3fb4dfb6b8b02f5",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "env_DISABLE_HEADROOM": null
+   }
+  }
+ },
+ "full_receipts": "untracked, pending the private receipts archive: F:/tmp/rm-kompress-2026-12-10/head-s0/receipts/"
+}
