@@ -87,12 +87,15 @@
   function setActiveTab(tab) {
     const nextTab = tab || "overview";
     panels.dataset.activeTab = nextTab;
-    const benchView = document.getElementById("bench-view");
-    if (benchView) {
-      const isBench = nextTab === "benchmark";
-      benchView.hidden = !isBench;
-      panels.hidden = isBench;
-    }
+    // Tabs with their own view outside #panels (the 2 s poll never touches them).
+    let ownView = false;
+    [["benchmark", "bench-view"], ["plugins", "plugins-view"]].forEach(([tabName, id]) => {
+      const view = document.getElementById(id);
+      if (!view) return;
+      view.hidden = nextTab !== tabName;
+      if (nextTab === tabName) ownView = true;
+    });
+    panels.hidden = ownView;
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.tab === nextTab);
     });
@@ -106,12 +109,27 @@
     }
   }
 
-  function restoreActiveTab() {
+  const knownTabs = ["overview", "agents", "genome", "monitoring", "benchmark", "plugins"];
+
+  function hashTabName() {
     const rawHash = window.location && typeof window.location.hash === "string"
       ? window.location.hash
       : "";
     const hashTab = rawHash.replace(/^#/, "").trim();
-    if (hashTab === "benchmark" || hashTab === "overview" || hashTab === "agents" || hashTab === "genome" || hashTab === "monitoring") {
+    return knownTabs.indexOf(hashTab) !== -1 ? hashTab : "";
+  }
+
+  // The desktop tray's "Plugins…" entry navigates to #plugins.
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("hashchange", () => {
+      const tab = hashTabName();
+      if (tab) setActiveTab(tab);
+    });
+  }
+
+  function restoreActiveTab() {
+    const hashTab = hashTabName();
+    if (hashTab) {
       setActiveTab(hashTab);
       return;
     }
@@ -822,7 +840,8 @@
     if (next === "simple") {
       const panelsEl = document.getElementById("panels");
       const curTab = panelsEl && panelsEl.dataset ? panelsEl.dataset.activeTab : "overview";
-      if (curTab !== "overview" && curTab !== "benchmark") {
+      // Simple mode keeps Overview, Benchmark and Plugins (where add-ons such as Pro are turned on).
+      if (curTab !== "overview" && curTab !== "benchmark" && curTab !== "plugins") {
         const overviewBtn = document.querySelector("[data-tab='overview']");
         if (overviewBtn && typeof overviewBtn.click === "function") overviewBtn.click();
       }

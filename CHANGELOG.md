@@ -13,6 +13,23 @@
   ASCII names in this order; no Windows rebuild was run to confirm it.
   **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
   different tags from the Windows bed went from 2,236 to 8.
+
+- **Added: a Plugins page in the launcher dashboard and desktop app.** A new
+  **Plugins** tab (and a **Plugins…** tray entry in the desktop app) lists
+  installed plugins, enables or disables them (`[plugins] disabled` in
+  `cymatix.toml`), and installs, updates and uninstalls signed directory
+  plugins from a catalog. Every bundle is verified with the loader's own
+  signature and file-hash checks in a staging folder before it is moved into
+  the plugin directory; a refused bundle changes nothing. An optional Cymatix
+  account sign-in (device flow, token kept only in the OS keyring) unlocks
+  plugins that need one, such as Cymatix Pro; core works fully without
+  signing in. Changes apply on restart; the desktop app restarts the engine
+  from the page. New key `[plugins] account_base = "https://cymatix.tech"`,
+  new launcher routes under `/api/plugin-manager/`, and `keyring` joins the
+  `launcher` and `plugins` extras. Note: no plugin publisher key is trusted
+  yet (`plugins/trusted_keys.py` is empty), so installs are refused until
+  one is added.
+
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
