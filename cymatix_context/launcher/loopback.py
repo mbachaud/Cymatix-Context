@@ -1,4 +1,4 @@
-"""Is this request from the same machine? Shared by the launcher's plugin guards.
+"""Is this request from the same machine? Shared by the launcher's plugin and bench guards.
 
 Two checks, both required, because each stops a different caller:
 
