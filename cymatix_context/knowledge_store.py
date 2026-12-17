@@ -1354,16 +1354,27 @@ class KnowledgeStore:
 
         Calling commit() ends the implicit transaction. The next SELECT
         will start a new one with the latest WAL state.
+
+        Never waits for another thread's write on a file-backed store: a
+        document transaction can hold the lock for minutes, and /health,
+        /stats and every query come through here. There is nothing to end in
+        that case (the open transaction is the other thread's, which commits
+        it), and reads go to autocommit reader connections that already see
+        the last commit. A ``:memory:`` store reads on the writer connection
+        itself, so it has to wait.
         """
+        # W2.3 Phase A: a bare commit on the shared writer can publish
+        # ANOTHER thread's half-written transaction (the commit-steal class) —
+        # only commit with the write lock, so it lands between complete
+        # writer transactions.
+        if not self._write_lock.acquire(blocking=self.path == ":memory:"):
+            return
         try:
-            # W2.3 Phase A: a bare commit on the shared writer can publish
-            # ANOTHER thread's half-written transaction (the commit-steal
-            # class) — take the write lock so it only ever lands between
-            # complete writer transactions.
-            with self._write_lock:
-                self.conn.commit()
+            self.conn.commit()
         except Exception:
             pass  # No active transaction — safe to ignore
+        finally:
+            self._write_lock.release()
 
     def mark_verified(
         self,
@@ -5780,8 +5791,13 @@ class KnowledgeStore:
         self._invalidate_corpus_size()
         try:
             self._refresh_snapshot()
-            # Verify the connection is healthy
-            self.conn.execute("SELECT 1").fetchone()
+            # Verify the connection is healthy. If another thread is writing
+            # on it, skip: the probe would queue behind that statement.
+            if self._write_lock.acquire(blocking=self.path == ":memory:"):
+                try:
+                    self.conn.execute("SELECT 1").fetchone()
+                finally:
+                    self._write_lock.release()
         except Exception:
             log.warning("Snapshot refresh failed, reopening connection", exc_info=True)
             # W2.3 Phase A: hold the write lock across the close→reopen so
@@ -6195,9 +6211,8 @@ class KnowledgeStore:
                         if prior_fts_row is not None:
                             fts_delete_row(cur, prior_fts_row)
                     else:
-                        cur.execute(
-                            "DELETE FROM genes_fts WHERE gene_id = ?", (gene_id,)
-                        )
+                        from .storage.indexes import fts_delete_gene_legacy
+                        fts_delete_gene_legacy(cur, gene_id)
                 for table in optional_tables:
                     try:
                         cur.execute(

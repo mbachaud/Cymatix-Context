@@ -23,7 +23,9 @@ from .helpers import (
     _resolve_caller_agent,
     _stream_and_tee,
     _forward_and_replicate,
+    run_store_call,
 )
+from ..request_scoped import own_last
 from ..schemas import KnowBlock, MissBlock
 from ..telemetry import trace_chunks as _trace_chunks
 
@@ -445,7 +447,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
 
         # Stage 6: machine-tagged know/miss block
         try:
-            kmblock = _compute_know_or_miss_block(
+            kmblock = await run_store_call(
+                _compute_know_or_miss_block,
                 cymatix=cymatix,
                 window=window,
                 query=str(query),
@@ -508,16 +511,18 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 # empty under CYMATIX_USE_SHARDS=1, so the prior direct SQL
                 # silently returned zero rows — see issue #104).
                 try:
-                    row_map = cymatix.genome.get_citation_rows(gene_ids, query_scope=query_scope)
+                    row_map = await run_store_call(
+                        cymatix.genome.get_citation_rows, gene_ids, query_scope=query_scope)
                 except TypeError:
                     if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
                         raise
-                    row_map = cymatix.genome.get_citation_rows(gene_ids)
+                    row_map = await run_store_call(cymatix.genome.get_citation_rows, gene_ids)
 
                 # Session registry citation enrichment
                 attribution_map: dict = {}
                 try:
-                    attribution_map = registry.get_attributions_for_genes(gene_ids)
+                    attribution_map = await run_store_call(
+                        registry.get_attributions_for_genes, gene_ids)
                 except Exception:
                     log.debug("Citation attribution lookup failed", exc_info=True)
 
@@ -710,17 +715,21 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 # top_candidate_sema) went with SEMA in #593; the columns
                 # stay and are written NULL.
                 import contextlib as _contextlib
-                with (_wl if _wl is not None else _contextlib.nullcontext()):
-                    cwola.log_query(
-                        cymatix.genome.conn,
-                        session_id=cwola_session_id,
-                        party_id=cwola_party_id,
-                        query=query,
-                        tier_totals=cwola_tier_totals,
-                        top_gene_id=top_gene,
-                        ts=t0,
-                    )
-                    cwola.sweep_buckets(cymatix.genome.conn, now=_time.time())
+
+                def _log_label() -> None:
+                    with (_wl if _wl is not None else _contextlib.nullcontext()):
+                        cwola.log_query(
+                            cymatix.genome.conn,
+                            session_id=cwola_session_id,
+                            party_id=cwola_party_id,
+                            query=query,
+                            tier_totals=cwola_tier_totals,
+                            top_gene_id=top_gene,
+                            ts=t0,
+                        )
+                        cwola.sweep_buckets(cymatix.genome.conn, now=_time.time())
+
+                await run_store_call(_log_label)
         except Exception:
             log.debug("CWoLa log_query/sweep failed", exc_info=True)
         finally:
@@ -820,8 +829,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         from ..retrieval.profiles import use_retrieval_profile
 
         pkt_scope = getattr(request.state, "query_scope", None)
-        with use_retrieval_profile(profile):
-            packet = build_context_packet(
+        with use_retrieval_profile(profile):  # carried over to the pool thread
+            packet = await run_store_call(
+                build_context_packet,
                 str(query),
                 task_type=str(task_type or "explain"),
                 genome=cymatix.genome,
@@ -871,7 +881,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 # #350 (W1.6b): thread the packet's request-scoped snapshot
                 # through — the genome-global maps may already hold a
                 # concurrent request's publication.
-                plr_block = _compute_plr_confidence(
+                plr_block = await run_store_call(
+                    _compute_plr_confidence,
                     cymatix, live_cfg, str(query), now_ts=t0,
                     retrieval_scores=getattr(packet, "retrieval_scores", None),
                     tier_contributions=getattr(packet, "tier_contributions", None),
@@ -939,7 +950,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         max_genes = max(1, min(max_genes, 32))
 
         rp_scope = getattr(request.state, "query_scope", None)
-        targets = get_refresh_targets(
+        targets = await run_store_call(
+            get_refresh_targets,
             str(query),
             task_type=str(task_type or "edit"),
             genome=cymatix.genome,
@@ -1049,7 +1061,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         use_harmonic_bin = profile == "quality"
         use_tcm = True
 
-        try:
+        def _retrieve_candidates():
             expanded_query, domains, entities = cymatix._prepare_query_signals(
                 query,
                 session_context=session_context,
@@ -1066,7 +1078,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 query_type=query_type,
                 query_scope=fp_scope,
             )
-            request.state.audit_resource_ids = tuple(g.gene_id for g in candidates)
+            retrieved_ids = tuple(g.gene_id for g in candidates)
             # Issue #350 (W1.6b): snapshot scores + tier contributions
             # atomically under the writer lock IMMEDIATELY after THIS
             # request's retrieval — the request-scoped capture the pipeline
@@ -1074,14 +1086,11 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             # post-refiner read left the whole refiner stage as a window
             # for a concurrent request to republish the genome-global
             # maps under this response's feet.
-            _lock = getattr(cymatix.genome, "_last_query_scores_lock", None)
-            if _lock is not None:
-                with _lock:
-                    base_scores = dict(cymatix.genome.last_query_scores or {})
-                    _tier_contribs = dict(getattr(cymatix.genome, "last_tier_contributions", {}) or {})
-            else:
-                base_scores = dict(cymatix.genome.last_query_scores or {})
-                _tier_contribs = dict(getattr(cymatix.genome, "last_tier_contributions", {}) or {})
+            # own_last: what THIS thread's retrieval published; several of
+            # these can run at once in the route pool.
+            base_scores = dict(own_last(cymatix.genome, "last_query_scores") or {})
+            _tier_contribs = dict(
+                own_last(cymatix.genome, "last_tier_contributions") or {})
             # query_scores= threads the snapshot through the refiners so
             # the cymatics/harmonic mutations land in THIS request's map
             # (byte-identical single-request: the refiners used to mutate
@@ -1095,6 +1104,14 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 use_tcm=use_tcm,
                 query_scores=base_scores,
             )
+            return (expanded_query, domains, entities, candidates, retrieved_ids,
+                    base_scores, _tier_contribs, refiner_contrib)
+
+        try:
+            (expanded_query, domains, entities, candidates, retrieved_ids,
+             base_scores, _tier_contribs, refiner_contrib) = await run_store_call(
+                _retrieve_candidates)
+            request.state.audit_resource_ids = retrieved_ids
         except Exception as exc:
             log.warning("/fingerprint failed: %s", exc, exc_info=True)
             return JSONResponse(
@@ -1137,8 +1154,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         attribution_map: dict = {}
         if truncated:
             try:
-                attribution_map = registry.get_attributions_for_genes(
-                    [g.gene_id for g in truncated]
+                attribution_map = await run_store_call(
+                    registry.get_attributions_for_genes,
+                    [g.gene_id for g in truncated],
                 )
             except Exception:
                 log.debug("Fingerprint attribution lookup failed", exc_info=True)
