@@ -1,7 +1,16 @@
-"""A sqlite3 connection that only one thread may be inside at a time.
+"""The store's writer connections: one that counts commits, and one that is
+also serialized for ``:memory:`` stores.
 
-Issue #505. A ``:memory:`` knowledge store has a single connection: a second
-one would be a different database, so reads cannot move to per-thread readers
+``CommitCountingConnection`` replaces a ``set_trace_callback`` hook. SQLite runs
+that hook inside ``sqlite3_step`` with the connection mutex held, and the hook
+needs the GIL; a second thread entering the same connection holds the GIL while
+it waits for the mutex (``sqlite3_bind_text`` does not release it). Both stop for
+good. It hung the cover-index build (#563), then a live server whose ``/stats``
+met a folder-sync ingest. Do not register any Python callback (trace, progress,
+authorizer, SQL function) on a connection that threads share.
+
+``SerializedConnection`` lets only one thread inside at a time (issue #505). A
+``:memory:`` knowledge store has a single connection: a second one would be a different database, so reads cannot move to per-thread readers
 the way they do for file-backed stores. Threads sharing that connection hung
 in two ways:
 
@@ -27,6 +36,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections import deque
+from typing import Callable, Optional
 
 
 class SerializedCursor(sqlite3.Cursor):
@@ -77,7 +87,46 @@ class SerializedCursor(sqlite3.Cursor):
             return super().close()
 
 
-class SerializedConnection(sqlite3.Connection):
+class CommitCountingConnection(sqlite3.Connection):
+    """Calls ``on_commit`` after each commit that ended a transaction.
+
+    Covers ``commit()``, ``with conn:`` and the commit ``executescript`` issues
+    before its script. A literal ``execute("COMMIT")`` is not counted: no code
+    runs one on the writer, and ``execute`` is too hot to wrap for it.
+    """
+
+    on_commit: Optional[Callable[[], None]] = None
+
+    def _committed(self) -> None:
+        if self.on_commit is not None:
+            self.on_commit()
+
+    def commit(self):
+        open_txn = self.in_transaction
+        super().commit()
+        if open_txn:
+            self._committed()
+
+    def __exit__(self, exc_type, exc, tb):
+        open_txn = self.in_transaction
+        # The C __exit__ commits without going through commit() above.
+        result = super().__exit__(exc_type, exc, tb)
+        if open_txn and exc_type is None:
+            self._committed()
+        return result
+
+    def executescript(self, *args, **kwargs):
+        open_txn = self.in_transaction
+        cur = self._executescript(*args, **kwargs)
+        if open_txn:
+            self._committed()
+        return cur
+
+    def _executescript(self, *args, **kwargs):
+        return super().executescript(*args, **kwargs)
+
+
+class SerializedConnection(CommitCountingConnection):
     def __init__(self, *args, **kwargs):
         self.serial_lock = threading.RLock()
         super().__init__(*args, **kwargs)
@@ -94,7 +143,7 @@ class SerializedConnection(sqlite3.Connection):
     def executemany(self, *args, **kwargs):
         return self.cursor().executemany(*args, **kwargs)
 
-    def executescript(self, *args, **kwargs):
+    def _executescript(self, *args, **kwargs):
         return self.cursor().executescript(*args, **kwargs)
 
     def commit(self):
