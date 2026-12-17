@@ -65,6 +65,17 @@
   /stats` to the upstream first and refuses to start unless it gets 401 or
   403; an unreachable upstream also refuses. Loopback binds, and listeners
   that set a local token, are unchanged and send no probe.
+- **Fixed: bench beds built from the same corpus differed between Windows
+  and Linux.** `scripts/build_fixture_matrix.py` walked corpus folders in
+  filesystem order (alphabetical on NTFS, hash order on ext4). Identical
+  files collapse to one document that keeps the path of the file ingested
+  last, and its domain tags come from that path, so a Linux build kept
+  different paths and tags for duplicated files. The builder now sorts each
+  folder's subfolders and files in NTFS order, so Linux builds match
+  Windows ones. Windows builds should not change, since NTFS already lists
+  ASCII names in this order; no Windows rebuild was run to confirm it.
+  **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
+  different tags from the Windows bed went from 2,236 to 8.
 - **Fixed: long queries could return different results from one process to
   the next.** The filename anchor uses at most 64 distinct query terms and
   picked them in set order, which follows Python's per-process hash seed. It
