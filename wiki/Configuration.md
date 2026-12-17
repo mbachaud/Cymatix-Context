@@ -664,10 +664,11 @@ or browser launcher, restart `cymatix-launcher` yourself.
   `POST account/signout`, `POST plugins/{name}/{enable|disable|install|update|uninstall}`.
   Every route needs a loopback client address and a loopback `Host`; every
   `POST` also needs `X-Cymatix-Action: 1`. The same holds for
-  `/api/plugins/*` and for plugin panels on the dashboard. So a launcher
-  started with a non-loopback `--host` serves its core dashboard to other
-  machines but never its plugin routes, even when `CYMATIX_LAUNCHER_TOKEN`
-  is set and the caller sends it.
+  `/api/plugins/*`, for plugin panels on the dashboard and for the Benchmark
+  tab's `/api/bench/*`. So a launcher started with a non-loopback `--host`
+  serves its core dashboard to other machines but never its plugin or
+  benchmark routes, even when `CYMATIX_LAUNCHER_TOKEN` is set and the caller
+  sends it.
 
 ### `[retrieval_profiles.<name>]`: per-request retrieval profiles (experimental)
 
