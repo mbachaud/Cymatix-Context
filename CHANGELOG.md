@@ -48,6 +48,19 @@
   plugin panels. These now need a loopback client address as well, with or
   without a launcher token. The default `127.0.0.1` bind was not reachable
   this way. The core dashboard still serves a non-loopback `--host`.
+- **Fixed: folder sync could freeze the server for minutes.** Three causes.
+  (1) On a store with the older contentful `genes_fts` (created before the
+  external-content form, #338), updating or deleting a chunk scanned the whole
+  full-text table. The rows are now found through the index and deleted by
+  rowid. No migration is needed and search results do not change. The same
+  fix stops `GenomeWriter` adding a second full-text row on each update.
+  (2) `stats()`, `refresh()` and queries waited for the store's write lock,
+  which a file's transaction holds for all of its chunks. On a file-backed
+  store they no longer wait; they read the last committed state.
+  (3) `/health`, `/context/packet`, `/fingerprint` and most other routes did
+  store work on the event loop, so one waiting call stopped every request.
+  That work now runs in a pool of 8 threads, and `/health` uses a different
+  pool. Requests that write still wait for the file being synced.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
