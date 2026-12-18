@@ -5,12 +5,25 @@ Per root, per pass:
 1. Walk the root (``include`` extensions, ``exclude`` directory names).
 2. A file whose mtime and size match its tracked row is unchanged — one
    ``stat``, no read. Otherwise hash it; same sha256 = touched, not changed.
-3. New or changed file: snapshot the source's live gene ids, ingest, then
-   tombstone ``live_before - new_ids`` (keeping the deterministic parent doc
-   when the file still chunks into 2+). gene_id is a content hash, so a
-   chunk whose text now also lives in another file has that file as its
-   ``source_id`` and is never in ``live_before`` — it cannot be hidden here.
-4. Tracked file that vanished: tombstone its live genes, stop tracking.
+3. New or changed file: ingest it and record the genes it now holds (its
+   parent doc included when it chunks into 2+) in ``sync_gene_owner``. The
+   genes it held before (its owner rows, plus any live gene whose
+   ``source_id`` is the file) and no longer holds are *released*.
+4. Tracked files that vanished: drop all their owner rows first, then
+   release every gene they held, and stop tracking them.
+
+Releasing a gene: gene_id is a content hash and ``genes.source_id`` holds
+one path, so identical text in two tracked files is ONE gene whose
+``source_id`` is whichever file was ingested last. A released gene that no
+other tracked file holds is tombstoned. One another tracked file still holds
+stays live, and that file is re-ingested, which points ``source_id``, mtime
+and the full-text row (it includes the path) back at it. A gene held only by
+files that all vanished in the same pass is tombstoned.
+
+Stores synced before ``sync_gene_owner`` existed have no owner rows: each
+tracked file is re-ingested once (throttled by ``max_files_per_pass``) to
+record them. Until a file has been, a gene it shares with another file is
+not known to be shared.
 
 Tombstones are soft (``compress_to_heterochromatin``): hot-tier retrieval
 stops returning them, the rows and every foreign key that points at them
@@ -52,6 +65,7 @@ class PassReport:
     unchanged: int = 0
     tombstoned: int = 0
     deleted: int = 0
+    restored: int = 0
     skipped: int = 0
     errors: int = 0
     pending: int = 0
@@ -147,7 +161,8 @@ class SyncWorker:
         self._missing_roots = missing
 
         report.duration_s = time.monotonic() - t0
-        for event in ("ingested", "unchanged", "tombstoned", "deleted", "skipped", "errors"):
+        for event in ("ingested", "unchanged", "tombstoned", "deleted", "restored",
+                      "skipped", "errors"):
             _record(event, getattr(report, event))
         if report.guard_tripped:
             _record("guard_tripped")
@@ -172,7 +187,8 @@ class SyncWorker:
                 report.skipped += 1
                 continue
             row = tracked.get(key)
-            if row is not None and row.mtime == st.st_mtime and row.size == st.st_size:
+            if (row is not None and row.owned
+                    and row.mtime == st.st_mtime and row.size == st.st_size):
                 report.unchanged += 1
                 continue
             work.append((path, st, row))
@@ -191,7 +207,11 @@ class SyncWorker:
             )
             return budget
 
+        gone = set(vanished)
+        done: set = set()
         for path, st, row in work:
+            if str(path) in done:
+                continue  # already re-ingested this pass to restore a shared gene
             if budget <= 0:
                 report.pending += 1
                 continue
@@ -202,40 +222,84 @@ class SyncWorker:
                 report.errors += 1
                 continue
             sha = hashlib.sha256(data).hexdigest()
-            if row is not None and row.sha256 == sha:
+            if row is not None and row.owned and row.sha256 == sha:
                 self.tracker.upsert(str(path), root_key, sha, st.st_mtime, st.st_size)
                 report.unchanged += 1
                 continue
             budget -= 1
             try:
-                report.tombstoned += self._reingest(path, data)
+                self._ingest_file(path, root_key, data, sha, st, report, gone, done)
             except Exception:
                 log.warning("sync: ingest failed for %s (retried next pass)",
                             path, exc_info=True)
                 report.errors += 1
                 continue
-            self.tracker.upsert(str(path), root_key, sha, st.st_mtime, st.st_size)
             report.ingested += 1
 
+        # Vanished files: drop every one's ownership first, so a gene held
+        # only by files that all vanished this pass is hidden, and one some
+        # other tracked file still holds is handed back to it.
         genome = self.cymatix.genome
+        dropped: set = set()
         for key in vanished:
-            report.tombstoned += len(genome.tombstone_genes(
-                genome.live_gene_ids_for_source(key)))
+            dropped |= self.tracker.genes_of(key)
+            dropped |= set(genome.live_gene_ids_for_source(key))
             self.tracker.delete(key)
             report.deleted += 1
+        report.tombstoned += self._release(dropped, report, gone, done)
         return budget
 
-    def _reingest(self, path: Path, data: bytes) -> int:
-        """Ingest *path*'s new content; tombstone what it replaced."""
+    def _ingest_file(self, path: Path, root_key: str, data: bytes, sha: str,
+                     st: os.stat_result, report: PassReport, gone: set, done: set) -> None:
+        """Ingest *path*'s content, record the genes it now holds, and
+        release (tombstone, or hand back) the genes it no longer holds."""
         source = str(path)
+        done.add(source)
         genome = self.cymatix.genome
-        before = set(genome.live_gene_ids_for_source(source))
+        before = self.tracker.genes_of(source) | set(genome.live_gene_ids_for_source(source))
         text = data.decode("utf-8", errors="replace")
         new_ids = self.cymatix.ingest(text, _content_type_for(path), {"path": source}) or []
         keep = set(new_ids)
         if len(new_ids) >= 2:
             keep.add(self.cymatix._make_parent_doc_id(source))
-        return len(genome.tombstone_genes(sorted(before - keep)))
+        self.tracker.record_ingest(source, root_key, sha, st.st_mtime, st.st_size, keep)
+        report.tombstoned += self._release(before - keep, report, gone, done)
+
+    def _release(self, gene_ids: set, report: PassReport, gone: set, done: set) -> int:
+        """Genes no longer held by the file(s) that just changed or
+        vanished: tombstone those no other tracked file holds; for the rest,
+        re-ingest a holder, which restores the gene's ``source_id``, mtime
+        and full-text row (the source path is part of it). Returns the
+        number tombstoned."""
+        if not gene_ids:
+            return 0
+        held = self.tracker.holders(gene_ids, exclude=gone)
+        genome = self.cymatix.genome
+        tombstoned = len(genome.tombstone_genes(sorted(set(gene_ids) - set(held))))
+        for holder in sorted({p for paths in held.values() for p in paths} - done):
+            self._restore(holder, report, gone, done)
+        return tombstoned
+
+    def _restore(self, source: str, report: PassReport, gone: set, done: set) -> None:
+        path = Path(source)
+        root_key = self.tracker.root_of(source)
+        try:
+            if root_key is None:
+                raise OSError(f"{source} is no longer tracked")
+            st = path.stat()
+            data = path.read_bytes()
+            self._ingest_file(path, root_key, data, hashlib.sha256(data).hexdigest(),
+                              st, report, gone, done)
+        except Exception:
+            # Its shared genes stay live (another file holds them); the
+            # next pass re-reads the file and settles them.
+            log.warning("sync: could not re-ingest %s to restore shared chunks "
+                        "(retried next pass)", source, exc_info=True)
+            done.add(source)
+            self.tracker.invalidate(source)
+            report.errors += 1
+            return
+        report.restored += 1
 
     def _walk(self, root: Path) -> Iterator[Path]:
         for dirpath, dirnames, filenames in os.walk(root):
