@@ -460,6 +460,17 @@ def bm25_search(
         return None
 
 
+def new_bm25_overlay(index_dir: str) -> Any:
+    """``Bm25Overlay`` for the sidecar at ``index_dir`` (guard with ``has``)."""
+    return _mod.Bm25Overlay(str(index_dir))
+
+
+def bm25_swap_dir(tmp_dir: str, index_dir: str, old_dir: str) -> None:
+    """Install a finished BM25 index directory, waiting out this process's
+    running searches (guard with ``has``). Raises ``OSError`` on failure."""
+    _mod.bm25_swap_dir(str(tmp_dir), str(index_dir), str(old_dir))
+
+
 def clear_bm25_pool(index_dir: Optional[str] = None) -> None:
     """Release cached Tantivy readers for ``index_dir`` (all with None)."""
     if _mod is not None:

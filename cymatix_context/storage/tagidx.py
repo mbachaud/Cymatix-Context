@@ -20,6 +20,7 @@ carries the same ``gen``; the first postings or genes write after a build sets
 """
 from __future__ import annotations
 
+import glob
 import os
 import sqlite3
 import time
@@ -33,13 +34,36 @@ def tag_index_path(db_path: str) -> str:
     return f"{db_path}.tagidx"
 
 
+def _install(tmp: str, out: str) -> None:
+    """Move ``tmp`` to ``out``, even while a query still maps the old file.
+
+    Windows refuses to replace or delete a mapped file but allows renaming it,
+    so the old file is moved aside and deleted once nobody maps it (now, or by
+    a later build).
+    """
+    try:
+        os.replace(tmp, out)
+    except PermissionError:
+        aside = f"{out}.old-{os.getpid()}-{time.time_ns()}"
+        os.rename(out, aside)
+        try:
+            os.replace(tmp, out)
+        except BaseException:
+            os.rename(aside, out)
+            raise
+    for stale in glob.glob(f"{glob.escape(out)}.old-*"):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass  # still mapped; the next build retries
+
+
 def build_tag_index(db_path: str, *, busy_timeout_s: float = 60.0) -> Dict[str, Any]:
     """Build (or rebuild) the tag index sidecar for the store at ``db_path``.
 
     Returns ``{gen, n_docs, n_tags, n_postings, n_skipped, bytes, seconds, path}``.
     Raises when the native extension lacks the builder, when the store changes
-    during the build, or when the file cannot be replaced (on Windows, a
-    process still has the old sidecar mapped).
+    during the build, or when the file cannot be replaced.
     """
     if not native.has("tagidx_build"):
         raise RuntimeError("cymatix_native without tagidx_build; rebuild the extension")
@@ -65,7 +89,7 @@ def build_tag_index(db_path: str, *, busy_timeout_s: float = 60.0) -> Dict[str, 
     try:
         n_docs, n_tags, n_postings, n_skipped, nbytes = native.tagidx_build(db_path, tmp, gen)
         native.tagidx_release(out)
-        os.replace(tmp, out)
+        _install(tmp, out)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
