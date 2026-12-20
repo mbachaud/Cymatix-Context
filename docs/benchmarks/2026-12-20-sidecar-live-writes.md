@@ -67,7 +67,11 @@ delivered differences on all 1,459 questions. p50 base / branch: ERB 68.1 /
 - The refresh in the table was driven by a script with a fake clock. A real
   server on the SWE-bench bed was checked separately: it returned a document
   posted to `/ingest` on the next `/context` call and refreshed the tag index
-  by itself 35 s later. Queries running during an ERB-size build were not
+  by itself 35 s later. The call had to name the document's `party_id`:
+  without one, `/context` does not return documents the server ingested
+  without one, on base and branch alike (separate issue). Queries with a
+  party filter do not use the tag index, and the table's runs had no party,
+  so it does not describe `/context` over HTTP. Queries running during an ERB-size build were not
   timed.
 - Windows only. A second process that holds the `.tantivy` open blocks its
   replacement there; the old index plus overlay stays in use.
