@@ -706,12 +706,9 @@ def test_shard_router_blob_parity_via_single_shard(two_shard_setup):
             direct = gb.query_docs(domains=["auth"], entities=[], max_genes=10)
             direct_scores = dict(gb.last_query_scores)
         finally:
-            try:
-                gb.conn.close()
-            except Exception:
-                pass
-            if gb._reader:
-                gb._reader.close()
+            # close(), not conn/_reader by hand: read_conn also opens a
+            # per-thread reader, and Windows will not delete an open file.
+            gb.close()
 
         # Same gene IDs in same order, and scores match within float epsilon.
         router_ids = [g.gene_id for g in results]
@@ -1390,12 +1387,9 @@ def test_doc_type_boost_skipped_on_single_shard_path(two_shard_setup):
             gb.query_docs(domains=["auth"], entities=[], max_genes=10)
             direct_scores = dict(gb.last_query_scores)
         finally:
-            try:
-                gb.conn.close()
-            except Exception:
-                pass
-            if gb._reader:
-                gb._reader.close()
+            # close(), not conn/_reader by hand: read_conn also opens a
+            # per-thread reader, and Windows will not delete an open file.
+            gb.close()
 
         # Single-shard path: scores pass through unboosted + uncorrected.
         for gid, score in router_scores.items():
