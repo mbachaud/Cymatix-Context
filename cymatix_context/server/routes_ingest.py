@@ -65,7 +65,11 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
         content_type = data.get("content_type", "text")
         metadata = data.get("metadata")
         participant_id = data.get("participant_id")
-        party_id = data.get("party_id")
+        # Normalised once here so the gene's attribution, the registered
+        # party and the /context filter all use the same token (before
+        # 2026-12-21 the attribution kept the caller's case while the party
+        # registry got the lowercased form).
+        party_id = _normalize_identity_token(data.get("party_id"))
         org_id = data.get("org_id")
         agent_id = data.get("agent_id")
         participant_handle = _normalize_identity_token(data.get("participant_handle"))

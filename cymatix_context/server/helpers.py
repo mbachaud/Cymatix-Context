@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from ..accel import json_loads
 from ..config import CymatixConfig
 from ..context_manager import CymatixContextManager
+from ..identity.party import env_party_id
 from ..scoring.know_calibration import (
     calibration_from_config,
     load_calibration_and_inputs,
@@ -180,8 +181,13 @@ def _local_attribution_defaults() -> tuple[Optional[str], Optional[str], Optiona
     Returns (user_handle, device, org, agent_handle):
 
         org           CYMATIX_ORG env       || 'local'
-        device        CYMATIX_DEVICE env    || CYMATIX_PARTY env (legacy)
+        device        CYMATIX_PARTY_ID env  || CYMATIX_DEVICE env (unless it
+                                             holds a hardware device name
+                                             such as ``cpu``: that is a
+                                             hardware pin, not a party)
+                                          || CYMATIX_PARTY env (legacy)
                                           || socket.gethostname()
+                      (``identity.party.env_party_id``)
         user_handle   CYMATIX_USER env      || CYMATIX_AGENT env (legacy fallback
                                              -- when only CYMATIX_AGENT is set,
                                              treat it as the human handle so
@@ -204,14 +210,9 @@ def _local_attribution_defaults() -> tuple[Optional[str], Optional[str], Optiona
     # Org (top layer)
     org = os.environ.get("CYMATIX_ORG") or "local"
 
-    # Device (PC) -- accept CYMATIX_DEVICE preferentially, fall back to
-    # legacy CYMATIX_PARTY, then hostname.
+    # Device (PC) -- the party name from the environment, then hostname.
     try:
-        device = (
-            os.environ.get("CYMATIX_DEVICE")
-            or os.environ.get("CYMATIX_PARTY")
-            or socket.gethostname()
-        )
+        device = env_party_id() or socket.gethostname()
     except Exception:
         device = None
 

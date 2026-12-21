@@ -695,11 +695,11 @@ documentation belongs in `.env.example` (cross-link below).
 | Variable | Purpose |
 |---|---|
 | `CYMATIX_ORG` | Organization tag for 4-layer federation attribution. |
-| `CYMATIX_DEVICE` | Machine identifier for CWoLa + session registry. |
+| `CYMATIX_DEVICE` | Legacy machine identifier for CWoLa + session registry, read when `CYMATIX_PARTY_ID` is unset. A hardware device name here (`cpu`, `cuda`, ...) is a device pin, not a machine identifier. |
 | `CYMATIX_USER` | Operator handle. Defaults to `"max"` in `start-cymatix-tray.bat` if unset. |
 | `CYMATIX_AGENT` | Persona writing documents (e.g., `laude`, `raude`, `taude`, `gemini`). If unset, ingests tag as "manual". |
 | `CYMATIX_AGENT_KIND` | Tool-kind stamp (e.g., `claude-code`, `ollama-chat`). |
-| `CYMATIX_PARTY_ID` | Multi-tenant party tag. Falls back to `[session] default_party_id` in `cymatix.toml`. |
+| `CYMATIX_PARTY_ID` | Multi-tenant party tag. Overrides `[session] default_party_id` in `cymatix.toml` and is the first source of the party name for attribution. |
 | `CYMATIX_MCP_HANDLE` | Session-registry handle for the MCP host process. Disambiguates Claude Code / OpenWebUI / etc. on shared machines. |
 | `CYMATIX_MCP_HOST` | MCP host kind (`ollama-chat`, `claude-desktop`, `cursor`, etc.). |
 | `CYMATIX_MCP_URL` | URL where the cymatix backend is listening (default `http://127.0.0.1:11437`). |
@@ -721,7 +721,7 @@ documentation belongs in `.env.example` (cross-link below).
 | `CYMATIX_HEADROOM_ROUTE_UPSTREAM_AUTO` | `1` to auto-route non-local upstreams through Headroom. |
 | `CYMATIX_DISABLE_HEADROOM` | No longer read. It only ever switched off the Kompress splice compressors, which were removed; it never affected the Headroom proxy. |
 | `CYMATIX_BUDGET_ZONE` | `1` to enable the budget-zone document-cap clamp (clamps `max_genes` based on caller's prompt-token-zone). Set by `start-cymatix-tray.bat`. |
-| `CYMATIX_DEVICE` | Device picker for hardware-aware codec/rerank: `auto \| cuda \| rocm \| mps \| cpu`. Default `auto`. |
+| `CYMATIX_HARDWARE_DEVICE` | Device picker for hardware-aware codec/rerank: `auto \| cuda \| rocm \| mps \| cpu`. Default `auto`. The legacy `CYMATIX_DEVICE` still works when it holds one of these values. |
 | `CYMATIX_FILENAME_ANCHOR_ENABLED` | Override `[retrieval] filename_anchor_enabled`. |
 | `CYMATIX_ABSTAIN_DISABLE` | `1` forces `[budget] abstain_enabled = false` without redeploy. |
 | `CYMATIX_NO_MATCH_FRAGMENT` | Override the no-match prompt fragment text. Default lives in `cymatix_context.agent_prompt`. |

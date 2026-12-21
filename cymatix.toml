@@ -57,7 +57,7 @@ query_decomposition_enabled = false
 # Device picker. "auto" picks best-available (cuda -> rocm -> mps -> cpu).
 # Explicit values fall back loudly to CPU on probe failure; cymatix never
 # blocks on hardware mismatch -- see /health for fallback state.
-# Override one-shot via CYMATIX_DEVICE=cpu env var.
+# Override one-shot via CYMATIX_HARDWARE_DEVICE=cpu env var.
 device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in

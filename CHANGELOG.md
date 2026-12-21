@@ -4,8 +4,8 @@
 
 - **Fixed: an anonymous `/context` call never returned documents from an
   anonymous `/ingest`.** `/ingest` without a `party_id` attributes the
-  document to the local device party (`CYMATIX_DEVICE`, `CYMATIX_PARTY`,
-  else the hostname), but `/context` and `/fingerprint` without one
+  document to the local device party (`CYMATIX_PARTY_ID`, `CYMATIX_DEVICE`,
+  `CYMATIX_PARTY`, else the hostname), but `/context` and `/fingerprint` without one
   filtered on `[session] default_party_id`, whose shipped value is the
   literal `"default"`. The party filter then dropped the caller's own
   documents. Both sides now resolve the same party: `default_party_id`
@@ -24,6 +24,31 @@
   queries before and 60 of 60 after, with the same delivered ids in every
   arm. The latency change on that bed is within noise (in-process p50
   201.3 → 192.3 ms). Larger beds were not measured.
+- **Fixed: `CYMATIX_PARTY_ID` now sets `[session] default_party_id`.** It
+  was documented as the preferred way to set it, but the config loader never
+  read it. Env wins over toml, as for the other `CYMATIX_*` overrides. It is
+  also now the first source of the party name for attribution on the server
+  and in the memory syncer, as it already was for MCP presence.
+- **Changed: `CYMATIX_DEVICE` is no longer both the hardware pin and the
+  party name.** New `CYMATIX_HARDWARE_DEVICE` is the hardware pin
+  (`auto`/`cuda`/`rocm`/`mps`/`cpu`) and `CYMATIX_PARTY_ID` is the party
+  name. `CYMATIX_DEVICE` is still read, by value: a hardware device name
+  still pins the device, any other value is still the party name. What
+  changed for it: a device name such as `cpu` is no longer also used as the
+  party (attribution falls through to `CYMATIX_PARTY` or the hostname), and
+  a party name no longer logs "Invalid CYMATIX_DEVICE" at startup (the MCP
+  install snippets set `CYMATIX_DEVICE=<party-id>`). MCP ingest now resolves
+  `CYMATIX_PARTY_ID` before `CYMATIX_DEVICE`, the same order as presence
+  (one resolver, `identity/party.py`).
+- **Fixed: a `party_id` is normalised the same way on every route.**
+  `/context`, `/fingerprint` and the chat proxy now trim and lowercase a
+  given `party_id` (and an authenticated principal's), as `/ingest` does.
+  `/ingest` itself registered the lowercased party but attributed the
+  document under the caller's original case, so `party_id="Alice"` could not
+  find what `party_id="Alice"` ingested; it now attributes the normalised
+  value. The MCP server also lowercases the party it sends, so a host whose
+  name has capitals (Windows) finds what it ingested. Existing rows stored
+  with capitals are not rewritten.
 
 - **Removed: the Headroom Kompress splice compressors.** The splice stage
   sent any over-budget document to Headroom's Kompress model (or its log,

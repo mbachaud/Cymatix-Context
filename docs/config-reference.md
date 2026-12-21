@@ -1680,11 +1680,15 @@ priority order (highest priority wins):
    - `CYMATIX_SERVER_UPSTREAM_TIMEOUT` — overrides `[server]
      upstream_timeout` (float, ignored on parse error with a
      `WARNING`). Read in `cymatix_context/config.py:618-625`.
-   - `CYMATIX_DEVICE` — one-shot device pin. Consumed by
-     `hardware.init_from_config()`, not the TOML loader directly.
-   - `CYMATIX_PARTY_ID` — preferred override for `[session]
-     default_party_id` (consumed by request-handling code, not the
-     loader).
+   - `CYMATIX_HARDWARE_DEVICE` — one-shot device pin
+     (`auto`/`cuda`/`rocm`/`mps`/`cpu`). Consumed by
+     `hardware.init_from_config()`, not the TOML loader directly. The
+     legacy `CYMATIX_DEVICE` still pins the device when its value is one
+     of those names; any other value is a party name.
+   - `CYMATIX_PARTY_ID` — overrides `[session] default_party_id`
+     (env > toml), and is the first source of the party name for
+     attribution (then `CYMATIX_DEVICE` unless it holds a device name,
+     then `CYMATIX_PARTY`, then the hostname).
    - `CYMATIX_USE_SHARDS` — sharded vs monolithic knowledge store routing.
    - `CYMATIX_FILENAME_ANCHOR_ENABLED` — one-shot override for
      `[retrieval] filename_anchor_enabled`.
@@ -1810,7 +1814,7 @@ query_decomposition_enabled = false
 # Device picker. "auto" picks best-available (cuda -> rocm -> mps -> cpu).
 # Explicit values fall back loudly to CPU on probe failure; cymatix never
 # blocks on hardware mismatch -- see /health for fallback state.
-# Override one-shot via CYMATIX_DEVICE=cpu env var.
+# Override one-shot via CYMATIX_HARDWARE_DEVICE=cpu env var.
 device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in
