@@ -317,7 +317,7 @@ Fixed 2026-04-13. See `cwola.py` and
 <!-- BEGIN GENERATED: config-tables:session -->
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `default_party_id` | `str` | `"default"` | Used when the request omits party_id |
+| `default_party_id` | `str` | `"default"` | Party of an anonymous request that omits party_id ("default" = local device party) |
 | `synthetic_session_window_s` | `int` | `300` | 5 min — close-in-time same-IP requests become one session |
 | `synthetic_session_enabled` | `bool` | `true` | Flip to false to preserve prior "NULL = all A" behavior |
 <!-- END GENERATED -->

@@ -14,7 +14,7 @@ import logging
 import os
 import socket
 import time
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -244,6 +244,30 @@ def _normalize_identity_token(value: Optional[str]) -> Optional[str]:
         return None
     normalized = str(value).strip().lower()[:64]
     return normalized or None
+
+
+# ``[session] default_party_id`` value that means "not configured": the
+# anonymous party is then the local device, as /ingest has always attributed it.
+_UNSET_DEFAULT_PARTY = frozenset({"", "default"})
+
+
+def _anonymous_party_id(config: Any) -> Optional[str]:
+    """The party an anonymous request that names none acts as.
+
+    One answer for /ingest (attribution) and /context, /fingerprint
+    (retrieval filter), so a caller that never passes ``party_id`` finds the
+    documents it ingested. ``[session] default_party_id`` wins when set to
+    anything but ``"default"``; otherwise the local device party from
+    ``_local_attribution_defaults`` (CYMATIX_DEVICE / CYMATIX_PARTY /
+    hostname). Before 2026-12-21 /context used the literal ``"default"``
+    while /ingest used the device, so anonymous documents were invisible to
+    anonymous queries.
+    """
+    session = getattr(config, "session", None)
+    configured = _normalize_identity_token(getattr(session, "default_party_id", None))
+    if configured and configured not in _UNSET_DEFAULT_PARTY:
+        return configured
+    return _local_attribution_defaults()[1]
 
 
 def _agent_allowlist() -> frozenset[str]:

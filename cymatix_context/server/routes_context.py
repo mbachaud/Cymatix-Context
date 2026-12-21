@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .security import NO_ORG_SENTINEL, caller_org_constraint
 from .helpers import (
+    _anonymous_party_id,
     _compute_know_or_miss_block,
     _compute_plr_confidence,
     _forward_raw,
@@ -305,7 +306,10 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 f"{client_ip}:{bucket_ts}".encode("utf-8")
             ).hexdigest()[:12]
         if cwola_party_id is None:
-            cwola_party_id = config.session.default_party_id
+            # Anonymous: the party /ingest attributes an anonymous document to.
+            cwola_party_id = (
+                None if is_authed else _anonymous_party_id(config)
+            ) or config.session.default_party_id
 
         # clean=true: scope reset to caller's session_id when provided so one
         # agent never wipes another concurrent agent's TCM state. When
@@ -1033,7 +1037,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         else:
             party_id = data.get("party_id")
             if party_id is None:
-                party_id = config.session.default_party_id
+                party_id = (
+                    None if fp_authed else _anonymous_party_id(config)
+                ) or config.session.default_party_id
 
         # Semantic-wiring arm (PRD 2026-06-02): optional per-call query_type.
         # The bench injects the needle's ground-truth type so the arm can be

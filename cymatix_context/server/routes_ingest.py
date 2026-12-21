@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .helpers import (
+    _anonymous_party_id,
     _local_attribution_defaults,
     _local_timezone,
     _normalize_identity_token,
@@ -177,7 +178,11 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 _local_attribution_defaults()
             )
             effective_user = participant_handle or user_handle
-            effective_party = _normalize_identity_token(party_id) or default_device
+            # Anonymous callers act as the same party /context filters on
+            # (_anonymous_party_id); verified principals keep the device party.
+            effective_party = _normalize_identity_token(party_id) or (
+                default_device if is_authed else _anonymous_party_id(config)
+            )
             effective_org = _normalize_identity_token(org_id) or default_org
             effective_agent = agent_handle_override or agent_handle
             try:

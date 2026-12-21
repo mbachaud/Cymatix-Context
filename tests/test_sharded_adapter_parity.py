@@ -179,6 +179,8 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "_apply_access_rate_boosts",
     # query_docs-internal shortlist-scope helpers (per-shard Genomes own them).
     "_shortlist_scope_set", "_backfill_scoped_contribs", "_compact_tiers_possible",
+    # query_docs-internal party-filter resolver; reads each shard's own gene_attribution.
+    "_party_filter_scope",
     "_auto_link_by_entity", "_bm25_candidate_set", "_compact_row_to_gene",
     "_expand_by_entity_graph", "_expand_coactivated", "_expand_terms",
     # Issue #260: per-shard RRF gate resolver. Called on `self` inside each

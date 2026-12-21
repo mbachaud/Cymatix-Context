@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Fixed: an anonymous `/context` call never returned documents from an
+  anonymous `/ingest`.** `/ingest` without a `party_id` attributes the
+  document to the local device party (`CYMATIX_DEVICE`, `CYMATIX_PARTY`,
+  else the hostname), but `/context` and `/fingerprint` without one
+  filtered on `[session] default_party_id`, whose shipped value is the
+  literal `"default"`. The party filter then dropped the caller's own
+  documents. Both sides now resolve the same party: `default_party_id`
+  when it is set to anything but `"default"`, else the device party. MCP
+  clients were not affected (they always send the device party).
+  Authenticated callers and explicit `party_id` values are unchanged.
+- **Faster: a party filter that can exclude nothing no longer turns off the
+  tag fast path.** `query_docs` keeps documents attributed to the caller's
+  party or to nobody. When no document belongs to another party, it now
+  skips the filter clause, so the tag clean fast path, the `.tagidx`
+  sidecar and (with no attribution at all) compact tiers still run. Before
+  this, every anonymous HTTP `/context` call passed a party and took none
+  of them. The output is identical, and the own-party +0.5 bonus is kept.
+  Probe on a copy of the v0.14 SWE-bench bed (33,309 genes, 0 attribution
+  rows, 60 needles, one run per arm): the tag fast path ran on 0 of 60 HTTP
+  queries before and 60 of 60 after, with the same delivered ids in every
+  arm. The latency change on that bed is within noise (in-process p50
+  201.3 → 192.3 ms). Larger beds were not measured.
+
 - **Removed: the Headroom Kompress splice compressors.** The splice stage
   sent any over-budget document to Headroom's Kompress model (or its log,
   diff and code compressors) whenever `headroom-ai` was importable, which

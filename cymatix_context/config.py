@@ -588,7 +588,7 @@ class SessionConfig:
 
     See docs/future/STATISTICAL_FUSION.md §C2 for the CWoLa framework.
     """
-    default_party_id: str = "default"         # Used when the request omits party_id
+    default_party_id: str = "default"         # Party of an anonymous request that omits party_id ("default" = local device party)
     synthetic_session_window_s: int = 300     # 5 min — close-in-time same-IP requests become one session
     synthetic_session_enabled: bool = True    # Flip to false to preserve prior "NULL = all A" behavior
 
