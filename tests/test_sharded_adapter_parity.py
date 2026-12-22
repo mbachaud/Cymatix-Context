@@ -158,6 +158,9 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     # Tag & Tantivy sidecars: per-.db <db>.tagidx / <db>.tantivy freshness
     # checks and the Tier-2 range helper; each shard reads its own.
     "_tagidx_gen", "_tag_prefix_bounds", "_tantivy_dir_if_fresh",
+    # Overlay of documents written since the .tantivy build: same, per .db.
+    "_sidecar_delta_seq", "_tantivy_source", "_tantivy_overlay_at", "_tantivy_search",
+    "_tantivy_reopen_if_new",
     # v2 Tantivy field boosts, read per shard by its own bm25_search calls.
     "_tantivy_boost_kwargs",
     # Tag clean fast path: per-.db cold-document exclusion list for a snapshot key.

@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags};
@@ -36,7 +36,7 @@ use tantivy::schema::{
 use tantivy::tokenizer::{
     Language, LowerCaser, SimpleTokenizer, Stemmer, TextAnalyzer, Token, TokenStream, Tokenizer,
 };
-use tantivy::{doc, Index, IndexReader, ReloadPolicy, TantivyDocument, Term};
+use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term};
 
 const TOKENIZER_NAME: &str = "cymatix_unicode61";
 const TOKENIZER_SPLIT_LOWER: &str = "cymatix_split_lower";
@@ -117,6 +117,11 @@ struct CachedIndex {
 }
 
 static BM25_POOL: Mutex<Option<HashMap<String, Arc<CachedIndex>>>> = Mutex::new(None);
+
+/// Searches hold this shared; `swap_dir` holds it exclusively, so no reader of
+/// this process has files of the directory open while it is renamed (Windows
+/// refuses the rename otherwise).
+static SWAP_GATE: RwLock<()> = RwLock::new(());
 
 fn norm_dir_key(dir: &str) -> String {
     if let Ok(canon) = std::fs::canonicalize(dir) {
@@ -323,6 +328,46 @@ fn table_has_column(conn: &Connection, table: &str, col: &str) -> bool {
     false
 }
 
+/// v2 field texts of one document: `body` (exact + stem fields) and `meta`.
+fn v2_text(
+    gid: &str,
+    content: &str,
+    complement: &str,
+    source_id: &str,
+    body: &mut String,
+    meta: &mut String,
+) {
+    // Avoid doubling length when complement is a verbatim prefix/copy of content.
+    body.clear();
+    body.push_str(content);
+    if !complement.is_empty() && !content.starts_with(complement) {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(complement);
+    }
+    meta.clear();
+    meta.push_str(gid);
+    if !source_id.is_empty() {
+        meta.push(' ');
+        meta.push_str(source_id);
+    }
+}
+
+/// v1 `body` text of one document.
+fn v1_text(gid: &str, content: &str, complement: &str, out: &mut String) {
+    out.clear();
+    out.push_str(gid);
+    if !content.is_empty() {
+        out.push('\n');
+        out.push_str(content);
+    }
+    if !complement.is_empty() {
+        out.push('\n');
+        out.push_str(complement);
+    }
+}
+
 /// Build a fresh Tantivy BM25 index from SQLite `genes`.
 /// Streams rows directly in Rust with multi-threaded Tantivy indexing.
 pub fn build_from_sqlite(
@@ -398,22 +443,7 @@ fn build_from_sqlite_with_schema(
             let complement: String = r.get(2).map_err(|e| format!("read complement: {e}"))?;
             let source_id: String = r.get(3).map_err(|e| format!("read source_id: {e}"))?;
 
-            // Avoid doubling length when complement is a verbatim prefix/copy of content.
-            body_buf.clear();
-            body_buf.push_str(&content);
-            if !complement.is_empty() && !content.starts_with(complement.as_str()) {
-                if !body_buf.is_empty() {
-                    body_buf.push('\n');
-                }
-                body_buf.push_str(&complement);
-            }
-
-            meta_buf.clear();
-            meta_buf.push_str(&gid);
-            if !source_id.is_empty() {
-                meta_buf.push(' ');
-                meta_buf.push_str(&source_id);
-            }
+            v2_text(&gid, &content, &complement, &source_id, &mut body_buf, &mut meta_buf);
 
             writer
                 .add_document(doc!(
@@ -458,16 +488,7 @@ fn build_from_sqlite_with_schema(
             let gid: String = r.get(0).map_err(|e| format!("read gene_id: {e}"))?;
             let content: String = r.get(1).map_err(|e| format!("read content: {e}"))?;
             let complement: String = r.get(2).map_err(|e| format!("read complement: {e}"))?;
-            combined.clear();
-            combined.push_str(&gid);
-            if !content.is_empty() {
-                combined.push('\n');
-                combined.push_str(&content);
-            }
-            if !complement.is_empty() {
-                combined.push('\n');
-                combined.push_str(&complement);
-            }
+            v1_text(&gid, &content, &complement, &mut combined);
             writer
                 .add_document(doc!(
                     gene_id_field => gid,
@@ -508,21 +529,14 @@ fn maybe_boost(q: Box<dyn Query>, boost: f32) -> Box<dyn Query> {
     }
 }
 
-/// Query the Tantivy BM25 index with OR-joined terms using Block-Max WAND.
-/// Automatically dispatches to v2 multi-field search (`body_exact` + `body_stem` + `meta`)
-/// when opened on a v2 index, or v1 single-field search on legacy indexes.
-pub fn search(
-    index_dir: &str,
+/// The OR query for `terms`, or None when no term yields a token.
+/// Dispatches to the v2 fields (`body_exact` + `body_stem` + `meta`) on a v2
+/// index, or the single v1 `body` field on legacy indexes.
+fn build_query(
+    ci: &CachedIndex,
     terms: &[String],
-    limit: usize,
     boosts: Boosts,
-) -> Result<Vec<(String, f64)>, String> {
-    if terms.is_empty() || limit == 0 {
-        return Ok(Vec::new());
-    }
-    let ci = open_cached(index_dir)?;
-    let searcher = ci.reader.searcher();
-
+) -> Result<Option<BooleanQuery>, String> {
     let mut subqueries: Vec<(Occur, Box<dyn Query>)> = Vec::with_capacity(terms.len() * 3);
 
     if let Some(exact_field) = ci.body_exact_field {
@@ -634,27 +648,214 @@ pub fn search(
     }
 
     if subqueries.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
+    Ok(Some(BooleanQuery::new(subqueries)))
+}
 
-    let query = BooleanQuery::new(subqueries);
+/// Top `limit` hits as `(gene_id, -score)`. `stats` supplies the BM25
+/// statistics (document count, term frequencies, field lengths).
+fn top_hits(
+    searcher: &Searcher,
+    query: &BooleanQuery,
+    limit: usize,
+    gene_id_field: Field,
+    stats: &Searcher,
+) -> Result<Vec<(String, f64)>, String> {
     let top_docs = searcher
-        .search(&query, &TopDocs::with_limit(limit))
+        .search_with_statistics_provider(query, &TopDocs::with_limit(limit), stats)
         .map_err(|e| format!("tantivy search: {e}"))?;
-
     let mut out = Vec::with_capacity(top_docs.len());
     for (score, doc_addr) in top_docs {
         let retrieved: TantivyDocument = searcher
             .doc(doc_addr)
             .map_err(|e| format!("fetch doc: {e}"))?;
-        if let Some(gid) = retrieved
-            .get_first(ci.gene_id_field)
-            .and_then(|v| v.as_str())
-        {
+        if let Some(gid) = retrieved.get_first(gene_id_field).and_then(|v| v.as_str()) {
             out.push((gid.to_string(), -(score as f64)));
         }
     }
     Ok(out)
+}
+
+/// Query the Tantivy BM25 index with OR-joined terms using Block-Max WAND.
+pub fn search(
+    index_dir: &str,
+    terms: &[String],
+    limit: usize,
+    boosts: Boosts,
+) -> Result<Vec<(String, f64)>, String> {
+    if terms.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let _gate = SWAP_GATE.read().unwrap_or_else(|e| e.into_inner());
+    let ci = open_cached(index_dir)?;
+    let Some(query) = build_query(&ci, terms, boosts)? else {
+        return Ok(Vec::new());
+    };
+    let searcher = ci.reader.searcher();
+    top_hits(&searcher, &query, limit, ci.gene_id_field, &searcher)
+}
+
+/// Move the finished index `tmp_dir` to `index_dir`; an existing index goes to
+/// `old_dir` (the caller deletes it). Waits for this process's running
+/// searches and closes its readers first. On failure the old index is back in
+/// place and `tmp_dir` is left for the caller.
+pub fn swap_dir(tmp_dir: &str, index_dir: &str, old_dir: &str) -> Result<(), String> {
+    let _gate = SWAP_GATE.write().unwrap_or_else(|e| e.into_inner());
+    clear_pool(Some(index_dir));
+    let had_old = Path::new(index_dir).exists();
+    if had_old {
+        std::fs::rename(index_dir, old_dir)
+            .map_err(|e| format!("move old index aside: {e}"))?;
+    }
+    if let Err(e) = std::fs::rename(tmp_dir, index_dir) {
+        if had_old {
+            if let Err(e2) = std::fs::rename(old_dir, index_dir) {
+                return Err(format!("install new index: {e}; restore old index: {e2}"));
+            }
+        }
+        return Err(format!("install new index: {e}"));
+    }
+    Ok(())
+}
+
+/// One changed document for `Overlay::apply`.
+pub struct OverlayDoc {
+    pub gene_id: String,
+    pub content: String,
+    pub complement: String,
+    pub source_id: String,
+}
+
+struct OverlayState {
+    writer: IndexWriter,
+    reader: IndexReader,
+    /// Every changed id; base hits with one of these are stale.
+    changed: Arc<HashSet<String>>,
+    /// How many of them the base index holds (extra base hits to fetch).
+    in_base: usize,
+}
+
+/// Documents written since the on-disk index was built, in a small in-memory
+/// index of the same schema. `search` merges both: changed documents are
+/// dropped from the base hits and scored here with the BASE index's BM25
+/// statistics, so scores are comparable and unchanged documents keep theirs.
+pub struct Overlay {
+    index_dir: String,
+    state: Mutex<OverlayState>,
+}
+
+impl Overlay {
+    /// Empty overlay for the index at `index_dir` (keeps no file open).
+    pub fn new(index_dir: &str) -> Result<Overlay, String> {
+        let _gate = SWAP_GATE.read().unwrap_or_else(|e| e.into_inner());
+        let ci = open_cached(index_dir)?;
+        let index = Index::create_in_ram(ci.index.schema());
+        register_tokenizers(&index);
+        let writer = index
+            .writer_with_num_threads(1, 15_000_000)
+            .map_err(|e| format!("create overlay writer: {e}"))?;
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::Manual)
+            .try_into()
+            .map_err(|e| format!("build overlay reader: {e}"))?;
+        Ok(Overlay {
+            index_dir: index_dir.to_string(),
+            state: Mutex::new(OverlayState {
+                writer,
+                reader,
+                changed: Arc::new(HashSet::new()),
+                in_base: 0,
+            }),
+        })
+    }
+
+    /// Record `changed` ids and their current rows (`docs`; a changed id
+    /// without a row was deleted). Visible to searches on return.
+    pub fn apply(&self, changed: &[String], docs: &[OverlayDoc]) -> Result<(), String> {
+        let _gate = SWAP_GATE.read().unwrap_or_else(|e| e.into_inner());
+        let ci = open_cached(&self.index_dir)?;
+        let base = ci.reader.searcher();
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = &mut *guard;
+        let mut set = (*st.changed).clone();
+        let mut in_base = st.in_base;
+        for id in changed {
+            let term = Term::from_field_text(ci.gene_id_field, id);
+            if set.insert(id.clone())
+                && base.doc_freq(&term).map_err(|e| format!("overlay doc_freq: {e}"))? > 0
+            {
+                in_base += 1;
+            }
+            st.writer.delete_term(term);
+        }
+        let (mut body, mut meta) = (String::new(), String::new());
+        for d in docs {
+            let document = match (ci.body_exact_field, ci.body_stem_field, ci.meta_field, ci.body_field) {
+                (Some(exact), Some(stem), Some(meta_field), _) => {
+                    v2_text(&d.gene_id, &d.content, &d.complement, &d.source_id, &mut body, &mut meta);
+                    doc!(
+                        ci.gene_id_field => d.gene_id.as_str(),
+                        exact => body.as_str(),
+                        stem => body.as_str(),
+                        meta_field => meta.as_str(),
+                    )
+                }
+                (_, _, _, Some(body_field)) => {
+                    v1_text(&d.gene_id, &d.content, &d.complement, &mut body);
+                    doc!(ci.gene_id_field => d.gene_id.as_str(), body_field => body.as_str())
+                }
+                _ => return Err("overlay: unsupported index schema".to_string()),
+            };
+            st.writer
+                .add_document(document)
+                .map_err(|e| format!("overlay add_document: {e}"))?;
+        }
+        st.writer.commit().map_err(|e| format!("overlay commit: {e}"))?;
+        st.reader.reload().map_err(|e| format!("overlay reload: {e}"))?;
+        st.changed = Arc::new(set);
+        st.in_base = in_base;
+        Ok(())
+    }
+
+    /// Number of changed ids recorded.
+    pub fn len(&self) -> usize {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).changed.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Top `limit` of base and overlay together, as `(gene_id, -score)`.
+    pub fn search(
+        &self,
+        terms: &[String],
+        limit: usize,
+        boosts: Boosts,
+    ) -> Result<Vec<(String, f64)>, String> {
+        if terms.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let _gate = SWAP_GATE.read().unwrap_or_else(|e| e.into_inner());
+        let ci = open_cached(&self.index_dir)?;
+        let Some(query) = build_query(&ci, terms, boosts)? else {
+            return Ok(Vec::new());
+        };
+        let (changed, in_base, live) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (st.changed.clone(), st.in_base, st.reader.searcher())
+        };
+        let base = ci.reader.searcher();
+        let mut hits = top_hits(&base, &query, limit.saturating_add(in_base), ci.gene_id_field, &base)?;
+        hits.retain(|(g, _)| !changed.contains(g));
+        hits.extend(top_hits(&live, &query, limit, ci.gene_id_field, &base)?);
+        // Stable: on a tie the base document comes first. Lower = better.
+        hits.sort_by(|a, b| a.1.total_cmp(&b.1));
+        hits.truncate(limit);
+        Ok(hits)
+    }
 }
 
 #[cfg(test)]
@@ -774,6 +975,53 @@ mod tests {
         assert_eq!(hits_stem[0].0, "g3");
 
         clear_pool(Some(idx_dir.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn overlay_masks_changed_docs_and_scores_on_the_base_scale() {
+        let base = std::env::temp_dir().join(format!("cymatix_bm25_ov_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let db = base.join("test.db");
+        let idx = base.join("test.db.tantivy");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT, source_id TEXT); \
+             INSERT INTO genes VALUES ('g1','turbine blade report','',''), ('g2','turbine memo','',''), \
+             ('g3','office plants','','');",
+        )
+        .unwrap();
+        drop(conn);
+        let (d, i) = (db.to_str().unwrap(), idx.to_str().unwrap());
+        build_from_sqlite_with_schema(d, i, 1, 64, true).unwrap();
+        let q = vec!["turbine".to_string()];
+        let before = search(i, &q, 10, Boosts::default()).unwrap();
+
+        let od = |g: &str, c: &str| OverlayDoc {
+            gene_id: g.into(), content: c.into(), complement: String::new(), source_id: String::new(),
+        };
+        let ov = Overlay::new(i).unwrap();
+        assert!(ov.is_empty());
+        assert_eq!(ov.search(&q, 10, Boosts::default()).unwrap(), before);
+
+        // g4 has g2's text: same score as g2. g1 loses the term.
+        ov.apply(&["g4".into(), "g1".into()], &[od("g4", "turbine memo"), od("g1", "marmalade")]).unwrap();
+        let hits = ov.search(&q, 10, Boosts::default()).unwrap();
+        assert_eq!(hits.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["g2", "g4"]);
+        assert_eq!(hits[0].1, hits[1].1);
+
+        // Re-applied as deleted: gone, and a limit of 1 is still filled.
+        ov.apply(&["g4".into(), "g1".into()], &[]).unwrap();
+        assert_eq!(ov.search(&q, 1, Boosts::default()).unwrap()[0].0, "g2");
+        assert_eq!(ov.len(), 2);
+
+        // The overlay holds no file open: the directory can be swapped.
+        let (tmp, old) = (format!("{i}.tmp"), format!("{i}.old"));
+        build_from_sqlite_with_schema(d, &tmp, 1, 64, true).unwrap();
+        swap_dir(&tmp, i, &old).unwrap();
+        assert_eq!(search(i, &q, 10, Boosts::default()).unwrap(), before);
+        clear_pool(Some(i));
         let _ = std::fs::remove_dir_all(&base);
     }
 }
