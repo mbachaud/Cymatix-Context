@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .helpers import (
+    _anonymous_party_id,
     _local_attribution_defaults,
     _local_timezone,
     _normalize_identity_token,
@@ -65,7 +66,11 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
         content_type = data.get("content_type", "text")
         metadata = data.get("metadata")
         participant_id = data.get("participant_id")
-        party_id = data.get("party_id")
+        # Normalised once here so the gene's attribution, the registered
+        # party and the /context filter all use the same token (before
+        # 2026-12-21 the attribution kept the caller's case while the party
+        # registry got the lowercased form).
+        party_id = _normalize_identity_token(data.get("party_id"))
         org_id = data.get("org_id")
         agent_id = data.get("agent_id")
         participant_handle = _normalize_identity_token(data.get("participant_handle"))
@@ -180,7 +185,11 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 _local_attribution_defaults()
             )
             effective_user = participant_handle or user_handle
-            effective_party = _normalize_identity_token(party_id) or default_device
+            # Anonymous callers act as the same party /context filters on
+            # (_anonymous_party_id); verified principals keep the device party.
+            effective_party = _normalize_identity_token(party_id) or (
+                default_device if is_authed else _anonymous_party_id(config)
+            )
             effective_org = _normalize_identity_token(org_id) or default_org
             effective_agent = agent_handle_override or agent_handle
 

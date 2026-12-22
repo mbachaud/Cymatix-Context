@@ -25,6 +25,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+import weakref
 import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -41,11 +42,12 @@ from .accel import (
 )
 from . import native as _native
 from .exceptions import PromoterMismatch
-from .hardware import SqliteMemPlan, sqlite_memory_budget
+from .hardware import READER_CACHED_STATEMENTS, SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
+from .sqlite_uri import sqlite_ro_uri
 from .retrieval.profiles import (
     RetrievalOverride,
     active_profile,
@@ -1276,9 +1278,10 @@ class KnowledgeStore:
         self._reader_fit_size: Optional[int] = None
         if self.path != ":memory:":
             self._reader = sqlite3.connect(
-                f"file:{self.path}?mode=ro", uri=True,
+                sqlite_ro_uri(self.path), uri=True,
                 check_same_thread=False, timeout=10,
                 isolation_level=None,
+                cached_statements=READER_CACHED_STATEMENTS,
             )
             self._reader.row_factory = sqlite3.Row
             self._reader.execute("PRAGMA busy_timeout=10000")
@@ -1297,7 +1300,10 @@ class KnowledgeStore:
         # own mode=ro connection, tracked in a registry for close().
         self._thread_readers = threading.local()
         self._reader_owner_thread = threading.get_ident()
+        # Entries whose thread has ended are closed when the next one opens
+        # (id(conn) -> weakref to the owning thread).
         self._thread_reader_registry: list = []
+        self._thread_reader_owners: Dict[int, Any] = {}
         self._thread_reader_registry_lock = threading.Lock()
         # SPLADE sparse expansion was removed in #593 (last tree with it: tag
         # tombstone/encoders-v0.13.1). New stores no longer create the
@@ -1497,11 +1503,37 @@ class KnowledgeStore:
                     conn = self._reader
                 else:
                     conn = self._open_reader_conn()
-                    with self._thread_reader_registry_lock:
-                        self._thread_reader_registry.append(conn)
+                    self._register_thread_reader(conn)
                 local.conn = conn
             return conn
         return self.conn
+
+    def _register_thread_reader(self, conn: sqlite3.Connection) -> None:
+        """Track this thread's reader and close those of ended threads.
+
+        Nothing else can use a dead thread's reader, but the registry kept it
+        open, so callers on short-lived threads leaked one connection (and its
+        file handles and page cache) per thread.
+        """
+        stale = []
+        with self._thread_reader_registry_lock:
+            keep = []
+            for c in self._thread_reader_registry:
+                ref = self._thread_reader_owners.get(id(c))
+                owner = ref() if ref is not None else None
+                if owner is not None and owner.is_alive():
+                    keep.append(c)
+                else:
+                    self._thread_reader_owners.pop(id(c), None)
+                    stale.append(c)
+            keep.append(conn)
+            self._thread_reader_owners[id(conn)] = weakref.ref(threading.current_thread())
+            self._thread_reader_registry[:] = keep
+        for c in stale:
+            try:
+                c.close()
+            except sqlite3.Error:
+                log.warning("closing an ended thread's reader failed", exc_info=True)
 
     def _open_writer_conn(self) -> sqlite3.Connection:
         """The long-lived writer connection with every boot-path PRAGMA.
@@ -1537,9 +1569,10 @@ class KnowledgeStore:
     def _open_reader_conn(self) -> sqlite3.Connection:
         """One mode=ro autocommit connection, pragmas mirroring _reader."""
         conn = sqlite3.connect(
-            f"file:{self.path}?mode=ro", uri=True,
+            sqlite_ro_uri(self.path), uri=True,
             check_same_thread=False, timeout=10,
             isolation_level=None,
+            cached_statements=READER_CACHED_STATEMENTS,
         )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
@@ -2434,6 +2467,45 @@ class KnowledgeStore:
                     )
         return prefetched_access if return_access_maybe else None
 
+    @staticmethod
+    def _party_filter_scope(cur, party_id: Optional[str]) -> Tuple[Optional[str], bool]:
+        """Resolve ``query_docs``'s party argument to ``(party_id, filter_on)``.
+
+        The filter keeps documents attributed to ``party_id`` or to nobody, so
+        it can only exclude a document attributed to ANOTHER party. Read on
+        the query's own snapshot (``cur``):
+
+        - another party owns a document: ``(party_id, True)``, filter applied;
+        - only ``party_id`` owns documents: ``(party_id, False)``, no filter
+          clause, but the +0.5 own-party bonus still ranks them;
+        - nobody owns any document (or no attribution table): ``(None, False)``,
+          the filter and the bonus are both no-ops, so the call runs exactly
+          as an unfiltered one, compact tiers included.
+
+        Output is identical to always applying the filter. ``!=`` is probed
+        as ``<`` and ``>`` so each probe is one seek on the party_id index.
+        """
+        if party_id is None:
+            return None, False
+        try:
+            other = (
+                cur.execute(
+                    "SELECT 1 FROM gene_attribution WHERE party_id < ? LIMIT 1", (party_id,),
+                ).fetchone()
+                or cur.execute(
+                    "SELECT 1 FROM gene_attribution WHERE party_id > ? LIMIT 1", (party_id,),
+                ).fetchone()
+            )
+            if other:
+                return party_id, True
+            own = cur.execute(
+                "SELECT 1 FROM gene_attribution WHERE party_id = ? LIMIT 1", (party_id,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            # No gene_attribution table: nothing is attributed to anyone.
+            return None, False
+        return (party_id, False) if own else (None, False)
+
     def _compact_tiers_possible(
         self,
         party_id: Optional[str],
@@ -2581,15 +2653,24 @@ class KnowledgeStore:
         """Total document count in this knowledge store's FTS5 index.
 
         Used by ShardRouter for cross-shard BM25 IDF normalization (#118).
-        Returns 0 if FTS is unavailable.
+        Returns 0 if FTS is unavailable. The count walks the whole table, so
+        it is kept per connection until the store changes: ``data_version``
+        moves on another connection's commit, ``total_changes`` on this one's.
         """
         if not self._fts_available:
             return 0
         try:
-            row = self.read_conn.execute(
+            conn = self.read_conn
+            key = (id(conn), conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+            cached = self.__dict__.get("_fts_count_cache", {}).get(key[0])
+            if cached is not None and cached[0] == key:
+                return cached[1]
+            row = conn.execute(
                 "SELECT COUNT(*) FROM genes_fts"
             ).fetchone()
-            return int(row[0]) if row else 0
+            n = int(row[0]) if row else 0
+            self.__dict__.setdefault("_fts_count_cache", {})[key[0]] = (key, n)
+            return n
         except Exception:
             return 0
 
@@ -2647,9 +2728,9 @@ class KnowledgeStore:
             return None
         _nt = self._native_scan_target()
         if _nt is not None:
-            _tdir = self._tantivy_dir_if_fresh(_nt[0])
-            if _tdir is not None:
-                hits = _native.bm25_search(_tdir, bm25_terms, size, **self._tantivy_boost_kwargs())
+            _tsrc = self._tantivy_source(_nt[0])
+            if _tsrc is not None:
+                hits = self._tantivy_search(_tsrc, bm25_terms, size)
                 if hits:
                     return {gid for gid, _ in hits}
                 if hits is not None:
@@ -2921,8 +3002,8 @@ class KnowledgeStore:
 
         Sidecars built by ``storage.sidecars.build_bm25_index`` carry a
         ``.cymatix_gen`` stamp matching ``tagidx_state(gen, dirty=0)``; any
-        subsequent write flips ``dirty = 1`` via SQLite triggers and queries
-        fall back to live SQLite FTS5 until the sidecar is rebuilt. Legacy
+        subsequent write flips ``dirty = 1`` via SQLite triggers, and
+        ``_tantivy_source`` then adds the overlay of changed documents. Legacy
         unstamped sidecar directories remain usable as-is.
         """
         if os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() in ("0", "false", "off", "no"):
@@ -2955,7 +3036,133 @@ class KnowledgeStore:
             cur_gen, cur_dirty = int(row[0]), int(row[1])
         if cur_dirty != 0 or cur_gen != stamped_gen:
             return None
+        # In-place text updates are logged without marking the tag index dirty.
+        if self._sidecar_delta_seq(stamped_gen)[1] > 0:
+            return None
+        self._tantivy_reopen_if_new(tdir, stamped_gen)
         return tdir
+
+    def _tantivy_reopen_if_new(self, tdir: str, gen: int) -> None:
+        """Drop cached readers when the directory holds another build.
+
+        A build in this process drops them itself; one by another process
+        (``cymatix ingest``) would otherwise leave us reading the old index.
+        """
+        if self.__dict__.get("_tantivy_open_gen") != (tdir, gen):
+            _native.clear_bm25_pool(tdir)
+            self._tantivy_open_gen = (tdir, gen)
+
+    def _sidecar_delta_seq(self, gen: int) -> Tuple[int, int]:
+        """``(tracked_from, newest log seq at gen or later)`` (0 = none).
+
+        ``tracked_from`` is -1 on a store without the change log. The log is
+        append-only and ``gen`` never decreases, so the last row decides.
+        """
+        try:
+            row = self.read_conn.execute(
+                "SELECT s.tracked_from, d.gen, d.seq FROM sidecar_delta_state s "
+                "LEFT JOIN (SELECT gen, seq FROM sidecar_delta ORDER BY seq DESC LIMIT 1) d "
+                "WHERE s.id = 0"
+            ).fetchone()
+        except sqlite3.Error:
+            return -1, 0
+        if row is None:
+            return -1, 0
+        seq = int(row[2]) if row[1] is not None and int(row[1]) >= gen else 0
+        return int(row[0]), seq
+
+    def _tantivy_source(
+        self,
+        db_path: str,
+        key: Optional[Tuple[int, ...]] = None,
+    ) -> Optional[Tuple[str, Any]]:
+        """``(dir, overlay or None)`` to search BM25 with, or None for FTS5.
+
+        A fresh sidecar is searched alone. After writes the same sidecar is
+        searched with a ``Bm25Overlay`` of the documents changed since its
+        build (``sidecar_delta``), so one write no longer sends every query to
+        FTS5. None when the changes are not all known, or there are more than
+        ``OVERLAY_MAX_DOCS``.
+        """
+        tdir = self._tantivy_dir_if_fresh(db_path, key)
+        if tdir is not None:
+            return tdir, None
+        if os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() in ("0", "false", "off", "no"):
+            return None
+        if not _native.has("Bm25Overlay"):
+            return None
+        tdir = f"{db_path}.tantivy"
+        try:
+            with open(os.path.join(tdir, ".cymatix_gen"), encoding="utf-8") as fh:
+                gen = int(fh.read().strip())
+        except (OSError, ValueError):
+            return None
+        tracked_from, seq = self._sidecar_delta_seq(gen)
+        if gen <= 0 or tracked_from < 0 or gen < tracked_from:
+            return None
+        self._tantivy_reopen_if_new(tdir, gen)
+        if seq == 0:  # only tag rows changed: the BM25 text is current
+            return tdir, None
+        try:
+            overlay = self._tantivy_overlay_at(tdir, gen, seq)
+        except Exception:  # noqa: BLE001 - FTS5 still answers the query
+            log.warning("BM25 overlay failed; using FTS5", exc_info=True)
+            self.__dict__.pop("_tantivy_overlay", None)
+            return None
+        return None if overlay is None else (tdir, overlay)
+
+    def _tantivy_overlay_at(self, tdir: str, gen: int, seq: int) -> Any:
+        """The overlay for index build ``gen``, caught up to log row ``seq``."""
+        from .storage import sidecars as _sc
+        lock = self.__dict__.setdefault("_tantivy_overlay_lock", threading.Lock())
+        with lock:
+            cached = self.__dict__.get("_tantivy_overlay")
+            if cached is not None and cached[:2] == (tdir, gen):
+                overlay, done = cached[2], cached[3]
+            else:
+                overlay, done = None, 0
+            if overlay is not None and done >= seq:
+                return overlay
+            conn = self.read_conn
+            changed = [r[0] for r in conn.execute(
+                "SELECT DISTINCT gene_id FROM sidecar_delta WHERE gen >= ? AND seq > ? "
+                "AND seq <= ? LIMIT ?",
+                (gen, done, seq, _sc.OVERLAY_MAX_DOCS + 1),
+            ).fetchall()]
+            if len(changed) > _sc.OVERLAY_MAX_DOCS or (
+                    overlay is not None
+                    and len(overlay) + len(changed) > _sc.OVERLAY_MAX_DOCS
+                    and conn.execute(
+                        "SELECT COUNT(*) FROM (SELECT DISTINCT gene_id FROM sidecar_delta "
+                        "WHERE gen >= ? LIMIT ?)",
+                        (gen, _sc.OVERLAY_MAX_DOCS + 1)).fetchone()[0] > _sc.OVERLAY_MAX_DOCS):
+                return None
+            if overlay is None:
+                overlay = _native.new_bm25_overlay(tdir)
+            docs: List[Tuple[str, str, str, str]] = []
+            for i in range(0, len(changed), _IN_BATCH_SIZE):
+                batch = changed[i:i + _IN_BATCH_SIZE]
+                docs.extend(tuple(r) for r in conn.execute(
+                    "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), "
+                    "COALESCE(source_id, '') FROM genes "
+                    f"WHERE gene_id IN ({','.join('?' * len(batch))})", batch,
+                ).fetchall())
+            overlay.apply(changed, docs)
+            self._tantivy_overlay = (tdir, gen, overlay, seq)
+            return overlay
+
+    def _tantivy_search(
+        self, source: Tuple[str, Any], terms: List[str], limit: int,
+    ) -> Optional[List[Tuple[str, float]]]:
+        """``[(gene_id, -score)]`` from a ``_tantivy_source``; None = use FTS5."""
+        tdir, overlay = source
+        if overlay is None:
+            return _native.bm25_search(tdir, terms, limit, **self._tantivy_boost_kwargs())
+        try:
+            return overlay.search(list(terms), int(limit), **self._tantivy_boost_kwargs())
+        except Exception:  # noqa: BLE001 - FTS5 still answers the query
+            log.warning("BM25 overlay search failed; using FTS5", exc_info=True)
+            return None
 
     def _tag_clean_key(self) -> Optional[Tuple[int, int, int, int]]:
         """Current snapshot key, or None when it cannot be read (caller falls back)."""
@@ -3396,6 +3603,9 @@ class KnowledgeStore:
                 self.last_signal_timings = {}
             return []
         cur = self.read_conn.cursor()  # Read path — avoids WAL lock contention
+        # A party filter that can exclude nothing is dropped here so it does not
+        # switch off the tag fast path, the .tagidx sidecar or compact tiers.
+        party_id, _party_filter_on = self._party_filter_scope(cur, party_id)
         limit = max_genes * 2
         # A4 / #205: Tier-3 FTS content-search fetch depth. Override (config
         # [retrieval] fts5_candidate_depth) widens ONLY the raw candidate pool
@@ -3490,24 +3700,18 @@ class KnowledgeStore:
         # knowledge store — a strict IN(...) clause would collapse to ~0 hits.
         # Cross-party leakage is still prevented: documents attributed to a
         # DIFFERENT party are excluded via the NOT IN sub-select.
+        # _party_filter_scope already decided whether another party owns any
+        # document; when none does the clause would exclude nothing.
         _party_filter = ""
         _party_params: list = []
-        if party_id is not None:
-            try:
-                _has_attr_table = cur.execute(
-                    "SELECT COUNT(*) FROM sqlite_master "
-                    "WHERE type='table' AND name='gene_attribution'"
-                ).fetchone()[0]
-            except Exception:
-                _has_attr_table = False
-            if _has_attr_table:
-                _party_filter = (
-                    " AND ("
-                    "g.gene_id IN (SELECT gene_id FROM gene_attribution WHERE party_id = ?)"
-                    " OR g.gene_id NOT IN (SELECT gene_id FROM gene_attribution)"
-                    ")"
-                )
-                _party_params = [party_id]
+        if party_id is not None and _party_filter_on:
+            _party_filter = (
+                " AND ("
+                "g.gene_id IN (SELECT gene_id FROM gene_attribution WHERE party_id = ?)"
+                " OR g.gene_id NOT IN (SELECT gene_id FROM gene_attribution)"
+                ")"
+            )
+            _party_params = [party_id]
 
         # ── Tier 0.5: filename-anchor boost (flag-gated spike) ─────
         # Dewey bench 2026-04-14: filename alone drives retrieval lift;
@@ -3712,8 +3916,8 @@ class KnowledgeStore:
                 for r in conn_getter().execute(sql, params).fetchall()
             ]
 
-        _tantivy_dir: Optional[str] = (
-            self._tantivy_dir_if_fresh(_native_target[0], _tag_key)
+        _tantivy_src: Optional[Tuple[str, Any]] = (
+            self._tantivy_source(_native_target[0], _tag_key)
             if (_native_target is not None and not (_rescue_triggered and _rescue_fts5_fallback))
             else None
         )
@@ -3730,11 +3934,11 @@ class KnowledgeStore:
             _filing_scope_ids = resolve_filing_scope_gene_ids(self, query_text)
 
         def _run_fts_fetch(conn):
-            if _tantivy_dir is not None:
+            if _tantivy_src is not None:
                 _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
                 if _filing_scope_ids is not None:
                     _fetch_n = max(_fetch_n, 2000)
-                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n, **self._tantivy_boost_kwargs())
+                hits = self._tantivy_search(_tantivy_src, _fts_terms, _fetch_n)
                 if hits is not None:
                     if _filing_scope_ids is not None:
                         _scoped_hits = [(g, s) for g, s in hits if g in _filing_scope_ids]
@@ -4385,7 +4589,9 @@ class KnowledgeStore:
                 log.warning("entity_graph tier 5b failed", exc_info=True)
 
         # ── Party attribution bonus (+0.5) ────────────────────────
-        if party_id is not None and _party_filter and gene_scores:
+        # Runs whether or not the filter clause did: a store whose only
+        # attributed documents are this party's still ranks them +0.5.
+        if party_id is not None and gene_scores:
             try:
                 # Batched IN-clause — see _iter_in_batches.
                 _attr_ids = list(gene_scores.keys())
@@ -6461,6 +6667,7 @@ class KnowledgeStore:
         # it can be deleted or replaced after close (Windows refuses while open).
         try:
             _native.clear_scan_pool(self.path)
+            self.__dict__.pop("_tantivy_overlay", None)
             _native.clear_bm25_pool(f"{self.path}.tantivy")
             _native.tagidx_release(f"{self.path}.tagidx")
         except Exception:

@@ -15,11 +15,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .security import NO_ORG_SENTINEL, caller_org_constraint
 from .helpers import (
+    _anonymous_party_id,
     _compute_know_or_miss_block,
     _compute_plr_confidence,
     _forward_raw,
     _merge_tier_contributions,
     _munge_messages,
+    _normalize_identity_token,
     _resolve_caller_agent,
     _stream_and_tee,
     _forward_and_replicate,
@@ -90,7 +92,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         _proxy_principal = getattr(request.state, "principal", None)
         _proxy_scope = getattr(request.state, "query_scope", None)
         _proxy_party = (
-            getattr(_proxy_principal, "party_id", None)
+            _normalize_identity_token(getattr(_proxy_principal, "party_id", None))
             if _proxy_principal is not None and getattr(_proxy_principal, "auth_method", "anonymous") != "anonymous"
             else None
         )
@@ -294,10 +296,12 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         if explicit_session_id is not None and is_authed:
             explicit_session_id = f"{principal.org_id or 'default'}:{principal.subject}:{explicit_session_id}"
         cwola_session_id = explicit_session_id
+        # Normalised (trimmed, lowercased) as /ingest normalises it, so a
+        # party_id finds the documents filed under it whatever its case.
         if is_authed and getattr(principal, "party_id", None):
-            cwola_party_id = principal.party_id
+            cwola_party_id = _normalize_identity_token(principal.party_id)
         else:
-            cwola_party_id = data.get("party_id")
+            cwola_party_id = _normalize_identity_token(data.get("party_id"))
         if cwola_session_id is None and config.session.synthetic_session_enabled:
             import hashlib as _hashlib
             client_ip = request.client.host if request.client else "unknown"
@@ -307,7 +311,10 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 f"{client_ip}:{bucket_ts}".encode("utf-8")
             ).hexdigest()[:12]
         if cwola_party_id is None:
-            cwola_party_id = config.session.default_party_id
+            # Anonymous: the party /ingest attributes an anonymous document to.
+            cwola_party_id = (
+                None if is_authed else _anonymous_party_id(config)
+            ) or config.session.default_party_id
 
         # clean=true: scope reset to caller's session_id when provided so one
         # agent never wipes another concurrent agent's TCM state. When
@@ -1041,11 +1048,13 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         fp_scope = getattr(request.state, "query_scope", None)
         fp_authed = fp_principal is not None and getattr(fp_principal, "auth_method", "anonymous") != "anonymous"
         if fp_authed and getattr(fp_principal, "party_id", None):
-            party_id = fp_principal.party_id
+            party_id = _normalize_identity_token(fp_principal.party_id)
         else:
-            party_id = data.get("party_id")
+            party_id = _normalize_identity_token(data.get("party_id"))
             if party_id is None:
-                party_id = config.session.default_party_id
+                party_id = (
+                    None if fp_authed else _anonymous_party_id(config)
+                ) or config.session.default_party_id
 
         # Semantic-wiring arm (PRD 2026-06-02): optional per-call query_type.
         # The bench injects the needle's ground-truth type so the arm can be

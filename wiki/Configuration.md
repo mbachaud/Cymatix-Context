@@ -97,14 +97,14 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[compressor]` *(legacy `[ribosome]`)* | The optional compression / enrichment layer. Off the retrieval hot path entirely. | `enabled = false`, `backend = "none"` (only `"litellm"` and `"deberta"` are honored when enabled; anything else, including `"claude"` and legacy `"ollama"`, dispatches the no-op DisabledBackend), `model = "gemma4:e2b"`, `timeout = 120`, `query_expansion_enabled = false` |
 | `[hardware]` | Device picker and per-model batch-size policy. | `device = "auto"` (cuda → rocm → mps → cpu), `batch_sizes = "auto"`, `low_vram_threshold_gb = 4.0`, `lazy_encoders = true` |
 | `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)*, `tight_packet_enabled = false` *(0.13.2, opt-in)* |
-| `[session]` | Session and party attribution fallbacks for the CWoLa label logger. | `default_party_id = "default"`, `synthetic_session_enabled = true`, `synthetic_session_window_s = 300` |
+| `[session]` | Session and party fallbacks. `default_party_id` is the party an anonymous request that names none acts as, the same on `/ingest` (attribution), `/context` and `/fingerprint` (party filter). `CYMATIX_PARTY_ID` overrides it (env > toml). `"default"` means unset: the local device party (`CYMATIX_PARTY_ID`, then `CYMATIX_DEVICE` unless it holds a hardware device name, then `CYMATIX_PARTY`, else the hostname), which anonymous `/ingest` has always used. A `party_id` given to `/ingest`, `/context` or `/fingerprint` is trimmed and lowercased. Before the 2026-12-21 fix `/context` used the literal `"default"`, so it never returned anonymously ingested documents. Authenticated callers are unchanged. | `default_party_id = "default"`, `synthetic_session_enabled = true`, `synthetic_session_window_s = 300` |
 | `[knowledge_store]` *(legacy `[genome]`)* | Store path, compaction cadence, write durability. | `path = "genomes/main/genome.db"`, `compact_interval = 3600`, `cold_start_threshold = 10`, `replicas = []`, `synchronous = "NORMAL"` (WAL-safe; skips SQLite's per-commit fsync) |
 | `[server]` | HTTP bind, chat upstream, and the two admin-surface hardening knobs. | `host = "127.0.0.1"`, `port = 11437`, `upstream = "http://localhost:11434"`, `upstream_timeout = 180`, `admin_token = ""`, `swap_db_roots = []`, `bench_enabled = false`, `bench_port = 11439` |
 | `[[lanes]]` | Extra launcher-supervised servers, one per port and store directory (0.11.0). Absent from the shipped file except as a commented example. | Each entry: `name`, `port`, `genome_path` (required); `role = "custom"`, `python_executable = ""`, `engine_path = ""`, `config_path = ""`, `autostart = true`, `genome_source = ""` |
 | `[telemetry]` | OpenTelemetry export defaults. | `enabled = false`, `endpoint = "localhost:4317"`, `insecure = true`, `sampler_ratio = 1.0`, `redact_query = true`, `logs_enabled = true`, `logs_level = "INFO"` |
 | `[trace]` | Packet trace (0.11.2; on by default from 0.13.2). Shipped commented out. | `enabled = true`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
 | `[headroom]` | Optional Headroom compression-proxy lifecycle — launcher only. | `enabled = true`, `autostart = true`, `port = 8787`, `mode = "token"`, `route_upstream = false` |
-| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(0.13.2; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, from 0.13.2)*, `entity_graph = true`, `splade_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `sema_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `dense_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
+| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(0.13.2; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, from 0.13.2)*, `sidecar_refresh_quiet_s = 30.0` *(server only)*, `entity_graph = true`, `splade_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `sema_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `dense_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
 | `[context]` | The fingerprint profile and what decides freshness. | `cold_tier_enabled = false` *(removed in 0.14.0 with SEMA, #593: still parses, ignored, warns once when true; `cold_tier_min_hot_genes`, `cold_tier_k` and `cold_tier_min_cosine` are gone)*, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (or `"w1"`), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
@@ -450,11 +450,26 @@ Database panel.
   `<db>.tantivy` after `cymatix ingest` when the `cymatix_native` extension
   is installed, and does nothing without it. While `.tantivy` is fresh,
   queries read BM25 from it instead of SQLite FTS5; delivered recall moves
-  per bed (the README board has both columns). Any later write to the store
-  sends queries back to FTS5 until the next rebuild.
+  per bed (the README board has both columns). After a later write, queries
+  keep using it: documents changed since the build are hidden in it and
+  searched in a small in-memory index instead, so new, edited and deleted
+  documents are correct at once. Past 5,000 changed documents, or on a store
+  that was already stale when it was first opened by a version with this
+  change log, queries use FTS5 until the next rebuild. The tag index has no
+  such overlay: after a write the tag tiers read SQL until it is rebuilt.
   `CYMATIX_BUILD_SIDECARS=0` or `--no-sidecars` skips the build;
   `CYMATIX_TANTIVY=0` keeps queries on FTS5.
-- The last three are read only by the `cymatix ingest` CLI, once per run.
+- **`sidecar_refresh_quiet_s = 30.0`** (server only) rebuilds sidecars in a
+  background thread once the store has had no document writes for that many
+  seconds, whoever wrote: `/ingest`, MCP, `[sync]`, saved chat turns or
+  another process. The tag index is rebuilt after any change (about 10 s at
+  947k documents); the BM25 index only after 1,000 documents or 10% of the
+  store changed (about 70 s more). It rests at least ten build times between
+  builds and never creates a sidecar a store does not have. `0` turns it off,
+  and so does `build_sidecars_on_ingest = false`. Turn it off when
+  benchmarking a server you also write to.
+- `ingest_workers`, `defer_indexes` and the build after ingest apply only to
+  the `cymatix ingest` CLI, once per run.
   Server `/ingest`, MCP ingest and `[sync]` use `tagger_impl` only.
 
 ### `[retrieval]` BM25-dominant fusion and coverage rerank (0.13.2)
@@ -774,8 +789,9 @@ All process-level overrides use the `CYMATIX_` prefix and beat the TOML file.
 | `CYMATIX_STORE_PATH` *(legacy `CYMATIX_GENOME_PATH`, which wins on conflict)* | `[knowledge_store] path`. `:memory:` for ephemeral runs |
 | `CYMATIX_SERVER_PORT` | `[server] port` (read since 0.11.0; a non-integer value logs a warning and is ignored) |
 | `CYMATIX_SERVER_UPSTREAM` / `CYMATIX_SERVER_UPSTREAM_TIMEOUT` | `[server] upstream` / `upstream_timeout` |
-| `CYMATIX_DEVICE` | One-shot device pin, consumed by `hardware.init_from_config()` |
-| `CYMATIX_PARTY_ID` | `[session] default_party_id` — the preferred way to set it |
+| `CYMATIX_HARDWARE_DEVICE` | One-shot device pin (`auto`/`cuda`/`rocm`/`mps`/`cpu`), consumed by `hardware.init_from_config()` |
+| `CYMATIX_DEVICE` | Legacy: a hardware device name pins the device (unless `CYMATIX_HARDWARE_DEVICE` is set); any other value is the party name (unless `CYMATIX_PARTY_ID` is set). Never both |
+| `CYMATIX_PARTY_ID` | `[session] default_party_id` (read by the loader since 2026-12-21), and the first source of the party name for attribution |
 | `CYMATIX_USE_SHARDS`, `CYMATIX_SHARD_WORKERS`, `CYMATIX_SHARD_FETCH_FACTOR`, `CYMATIX_SHARD_COACT_RESERVE` | Sharded read-path routing and fan-out. Inert in blob mode |
 | `CYMATIX_FILENAME_ANCHOR_ENABLED` | `[retrieval] filename_anchor_enabled` |
 | `CYMATIX_ABSTAIN_DISABLE` | Forces `[budget] abstain_enabled` off without a redeploy |

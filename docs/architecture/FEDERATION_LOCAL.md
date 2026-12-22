@@ -166,7 +166,9 @@ the resolver; the rest of the pipeline (`query_genes(party_id=...)`, the
 
 ```python
 org           = os.environ.get("CYMATIX_ORG")    or "local"
-device        = os.environ.get("CYMATIX_DEVICE") or os.environ.get("CYMATIX_PARTY") or socket.gethostname()
+device        = env_party_id() or socket.gethostname()
+                # identity/party.py: CYMATIX_PARTY_ID > CYMATIX_DEVICE (unless a
+                # hardware device name) > CYMATIX_PARTY
 user_handle   = os.environ.get("CYMATIX_USER")   or getpass.getuser()
 agent_handle  = os.environ.get("CYMATIX_AGENT")  or None   # None = manual ingest
 ```
@@ -193,38 +195,32 @@ Order of precedence, each axis:
 3. **OS-derived value** (`getpass.getuser()`, `socket.gethostname()`)
 4. **Sensible default** (`org='local'`, `agent=None`)
 
-### `CYMATIX_DEVICE` parse rules (overload with the hardware picker)
+### Party name vs hardware pin (separated 2026-12-21, #646)
 
-The same `CYMATIX_DEVICE` env var is read by two consumers, and they
-parse it differently. The overload is intentional and safe — this
-section documents the parse rules so operators don't have to read
-both consumers' code. Design decision recorded in
-[ADR 2026-05-14](adr/2026-05-14-spec-vs-code-design-decisions.md#q1-cymatix_device-overloaded-between-hardware-picker-and-federation-attribution).
+Each setting now has its own env var:
 
-| Consumer | Source | Parse rule |
+- `CYMATIX_PARTY_ID` is the party name (and overrides `[session]
+  default_party_id`).
+- `CYMATIX_HARDWARE_DEVICE` is the hardware pin (`auto`, `cuda`, `rocm`,
+  `mps`, `cpu`).
+
+`CYMATIX_DEVICE` used to be read by both consumers (the overload in
+[ADR 2026-05-14](adr/2026-05-14-spec-vs-code-design-decisions.md#q1-cymatix_device-overloaded-between-hardware-picker-and-federation-attribution)).
+It is still read, but by value, so it is only ever one of the two:
+
+| `CYMATIX_DEVICE=` value | Hardware picker | Party name |
 |---|---|---|
-| Hardware picker | `cymatix_context/hardware.py::_resolve_requested_device` | Lowercase, then check against the whitelist `{"auto", "cuda", "rocm", "mps", "cpu"}`. Any non-whitelisted value logs `WARNING` and is ignored — the picker continues to `[hardware] device` from `cymatix.toml`, then to `"auto"`. Never raises, never blocks startup. |
-| Federation attribution | `cymatix_context/server/helpers.py::_local_attribution_defaults`, `cymatix_context/identity/registry.py` | Used as a free-form device-handle string. Any non-empty value is accepted as-is. Falls back to `CYMATIX_PARTY`, then `socket.gethostname()`. |
+| `cuda` / `cpu` / `mps` / `rocm` / `auto` | Device pin, unless `CYMATIX_HARDWARE_DEVICE` is set | Ignored: falls through to `CYMATIX_PARTY`, then the hostname |
+| Any other string (e.g. `my-laptop`) | Ignored quietly (no warning) | Party name, unless `CYMATIX_PARTY_ID` is set |
+| Unset | `[hardware] device`, then `"auto"` | `CYMATIX_PARTY`, then the hostname |
 
-Concrete behavior matrix:
+Party name order everywhere (server, MCP ingest and presence, memory
+syncer; `identity/party.py::env_party_id`): `CYMATIX_PARTY_ID` >
+`CYMATIX_DEVICE` (not a device name) > `CYMATIX_PARTY` > hostname.
 
-| `CYMATIX_DEVICE=` value | HW picker | Federation |
-|---|---|---|
-| `cuda` / `cpu` / `mps` / `rocm` / `auto` | Used as device kind | Used as device handle (literal value) |
-| Any other string (e.g., `my-laptop`, `swift_wing21`) | WARNING logged, ignored; picker falls through to `[hardware] device` / `"auto"` | Used as device handle |
-| Unset | Falls through to `[hardware] device` / `"auto"` | Falls through to `CYMATIX_PARTY` or `socket.gethostname()` |
-
-**To silence the HW-picker WARNING when you want `CYMATIX_DEVICE` for
-federation only:** set `[hardware] device = "cpu"` (or your preferred
-device) explicitly in `cymatix.toml`, and move the federation label to
-`CYMATIX_PARTY`:
-
-```bash
-export CYMATIX_PARTY="my-laptop"   # federation device handle
-unset CYMATIX_DEVICE               # picker uses cymatix.toml's [hardware] device
-```
-
-This preserves attribution while avoiding the overload entirely.
+Before this change, `CYMATIX_DEVICE=cpu` filed documents under a party
+called `cpu`, and the MCP install snippet's `CYMATIX_DEVICE=<party-id>`
+logged an "Invalid CYMATIX_DEVICE" warning at every start.
 
 Tokens are normalized: lowercased, whitespace-stripped, length-capped at
 64 chars. Conservative because these become primary-key components.

@@ -317,7 +317,7 @@ Fixed 2026-04-13. See `cwola.py` and
 <!-- BEGIN GENERATED: config-tables:session -->
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `default_party_id` | `str` | `"default"` | Used when the request omits party_id |
+| `default_party_id` | `str` | `"default"` | Party of an anonymous request that omits party_id ("default" = local device party) |
 | `synthetic_session_window_s` | `int` | `300` | 5 min — close-in-time same-IP requests become one session |
 | `synthetic_session_enabled` | `bool` | `true` | Flip to false to preserve prior "NULL = all A" behavior |
 <!-- END GENERATED -->
@@ -648,6 +648,7 @@ section.
 | `tagger_impl` | `str` | `"rules"` | "rules" \| "spacy" |
 | `defer_indexes` | `bool` | `true` | Defer non-essential secondary SQLite indexes (storage/bulk.py) during bulk multi-file ingests and rebuild once at the end (~2.75x faster writer at depth). CYMATIX_DEFER_INDEXES=0 disables. |
 | `build_sidecars_on_ingest` | `bool` | `true` | Auto-build native Rust sidecars (<db>.tagidx + <db>.tantivy) after CLI/bulk ingest when cymatix_native is available. Gracefully no-ops without the native extension or on :memory: stores. CYMATIX_BUILD_SIDECARS=0 disables. |
+| `sidecar_refresh_quiet_s` | `float` | `30.0` | The server rebuilds sidecars that already exist (it never creates one) in a background thread after the store has had no document writes for this many seconds. 0 = never; build_sidecars_on_ingest = false also turns it off. |
 | `ingest_workers` | `int` | `0` | Default worker count for multi-file `cymatix ingest`: 0 = auto-size from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers. Single-file ingests always stay in-process. |
 | `splade_enabled` | `bool` | `false` | REMOVED (#593): SPLADE sparse expansion (ingest-time index and the query-time tier) is gone (default off since 2026-08-16; n=469 receipts measured it null-to-negative, docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still parsed so old configs load; true warns once that it is ignored. The SPLADE tuning knobs were deleted outright. Last tree with them: tag tombstone/encoders-v0.13.1. |
 | `rerank_model` | `str` | `"cross-encoder/ms-marco-MiniLM-L-6-v2"` | legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model. Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
@@ -1680,11 +1681,15 @@ priority order (highest priority wins):
    - `CYMATIX_SERVER_UPSTREAM_TIMEOUT` — overrides `[server]
      upstream_timeout` (float, ignored on parse error with a
      `WARNING`). Read in `cymatix_context/config.py:618-625`.
-   - `CYMATIX_DEVICE` — one-shot device pin. Consumed by
-     `hardware.init_from_config()`, not the TOML loader directly.
-   - `CYMATIX_PARTY_ID` — preferred override for `[session]
-     default_party_id` (consumed by request-handling code, not the
-     loader).
+   - `CYMATIX_HARDWARE_DEVICE` — one-shot device pin
+     (`auto`/`cuda`/`rocm`/`mps`/`cpu`). Consumed by
+     `hardware.init_from_config()`, not the TOML loader directly. The
+     legacy `CYMATIX_DEVICE` still pins the device when its value is one
+     of those names; any other value is a party name.
+   - `CYMATIX_PARTY_ID` — overrides `[session] default_party_id`
+     (env > toml), and is the first source of the party name for
+     attribution (then `CYMATIX_DEVICE` unless it holds a device name,
+     then `CYMATIX_PARTY`, then the hostname).
    - `CYMATIX_USE_SHARDS` — sharded vs monolithic knowledge store routing.
    - `CYMATIX_FILENAME_ANCHOR_ENABLED` — one-shot override for
      `[retrieval] filename_anchor_enabled`.
@@ -1810,7 +1815,7 @@ query_decomposition_enabled = false
 # Device picker. "auto" picks best-available (cuda -> rocm -> mps -> cpu).
 # Explicit values fall back loudly to CPU on probe failure; cymatix never
 # blocks on hardware mismatch -- see /health for fallback state.
-# Override one-shot via CYMATIX_DEVICE=cpu env var.
+# Override one-shot via CYMATIX_HARDWARE_DEVICE=cpu env var.
 device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in

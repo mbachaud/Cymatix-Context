@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
+from ..sqlite_uri import sqlite_ro_uri
+
 log = logging.getLogger("cymatix.launcher.genome_registry")
 
 # How many `source_id` rows to read when computing the folder summary. A
@@ -327,7 +329,7 @@ def _read_genome_info(path: Path) -> GenomeInfo:
         # `uri=True` + `mode=ro` makes the read non-locking and safe to
         # run against a database that cymatix has open for writes.
         conn = sqlite3.connect(
-            f"file:{path.as_posix()}?mode=ro",
+            sqlite_ro_uri(path.as_posix()),
             uri=True,
             timeout=1.0,
         )

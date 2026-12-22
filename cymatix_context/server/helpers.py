@@ -17,7 +17,7 @@ import os
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from ..accel import json_loads
 from ..config import CymatixConfig
 from ..context_manager import CymatixContextManager
+from ..identity.party import env_party_id
 from ..scoring.know_calibration import (
     calibration_from_config,
     load_calibration_and_inputs,
@@ -215,8 +216,13 @@ def _local_attribution_defaults() -> tuple[Optional[str], Optional[str], Optiona
     Returns (user_handle, device, org, agent_handle):
 
         org           CYMATIX_ORG env       || 'local'
-        device        CYMATIX_DEVICE env    || CYMATIX_PARTY env (legacy)
+        device        CYMATIX_PARTY_ID env  || CYMATIX_DEVICE env (unless it
+                                             holds a hardware device name
+                                             such as ``cpu``: that is a
+                                             hardware pin, not a party)
+                                          || CYMATIX_PARTY env (legacy)
                                           || socket.gethostname()
+                      (``identity.party.env_party_id``)
         user_handle   CYMATIX_USER env      || CYMATIX_AGENT env (legacy fallback
                                              -- when only CYMATIX_AGENT is set,
                                              treat it as the human handle so
@@ -239,14 +245,9 @@ def _local_attribution_defaults() -> tuple[Optional[str], Optional[str], Optiona
     # Org (top layer)
     org = os.environ.get("CYMATIX_ORG") or "local"
 
-    # Device (PC) -- accept CYMATIX_DEVICE preferentially, fall back to
-    # legacy CYMATIX_PARTY, then hostname.
+    # Device (PC) -- the party name from the environment, then hostname.
     try:
-        device = (
-            os.environ.get("CYMATIX_DEVICE")
-            or os.environ.get("CYMATIX_PARTY")
-            or socket.gethostname()
-        )
+        device = env_party_id() or socket.gethostname()
     except Exception:
         device = None
 
@@ -279,6 +280,30 @@ def _normalize_identity_token(value: Optional[str]) -> Optional[str]:
         return None
     normalized = str(value).strip().lower()[:64]
     return normalized or None
+
+
+# ``[session] default_party_id`` value that means "not configured": the
+# anonymous party is then the local device, as /ingest has always attributed it.
+_UNSET_DEFAULT_PARTY = frozenset({"", "default"})
+
+
+def _anonymous_party_id(config: Any) -> Optional[str]:
+    """The party an anonymous request that names none acts as.
+
+    One answer for /ingest (attribution) and /context, /fingerprint
+    (retrieval filter), so a caller that never passes ``party_id`` finds the
+    documents it ingested. ``[session] default_party_id`` wins when set to
+    anything but ``"default"``; otherwise the local device party from
+    ``_local_attribution_defaults`` (CYMATIX_DEVICE / CYMATIX_PARTY /
+    hostname). Before 2026-12-21 /context used the literal ``"default"``
+    while /ingest used the device, so anonymous documents were invisible to
+    anonymous queries.
+    """
+    session = getattr(config, "session", None)
+    configured = _normalize_identity_token(getattr(session, "default_party_id", None))
+    if configured and configured not in _UNSET_DEFAULT_PARTY:
+        return configured
+    return _local_attribution_defaults()[1]
 
 
 def _agent_allowlist() -> frozenset[str]:

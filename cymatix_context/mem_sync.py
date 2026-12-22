@@ -3,7 +3,7 @@ Auto-memory → cymatix sync.
 
 Watches Claude Code auto-memory directories and ingests each `.md` file
 as a document. Persona/agent attribution uses cymatix's existing 4-layer
-federation (CYMATIX_USER / CYMATIX_AGENT / CYMATIX_DEVICE / CYMATIX_ORG) — the
+federation (CYMATIX_USER / CYMATIX_AGENT / CYMATIX_PARTY_ID / CYMATIX_ORG) — the
 syncer forwards whichever of those env vars are set in ITS process on
 every /ingest call. (The server is a separate process and resolves any
 missing fields from its own env, so without forwarding, provenance would
@@ -41,6 +41,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from .identity.party import env_party_id
 
 log = logging.getLogger("cymatix.mem_sync")
 
@@ -153,7 +155,7 @@ def _ingest_file(
     identity = {
         "participant_handle": os.environ.get("CYMATIX_USER"),
         "agent_handle": os.environ.get("CYMATIX_AGENT"),
-        "party_id": os.environ.get("CYMATIX_DEVICE") or os.environ.get("CYMATIX_PARTY"),
+        "party_id": env_party_id(),
         "org_id": os.environ.get("CYMATIX_ORG"),
     }
     for field, value in identity.items():
