@@ -41,8 +41,8 @@ The adapter carries these eight independent identity variables:
 | Variable | Meaning |
 | --- | --- |
 | `CYMATIX_ORG` | Tenant or team |
-| `CYMATIX_PARTY_ID` | Device/party identity used for presence |
-| `CYMATIX_DEVICE` | Ingest-time device override, normally the party |
+| `CYMATIX_PARTY_ID` | Device/party identity used for presence, context calls and ingest |
+| `CYMATIX_DEVICE` | Legacy name for the party, read when `CYMATIX_PARTY_ID` is unset; a hardware device name here (`cpu`, `cuda`) pins the device instead |
 | `CYMATIX_USER` | Human participant |
 | `CYMATIX_AGENT` | AI persona or author handle |
 | `CYMATIX_AGENT_KIND` | Model/tool family |

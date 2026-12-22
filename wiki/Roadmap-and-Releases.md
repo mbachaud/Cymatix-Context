@@ -12,12 +12,31 @@
   [`docs/ROADMAP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROADMAP.md)** —
   the sequencing layer that says which track a piece of work sits under.
 - **Install from PyPI:** `pip install cymatix-context`. Released versions are
-  git-tagged (`v0.14.0`, `v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
+  git-tagged (`v0.14.1`, `v0.14.0`, `v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
   `v0.11.3`, …) on the repository; pre-releases (`vX.Y.ZbN`, cut from
   `beta`) install with `pip install --pre cymatix-context`.
-- This wiki documents **v0.14.0** (2026-12-09), the newest published
+- This wiki documents **v0.14.1** (2026-12-22), the newest published
   release. Each item below carries its PR or issue number. Sections run
   newest first.
+
+## 0.14.1 (2026-12-22) — release contents
+
+Published on PyPI and GitHub, tag `v0.14.1`. **Mostly fixes.** Rebuild the
+native extension if you use it: the live-write fix and the sharded ranking
+need the new `cymatix_native`; an older build keeps the old fallbacks.
+
+| Thread | What it is | Default impact |
+|---|---|---|
+| Release gate | The 10 lean beds (7,039 questions) at shipped defaults: **per-question EXACT** against the last beta receipt. Against 0.14.0, seven beds are exact and three differ by +10/−6 delivered, from the long-query fix (#631). BASELINES row `2026-12-22-v0141-merged-stack-witness` | None |
+| Writes and the native search path ([#645](https://github.com/mbachaud/Cymatix-Context/pull/645)) | One document write used to send every query to SQLite and FTS5 until the next `cymatix ingest`. Changed documents are now searched from memory next to the existing index, and the server rebuilds stale sidecars in the background (`[ingestion] sidecar_refresh_quiet_s = 30.0`, 0 = never) | Faster after a write, and same results on a store without new writes |
+| Server memory ([#650](https://github.com/mbachaud/Cymatix-Context/pull/650)) | Each read connection kept its last 128 distinct queries with their ids; now 8. On ERB 947k that had added about 5 MB per question | Lower memory, same results |
+| Sharded stores ([#649](https://github.com/mbachaud/Cymatix-Context/pull/649), [#651](https://github.com/mbachaud/Cymatix-Context/pull/651)) | No longer refuse most queries or skip shards that hold the answer; ranked with word statistics from every shard; opening one raises the process's open-file limit | Only with `CYMATIX_USE_SHARDS=1` |
+| Party identity ([#646](https://github.com/mbachaud/Cymatix-Context/pull/646)) | An anonymous `/context` now sees an anonymous `/ingest`; `CYMATIX_PARTY_ID` is read; a `party_id` is trimmed and lowercased on every route; `CYMATIX_HARDWARE_DEVICE` separates the hardware pin from the party name | Anonymous HTTP callers find their own documents |
+| Store paths ([#648](https://github.com/mbachaud/Cymatix-Context/pull/648)) | A store whose path contains `#`, `?` or `%xx` can be read | None for ordinary paths |
+| Long queries ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)) | The filename anchor no longer depends on `PYTHONHASHSEED` for queries over 64 terms | Long queries only: +10/−6 delivered over 7,039 questions, not significant |
+| Kompress removed ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)) | The Headroom Kompress splice compressors are gone; the splice is always the model-free trim. The Headroom proxy is unchanged | Only installs with the `codec` or `all` extra |
+| Plugins page ([#639](https://github.com/mbachaud/Cymatix-Context/pull/639)) | Launcher page to list, enable and install signed plugins, with an optional Cymatix sign-in. No publisher key is trusted yet, so installs are refused for now | New page; nothing is installed |
+| Launcher and MCP security ([#641](https://github.com/mbachaud/Cymatix-Context/pull/641), [#642](https://github.com/mbachaud/Cymatix-Context/pull/642), [#630](https://github.com/mbachaud/Cymatix-Context/pull/630)) | Plugin and benchmark routes check the client address, not only `Host`; a non-loopback MCP forward-auth listener refuses to front an open upstream | None on the default loopback bind |
 
 ## 0.14.0 (2026-12-09) — release contents
 
@@ -408,10 +427,15 @@ software terms — is a separate story, told on [Lexicon](Lexicon).
 - **The `entity_graph` layer ships on and has never been ablated** on the
   delivered basis. It sits on the retrieval-layer ledger as a
   REMOVE-CANDIDATE, and the arm is still owed.
-- **The sharded path trails the unsharded engine** by roughly 31pp recall@10
-  and 30pp MRR on the xl bed
-  ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)). Prefer
-  unsharded for accuracy-sensitive corpora; the gap is disclosed, not fixed.
+- **Sharded stores are slower than a single store.** From 0.14.1 a sharded store delivers about as much as a single store on the
+  three beds compared (gold document delivered, sharded against single:
+  CodeRAG docs 221 / 212 of 709, SWE-bench 296 / 286 of 489, CodeRAG
+  solutions 663 / 663; [#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
+  Queries are several times slower: median 433 ms against 69 ms on SWE-bench.
+  It needs the native extension and a current text index on every shard;
+  without them the older, weaker merge runs. The ~31pp recall@10 gap measured
+  earlier on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) has
+  not been re-run. Prefer a single store when query speed matters.
 - **Issue ledger carried forward from v0.9.1:**
 
 | Item | What it is |

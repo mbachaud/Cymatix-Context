@@ -460,6 +460,44 @@ def bm25_search(
         return None
 
 
+def bm25_search_shards(
+    index_dirs: Sequence[str],
+    terms: Sequence[str],
+    limit: int,
+    *,
+    exact_boost: float = 1.0,
+    stem_boost: float = 1.0,
+    meta_boost: float = 1.0,
+) -> Optional[List[List[Tuple[str, float]]]]:
+    """``bm25_search`` on each index, scored with the statistics of all of them.
+
+    Returns one ``[(gene_id, -bm25_score), ...]`` per index, in input order, or
+    ``None`` when the kernel is missing or any index cannot be searched.
+    """
+    if not has("bm25_search_shards"):
+        return None
+    try:
+        return _mod.bm25_search_shards(
+            [str(d) for d in index_dirs], list(terms), int(limit),
+            exact_boost=float(exact_boost), stem_boost=float(stem_boost),
+            meta_boost=float(meta_boost),
+        )
+    except Exception:  # noqa: BLE001 - the caller falls back to the per-shard merge
+        log.warning("native bm25_search_shards failed", exc_info=True)
+        return None
+
+
+def new_bm25_overlay(index_dir: str) -> Any:
+    """``Bm25Overlay`` for the sidecar at ``index_dir`` (guard with ``has``)."""
+    return _mod.Bm25Overlay(str(index_dir))
+
+
+def bm25_swap_dir(tmp_dir: str, index_dir: str, old_dir: str) -> None:
+    """Install a finished BM25 index directory, waiting out this process's
+    running searches (guard with ``has``). Raises ``OSError`` on failure."""
+    _mod.bm25_swap_dir(str(tmp_dir), str(index_dir), str(old_dir))
+
+
 def clear_bm25_pool(index_dir: Optional[str] = None) -> None:
     """Release cached Tantivy readers for ``index_dir`` (all with None)."""
     if _mod is not None:

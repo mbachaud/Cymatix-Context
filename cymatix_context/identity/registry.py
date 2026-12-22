@@ -282,8 +282,9 @@ class Registry:
         This is the OS-level federation entry point — it lets ingest paths
         attribute documents to "max@desktop", "laude@desktop", etc. without
         any auth infrastructure. The handle is the OS username (CYMATIX_USER
-        or getpass.getuser()); the party_id is the hostname (CYMATIX_DEVICE
-        or CYMATIX_PARTY or socket.gethostname()). See FEDERATION_LOCAL.md.
+        or getpass.getuser()); the party_id is the device party
+        (``identity.party.env_party_id``, else socket.gethostname()). See
+        FEDERATION_LOCAL.md.
 
         When ``org_id`` is provided (typically from CYMATIX_ORG via
         _local_attribution_defaults), the party is linked to that org so
