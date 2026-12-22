@@ -32,7 +32,8 @@ Known gaps (tracked as follow-up work, not blockers):
   `AgentBridge.register_participant(..., start_auto_heartbeat=True)` on
   startup. Handle reads from `CYMATIX_MCP_HANDLE` (default `mcp-<pid>`),
   party_id derived from (in order): `CYMATIX_PARTY_ID` env var →
-  `CYMATIX_DEVICE` env var → `CYMATIX_PARTY` env var → `socket.gethostname()`
+  `CYMATIX_DEVICE` env var (unless it holds a hardware device name such as
+  `cpu`) → `CYMATIX_PARTY` env var → `socket.gethostname()`, lowercased
   → `"unknown-host"` fallback. Host-tag from `CYMATIX_MCP_HOST` (e.g.
   `claude-code`, `antigravity`, `cursor`).
   Registration failure is non-fatal — tool calls still proxy. Each

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: large sharded stores failed on Linux with "Too many open files".**
+  An open shard holds about 17 file handles and Linux starts a process with a
+  limit of 1,024, so a store with 101 shards failed every query. Opening a
+  sharded store now raises the process's own limit to 65,536, or to the
+  system's hard limit if that is lower, and logs a warning when that is still
+  too low for the number of shards. Single-file stores are not affected.
 - **Fixed: sharded stores (`CYMATIX_USE_SHARDS=1`) refused most queries,
   skipped shards that held the answer, and were slow.**
   - The adapter still labelled its scores "additive", which #593 removed, so
@@ -22,6 +28,64 @@
   (new native function `bm25_search_shards`), and the store's fusion and
   rerank run once over all candidates. It needs the native extension and a
   current text index on every shard; otherwise the previous merge is used.
+- **Fixed: a store whose path contains `#`, `?` or `%xx` could not be read.**
+  Read-only connections are opened as `file:<path>?mode=ro` without escaping
+  the path, so SQLite cut it at `#` or `?` and decoded `%20`, then opened a
+  different file. The store, replicas, launcher snapshots, the launcher's
+  store list, `cymatix diag bed` and the fixture builder now share one
+  escaping helper. Ordinary paths give the same URI as before.
+- **Fixed: a server's memory grew with every question.** Each read
+  connection kept its last 128 distinct queries with their document ids, and
+  retrieval's id lists change length every time, so almost none were reused.
+  On the 947k ERB store that added about 40 MB per question on 101 shards and
+  about 5 MB on a single file. Read connections now keep 8.
+- **Fixed: an anonymous `/context` call never returned documents from an
+  anonymous `/ingest`.** `/ingest` without a `party_id` attributes the
+  document to the local device party (`CYMATIX_PARTY_ID`, `CYMATIX_DEVICE`,
+  `CYMATIX_PARTY`, else the hostname), but `/context` and `/fingerprint` without one
+  filtered on `[session] default_party_id`, whose shipped value is the
+  literal `"default"`. The party filter then dropped the caller's own
+  documents. Both sides now resolve the same party: `default_party_id`
+  when it is set to anything but `"default"`, else the device party. MCP
+  clients were not affected (they always send the device party).
+  Authenticated callers and explicit `party_id` values are unchanged.
+- **Faster: a party filter that can exclude nothing no longer turns off the
+  tag fast path.** `query_docs` keeps documents attributed to the caller's
+  party or to nobody. When no document belongs to another party, it now
+  skips the filter clause, so the tag clean fast path, the `.tagidx`
+  sidecar and (with no attribution at all) compact tiers still run. Before
+  this, every anonymous HTTP `/context` call passed a party and took none
+  of them. The output is identical, and the own-party +0.5 bonus is kept.
+  Probe on a copy of the v0.14 SWE-bench bed (33,309 genes, 0 attribution
+  rows, 60 needles, one run per arm): the tag fast path ran on 0 of 60 HTTP
+  queries before and 60 of 60 after, with the same delivered ids in every
+  arm. The latency change on that bed is within noise (in-process p50
+  201.3 → 192.3 ms). Larger beds were not measured.
+- **Fixed: `CYMATIX_PARTY_ID` now sets `[session] default_party_id`.** It
+  was documented as the preferred way to set it, but the config loader never
+  read it. Env wins over toml, as for the other `CYMATIX_*` overrides. It is
+  also now the first source of the party name for attribution on the server
+  and in the memory syncer, as it already was for MCP presence.
+- **Changed: `CYMATIX_DEVICE` is no longer both the hardware pin and the
+  party name.** New `CYMATIX_HARDWARE_DEVICE` is the hardware pin
+  (`auto`/`cuda`/`rocm`/`mps`/`cpu`) and `CYMATIX_PARTY_ID` is the party
+  name. `CYMATIX_DEVICE` is still read, by value: a hardware device name
+  still pins the device, any other value is still the party name. What
+  changed for it: a device name such as `cpu` is no longer also used as the
+  party (attribution falls through to `CYMATIX_PARTY` or the hostname), and
+  a party name no longer logs "Invalid CYMATIX_DEVICE" at startup (the MCP
+  install snippets set `CYMATIX_DEVICE=<party-id>`). MCP ingest now resolves
+  `CYMATIX_PARTY_ID` before `CYMATIX_DEVICE`, the same order as presence
+  (one resolver, `identity/party.py`).
+- **Fixed: a `party_id` is normalised the same way on every route.**
+  `/context`, `/fingerprint` and the chat proxy now trim and lowercase a
+  given `party_id` (and an authenticated principal's), as `/ingest` does.
+  `/ingest` itself registered the lowercased party but attributed the
+  document under the caller's original case, so `party_id="Alice"` could not
+  find what `party_id="Alice"` ingested; it now attributes the normalised
+  value. The MCP server also lowercases the party it sends, so a host whose
+  name has capitals (Windows) finds what it ingested. Existing rows stored
+  with capitals are not rewritten.
 - **Fixed: one document write no longer turns off the native search path.**
   Any write marked `<db>.tagidx` and `<db>.tantivy` stale, and only
   `cymatix ingest` rebuilt them, so after a server `/ingest`, MCP ingest,
@@ -42,6 +106,7 @@
   sidecar stale.
 - **Fixed: rebuilding a sidecar while this process is searching it** could
   fail on Windows with "Access is denied".
+
 - **Removed: the Headroom Kompress splice compressors.** The splice stage
   sent any over-budget document to Headroom's Kompress model (or its log,
   diff and code compressors) whenever `headroom-ai` was importable, which

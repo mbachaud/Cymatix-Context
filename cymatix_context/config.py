@@ -593,7 +593,7 @@ class SessionConfig:
 
     See docs/future/STATISTICAL_FUSION.md §C2 for the CWoLa framework.
     """
-    default_party_id: str = "default"         # Used when the request omits party_id
+    default_party_id: str = "default"         # Party of an anonymous request that omits party_id ("default" = local device party)
     synthetic_session_window_s: int = 300     # 5 min — close-in-time same-IP requests become one session
     synthetic_session_enabled: bool = True    # Flip to false to preserve prior "NULL = all A" behavior
 
@@ -1749,6 +1749,18 @@ def _apply_ingestion_env_overrides(ing: IngestionConfig) -> None:
         )
 
 
+def _apply_party_env(cfg: CymatixConfig) -> None:
+    """``CYMATIX_PARTY_ID`` sets ``[session] default_party_id`` (env > toml).
+
+    Documented as the preferred way to set it; read here since 2026-12-21
+    (#646). Called from ``_apply_env_overrides`` and again after the
+    ``[session]`` table is parsed, which happens later in ``load_config``.
+    """
+    party_id_env = (os.environ.get("CYMATIX_PARTY_ID") or "").strip()
+    if party_id_env:
+        cfg.session.default_party_id = party_id_env
+
+
 def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
     """Apply CYMATIX_* env overrides to *cfg* in place and return it.
 
@@ -1775,6 +1787,8 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
             )
     elif genome_path_alias:
         cfg.genome.path = genome_path_alias
+
+    _apply_party_env(cfg)
 
     # Server env overrides — lets launchers/profiles redirect Cymatix to a
     # different chat upstream without rewriting cymatix.toml on disk.
@@ -2302,6 +2316,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             synthetic_session_window_s=int(s.get("synthetic_session_window_s", cfg.session.synthetic_session_window_s)),
             synthetic_session_enabled=bool(s.get("synthetic_session_enabled", cfg.session.synthetic_session_enabled)),
         )
+        _apply_party_env(cfg)
 
     # PLR — stacked-classifier query-confidence head (dark by default)
     if "plr" in raw:

@@ -87,9 +87,9 @@ def _bed_payload(db_path: str, want_identity: bool) -> Dict[str, Any]:
     import sqlite3
 
     from cymatix_context.storage import provenance
+    from cymatix_context.sqlite_uri import sqlite_ro_uri
 
-    uri = f"file:{Path(db_path).as_posix()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
+    conn = sqlite3.connect(sqlite_ro_uri(Path(db_path).as_posix()), uri=True)
     try:
         events = provenance.read_events(conn)
         payload: Dict[str, Any] = {
