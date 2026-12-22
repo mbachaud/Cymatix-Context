@@ -4,12 +4,20 @@ Coordinate-index engine for LLM agents. It retrieves, weighs, and compresses
 a corpus into a context window — without a single LLM call on the retrieval
 path.
 
-- **Version:** this wiki documents **v0.14.0**, released 2026-12-09
-  (PyPI `0.14.0`). 0.14.0 removes the retired encoder paths and killed
+- **Version:** this wiki documents **v0.14.1**, released 2026-12-22
+  (PyPI `0.14.1`). It is mostly fixes: a document write no longer turns off
+  the native search path ([#645](https://github.com/mbachaud/Cymatix-Context/pull/645)),
+  server memory no longer grows with every question
+  ([#650](https://github.com/mbachaud/Cymatix-Context/pull/650)), and sharded stores
+  answer and rank like a single store ([#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
+  It also adds the launcher's Plugins page
+  ([#639](https://github.com/mbachaud/Cymatix-Context/pull/639)) and removes the Headroom
+  Kompress compressors ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)).
+  **0.14.0** (2026-12-09) removed the retired encoder paths and killed
   retrieval arms ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593):
   BGE-M3 dense, SPLADE, SEMA and the cold tier, COVER walk, PKI, additive
   fusion, the Python encoder daemon); all were off by default, so shipped
-  retrieval is unchanged. Their switches still parse and warn once. It adds
+  retrieval is unchanged. Their switches still parse and warn once. It added
   EXPERIMENTAL per-request retrieval profiles
   ([#625](https://github.com/mbachaud/Cymatix-Context/pull/625)). 0.13.3
   (2026-12-08) changed no shipped default. **0.13.2** (also
@@ -59,10 +67,9 @@ path.
 - **Local-first.** SQLite plus FastAPI on one machine; the proxy binds
   loopback (`127.0.0.1:11437`) by default. The published operating point is
   829,131 fragments ingested on a single consumer desktop — on the
-  *unsharded* engine. The sharded path currently trails unsharded by ~31pp
-  recall@10 / ~30pp MRR on the xl bed
-  ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)), so prefer
-  unsharded for accuracy-sensitive corpora.
+  *unsharded* engine. From 0.14.1 a sharded store delivers about
+  as much on the three beds compared ([#649](https://github.com/mbachaud/Cymatix-Context/pull/649)),
+  but its queries are several times slower.
 - **LLM-free by default on the retrieval path.** Dense (BGE-M3) and SPLADE
   were turned off in 2026-08 and removed in 0.14.0, as was the path-key
   index (off since 2026-08-17), each flip receipt-gated; the
