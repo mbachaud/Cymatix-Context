@@ -34,6 +34,11 @@
   different file. The store, replicas, launcher snapshots, the launcher's
   store list, `cymatix diag bed` and the fixture builder now share one
   escaping helper. Ordinary paths give the same URI as before.
+- **Fixed: a server's memory grew with every question.** Each read
+  connection kept its last 128 distinct queries with their document ids, and
+  retrieval's id lists change length every time, so almost none were reused.
+  On the 947k ERB store that added about 40 MB per question on 101 shards and
+  about 5 MB on a single file. Read connections now keep 8.
 - **Fixed: one document write no longer turns off the native search path.**
   Any write marked `<db>.tagidx` and `<db>.tantivy` stale, and only
   `cymatix ingest` rebuilt them, so after a server `/ingest`, MCP ingest,
