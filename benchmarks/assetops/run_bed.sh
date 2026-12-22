@@ -54,6 +54,8 @@ run() {  # name port store shards
   "$PY" benchmarks/bench_shard_recall.py --needles "$WORK/bed/needles.jsonl" \
     --cymatix-url "http://127.0.0.1:$2" --label "assetops_$1" \
     --out "$WORK/receipts/recall_$1.json" | tee "$WORK/receipts/table_$1.txt"
+  "$PY" benchmarks/assetops/score_recall_at.py --needles "$WORK/bed/needles.jsonl" \
+    --url "http://127.0.0.1:$2" --label "$1" --out "$WORK/receipts/recall_at_$1.json"
   stop "$1"
 }
 
