@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: a store whose path contains `#`, `?` or `%xx` could not be read.**
+  Read-only connections are opened as `file:<path>?mode=ro` without escaping
+  the path, so SQLite cut it at `#` or `?` and decoded `%20`, then opened a
+  different file. The store, replicas, launcher snapshots, the launcher's
+  store list, `cymatix diag bed` and the fixture builder now share one
+  escaping helper. Ordinary paths give the same URI as before.
 - **Removed: the Headroom Kompress splice compressors.** The splice stage
   sent any over-budget document to Headroom's Kompress model (or its log,
   diff and code compressors) whenever `headroom-ai` was importable, which

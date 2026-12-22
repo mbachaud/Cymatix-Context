@@ -46,6 +46,7 @@ from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
+from .sqlite_uri import sqlite_ro_uri
 from .retrieval.profiles import (
     RetrievalOverride,
     active_profile,
@@ -1276,7 +1277,7 @@ class KnowledgeStore:
         self._reader_fit_size: Optional[int] = None
         if self.path != ":memory:":
             self._reader = sqlite3.connect(
-                f"file:{self.path}?mode=ro", uri=True,
+                sqlite_ro_uri(self.path), uri=True,
                 check_same_thread=False, timeout=10,
                 isolation_level=None,
             )
@@ -1526,7 +1527,7 @@ class KnowledgeStore:
     def _open_reader_conn(self) -> sqlite3.Connection:
         """One mode=ro autocommit connection, pragmas mirroring _reader."""
         conn = sqlite3.connect(
-            f"file:{self.path}?mode=ro", uri=True,
+            sqlite_ro_uri(self.path), uri=True,
             check_same_thread=False, timeout=10,
             isolation_level=None,
         )

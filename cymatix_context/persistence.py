@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from .sqlite_uri import sqlite_ro_uri
+
 log = logging.getLogger("cymatix.replication")
 
 
@@ -193,7 +195,7 @@ class ReplicationManager:
             if conn is not None:
                 return conn
             conn = sqlite3.connect(
-                f"file:{path}?mode=ro",
+                sqlite_ro_uri(path),
                 uri=True,
                 check_same_thread=False,
             )
