@@ -1011,18 +1011,6 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 "loaded": True,
             })
 
-        try:
-            from ..encoding.headroom_bridge import is_headroom_available
-            if is_headroom_available():
-                components.append({
-                    "name": "headroom",
-                    "kind": "decoder",
-                    "status": active_status,
-                    "loaded": True,
-                })
-        except Exception:
-            pass
-
         return {
             "components": components,
             "count": len(components),

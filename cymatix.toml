@@ -57,7 +57,7 @@ query_decomposition_enabled = false
 # Device picker. "auto" picks best-available (cuda -> rocm -> mps -> cpu).
 # Explicit values fall back loudly to CPU on probe failure; cymatix never
 # blocks on hardware mismatch -- see /health for fallback state.
-# Override one-shot via CYMATIX_DEVICE=cpu env var.
+# Override one-shot via CYMATIX_HARDWARE_DEVICE=cpu env var.
 device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in
@@ -157,7 +157,7 @@ foveated_base_chars = 1000
 # 1000 chars ~ 3000 tokens vs the 7000 budget) and truncated any answer
 # past char 1000 (6/50 SIKE xl needles). Any positive value pins a fixed
 # target; 1000 restores the exact legacy floor. Truncation now keeps
-# query-term lines in both modes (headroom_bridge._query_aware_trim).
+# query-term lines in both modes (splice_trim._query_aware_trim).
 splice_target_chars = 0
 
 [session]
@@ -331,6 +331,7 @@ backend = "cpu"                         # "ollama" (LLM, slow) | "cpu" (fast rul
 tagger_impl = "rules"                   # "rules" (default, fast) | "spacy" (legacy statistical NER)
 defer_indexes = true                    # Defer secondary indexes on bulk multi-file ingests (CYMATIX_DEFER_INDEXES=0 disables)
 build_sidecars_on_ingest = true         # Auto-build <db>.tagidx + <db>.tantivy after ingest when native is installed (CYMATIX_BUILD_SIDECARS=0 disables)
+sidecar_refresh_quiet_s = 30.0          # Server only: rebuild existing sidecars in the background after this many seconds without document writes (0 = never)
 ingest_workers = 0                      # Default multi-file ingest workers: 0 = auto-size from CPU count, 1 = serial
 # legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model
 rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"

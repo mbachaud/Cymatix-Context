@@ -261,11 +261,21 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   0.62). The legacy additive accumulator was removed in 0.14.0 (#593);
   `"additive"` still parses, warns once and runs RRF. Under RRF the abstain gates run ratio-only —
   the absolute floors were calibrated for additive.
-- **Sharded corpora.** The sharded adapter trails the unsharded engine by
-  ~31pp recall@10 on the xl bed (dense recall and co-activation are not yet at
-  parity across shards,
-  [#275](https://github.com/mbachaud/Cymatix-Context/issues/275)). Prefer
-  unsharded for accuracy-sensitive corpora.
+- **Sharded corpora.** On 0.14.0 and earlier, `CYMATIX_USE_SHARDS=1` refuses
+  most queries and skips shards that hold the answer; upgrade.
+  From 0.14.1 a sharded store delivers about as much as a single store on the
+  three beds compared (gold document delivered, sharded against single:
+  CodeRAG docs 221 / 212 of 709, SWE-bench 296 / 286 of 489, CodeRAG
+  solutions 663 / 663; [#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
+  Queries are several times slower: median 433 ms against 69 ms on SWE-bench.
+  It needs the native extension and a current text index on every shard;
+  without them the older, weaker merge runs. The ~31pp recall@10 gap measured
+  earlier on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) has
+  not been re-run. Prefer a single store when query speed matters.
+- **"Too many open files" on a large sharded store (Linux).** An open shard
+  holds about 17 file handles. From 0.14.1 opening the store raises the
+  process's own limit ([#651](https://github.com/mbachaud/Cymatix-Context/pull/651)); if the log
+  warns that it is still too low, raise the system's hard limit (`ulimit -Hn` shows it).
 - **Session delivery elides repeats.** With
   `[budget] session_delivery_enabled = true`, documents already shipped to a
   session are not shipped again — which looks like missing context in a

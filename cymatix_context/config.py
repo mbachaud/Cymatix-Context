@@ -256,7 +256,7 @@ class BudgetConfig:
     # used (12 × 1000 chars ≈ 3000 tokens vs the default 7000). Any
     # positive value pins a fixed target; 1000 restores the exact
     # legacy query-agnostic floor. See context_manager.
-    # _compute_splice_target and encoding/headroom_bridge.
+    # _compute_splice_target and encoding/splice_trim.
     # _query_aware_trim (truncation keeps query-term lines either way).
     splice_target_chars: int = 0
     # -- Issue #207 item 4: budget-tier constants -> knobs (default-inert). -
@@ -355,6 +355,7 @@ class PluginsConfig:
     enabled: bool = True                # False = no discovery at all; nothing is imported.
     disabled: List[str] = field(default_factory=list)  # Plugin names to skip (reported as skipped, never imported past discovery).
     dir: str = ""                       # Plugin directory override. "" = <user data dir>/cymatix/plugins.
+    account_base: str = "https://cymatix.tech"  # Account service for the launcher's Plugins page: optional sign-in, plugin catalog and bundle downloads. https only (plain http only to localhost). Core never calls it unless the Plugins page is used.
 
 
 @dataclass
@@ -456,6 +457,11 @@ class IngestionConfig:
     # without the native extension or on :memory: stores.
     # CYMATIX_BUILD_SIDECARS=0 disables.
     build_sidecars_on_ingest: bool = True
+    # The server rebuilds sidecars that already exist (it never creates one)
+    # in a background thread after the store has had no document writes for
+    # this many seconds. 0 = never; build_sidecars_on_ingest = false also
+    # turns it off.
+    sidecar_refresh_quiet_s: float = 30.0
     # Default worker count for multi-file `cymatix ingest`: 0 = auto-size
     # from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers.
     # Single-file ingests always stay in-process.
@@ -587,7 +593,7 @@ class SessionConfig:
 
     See docs/future/STATISTICAL_FUSION.md §C2 for the CWoLa framework.
     """
-    default_party_id: str = "default"         # Used when the request omits party_id
+    default_party_id: str = "default"         # Party of an anonymous request that omits party_id ("default" = local device party)
     synthetic_session_window_s: int = 300     # 5 min — close-in-time same-IP requests become one session
     synthetic_session_enabled: bool = True    # Flip to false to preserve prior "NULL = all A" behavior
 
@@ -1743,6 +1749,18 @@ def _apply_ingestion_env_overrides(ing: IngestionConfig) -> None:
         )
 
 
+def _apply_party_env(cfg: CymatixConfig) -> None:
+    """``CYMATIX_PARTY_ID`` sets ``[session] default_party_id`` (env > toml).
+
+    Documented as the preferred way to set it; read here since 2026-12-21
+    (#646). Called from ``_apply_env_overrides`` and again after the
+    ``[session]`` table is parsed, which happens later in ``load_config``.
+    """
+    party_id_env = (os.environ.get("CYMATIX_PARTY_ID") or "").strip()
+    if party_id_env:
+        cfg.session.default_party_id = party_id_env
+
+
 def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
     """Apply CYMATIX_* env overrides to *cfg* in place and return it.
 
@@ -1769,6 +1787,8 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
             )
     elif genome_path_alias:
         cfg.genome.path = genome_path_alias
+
+    _apply_party_env(cfg)
 
     # Server env overrides — lets launchers/profiles redirect Cymatix to a
     # different chat upstream without rewriting cymatix.toml on disk.
@@ -2013,6 +2033,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             enabled=bool(pl.get("enabled", d.enabled)),
             disabled=[str(n) for n in pl.get("disabled", d.disabled)],
             dir=str(pl.get("dir", d.dir)),
+            account_base=str(pl.get("account_base", d.account_base)),
         )
 
     if "lanes" in raw:
@@ -2066,6 +2087,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             defer_indexes=bool(i.get("defer_indexes", cfg.ingestion.defer_indexes)),
             build_sidecars_on_ingest=bool(
                 i.get("build_sidecars_on_ingest", cfg.ingestion.build_sidecars_on_ingest)
+            ),
+            sidecar_refresh_quiet_s=float(
+                i.get("sidecar_refresh_quiet_s", cfg.ingestion.sidecar_refresh_quiet_s)
             ),
             ingest_workers=int(i.get("ingest_workers", cfg.ingestion.ingest_workers)),
             # Removed knob (#593): parsed so old configs load; warns, ignored.
@@ -2292,6 +2316,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             synthetic_session_window_s=int(s.get("synthetic_session_window_s", cfg.session.synthetic_session_window_s)),
             synthetic_session_enabled=bool(s.get("synthetic_session_enabled", cfg.session.synthetic_session_enabled)),
         )
+        _apply_party_env(cfg)
 
     # PLR — stacked-classifier query-confidence head (dark by default)
     if "plr" in raw:

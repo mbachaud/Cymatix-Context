@@ -428,7 +428,15 @@ class TestMcpHttpNonLoopbackGuard:
         assert called["host"] == "0.0.0.0"
         assert called["port"] == 11441
 
-        # Forward auth also unlocks non-loopback bind without a static shared token.
+        # Forward auth also unlocks non-loopback bind without a static shared token,
+        # once the upstream is shown to reject unauthenticated requests (#618).
+        import io
+        import urllib.error
+
+        def _upstream_401(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, io.BytesIO(b""))
+
+        monkeypatch.setattr(mcp_server.urllib.request, "urlopen", _upstream_401)
         monkeypatch.delenv("CYMATIX_MCP_HTTP_TOKEN", raising=False)
         monkeypatch.setenv("CYMATIX_MCP_FORWARD_AUTH", "1")
         mcp_server.serve_http(11442, host="0.0.0.0")

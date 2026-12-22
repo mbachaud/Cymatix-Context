@@ -1707,6 +1707,116 @@ body.rail-collapsed .desktop-rail__body {
 }
 
 
+/* ── Plugins tab ──────────────────────────────────────────────────── */
+
+#plugins-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+
+/* .panel spans 6 of the dashboard's 12 columns; this view is one column. */
+#plugins-view > .panel {
+  grid-column: 1 / -1;
+}
+
+/* ID selectors: the panel and Simple-mode rules set `display` with enough
+   specificity to beat the UA's `[hidden] { display: none }`. #panels is
+   hidden while the Benchmark or Plugins tab shows its own view. */
+#panels[hidden],
+#plugins-view[hidden],
+#plugins-view [hidden] {
+  display: none;
+}
+
+.plugins-restart {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.plugins-restart p {
+  margin: 0;
+}
+
+.plugins-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.plugins-row:first-child {
+  border-top: 0;
+}
+
+.plugins-row p {
+  margin: 4px 0;
+}
+
+.plugins-row__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugins-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-elevated);
+  color: var(--color-muted);
+}
+
+.plugins-badge--loaded {
+  color: var(--color-success);
+  background: var(--color-success-soft);
+}
+
+.plugins-badge--disabled,
+.plugins-badge--skipped {
+  color: var(--color-warn);
+  background: var(--color-warn-soft);
+}
+
+.plugins-badge--pending {
+  color: var(--color-accent-strong);
+  background: var(--color-accent-soft);
+}
+
+.plugins-pending {
+  color: var(--color-accent-strong);
+}
+
+.plugins-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.plugins-actions a.btn {
+  text-decoration: none;
+}
+
+.plugins-code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xl);
+  letter-spacing: 0.12em;
+}
+
+.plugins-refresh {
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.plugins-hint,
+.plugins-status {
+  font-size: var(--fs-sm);
+}
+
 /* ── EnterpriseRAG-Bench Harness tab ──────────────────────────────── */
 
 .bench-view {

@@ -185,9 +185,9 @@ Step 3 — Scoring (dimension fusion)
     D3 Source: authority bonus for fleet/skills/* sources
     Top-12 selected (budget.max_genes_per_turn)
 
-Step 4 — Compression (Headroom)
-    Document "auth.py chunk 1" (3200 chars) → Kompress → 980 chars
-    Document "redis session mgr" (2100 chars) → Kompress → 720 chars
+Step 4 — Splice (query-aware trim)
+    Document "auth.py chunk 1" (3200 chars) → trim → 980 chars
+    Document "redis session mgr" (2100 chars) → trim → 720 chars
     ...
 
 Step 5 — Assembly
@@ -288,14 +288,14 @@ genome.db (SQLite)
 │                          │                                    │
 │                          ▼                                    │
 │  ┌─────────────────────────────────────────────────────────┐  │
-│  │                  HEADROOM                               │  │
+│  │                  SPLICE                                 │  │
 │  │                                                         │  │
-│  │  Compress ── Kompress (ModernBERT) for prose + code     │  │
-│  │              LogCompressor for build/test output        │  │
-│  │              DiffCompressor for patches                 │  │
-│  │              Target: ~1000 chars per document           │  │
+│  │  Trim ── query-aware prefix cut per document            │  │
+│  │          rescues lines that hold query terms            │  │
+│  │          target sized from the expression budget        │  │
 │  │                                                         │  │
-│  │  ALL CPU. No LLM calls.                                 │  │
+│  │                                                         │  │
+│  │  ALL CPU. No model calls.                               │  │
 │  └─────────────────────────────────────────────────────────┘  │
 │                          │                                    │
 │                          ▼                                    │

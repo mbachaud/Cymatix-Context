@@ -151,7 +151,9 @@ def boost_scores(
     """
     if not query_terms:
         return 0
-    terms_lower = list({t.lower() for t in query_terms if t and len(t) >= 2})
+    # dict.fromkeys, not a set: the cap below must cut the same terms in every
+    # process. A set's order follows PYTHONHASHSEED.
+    terms_lower = list(dict.fromkeys(t.lower() for t in query_terms if t and len(t) >= 2))
     if not terms_lower:
         return 0
 

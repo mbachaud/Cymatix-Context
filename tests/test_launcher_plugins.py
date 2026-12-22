@@ -77,13 +77,13 @@ def parts():
     return store, sup, collector
 
 
-def _client(parts, plugins=None, services=None, **kw):
+def _client(parts, plugins=None, services=None, peer="127.0.0.1", **kw):
     store, sup, collector = parts
     app = create_app(
         store=store, supervisor=sup, collector=collector,
         plugins=plugins, plugin_services=services, **kw,
     )
-    return TestClient(app)
+    return TestClient(app, client=(peer, 50000))
 
 
 def test_api_plugins_lists_menu_and_status(parts):
@@ -353,6 +353,53 @@ def test_panels_only_rendered_for_loopback_host(parts):
     assert "hello demo" not in bad.text
     assert "plugin-demo-demo-panel" not in root_bad.text
     assert "plugin-demo-demo-panel" in good.text
+
+
+# The Host header is the caller's claim; the peer address is not. A remote
+# client of a non-loopback --host can send "Host: localhost".
+REMOTE_PEERS = ["192.168.1.50", "::ffff:192.168.1.50", "fe80::1", "testclient", ""]
+
+
+@pytest.mark.parametrize("peer", REMOTE_PEERS)
+@pytest.mark.parametrize("method,path", [
+    ("GET", "/api/plugins"),
+    ("GET", "/api/plugins/demo/ping"),
+    ("POST", "/api/plugins/demo/echo"),
+    ("POST", "/api/plugins/demo/actions/connect"),
+])
+def test_remote_peer_with_loopback_host_refused(parts, peer, method, path):
+    obj = FakePlugin()
+    with _client(parts, [_loaded(obj)], peer=peer) as c:
+        r = c.request(method, path, headers={"Host": "localhost", "X-Cymatix-Action": "1"})
+    assert r.status_code == 403
+    assert r.json() == {"error": "non-loopback client"}
+    assert obj.actions == []
+
+
+def test_panels_not_rendered_for_remote_peer(parts):
+    with _client(parts, [_loaded()], peer="192.168.1.50") as c:
+        for path in ("/api/state/panels", "/"):
+            r = c.get(path, headers={"Host": "localhost"})
+            assert r.status_code == 200  # the core dashboard still serves
+            assert "plugin-demo-demo-panel" not in r.text
+            assert "hello demo" not in r.text
+
+
+@pytest.mark.parametrize("peer", ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"])
+def test_loopback_peer_spellings_accepted(parts, peer):
+    with _client(parts, [_loaded()], peer=peer) as c:
+        assert c.get("/api/plugins", headers=LOOPBACK).status_code == 200
+        assert c.post("/api/plugins/demo/echo", headers=ACTION).status_code == 200
+
+
+def test_launcher_token_does_not_replace_the_peer_check(parts):
+    auth = {**ACTION, "Authorization": "Bearer s3cret"}
+    with _client(parts, [_loaded()], peer="192.168.1.50", token="s3cret") as c:
+        assert c.get("/api/plugins", headers=LOOPBACK).status_code == 401
+        assert c.get("/api/plugins", headers=auth).status_code == 403
+    with _client(parts, [_loaded()], token="s3cret") as c:
+        assert c.get("/api/plugins", headers=LOOPBACK).status_code == 401
+        assert c.get("/api/plugins", headers=auth).status_code == 200
 
 
 def test_panel_title_failure_contained(parts):

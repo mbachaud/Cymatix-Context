@@ -229,7 +229,7 @@ the dataclass.
 | `foveated_alpha` | `float` | `1.0` | Power-law exponent for c_i = max(c_min, c_max · i^(-α)). α=0.5 = gentle decay, α=1.0 = harmonic-ish, α=2.0 = aggressive top-bias. |
 | `foveated_c_min` | `float` | `0.15` | Rank-N floor compression ratio. Pinned at 0.15 by spec §4.1. |
 | `foveated_base_chars` | `int` | `1000` | Per-document char-budget multiplier. Each document's target_chars = int(c_i · foveated_base_chars). Default 1000 matches the current uniform behavior at c_i = 1.0. The Step 4 compression loop in context_manager.py uses 1000 today; keeping this configurable lets bench cells (and a future on-by-default ship) tune the top-1 ceiling without touching code. |
-| `splice_target_chars` | `int` | `0` | Splice-floor fix (J-space council kill-switch #1, 2026-07-06). Per-document char target for the Step-4 splice loop (non-foveated path). 0 (default) = budget-proportional auto: int(expression_tokens · 4 chars/token · 0.9) // n_candidates, floored at the legacy 1000 — so no document ever gets less room than the old uniform cap, and the expression budget is actually used (12 × 1000 chars ≈ 3000 tokens vs the default 7000). Any positive value pins a fixed target; 1000 restores the exact legacy query-agnostic floor. See context_manager. _compute_splice_target and encoding/headroom_bridge. _query_aware_trim (truncation keeps query-term lines either way). |
+| `splice_target_chars` | `int` | `0` | Splice-floor fix (J-space council kill-switch #1, 2026-07-06). Per-document char target for the Step-4 splice loop (non-foveated path). 0 (default) = budget-proportional auto: int(expression_tokens · 4 chars/token · 0.9) // n_candidates, floored at the legacy 1000 — so no document ever gets less room than the old uniform cap, and the expression budget is actually used (12 × 1000 chars ≈ 3000 tokens vs the default 7000). Any positive value pins a fixed target; 1000 restores the exact legacy query-agnostic floor. See context_manager. _compute_splice_target and encoding/splice_trim. _query_aware_trim (truncation keeps query-term lines either way). |
 | `tier_tight_ratio` | `float` | `3.0` | Issue #207 item 4: top/mean ratio at-or-above which retrieval enters TIGHT tier (top 3 docs). Prior literal 3.0 in pipeline/tier_logic.py. |
 | `tier_focused_ratio` | `float` | `1.8` | Issue #207 item 4: top/mean ratio at-or-above which retrieval enters FOCUSED tier (top 6 docs). Prior literal 1.8 in pipeline/tier_logic.py. |
 | `tier_hard_floor_frac` | `float` | `0.15` | Issue #207 item 4: score-gate hard floor — drop candidates scoring below this fraction of the top score (they move to the shadow pool at 0.5x weight). Prior literal 0.15 in pipeline/tier_logic.py. |
@@ -317,7 +317,7 @@ Fixed 2026-04-13. See `cwola.py` and
 <!-- BEGIN GENERATED: config-tables:session -->
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `default_party_id` | `str` | `"default"` | Used when the request omits party_id |
+| `default_party_id` | `str` | `"default"` | Party of an anonymous request that omits party_id ("default" = local device party) |
 | `synthetic_session_window_s` | `int` | `300` | 5 min — close-in-time same-IP requests become one session |
 | `synthetic_session_enabled` | `bool` | `true` | Flip to false to preserve prior "NULL = all A" behavior |
 <!-- END GENERATED -->
@@ -648,6 +648,7 @@ section.
 | `tagger_impl` | `str` | `"rules"` | "rules" \| "spacy" |
 | `defer_indexes` | `bool` | `true` | Defer non-essential secondary SQLite indexes (storage/bulk.py) during bulk multi-file ingests and rebuild once at the end (~2.75x faster writer at depth). CYMATIX_DEFER_INDEXES=0 disables. |
 | `build_sidecars_on_ingest` | `bool` | `true` | Auto-build native Rust sidecars (<db>.tagidx + <db>.tantivy) after CLI/bulk ingest when cymatix_native is available. Gracefully no-ops without the native extension or on :memory: stores. CYMATIX_BUILD_SIDECARS=0 disables. |
+| `sidecar_refresh_quiet_s` | `float` | `30.0` | The server rebuilds sidecars that already exist (it never creates one) in a background thread after the store has had no document writes for this many seconds. 0 = never; build_sidecars_on_ingest = false also turns it off. |
 | `ingest_workers` | `int` | `0` | Default worker count for multi-file `cymatix ingest`: 0 = auto-size from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers. Single-file ingests always stay in-process. |
 | `splade_enabled` | `bool` | `false` | REMOVED (#593): SPLADE sparse expansion (ingest-time index and the query-time tier) is gone (default off since 2026-08-16; n=469 receipts measured it null-to-negative, docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md). Still parsed so old configs load; true warns once that it is ignored. The SPLADE tuning knobs were deleted outright. Last tree with them: tag tombstone/encoders-v0.13.1. |
 | `rerank_model` | `str` | `"cross-encoder/ms-marco-MiniLM-L-6-v2"` | legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model. Default aligned with shipped cymatix.toml (2026-06-12 default-honesty pass) |
@@ -1577,6 +1578,7 @@ the process; it never affects core.
 | `enabled` | `bool` | `true` | False = no discovery at all; nothing is imported. |
 | `disabled` | `List[str]` | `[]` | Plugin names to skip (reported as skipped, never imported past discovery). |
 | `dir` | `str` | `""` | Plugin directory override. "" = <user data dir>/cymatix/plugins. |
+| `account_base` | `str` | `"https://cymatix.tech"` | Account service for the launcher's Plugins page: optional sign-in, plugin catalog and bundle downloads. https only (plain http only to localhost). Core never calls it unless the Plugins page is used. |
 <!-- END GENERATED -->
 
 **Example.**
@@ -1679,11 +1681,15 @@ priority order (highest priority wins):
    - `CYMATIX_SERVER_UPSTREAM_TIMEOUT` — overrides `[server]
      upstream_timeout` (float, ignored on parse error with a
      `WARNING`). Read in `cymatix_context/config.py:618-625`.
-   - `CYMATIX_DEVICE` — one-shot device pin. Consumed by
-     `hardware.init_from_config()`, not the TOML loader directly.
-   - `CYMATIX_PARTY_ID` — preferred override for `[session]
-     default_party_id` (consumed by request-handling code, not the
-     loader).
+   - `CYMATIX_HARDWARE_DEVICE` — one-shot device pin
+     (`auto`/`cuda`/`rocm`/`mps`/`cpu`). Consumed by
+     `hardware.init_from_config()`, not the TOML loader directly. The
+     legacy `CYMATIX_DEVICE` still pins the device when its value is one
+     of those names; any other value is a party name.
+   - `CYMATIX_PARTY_ID` — overrides `[session] default_party_id`
+     (env > toml), and is the first source of the party name for
+     attribution (then `CYMATIX_DEVICE` unless it holds a device name,
+     then `CYMATIX_PARTY`, then the hostname).
    - `CYMATIX_USE_SHARDS` — sharded vs monolithic knowledge store routing.
    - `CYMATIX_FILENAME_ANCHOR_ENABLED` — one-shot override for
      `[retrieval] filename_anchor_enabled`.
@@ -1809,7 +1815,7 @@ query_decomposition_enabled = false
 # Device picker. "auto" picks best-available (cuda -> rocm -> mps -> cpu).
 # Explicit values fall back loudly to CPU on probe failure; cymatix never
 # blocks on hardware mismatch -- see /health for fallback state.
-# Override one-shot via CYMATIX_DEVICE=cpu env var.
+# Override one-shot via CYMATIX_HARDWARE_DEVICE=cpu env var.
 device = "auto"        # auto | cuda | rocm | mps | cpu
 
 # Batch-size policy. "auto" consults the VRAM/RAM-aware table in

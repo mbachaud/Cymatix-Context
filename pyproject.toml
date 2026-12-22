@@ -17,7 +17,7 @@ exclude = [
 
 [project]
 name = "cymatix-context"
-version = "0.14.0"
+version = "0.14.1"
 description = "Same query, same answer: deterministic RAG for agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -103,18 +103,23 @@ otel = [
     "opentelemetry-instrumentation-fastapi>=0.48b0",
 ]
 # Signature verification for plugins loaded from the plugin directory.
-plugins = ["cryptography>=42", "platformdirs>=4.0"]
-launcher = ["jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0", "cryptography>=42"]
+# keyring holds the optional Cymatix account token for the Plugins page
+# (OS keyring only; without it, sign-in is unavailable and core still works).
+plugins = ["cryptography>=42", "platformdirs>=4.0", "keyring>=24"]
+launcher = [
+    "jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0", "cryptography>=42",
+    "keyring>=24",
+]
 launcher-native = [
     "jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0", "cryptography>=42",
-    "pywebview>=5.0",
+    "keyring>=24", "pywebview>=5.0",
 ]
 # pystray is LGPL-3. It is a runtime-only optional dep that the user
 # installs explicitly; the cymatix-context wheel itself does not bundle
 # pystray, so the core package stays Apache-2.0-clean.
 launcher-tray = [
     "jinja2>=3.1", "psutil>=5.9", "platformdirs>=4.0", "py-cpuinfo>=9.0",
-    "pystray>=0.19", "Pillow>=10", "cryptography>=42",
+    "pystray>=0.19", "Pillow>=10", "cryptography>=42", "keyring>=24",
     "pywin32>=306; sys_platform == 'win32'",
 ]
 ast = [
@@ -128,8 +133,11 @@ scorerift = ["scorerift"]
 # Packet trace export (#493 phase 5): optional Parquet output and schema
 # validation. `cymatix trace export` itself needs neither.
 trace-export = ["datasets", "pyarrow", "jsonschema>=4"]
-# CPU-resident semantic compression for gene content. Headroom by Tejas Chopra
-# (https://github.com/chopratejas/headroom, Apache-2.0). See NOTICE.
+# Headroom by Tejas Chopra (https://github.com/chopratejas/headroom,
+# Apache-2.0), for the launcher's optional Headroom proxy ([headroom]), which
+# runs `python -m headroom.cli proxy` in this environment. Retrieval no longer
+# uses it: the Kompress splice compressors were removed and the splice stage
+# always runs the model-free trim (encoding/splice_trim.py). See NOTICE.
 codec = ["headroom-ai[proxy,code]>=0.5.21"]
 dev = [
     "pytest",
@@ -162,6 +170,7 @@ all = [
     "jinja2>=3.1",
     "psutil>=5.9",
     "platformdirs>=4.0",
+    "keyring>=24",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
     "tree-sitter-rust>=0.23",
