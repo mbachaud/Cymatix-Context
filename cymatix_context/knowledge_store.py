@@ -2638,9 +2638,9 @@ class KnowledgeStore:
             return None
         _nt = self._native_scan_target()
         if _nt is not None:
-            _tdir = self._tantivy_dir_if_fresh(_nt[0])
-            if _tdir is not None:
-                hits = _native.bm25_search(_tdir, bm25_terms, size, **self._tantivy_boost_kwargs())
+            _tsrc = self._tantivy_source(_nt[0])
+            if _tsrc is not None:
+                hits = self._tantivy_search(_tsrc, bm25_terms, size)
                 if hits:
                     return {gid for gid, _ in hits}
                 if hits is not None:
@@ -2912,8 +2912,8 @@ class KnowledgeStore:
 
         Sidecars built by ``storage.sidecars.build_bm25_index`` carry a
         ``.cymatix_gen`` stamp matching ``tagidx_state(gen, dirty=0)``; any
-        subsequent write flips ``dirty = 1`` via SQLite triggers and queries
-        fall back to live SQLite FTS5 until the sidecar is rebuilt. Legacy
+        subsequent write flips ``dirty = 1`` via SQLite triggers, and
+        ``_tantivy_source`` then adds the overlay of changed documents. Legacy
         unstamped sidecar directories remain usable as-is.
         """
         if os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() in ("0", "false", "off", "no"):
@@ -2946,7 +2946,133 @@ class KnowledgeStore:
             cur_gen, cur_dirty = int(row[0]), int(row[1])
         if cur_dirty != 0 or cur_gen != stamped_gen:
             return None
+        # In-place text updates are logged without marking the tag index dirty.
+        if self._sidecar_delta_seq(stamped_gen)[1] > 0:
+            return None
+        self._tantivy_reopen_if_new(tdir, stamped_gen)
         return tdir
+
+    def _tantivy_reopen_if_new(self, tdir: str, gen: int) -> None:
+        """Drop cached readers when the directory holds another build.
+
+        A build in this process drops them itself; one by another process
+        (``cymatix ingest``) would otherwise leave us reading the old index.
+        """
+        if self.__dict__.get("_tantivy_open_gen") != (tdir, gen):
+            _native.clear_bm25_pool(tdir)
+            self._tantivy_open_gen = (tdir, gen)
+
+    def _sidecar_delta_seq(self, gen: int) -> Tuple[int, int]:
+        """``(tracked_from, newest log seq at gen or later)`` (0 = none).
+
+        ``tracked_from`` is -1 on a store without the change log. The log is
+        append-only and ``gen`` never decreases, so the last row decides.
+        """
+        try:
+            row = self.read_conn.execute(
+                "SELECT s.tracked_from, d.gen, d.seq FROM sidecar_delta_state s "
+                "LEFT JOIN (SELECT gen, seq FROM sidecar_delta ORDER BY seq DESC LIMIT 1) d "
+                "WHERE s.id = 0"
+            ).fetchone()
+        except sqlite3.Error:
+            return -1, 0
+        if row is None:
+            return -1, 0
+        seq = int(row[2]) if row[1] is not None and int(row[1]) >= gen else 0
+        return int(row[0]), seq
+
+    def _tantivy_source(
+        self,
+        db_path: str,
+        key: Optional[Tuple[int, ...]] = None,
+    ) -> Optional[Tuple[str, Any]]:
+        """``(dir, overlay or None)`` to search BM25 with, or None for FTS5.
+
+        A fresh sidecar is searched alone. After writes the same sidecar is
+        searched with a ``Bm25Overlay`` of the documents changed since its
+        build (``sidecar_delta``), so one write no longer sends every query to
+        FTS5. None when the changes are not all known, or there are more than
+        ``OVERLAY_MAX_DOCS``.
+        """
+        tdir = self._tantivy_dir_if_fresh(db_path, key)
+        if tdir is not None:
+            return tdir, None
+        if os.environ.get("CYMATIX_TANTIVY", "1").strip().lower() in ("0", "false", "off", "no"):
+            return None
+        if not _native.has("Bm25Overlay"):
+            return None
+        tdir = f"{db_path}.tantivy"
+        try:
+            with open(os.path.join(tdir, ".cymatix_gen"), encoding="utf-8") as fh:
+                gen = int(fh.read().strip())
+        except (OSError, ValueError):
+            return None
+        tracked_from, seq = self._sidecar_delta_seq(gen)
+        if gen <= 0 or tracked_from < 0 or gen < tracked_from:
+            return None
+        self._tantivy_reopen_if_new(tdir, gen)
+        if seq == 0:  # only tag rows changed: the BM25 text is current
+            return tdir, None
+        try:
+            overlay = self._tantivy_overlay_at(tdir, gen, seq)
+        except Exception:  # noqa: BLE001 - FTS5 still answers the query
+            log.warning("BM25 overlay failed; using FTS5", exc_info=True)
+            self.__dict__.pop("_tantivy_overlay", None)
+            return None
+        return None if overlay is None else (tdir, overlay)
+
+    def _tantivy_overlay_at(self, tdir: str, gen: int, seq: int) -> Any:
+        """The overlay for index build ``gen``, caught up to log row ``seq``."""
+        from .storage import sidecars as _sc
+        lock = self.__dict__.setdefault("_tantivy_overlay_lock", threading.Lock())
+        with lock:
+            cached = self.__dict__.get("_tantivy_overlay")
+            if cached is not None and cached[:2] == (tdir, gen):
+                overlay, done = cached[2], cached[3]
+            else:
+                overlay, done = None, 0
+            if overlay is not None and done >= seq:
+                return overlay
+            conn = self.read_conn
+            changed = [r[0] for r in conn.execute(
+                "SELECT DISTINCT gene_id FROM sidecar_delta WHERE gen >= ? AND seq > ? "
+                "AND seq <= ? LIMIT ?",
+                (gen, done, seq, _sc.OVERLAY_MAX_DOCS + 1),
+            ).fetchall()]
+            if len(changed) > _sc.OVERLAY_MAX_DOCS or (
+                    overlay is not None
+                    and len(overlay) + len(changed) > _sc.OVERLAY_MAX_DOCS
+                    and conn.execute(
+                        "SELECT COUNT(*) FROM (SELECT DISTINCT gene_id FROM sidecar_delta "
+                        "WHERE gen >= ? LIMIT ?)",
+                        (gen, _sc.OVERLAY_MAX_DOCS + 1)).fetchone()[0] > _sc.OVERLAY_MAX_DOCS):
+                return None
+            if overlay is None:
+                overlay = _native.new_bm25_overlay(tdir)
+            docs: List[Tuple[str, str, str, str]] = []
+            for i in range(0, len(changed), _IN_BATCH_SIZE):
+                batch = changed[i:i + _IN_BATCH_SIZE]
+                docs.extend(tuple(r) for r in conn.execute(
+                    "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), "
+                    "COALESCE(source_id, '') FROM genes "
+                    f"WHERE gene_id IN ({','.join('?' * len(batch))})", batch,
+                ).fetchall())
+            overlay.apply(changed, docs)
+            self._tantivy_overlay = (tdir, gen, overlay, seq)
+            return overlay
+
+    def _tantivy_search(
+        self, source: Tuple[str, Any], terms: List[str], limit: int,
+    ) -> Optional[List[Tuple[str, float]]]:
+        """``[(gene_id, -score)]`` from a ``_tantivy_source``; None = use FTS5."""
+        tdir, overlay = source
+        if overlay is None:
+            return _native.bm25_search(tdir, terms, limit, **self._tantivy_boost_kwargs())
+        try:
+            return overlay.search(list(terms), int(limit), **self._tantivy_boost_kwargs())
+        except Exception:  # noqa: BLE001 - FTS5 still answers the query
+            log.warning("BM25 overlay search failed; using FTS5", exc_info=True)
+            return None
 
     def _tag_clean_key(self) -> Optional[Tuple[int, int, int, int]]:
         """Current snapshot key, or None when it cannot be read (caller falls back)."""
@@ -3703,8 +3829,8 @@ class KnowledgeStore:
                 for r in conn_getter().execute(sql, params).fetchall()
             ]
 
-        _tantivy_dir: Optional[str] = (
-            self._tantivy_dir_if_fresh(_native_target[0], _tag_key)
+        _tantivy_src: Optional[Tuple[str, Any]] = (
+            self._tantivy_source(_native_target[0], _tag_key)
             if (_native_target is not None and not (_rescue_triggered and _rescue_fts5_fallback))
             else None
         )
@@ -3721,11 +3847,11 @@ class KnowledgeStore:
             _filing_scope_ids = resolve_filing_scope_gene_ids(self, query_text)
 
         def _run_fts_fetch(conn):
-            if _tantivy_dir is not None:
+            if _tantivy_src is not None:
                 _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
                 if _filing_scope_ids is not None:
                     _fetch_n = max(_fetch_n, 2000)
-                hits = _native.bm25_search(_tantivy_dir, _fts_terms, _fetch_n, **self._tantivy_boost_kwargs())
+                hits = self._tantivy_search(_tantivy_src, _fts_terms, _fetch_n)
                 if hits is not None:
                     if _filing_scope_ids is not None:
                         _scoped_hits = [(g, s) for g, s in hits if g in _filing_scope_ids]
@@ -6448,6 +6574,7 @@ class KnowledgeStore:
         # it can be deleted or replaced after close (Windows refuses while open).
         try:
             _native.clear_scan_pool(self.path)
+            self.__dict__.pop("_tantivy_overlay", None)
             _native.clear_bm25_pool(f"{self.path}.tantivy")
             _native.tagidx_release(f"{self.path}.tagidx")
         except Exception:

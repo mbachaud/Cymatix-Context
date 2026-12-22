@@ -178,6 +178,17 @@ def create_app(
             log.warning("sync worker setup failed; continuing without sync",
                         exc_info=True)
 
+    # Background rebuild of existing .tagidx / .tantivy sidecars after writes.
+    sidecar_refresher = None
+    if (config.ingestion.build_sidecars_on_ingest
+            and config.ingestion.sidecar_refresh_quiet_s > 0):
+        from ..storage.sidecar_refresh import SidecarRefresher
+        sidecar_refresher = SidecarRefresher(
+            lambda: cymatix.genome,
+            quiet_s=config.ingestion.sidecar_refresh_quiet_s,
+            tantivy_schema=config.retrieval.tantivy_schema,
+        )
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         """
@@ -209,6 +220,8 @@ def create_app(
             asyncio.create_task(_background_sync(sync_worker))
             if sync_worker is not None else None
         )
+        if sidecar_refresher is not None:
+            sidecar_refresher.start()
 
         # Vault export -- opt-in, off if config.vault.enabled=false.
         try:
@@ -217,6 +230,8 @@ def create_app(
             log.warning("vault.start failed; continuing without vault", exc_info=True)
 
         yield
+        if sidecar_refresher is not None:
+            sidecar_refresher.stop()
         task.cancel()
         sweep_task.cancel()
         wal_gauge_task.cancel()
@@ -307,6 +322,7 @@ def create_app(
 
     from .routes_sync import setup_sync_routes
     app.state.sync_worker = sync_worker
+    app.state.sidecar_refresher = sidecar_refresher
     setup_sync_routes(app, config=config, worker=sync_worker)
 
     app.state.security = security_runtime

@@ -331,6 +331,7 @@ backend = "cpu"                         # "ollama" (LLM, slow) | "cpu" (fast rul
 tagger_impl = "rules"                   # "rules" (default, fast) | "spacy" (legacy statistical NER)
 defer_indexes = true                    # Defer secondary indexes on bulk multi-file ingests (CYMATIX_DEFER_INDEXES=0 disables)
 build_sidecars_on_ingest = true         # Auto-build <db>.tagidx + <db>.tantivy after ingest when native is installed (CYMATIX_BUILD_SIDECARS=0 disables)
+sidecar_refresh_quiet_s = 30.0          # Server only: rebuild existing sidecars in the background after this many seconds without document writes (0 = never)
 ingest_workers = 0                      # Default multi-file ingest workers: 0 = auto-size from CPU count, 1 = serial
 # legacy: feeds DeBERTaRibosome only; the retrieval cross-encoder reads [retrieval] rerank_model
 rerank_model = "cross-encoder/ms-marco-MiniLM-L-6-v2"
