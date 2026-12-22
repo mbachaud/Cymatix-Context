@@ -783,13 +783,16 @@ def test_route_tiebreak_by_shard_name_ascending(tmp_path):
     root = tmp_path
     main_path = str(root / "main.db")
 
-    # Three shards each with exactly one fingerprint mentioning "auth".
+    # Three shards each with exactly one document mentioning "auth".
     # All hit counts will be tied at 1, so the only differentiator is the
     # ORDER BY tie-breaker.
     main = open_main_db(main_path)
     init_main_db(main)
     for name in ["shard_z", "shard_a", "shard_m"]:
         path = str(root / f"{name}.db")
+        g = Genome(path)
+        g.upsert_gene(_mk_gene(f"auth notes {name}", ["auth"], [], f"/{name}/doc.md"), apply_gate=False)
+        g.close()
         register_shard(main, name, "reference", path, gene_count=1)
         upsert_fingerprint(
             main, gene_id=f"gid_{name}", shard_name=name,
@@ -867,7 +870,7 @@ def coactivation_setup():
         co-resident with its SOURCE doc, exactly as the ingest pipeline
         records it.
     Shard B (participant): the README doc for the same project, whose
-        body does NOT mention the query terms, plus an unrelated auth
+        body, tags and path do NOT mention the query terms, plus an unrelated auth
         doc so the router fans out to more than one shard (keeps the
         IDF-correction path live).
 
@@ -894,7 +897,7 @@ def coactivation_setup():
         "and its public API surface for downstream consumers.",
         domains=["overview"],
         entities=["graphics"],
-        source="/proj/widget/README.md",
+        source="/proj/docs/README.md",
     )
     auth = _mk_gene(
         "Auth module. JWT sessions expire every 15 minutes.",
@@ -939,7 +942,7 @@ def coactivation_setup():
     )
     upsert_fingerprint(
         main, gene_id=readme_id, shard_name="shard_b",
-        source_id="/proj/widget/README.md",
+        source_id="/proj/docs/README.md",
         domains_json=_json.dumps(["overview"]),
         entities_json=_json.dumps(["graphics"]),
         key_values_json="[]",

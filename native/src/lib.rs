@@ -595,6 +595,24 @@ mod py {
         res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
     }
 
+    /// Search several indexes with their combined statistics; see
+    /// `bm25::search_shards`. One hit list per index, in input order.
+    #[pyfunction]
+    #[pyo3(signature = (index_dirs, terms, limit, exact_boost=1.0, stem_boost=1.0, meta_boost=1.0))]
+    fn bm25_search_shards(
+        py: Python<'_>,
+        index_dirs: Vec<String>,
+        terms: Vec<String>,
+        limit: usize,
+        exact_boost: f32,
+        stem_boost: f32,
+        meta_boost: f32,
+    ) -> PyResult<Vec<Vec<(String, f64)>>> {
+        let boosts = crate::bm25::Boosts { exact: exact_boost, stem: stem_boost, meta: meta_boost };
+        py.detach(|| crate::bm25::search_shards(&index_dirs, &terms, limit, boosts))
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    }
+
     /// Drop cached Tantivy readers: one index_dir, or all with `None`.
     #[pyfunction]
     #[pyo3(signature = (index_dir=None))]
@@ -613,6 +631,7 @@ mod py {
         m.add_function(wrap_pyfunction!(tag_exact_and_lex_scan, m)?)?;
         m.add_function(wrap_pyfunction!(bm25_build_from_sqlite, m)?)?;
         m.add_function(wrap_pyfunction!(bm25_search, m)?)?;
+        m.add_function(wrap_pyfunction!(bm25_search_shards, m)?)?;
         m.add_function(wrap_pyfunction!(clear_bm25_pool, m)?)?;
         m.add_function(wrap_pyfunction!(clear_scan_pool, m)?)?;
         m.add_class::<PyRrfFuser>()?;

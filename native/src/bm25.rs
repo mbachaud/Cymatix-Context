@@ -28,7 +28,7 @@ use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags};
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery};
+use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery};
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value as TantivyValue,
     STORED, STRING,
@@ -36,7 +36,7 @@ use tantivy::schema::{
 use tantivy::tokenizer::{
     Language, LowerCaser, SimpleTokenizer, Stemmer, TextAnalyzer, Token, TokenStream, Tokenizer,
 };
-use tantivy::{doc, Index, IndexReader, ReloadPolicy, TantivyDocument, Term};
+use tantivy::{doc, Index, IndexReader, ReloadPolicy, Searcher, TantivyDocument, Term};
 
 const TOKENIZER_NAME: &str = "cymatix_unicode61";
 const TOKENIZER_SPLIT_LOWER: &str = "cymatix_split_lower";
@@ -508,21 +508,14 @@ fn maybe_boost(q: Box<dyn Query>, boost: f32) -> Box<dyn Query> {
     }
 }
 
-/// Query the Tantivy BM25 index with OR-joined terms using Block-Max WAND.
-/// Automatically dispatches to v2 multi-field search (`body_exact` + `body_stem` + `meta`)
-/// when opened on a v2 index, or v1 single-field search on legacy indexes.
-pub fn search(
-    index_dir: &str,
+/// The OR query for `terms`, or None when no term yields a token.
+/// Dispatches to the v2 fields (`body_exact` + `body_stem` + `meta`) on a v2
+/// index, or the single v1 `body` field on legacy indexes.
+fn build_query(
+    ci: &CachedIndex,
     terms: &[String],
-    limit: usize,
     boosts: Boosts,
-) -> Result<Vec<(String, f64)>, String> {
-    if terms.is_empty() || limit == 0 {
-        return Ok(Vec::new());
-    }
-    let ci = open_cached(index_dir)?;
-    let searcher = ci.reader.searcher();
-
+) -> Result<Option<BooleanQuery>, String> {
     let mut subqueries: Vec<(Occur, Box<dyn Query>)> = Vec::with_capacity(terms.len() * 3);
 
     if let Some(exact_field) = ci.body_exact_field {
@@ -634,27 +627,93 @@ pub fn search(
     }
 
     if subqueries.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
+    Ok(Some(BooleanQuery::new(subqueries)))
+}
 
-    let query = BooleanQuery::new(subqueries);
+/// Top `limit` hits as `(gene_id, -score)`. `stats` supplies the BM25
+/// statistics (document count, term frequencies, field lengths).
+fn top_hits(
+    searcher: &Searcher,
+    query: &BooleanQuery,
+    limit: usize,
+    gene_id_field: Field,
+    stats: &dyn Bm25StatisticsProvider,
+) -> Result<Vec<(String, f64)>, String> {
     let top_docs = searcher
-        .search(&query, &TopDocs::with_limit(limit))
+        .search_with_statistics_provider(query, &TopDocs::with_limit(limit), stats)
         .map_err(|e| format!("tantivy search: {e}"))?;
-
     let mut out = Vec::with_capacity(top_docs.len());
     for (score, doc_addr) in top_docs {
         let retrieved: TantivyDocument = searcher
             .doc(doc_addr)
             .map_err(|e| format!("fetch doc: {e}"))?;
-        if let Some(gid) = retrieved
-            .get_first(ci.gene_id_field)
-            .and_then(|v| v.as_str())
-        {
+        if let Some(gid) = retrieved.get_first(gene_id_field).and_then(|v| v.as_str()) {
             out.push((gid.to_string(), -(score as f64)));
         }
     }
     Ok(out)
+}
+
+/// Query the Tantivy BM25 index with OR-joined terms using Block-Max WAND.
+pub fn search(
+    index_dir: &str,
+    terms: &[String],
+    limit: usize,
+    boosts: Boosts,
+) -> Result<Vec<(String, f64)>, String> {
+    if terms.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let ci = open_cached(index_dir)?;
+    let Some(query) = build_query(&ci, terms, boosts)? else {
+        return Ok(Vec::new());
+    };
+    let searcher = ci.reader.searcher();
+    top_hits(&searcher, &query, limit, ci.gene_id_field, &searcher)
+}
+
+/// BM25 statistics of several indexes taken as one.
+struct MergedStats<'a>(&'a [Searcher]);
+
+impl Bm25StatisticsProvider for MergedStats<'_> {
+    fn total_num_tokens(&self, field: Field) -> tantivy::Result<u64> {
+        self.0.iter().map(|s| s.total_num_tokens(field)).sum()
+    }
+    fn total_num_docs(&self) -> tantivy::Result<u64> {
+        self.0.iter().map(|s| s.total_num_docs()).sum()
+    }
+    fn doc_freq(&self, term: &Term) -> tantivy::Result<u64> {
+        self.0.iter().map(|s| Bm25StatisticsProvider::doc_freq(s, term)).sum()
+    }
+}
+
+/// `search` on each index in turn, scored with the statistics of all of them,
+/// so scores compare across indexes as if they were one. Results are in input
+/// order. Fails when the indexes do not share a schema.
+pub fn search_shards(
+    index_dirs: &[String],
+    terms: &[String],
+    limit: usize,
+    boosts: Boosts,
+) -> Result<Vec<Vec<(String, f64)>>, String> {
+    if terms.is_empty() || limit == 0 || index_dirs.is_empty() {
+        return Ok(vec![Vec::new(); index_dirs.len()]);
+    }
+    let cis = index_dirs.iter().map(|d| open_cached(d)).collect::<Result<Vec<_>, _>>()?;
+    if cis.iter().any(|c| c.index.schema() != cis[0].index.schema()) {
+        return Err("shard indexes have different schemas".to_string());
+    }
+    let Some(query) = build_query(&cis[0], terms, boosts)? else {
+        return Ok(vec![Vec::new(); index_dirs.len()]);
+    };
+    let searchers: Vec<Searcher> = cis.iter().map(|c| c.reader.searcher()).collect();
+    let stats = MergedStats(&searchers);
+    searchers
+        .iter()
+        .map(|s| top_hits(s, &query, limit, cis[0].gene_id_field, &stats))
+        .collect()
 }
 
 #[cfg(test)]
