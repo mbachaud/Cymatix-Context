@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Release check: retrieval at shipped defaults is unchanged from the last
+  beta receipt.** On 10 lean beds (7,039 questions, BASELINES row
+  `2026-12-22-v0141-merged-stack-witness`) there are 0 differences in first-gold
+  rank, delivered ids, delivered characters and delivered gold. Against
+  0.14.0, seven beds are exact; CodeRAG docs, SWE-bench and MULoc differ by
+  +10/−6 delivered questions, from the long-query fix below (#631).
+- **Upgrade note: rebuild `cymatix_native` if you use it.** The live-write
+  fix and the sharded ranking need the new build; an older one keeps the old
+  fallbacks.
 - **Fixed: large sharded stores failed on Linux with "Too many open files".**
   An open shard holds about 17 file handles and Linux starts a process with a
   limit of 1,024, so a store with 101 shards failed every query. Opening a

@@ -526,12 +526,17 @@ receipt.
   ships off; its fit and calibration figures are in the CHANGELOG 0.11.2
   entries and on #482, with no ledger row yet, so this page does not carry
   them as receipts.
-- **The sharded gap** ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)):
-  every headline number on this page runs the **unsharded** engine. The sharded
-  path currently trails unsharded by **~31pp recall@10 / ~30pp MRR** on the xl bed
-  — dense recall and co-activation are not yet at parity across shards. "Local-first
-  at scale" is a demonstrated research operating point on the unsharded engine, not
-  a turnkey substrate for sharded corpora.
+- **Sharded stores.** Every headline number on this page runs the **unsharded**
+  engine.
+  From 0.14.1 a sharded store delivers about as much as a single store on the
+  three beds compared (gold document delivered, sharded against single:
+  CodeRAG docs 221 / 212 of 709, SWE-bench 296 / 286 of 489, CodeRAG
+  solutions 663 / 663; [#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
+  Queries are several times slower: median 433 ms against 69 ms on SWE-bench.
+  It needs the native extension and a current text index on every shard;
+  without them the older, weaker merge runs. The ~31pp recall@10 gap measured
+  earlier on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) has
+  not been re-run. Prefer a single store when query speed matters.
 - **The entity-graph layer ships ON and has never been ablated on the delivered
   basis** — the retrieval-layer ledger classes it REMOVE-CANDIDATE and the arm sits
   in the [#377](https://github.com/mbachaud/Cymatix-Context/issues/377) 0.9.x

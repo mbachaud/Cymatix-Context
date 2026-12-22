@@ -402,7 +402,7 @@ Three ways in, same retrieval primitives, same JSON shapes. Direct MCP needs nei
 - **The shape is stable; `know` needs calibration.** At shipped settings the confidence never reaches the emit floor, so every response is a `miss` until you calibrate your store ([#535](https://github.com/mbachaud/Cymatix-Context/issues/535); how-to in [SETUP.md](docs/SETUP.md#confidence-calibration-optional-recommended-after-stage-1-bench-output-exists)). Until then, an uncalibrated `miss(reason="sparse")` does not mean nothing was found — act on the `miss` reason and the delivered context. Full semantics: [Agent Contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract).
 
 <details>
-<summary><strong>Gotchas</strong>: checked against v0.14 and the beta branch, December 2026</summary>
+<summary><strong>Gotchas</strong>: checked against v0.14.1, December 2026</summary>
 
 <br>
 
@@ -411,7 +411,7 @@ Three ways in, same retrieval primitives, same JSON shapes. Direct MCP needs nei
 - **Knowledge store path** is `genomes/main/genome.db`, not the project root. Delete it to start fresh; it auto-creates on first use.
 - **The published numbers used the native extension.** Every board above retrieved through the Tantivy sidecar. A plain `pip install` has no `cymatix_native`, so it retrieves through SQLite FTS5 and delivers different gold on some beds (see the FTS5 vs Tantivy board). Build `./native` to match the receipts.
 - **A write makes the Tantivy sidecar stale.** Any write after ingest sends queries back to SQLite FTS5 until the next `cymatix ingest` rebuilds the sidecar.
-- **On 0.14.0 and earlier, `codec` (or `all`) turns on Kompress.** Those releases run Headroom's Kompress compressors in the splice stage whenever `headroom-ai` is importable, while every board ran with them off; set `CYMATIX_DISABLE_HEADROOM=1` there to match the receipts. Kompress is removed on beta ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)): the splice is always the model-free trim, and the variable does nothing.
+- **On 0.14.0 and earlier, `codec` (or `all`) turns on Kompress.** Those releases run Headroom's Kompress compressors in the splice stage whenever `headroom-ai` is importable, while every board ran with them off; set `CYMATIX_DISABLE_HEADROOM=1` there to match the receipts. Kompress is removed in 0.14.1 ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)): the splice is always the model-free trim, and the variable does nothing.
 - **Old configs warn on removed keys.** Dense, SPLADE, SEMA, the cold tier, additive fusion, PKI and the COVER walk were removed in 0.14.0. Their keys still parse, warn once and are ignored; delete them.
 
 **Retrieval behavior**
@@ -419,9 +419,9 @@ Three ways in, same retrieval primitives, same JSON shapes. Direct MCP needs nei
 - **The synonym map is critical.** "No relevant context" usually means the query keywords don't map to the tags assigned at ingest; add them under `[synonyms]`.
 - **A static store goes stale on the clock.** `freshness_basis = "clock"` (the default) decays by age, so a store nobody re-ingests turns all-stale about 15 days after ingest and the freshness gate demotes it. Set `freshness_basis = "source"` to check each document against its file instead.
 - **`know` needs calibration.** At shipped settings every response is a `miss`; see the contract below.
-- **Long queries and the hash seed.** On 0.14.0, queries with more than about 60 terms can rank differently under different `PYTHONHASHSEED` values (CodeRAG library docs, SWE-bench, MULoc). The fix is on beta ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)) and ships in the next release; set `PYTHONHASHSEED=0` for reproducible runs until then.
+- **Long queries and the hash seed.** On 0.14.0, queries with more than about 60 terms can rank differently under different `PYTHONHASHSEED` values (CodeRAG library docs, SWE-bench, MULoc). Fixed in 0.14.1 ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)); on 0.14.0, set `PYTHONHASHSEED=0` for reproducible runs.
 - **Session delivery** (`session_delivery_enabled = true`) elides already-delivered documents per session; the ~40% multi-turn saving is an unverified design estimate. Pass `ignore_delivered: true` in the `/context` body for benchmarks.
-- **Sharded scale gap.** The sharded path trails the unsharded engine by ~31pp recall@10 / ~30pp MRR on the xl bed. [#275](https://github.com/mbachaud/Cymatix-Context/issues/275) was closed as deferred, not fixed, so prefer unsharded for accuracy-sensitive corpora.
+- **Sharded stores.** From 0.14.1 a sharded store delivers about as much as a single store on the three beds compared (gold document delivered, sharded against single: CodeRAG docs 221 / 212 of 709, SWE-bench 296 / 286 of 489, CodeRAG solutions 663 / 663; [#649](https://github.com/mbachaud/Cymatix-Context/pull/649)). Queries are several times slower: median 433 ms against 69 ms on SWE-bench. It needs the native extension and a current text index on every shard; without them the older, weaker merge runs. The ~31pp recall@10 gap measured earlier on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) has not been re-run. Prefer a single store when query speed matters. On 0.14.0 and earlier, sharded stores refuse most queries.
 
 **Ingest and benchmarks**
 
@@ -466,9 +466,9 @@ The package is classified **Beta**. What holds today, and what does not yet:
 - [ ] **`know` / `miss`:** the shape is stable, but `know` needs per-store calibration before it fires.
 - [ ] **Native Rust kernels** are experimental ([#552](https://github.com/mbachaud/Cymatix-Context/issues/552)) and ship as source only, with no wheels.
 - [ ] **Code beds:** SWE-bench and MULoc deliver less than on v0.13.1 ([#620](https://github.com/mbachaud/Cymatix-Context/issues/620)).
-- [ ] **Hash-seed independence** for very long queries is fixed on beta ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)) and not yet released.
+- [x] **Hash-seed independence** for very long queries, from 0.14.1 ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)).
 - [ ] **Weak beds:** FinanceBench, CosQA, library docs and the BRIGHT reasoning sets are open problems.
-- [ ] **Sharded path:** still trails the unsharded engine ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275), deferred).
+- [ ] **Sharded path:** delivers about as much as a single store from 0.14.1 ([#649](https://github.com/mbachaud/Cymatix-Context/pull/649)), but queries are several times slower.
 - [ ] **Public leaderboard:** the EnterpriseRAG-Bench entry was measured on v0.6.3 and has not been resubmitted.
 - [ ] **Experimental surfaces:** the cymatics stage (not yet isolated against controls), packet trace, per-request retrieval profiles, the full-text companion profile and the external packet judge.
 
@@ -485,4 +485,4 @@ The package is classified **Beta**. What holds today, and what does not yet:
 - [bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) on [ONNX Runtime](https://onnxruntime.ai/): the opt-in GPU cross-encoder, served by the Rust rerank daemon.
 - The Howard 2005 temporal context model and the Stachenfeld 2017 successor representation literature.
 
-[BGE-M3](https://huggingface.co/BAAI/bge-m3) dense recall (off by default since 2026-08-15), SPLADE and the SEMA encoder shipped through 0.13.x and were removed in 0.14.0. Headroom's [Kompress](https://huggingface.co/chopratejas/kompress-base) splice compressors shipped through 0.14.0 and are removed on beta ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)).
+[BGE-M3](https://huggingface.co/BAAI/bge-m3) dense recall (off by default since 2026-08-15), SPLADE and the SEMA encoder shipped through 0.13.x and were removed in 0.14.0. Headroom's [Kompress](https://huggingface.co/chopratejas/kompress-base) splice compressors shipped through 0.14.0 and were removed in 0.14.1 ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)).
