@@ -619,7 +619,69 @@ TAGIDX_TRIGGERS = {
 }
 
 
+# sidecar_delta: every document whose indexed text changed since a sidecar
+# build, one appended row per write, tagged with the tagidx_state.gen current at
+# the write. An index stamped with gen S is brought up to date by the rows with
+# gen >= S (knowledge_store._tantivy_source). seq only grows (AUTOINCREMENT), so
+# it also says "nothing new since I last looked". Nothing is logged before the
+# first build (gen 0). sidecar_delta_state.tracked_from is the oldest gen whose
+# changes are completely logged: an index older than it must not be used.
+_DELTA_LOG = (
+    "INSERT INTO sidecar_delta(gen, gene_id) "
+    "SELECT gen, {ref}.gene_id FROM tagidx_state WHERE id = 0;"
+)
+_DELTA_BUILT = "(SELECT gen FROM tagidx_state WHERE id = 0) > 0"
+SIDECAR_DELTA_TRIGGERS = {
+    "trg_sidecar_delta_ins": (
+        f"AFTER INSERT ON genes WHEN {_DELTA_BUILT}", _DELTA_LOG.format(ref="NEW")),
+    "trg_sidecar_delta_del": (
+        f"AFTER DELETE ON genes WHEN {_DELTA_BUILT}", _DELTA_LOG.format(ref="OLD")),
+    "trg_sidecar_delta_upd": (
+        "AFTER UPDATE OF gene_id, content, complement, source_id ON genes "
+        "WHEN (OLD.gene_id IS NOT NEW.gene_id OR OLD.content IS NOT NEW.content "
+        "OR OLD.complement IS NOT NEW.complement OR OLD.source_id IS NOT NEW.source_id) "
+        f"AND {_DELTA_BUILT}",
+        _DELTA_LOG.format(ref="OLD") + " " + _DELTA_LOG.format(ref="NEW")),
+}
+
+
+def _create_sidecar_delta(cur: sqlite3.Cursor) -> None:
+    """Install the change log. Needs ``tagidx_state``; reads before it writes,
+    like ``_create_tag_clean_gen``."""
+    have = {r[0] for r in cur.execute(
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') "
+        "AND (name IN ('sidecar_delta', 'sidecar_delta_state') "
+        "OR name LIKE 'trg_sidecar_delta_%')"
+    ).fetchall()}
+    if ({"sidecar_delta", "sidecar_delta_state"} <= have
+            and set(SIDECAR_DELTA_TRIGGERS) <= have
+            and cur.execute("SELECT 1 FROM sidecar_delta_state WHERE id = 0").fetchone()):
+        return
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS sidecar_delta ("
+        "seq INTEGER PRIMARY KEY AUTOINCREMENT, gen INTEGER NOT NULL, gene_id TEXT NOT NULL)"
+    )
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS sidecar_delta_state ("
+        "id INTEGER PRIMARY KEY CHECK (id = 0), tracked_from INTEGER NOT NULL)"
+    )
+    for name, (when, body) in SIDECAR_DELTA_TRIGGERS.items():
+        cur.execute(f"CREATE TRIGGER IF NOT EXISTS {name} {when} BEGIN {body} END")
+    # Clean now: nothing has changed since build `gen`. Dirty: what changed is
+    # unknown, so only the next build (gen + 1) can be followed.
+    cur.execute(
+        "INSERT OR REPLACE INTO sidecar_delta_state(id, tracked_from) "
+        "SELECT 0, CASE WHEN dirty = 0 THEN gen ELSE gen + 1 END "
+        "FROM tagidx_state WHERE id = 0"
+    )
+
+
 def _create_tag_clean_gen(cur: sqlite3.Cursor) -> None:
+    _create_tag_clean_tables(cur)
+    _create_sidecar_delta(cur)
+
+
+def _create_tag_clean_tables(cur: sqlite3.Cursor) -> None:
     # Read first: once installed, opening a store must not take the write lock
     # (INSERT OR IGNORE does, even as a no-op; concurrent opens then failed with
     # "database is locked").
