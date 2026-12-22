@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: large sharded stores failed on Linux with "Too many open files".**
+  An open shard holds about 17 file handles and Linux starts a process with a
+  limit of 1,024, so a store with 101 shards failed every query. Opening a
+  sharded store now raises the process's own limit to 65,536, or to the
+  system's hard limit if that is lower, and logs a warning when that is still
+  too low for the number of shards. Single-file stores are not affected.
 - **Removed: the Headroom Kompress splice compressors.** The splice stage
   sent any over-budget document to Headroom's Kompress model (or its log,
   diff and code compressors) whenever `headroom-ai` was importable, which
