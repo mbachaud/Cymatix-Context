@@ -127,6 +127,7 @@ from typing import Any, Dict, List, Optional
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
+from ..identity.party import env_party_id
 from ..schemas import CALLER_MODEL_CLASS_DEFAULT, CallerModelClass
 
 log = logging.getLogger("cymatix.mcp")
@@ -267,21 +268,22 @@ _registered_bridge: Optional[Any] = None
 def _default_party_id() -> str:
     """Resolve a party_id without hardcoded project defaults.
 
-    Mirrors the device-resolution pattern in
-    ``server.py:_local_attribution_defaults``:
-    CYMATIX_PARTY_ID > CYMATIX_DEVICE > CYMATIX_PARTY > socket.gethostname().
+    Same resolution as the server's ``_local_attribution_defaults``
+    (``identity.party.env_party_id``): CYMATIX_PARTY_ID > CYMATIX_DEVICE
+    (unless it is a hardware pin such as ``cpu``) > CYMATIX_PARTY >
+    socket.gethostname(). Normalised (trimmed, lowercased) the way the
+    server normalises a party_id, so /context finds what /ingest filed.
     Falls back to ``"unknown-host"`` only if the hostname lookup itself
     fails, so the caller always gets a usable string.
     """
-    header_party = _header_identity("party")
+    header_party = _normalize_identity_token(_header_identity("party"))
     if header_party:
         return header_party
-    for key in ("CYMATIX_PARTY_ID", "CYMATIX_DEVICE", "CYMATIX_PARTY"):
-        val = os.environ.get(key)
-        if val:
-            return val
+    env_party = _normalize_identity_token(env_party_id())
+    if env_party:
+        return env_party
     try:
-        return socket.gethostname() or "unknown-host"
+        return _normalize_identity_token(socket.gethostname()) or "unknown-host"
     except Exception:
         log.warning("socket.gethostname() failed for party_id", exc_info=True)
         return "unknown-host"
@@ -473,10 +475,7 @@ def _default_ingest_identity() -> Dict[str, Any]:
     """
     org_id = _normalize_identity_token(os.environ.get("CYMATIX_ORG"))
     party_id = _normalize_identity_token(
-        _header_identity("party")
-        or os.environ.get("CYMATIX_DEVICE")
-        or os.environ.get("CYMATIX_PARTY_ID")
-        or os.environ.get("CYMATIX_PARTY")
+        _header_identity("party") or env_party_id()
     )
     participant_handle = _normalize_identity_token(
         _header_identity("user") or os.environ.get("CYMATIX_USER")

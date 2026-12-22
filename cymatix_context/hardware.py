@@ -31,22 +31,28 @@ def _resolve_requested_device(config_device: str = "auto") -> str:
     """Resolve the user's requested device.
 
     Order of precedence:
-      1. ``CYMATIX_DEVICE`` env var (operator override at launch).
-      2. ``config_device`` arg (from ``[hardware] device`` in cymatix.toml).
-      3. ``"auto"`` (sentinel; the picker walks CUDA -> ROCm -> MPS -> CPU).
+      1. ``CYMATIX_HARDWARE_DEVICE`` env var (operator override at launch).
+      2. ``CYMATIX_DEVICE`` env var, only when its value is a device name
+         (legacy pin). Any other value is the party name (MCP install
+         snippets set ``CYMATIX_DEVICE=<party-id>``) and is skipped quietly.
+      3. ``config_device`` arg (from ``[hardware] device`` in cymatix.toml).
+      4. ``"auto"`` (sentinel; the picker walks CUDA -> ROCm -> MPS -> CPU).
 
-    Returns one of ``_VALID_DEVICES``; invalid env/config values log a
-    warning and fall through to the next layer."""
-    env_value = os.environ.get("CYMATIX_DEVICE")
-    if env_value is not None:
+    Returns one of ``_VALID_DEVICES``; an invalid
+    ``CYMATIX_HARDWARE_DEVICE`` or config value logs a warning and falls
+    through to the next layer."""
+    env_value = os.environ.get("CYMATIX_HARDWARE_DEVICE")
+    if env_value is not None and env_value.strip():
         normalized = env_value.strip().lower()
         if normalized in _VALID_DEVICES:
             return normalized
         log.warning(
-            "Invalid CYMATIX_DEVICE=%r (valid: %s); ignoring CYMATIX_DEVICE",
+            "Invalid CYMATIX_HARDWARE_DEVICE=%r (valid: %s); ignoring it",
             env_value, ", ".join(_VALID_DEVICES),
         )
-        # fall through to config / auto
+    legacy_value = (os.environ.get("CYMATIX_DEVICE") or "").strip().lower()
+    if legacy_value in _VALID_DEVICES:
+        return legacy_value
     cfg_norm = config_device.strip().lower() if isinstance(config_device, str) else ""
     if cfg_norm in _VALID_DEVICES:
         return cfg_norm

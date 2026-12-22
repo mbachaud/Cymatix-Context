@@ -2456,6 +2456,45 @@ class KnowledgeStore:
                     )
         return prefetched_access if return_access_maybe else None
 
+    @staticmethod
+    def _party_filter_scope(cur, party_id: Optional[str]) -> Tuple[Optional[str], bool]:
+        """Resolve ``query_docs``'s party argument to ``(party_id, filter_on)``.
+
+        The filter keeps documents attributed to ``party_id`` or to nobody, so
+        it can only exclude a document attributed to ANOTHER party. Read on
+        the query's own snapshot (``cur``):
+
+        - another party owns a document: ``(party_id, True)``, filter applied;
+        - only ``party_id`` owns documents: ``(party_id, False)``, no filter
+          clause, but the +0.5 own-party bonus still ranks them;
+        - nobody owns any document (or no attribution table): ``(None, False)``,
+          the filter and the bonus are both no-ops, so the call runs exactly
+          as an unfiltered one, compact tiers included.
+
+        Output is identical to always applying the filter. ``!=`` is probed
+        as ``<`` and ``>`` so each probe is one seek on the party_id index.
+        """
+        if party_id is None:
+            return None, False
+        try:
+            other = (
+                cur.execute(
+                    "SELECT 1 FROM gene_attribution WHERE party_id < ? LIMIT 1", (party_id,),
+                ).fetchone()
+                or cur.execute(
+                    "SELECT 1 FROM gene_attribution WHERE party_id > ? LIMIT 1", (party_id,),
+                ).fetchone()
+            )
+            if other:
+                return party_id, True
+            own = cur.execute(
+                "SELECT 1 FROM gene_attribution WHERE party_id = ? LIMIT 1", (party_id,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            # No gene_attribution table: nothing is attributed to anyone.
+            return None, False
+        return (party_id, False) if own else (None, False)
+
     def _compact_tiers_possible(
         self,
         party_id: Optional[str],
@@ -3553,6 +3592,9 @@ class KnowledgeStore:
                 self.last_signal_timings = {}
             return []
         cur = self.read_conn.cursor()  # Read path — avoids WAL lock contention
+        # A party filter that can exclude nothing is dropped here so it does not
+        # switch off the tag fast path, the .tagidx sidecar or compact tiers.
+        party_id, _party_filter_on = self._party_filter_scope(cur, party_id)
         limit = max_genes * 2
         # A4 / #205: Tier-3 FTS content-search fetch depth. Override (config
         # [retrieval] fts5_candidate_depth) widens ONLY the raw candidate pool
@@ -3647,24 +3689,18 @@ class KnowledgeStore:
         # knowledge store — a strict IN(...) clause would collapse to ~0 hits.
         # Cross-party leakage is still prevented: documents attributed to a
         # DIFFERENT party are excluded via the NOT IN sub-select.
+        # _party_filter_scope already decided whether another party owns any
+        # document; when none does the clause would exclude nothing.
         _party_filter = ""
         _party_params: list = []
-        if party_id is not None:
-            try:
-                _has_attr_table = cur.execute(
-                    "SELECT COUNT(*) FROM sqlite_master "
-                    "WHERE type='table' AND name='gene_attribution'"
-                ).fetchone()[0]
-            except Exception:
-                _has_attr_table = False
-            if _has_attr_table:
-                _party_filter = (
-                    " AND ("
-                    "g.gene_id IN (SELECT gene_id FROM gene_attribution WHERE party_id = ?)"
-                    " OR g.gene_id NOT IN (SELECT gene_id FROM gene_attribution)"
-                    ")"
-                )
-                _party_params = [party_id]
+        if party_id is not None and _party_filter_on:
+            _party_filter = (
+                " AND ("
+                "g.gene_id IN (SELECT gene_id FROM gene_attribution WHERE party_id = ?)"
+                " OR g.gene_id NOT IN (SELECT gene_id FROM gene_attribution)"
+                ")"
+            )
+            _party_params = [party_id]
 
         # ── Tier 0.5: filename-anchor boost (flag-gated spike) ─────
         # Dewey bench 2026-04-14: filename alone drives retrieval lift;
@@ -4542,7 +4578,9 @@ class KnowledgeStore:
                 log.warning("entity_graph tier 5b failed", exc_info=True)
 
         # ── Party attribution bonus (+0.5) ────────────────────────
-        if party_id is not None and _party_filter and gene_scores:
+        # Runs whether or not the filter clause did: a store whose only
+        # attributed documents are this party's still ranks them +0.5.
+        if party_id is not None and gene_scores:
             try:
                 # Batched IN-clause — see _iter_in_batches.
                 _attr_ids = list(gene_scores.keys())
