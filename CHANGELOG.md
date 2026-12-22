@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.1 (2026-12-22)
+
 - **Release check: retrieval at shipped defaults is unchanged from the last
   beta receipt.** On 10 lean beds (7,039 questions, BASELINES row
   `2026-12-22-v0141-merged-stack-witness`) there are 0 differences in first-gold
