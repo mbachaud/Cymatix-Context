@@ -19,6 +19,26 @@
   max_files_per_pass`) to record its owner rows; until then a chunk shared
   with that file is not known to be shared. Pass reports gain a `restored`
   count.
+- **Fixed: one document write no longer turns off the native search path.**
+  Any write marked `<db>.tagidx` and `<db>.tantivy` stale, and only
+  `cymatix ingest` rebuilt them, so after a server `/ingest`, MCP ingest,
+  folder sync or saved chat turn every query read SQLite and FTS5. On ERB
+  947k one new document took p50 from 61 to 1,814 ms and delivered recall
+  from .770 to .732. Now SQLite triggers log changed documents
+  (`sidecar_delta`), queries keep using the existing BM25 index with those
+  documents searched from memory (up to 5,000), and the server rebuilds stale
+  sidecars in the background. It never creates a sidecar a store lacks. New
+  key `[ingestion] sidecar_refresh_quiet_s = 30.0` (0 = never;
+  `build_sidecars_on_ingest = false` also turns it off). With the fix, ERB
+  after one write: .770 delivered, p50 387 ms, and 70 ms once refreshed.
+  Clean stores return identical results. Needs a rebuilt `cymatix_native`;
+  an older build keeps the old fallback. Receipt:
+  `docs/benchmarks/2026-12-20-sidecar-live-writes.md`.
+- **Fixed: text edited in place was served stale from the BM25 sidecar.** An
+  `UPDATE` of a document's content (compaction does this) did not mark the
+  sidecar stale.
+- **Fixed: rebuilding a sidecar while this process is searching it** could
+  fail on Windows with "Access is denied".
 - **Removed: the Headroom Kompress splice compressors.** The splice stage
   sent any over-budget document to Headroom's Kompress model (or its log,
   diff and code compressors) whenever `headroom-ai` was importable, which
