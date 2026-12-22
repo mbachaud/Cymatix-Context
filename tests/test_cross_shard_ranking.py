@@ -1,4 +1,6 @@
 """Candidates from several shards are ranked as one store would rank them."""
+import threading
+
 import pytest
 
 from cymatix_context import native
@@ -59,6 +61,33 @@ def test_shard_search_keeps_input_order_and_reports_failure_as_none(router):
     hits = native.bm25_search_shards(_dirs(r), ["calendar"], 50)
     assert [bool(h) for h in hits] == [True, False, False]
     assert native.bm25_search_shards(_dirs(r) + [str(tmp / "missing")], ["calendar"], 5) is None
+
+
+@needs_native
+def test_a_shard_can_be_rebuilt_while_all_shards_are_searched(router):
+    """The search holds the swap lock (Windows cannot rename an open index)."""
+    r, _ids, _tmp = router
+    dirs = _dirs(r)
+    noise = r._open_shard("noise").path
+    stop, failed = threading.Event(), []
+
+    def search():
+        while not stop.is_set():
+            if native.bm25_search_shards(dirs, ["calendar", "job"], 50) is None:
+                failed.append(1)
+
+    threads = [threading.Thread(target=search) for _ in range(4)]
+    for t in threads:
+        t.start()
+    try:
+        for _ in range(8):
+            rep = build_all_sidecars(noise, num_threads=1, heap_mb=64)
+            assert not rep["errors"], rep
+    finally:
+        stop.set()
+        for t in threads:
+            t.join(30)
+    assert not failed
 
 
 # Shards of very different size and vocabulary: "cache" is everywhere in one,
