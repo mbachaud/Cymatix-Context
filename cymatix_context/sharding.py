@@ -210,30 +210,13 @@ class ShardedGenomeAdapter:
         ``hasattr(genome, '_sharded_adapter')``.
     """
 
-    # Score-scale label consumed by the downstream gates via
-    # ``getattr(self.genome, "_fusion_mode", "additive")`` —
-    # ``pipeline/tier_logic.py`` (abstain / TIGHT / FOCUSED floors) and,
-    # transitively, ``scoring/know_calibration.py``.
-    #
-    # Tier-0 PR-3 (2026-05-16) — Decision 2 Option (b): this is now
-    # ``"additive"``, and that is the *honest* label. The ShardRouter
-    # builds an RRF ``Fuser`` (shard_router.py), but it uses the RRF
-    # ``all_scores()`` map *only* as a secondary sort tiebreaker — the
-    # primary sort key and the published ``last_query_scores`` map are the
-    # IDF-corrected *additive*-scale ``corrected`` scores (BM25-ish:
-    # ``additive × IDF[0.5,3.0] × doc-boost[1.0,1.15]``). The router never
-    # publishes RRF-scale numbers.
-    #
-    # The previous ``"rrf"`` label (issue #115) was a misdiagnosis: it made
-    # ``tier_logic`` skip its absolute floors on every sharded query
-    # because RRF-scale scores would have tripped the BM25-calibrated 2.5
-    # floor. But the scores were never RRF-scale — so skipping the floors
-    # treated a symptom. With the correct ``"additive"`` label the gates
-    # interpret the BM25-ish scores on the scale they were calibrated for:
-    # ``skip_absolute_floors`` is False and the absolute floors run, and
-    # ``compute_confidence``'s BM25 betas (``s_ref = 1.0``) match the
-    # input. Fully reversible — one string.
-    _fusion_mode: str = "additive"
+    # Score-scale label read by the abstain and budget-tier gates
+    # (``pipeline/tier_logic.py``). The published scores are each shard's own
+    # ``last_query_scores`` times a per-shard factor, so they are on the scale
+    # the shards score on. That has been RRF since #593 removed additive
+    # fusion; labelled "additive", every query was held to the BM25-scale 2.5
+    # floor that RRF scores (~1) cannot reach, and abstained.
+    _fusion_mode: str = "rrf"
 
     last_query_scores = LastQueryValue()
     last_tier_contributions = LastQueryValue()
