@@ -420,7 +420,11 @@ def test_cymatix_device_env_var_case_insensitive(mock_torch, monkeypatch):
 
 
 def test_cymatix_device_env_var_invalid_falls_back_to_auto(mock_torch, monkeypatch, caplog):
-    monkeypatch.setenv("CYMATIX_DEVICE", "nonsense")
+    # Since 2026-12-21 (#646) the hardware pin is CYMATIX_HARDWARE_DEVICE; an
+    # invalid value there warns. A non-device CYMATIX_DEVICE is a party name
+    # and is skipped quietly (tests/test_party_identity_sources.py).
+    monkeypatch.setenv("CYMATIX_HARDWARE_DEVICE", "nonsense")
+    monkeypatch.setenv("CYMATIX_DEVICE", "my-laptop")
     mock_torch["cuda_available"] = True
     mock_torch["cuda_device_count"] = 1
     mock_torch["cuda_device_names"] = ["RTX 4090"]
@@ -430,11 +434,9 @@ def test_cymatix_device_env_var_invalid_falls_back_to_auto(mock_torch, monkeypat
         info = hardware._detect()
     assert info.requested_device == "auto"
     assert info.device_type == "cuda"
-    assert any(
-        "invalid cymatix_device" in rec.message.lower()
-        or "ignoring cymatix_device" in rec.message.lower()
-        for rec in caplog.records
-    )
+    messages = [rec.getMessage().lower() for rec in caplog.records]
+    assert any("invalid cymatix_hardware_device" in m for m in messages)
+    assert not any("cymatix_device=" in m for m in messages)
 
 
 def test_explicit_mps_on_non_mps_host_falls_back_to_cpu(mock_torch, monkeypatch):

@@ -25,6 +25,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+import weakref
 import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -41,11 +42,12 @@ from .accel import (
 )
 from . import native as _native
 from .exceptions import PromoterMismatch
-from .hardware import SqliteMemPlan, sqlite_memory_budget
+from .hardware import READER_CACHED_STATEMENTS, SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
+from .sqlite_uri import sqlite_ro_uri
 from .retrieval.profiles import (
     RetrievalOverride,
     active_profile,
@@ -1276,9 +1278,10 @@ class KnowledgeStore:
         self._reader_fit_size: Optional[int] = None
         if self.path != ":memory:":
             self._reader = sqlite3.connect(
-                f"file:{self.path}?mode=ro", uri=True,
+                sqlite_ro_uri(self.path), uri=True,
                 check_same_thread=False, timeout=10,
                 isolation_level=None,
+                cached_statements=READER_CACHED_STATEMENTS,
             )
             self._reader.row_factory = sqlite3.Row
             self._reader.execute("PRAGMA busy_timeout=10000")
@@ -1297,7 +1300,10 @@ class KnowledgeStore:
         # own mode=ro connection, tracked in a registry for close().
         self._thread_readers = threading.local()
         self._reader_owner_thread = threading.get_ident()
+        # Entries whose thread has ended are closed when the next one opens
+        # (id(conn) -> weakref to the owning thread).
         self._thread_reader_registry: list = []
+        self._thread_reader_owners: Dict[int, Any] = {}
         self._thread_reader_registry_lock = threading.Lock()
         # SPLADE sparse expansion was removed in #593 (last tree with it: tag
         # tombstone/encoders-v0.13.1). New stores no longer create the
@@ -1486,11 +1492,37 @@ class KnowledgeStore:
                     conn = self._reader
                 else:
                     conn = self._open_reader_conn()
-                    with self._thread_reader_registry_lock:
-                        self._thread_reader_registry.append(conn)
+                    self._register_thread_reader(conn)
                 local.conn = conn
             return conn
         return self.conn
+
+    def _register_thread_reader(self, conn: sqlite3.Connection) -> None:
+        """Track this thread's reader and close those of ended threads.
+
+        Nothing else can use a dead thread's reader, but the registry kept it
+        open, so callers on short-lived threads leaked one connection (and its
+        file handles and page cache) per thread.
+        """
+        stale = []
+        with self._thread_reader_registry_lock:
+            keep = []
+            for c in self._thread_reader_registry:
+                ref = self._thread_reader_owners.get(id(c))
+                owner = ref() if ref is not None else None
+                if owner is not None and owner.is_alive():
+                    keep.append(c)
+                else:
+                    self._thread_reader_owners.pop(id(c), None)
+                    stale.append(c)
+            keep.append(conn)
+            self._thread_reader_owners[id(conn)] = weakref.ref(threading.current_thread())
+            self._thread_reader_registry[:] = keep
+        for c in stale:
+            try:
+                c.close()
+            except sqlite3.Error:
+                log.warning("closing an ended thread's reader failed", exc_info=True)
 
     def _open_writer_conn(self) -> sqlite3.Connection:
         """The long-lived writer connection with every boot-path PRAGMA.
@@ -1526,9 +1558,10 @@ class KnowledgeStore:
     def _open_reader_conn(self) -> sqlite3.Connection:
         """One mode=ro autocommit connection, pragmas mirroring _reader."""
         conn = sqlite3.connect(
-            f"file:{self.path}?mode=ro", uri=True,
+            sqlite_ro_uri(self.path), uri=True,
             check_same_thread=False, timeout=10,
             isolation_level=None,
+            cached_statements=READER_CACHED_STATEMENTS,
         )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
@@ -2423,6 +2456,45 @@ class KnowledgeStore:
                     )
         return prefetched_access if return_access_maybe else None
 
+    @staticmethod
+    def _party_filter_scope(cur, party_id: Optional[str]) -> Tuple[Optional[str], bool]:
+        """Resolve ``query_docs``'s party argument to ``(party_id, filter_on)``.
+
+        The filter keeps documents attributed to ``party_id`` or to nobody, so
+        it can only exclude a document attributed to ANOTHER party. Read on
+        the query's own snapshot (``cur``):
+
+        - another party owns a document: ``(party_id, True)``, filter applied;
+        - only ``party_id`` owns documents: ``(party_id, False)``, no filter
+          clause, but the +0.5 own-party bonus still ranks them;
+        - nobody owns any document (or no attribution table): ``(None, False)``,
+          the filter and the bonus are both no-ops, so the call runs exactly
+          as an unfiltered one, compact tiers included.
+
+        Output is identical to always applying the filter. ``!=`` is probed
+        as ``<`` and ``>`` so each probe is one seek on the party_id index.
+        """
+        if party_id is None:
+            return None, False
+        try:
+            other = (
+                cur.execute(
+                    "SELECT 1 FROM gene_attribution WHERE party_id < ? LIMIT 1", (party_id,),
+                ).fetchone()
+                or cur.execute(
+                    "SELECT 1 FROM gene_attribution WHERE party_id > ? LIMIT 1", (party_id,),
+                ).fetchone()
+            )
+            if other:
+                return party_id, True
+            own = cur.execute(
+                "SELECT 1 FROM gene_attribution WHERE party_id = ? LIMIT 1", (party_id,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            # No gene_attribution table: nothing is attributed to anyone.
+            return None, False
+        return (party_id, False) if own else (None, False)
+
     def _compact_tiers_possible(
         self,
         party_id: Optional[str],
@@ -2570,15 +2642,24 @@ class KnowledgeStore:
         """Total document count in this knowledge store's FTS5 index.
 
         Used by ShardRouter for cross-shard BM25 IDF normalization (#118).
-        Returns 0 if FTS is unavailable.
+        Returns 0 if FTS is unavailable. The count walks the whole table, so
+        it is kept per connection until the store changes: ``data_version``
+        moves on another connection's commit, ``total_changes`` on this one's.
         """
         if not self._fts_available:
             return 0
         try:
-            row = self.read_conn.execute(
+            conn = self.read_conn
+            key = (id(conn), conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+            cached = self.__dict__.get("_fts_count_cache", {}).get(key[0])
+            if cached is not None and cached[0] == key:
+                return cached[1]
+            row = conn.execute(
                 "SELECT COUNT(*) FROM genes_fts"
             ).fetchone()
-            return int(row[0]) if row else 0
+            n = int(row[0]) if row else 0
+            self.__dict__.setdefault("_fts_count_cache", {})[key[0]] = (key, n)
+            return n
         except Exception:
             return 0
 
@@ -3511,6 +3592,9 @@ class KnowledgeStore:
                 self.last_signal_timings = {}
             return []
         cur = self.read_conn.cursor()  # Read path — avoids WAL lock contention
+        # A party filter that can exclude nothing is dropped here so it does not
+        # switch off the tag fast path, the .tagidx sidecar or compact tiers.
+        party_id, _party_filter_on = self._party_filter_scope(cur, party_id)
         limit = max_genes * 2
         # A4 / #205: Tier-3 FTS content-search fetch depth. Override (config
         # [retrieval] fts5_candidate_depth) widens ONLY the raw candidate pool
@@ -3605,24 +3689,18 @@ class KnowledgeStore:
         # knowledge store — a strict IN(...) clause would collapse to ~0 hits.
         # Cross-party leakage is still prevented: documents attributed to a
         # DIFFERENT party are excluded via the NOT IN sub-select.
+        # _party_filter_scope already decided whether another party owns any
+        # document; when none does the clause would exclude nothing.
         _party_filter = ""
         _party_params: list = []
-        if party_id is not None:
-            try:
-                _has_attr_table = cur.execute(
-                    "SELECT COUNT(*) FROM sqlite_master "
-                    "WHERE type='table' AND name='gene_attribution'"
-                ).fetchone()[0]
-            except Exception:
-                _has_attr_table = False
-            if _has_attr_table:
-                _party_filter = (
-                    " AND ("
-                    "g.gene_id IN (SELECT gene_id FROM gene_attribution WHERE party_id = ?)"
-                    " OR g.gene_id NOT IN (SELECT gene_id FROM gene_attribution)"
-                    ")"
-                )
-                _party_params = [party_id]
+        if party_id is not None and _party_filter_on:
+            _party_filter = (
+                " AND ("
+                "g.gene_id IN (SELECT gene_id FROM gene_attribution WHERE party_id = ?)"
+                " OR g.gene_id NOT IN (SELECT gene_id FROM gene_attribution)"
+                ")"
+            )
+            _party_params = [party_id]
 
         # ── Tier 0.5: filename-anchor boost (flag-gated spike) ─────
         # Dewey bench 2026-04-14: filename alone drives retrieval lift;
@@ -4500,7 +4578,9 @@ class KnowledgeStore:
                 log.warning("entity_graph tier 5b failed", exc_info=True)
 
         # ── Party attribution bonus (+0.5) ────────────────────────
-        if party_id is not None and _party_filter and gene_scores:
+        # Runs whether or not the filter clause did: a store whose only
+        # attributed documents are this party's still ranks them +0.5.
+        if party_id is not None and gene_scores:
             try:
                 # Batched IN-clause — see _iter_in_batches.
                 _attr_ids = list(gene_scores.keys())
