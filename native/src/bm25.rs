@@ -28,7 +28,7 @@ use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags};
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery};
+use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery};
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value as TantivyValue,
     STORED, STRING,
@@ -660,7 +660,7 @@ fn top_hits(
     query: &BooleanQuery,
     limit: usize,
     gene_id_field: Field,
-    stats: &Searcher,
+    stats: &dyn Bm25StatisticsProvider,
 ) -> Result<Vec<(String, f64)>, String> {
     let top_docs = searcher
         .search_with_statistics_provider(query, &TopDocs::with_limit(limit), stats)
@@ -694,6 +694,49 @@ pub fn search(
     };
     let searcher = ci.reader.searcher();
     top_hits(&searcher, &query, limit, ci.gene_id_field, &searcher)
+}
+
+/// BM25 statistics of several indexes taken as one.
+struct MergedStats<'a>(&'a [Searcher]);
+
+impl Bm25StatisticsProvider for MergedStats<'_> {
+    fn total_num_tokens(&self, field: Field) -> tantivy::Result<u64> {
+        self.0.iter().map(|s| s.total_num_tokens(field)).sum()
+    }
+    fn total_num_docs(&self) -> tantivy::Result<u64> {
+        self.0.iter().map(|s| s.total_num_docs()).sum()
+    }
+    fn doc_freq(&self, term: &Term) -> tantivy::Result<u64> {
+        self.0.iter().map(|s| Bm25StatisticsProvider::doc_freq(s, term)).sum()
+    }
+}
+
+/// `search` on each index in turn, scored with the statistics of all of them,
+/// so scores compare across indexes as if they were one. Results are in input
+/// order. Fails when the indexes do not share a schema.
+pub fn search_shards(
+    index_dirs: &[String],
+    terms: &[String],
+    limit: usize,
+    boosts: Boosts,
+) -> Result<Vec<Vec<(String, f64)>>, String> {
+    if terms.is_empty() || limit == 0 || index_dirs.is_empty() {
+        return Ok(vec![Vec::new(); index_dirs.len()]);
+    }
+    let _gate = SWAP_GATE.read().unwrap_or_else(|e| e.into_inner());
+    let cis = index_dirs.iter().map(|d| open_cached(d)).collect::<Result<Vec<_>, _>>()?;
+    if cis.iter().any(|c| c.index.schema() != cis[0].index.schema()) {
+        return Err("shard indexes have different schemas".to_string());
+    }
+    let Some(query) = build_query(&cis[0], terms, boosts)? else {
+        return Ok(vec![Vec::new(); index_dirs.len()]);
+    };
+    let searchers: Vec<Searcher> = cis.iter().map(|c| c.reader.searcher()).collect();
+    let stats = MergedStats(&searchers);
+    searchers
+        .iter()
+        .map(|s| top_hits(s, &query, limit, cis[0].gene_id_field, &stats))
+        .collect()
 }
 
 /// Move the finished index `tmp_dir` to `index_dir`; an existing index goes to

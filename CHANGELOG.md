@@ -19,6 +19,26 @@
   max_files_per_pass`) to record its owner rows; until then a chunk shared
   with that file is not known to be shared. Pass reports gain a `restored`
   count.
+- **Fixed: sharded stores (`CYMATIX_USE_SHARDS=1`) refused most queries,
+  skipped shards that held the answer, and were slow.**
+  - The adapter still labelled its scores "additive", which #593 removed, so
+    the abstain gate held RRF scores (about 1) to a floor of 2.5.
+  - Shards were picked by matching query terms to the tags in `main.db`. A
+    shard whose text, but not tags, held a term was never searched. Each shard
+    is now asked through its own text and tag indexes, synonyms included.
+  - That tag match was an unindexed text scan of the whole table on every
+    query. It is gone, and each shard's document count is cached until the
+    store changes.
+  - With `CYMATIX_SHARD_WORKERS` above 1, every query opened new threads and
+    new connections that were never closed. The router now keeps its threads
+    and always uses the same one for a shard, and a store closes the reader of
+    any thread that has ended.
+- **Improved: a sharded store ranks like a single store.** Each shard ranked
+  its own documents, so the best match of an off-topic shard competed with
+  real ones. The text tier is now scored with word statistics from every shard
+  (new native function `bm25_search_shards`), and the store's fusion and
+  rerank run once over all candidates. It needs the native extension and a
+  current text index on every shard; otherwise the previous merge is used.
 - **Fixed: one document write no longer turns off the native search path.**
   Any write marked `<db>.tagidx` and `<db>.tantivy` stale, and only
   `cymatix ingest` rebuilt them, so after a server `/ingest`, MCP ingest,
