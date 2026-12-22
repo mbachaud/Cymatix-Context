@@ -135,7 +135,7 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
 
     # Perf slice 2: per-thread reader-connection factory — single-db
     # machinery; the adapter's per-shard stores each own their readers.
-    "_open_reader_conn",
+    "_open_reader_conn", "_register_thread_reader",
     # Tech-debt audit 2026-10-22 (finding 9): the shared writer-connection
     # opener for boot / vacuum() / refresh() — single-db machinery, same as
     # the commit-trace installer above; the V1 adapter has no writer.
@@ -320,49 +320,26 @@ def test_adapter_get_doc_and_get_gene_are_same_callable(adapter):
     assert adapter.get_gene("nonexistent") is None
 
 
-def test_adapter_declares_fusion_mode_additive(adapter):
-    """Tier-0 PR-3 (2026-05-16), Decision 2 Option (b): the adapter
-    declares ``_fusion_mode = "additive"`` — the honest label.
-
-    The ShardRouter builds an RRF ``Fuser`` but uses its ``all_scores()``
-    only as a secondary sort tiebreaker; the primary sort key and the
-    published ``last_query_scores`` map are the IDF-corrected
-    *additive*-scale ``corrected`` scores. The router never publishes
-    RRF-scale numbers. The previous ``"rrf"`` label (issue #115) made
-    ``tier_logic`` skip its absolute floors on every sharded query —
-    treating a symptom of the mislabel. With ``"additive"`` the gates
-    interpret the BM25-ish sharded scores on the scale they were
-    calibrated for, so ``skip_absolute_floors`` is False and the
-    absolute floors run.
+def test_adapter_declares_its_shards_fusion_mode(adapter):
+    """The router publishes each shard's own scores times a per-shard factor,
+    so the adapter's label must be the one its shards carry. It read
+    "additive" until #593 removed additive fusion, and kept reading it after.
     """
-    assert adapter._fusion_mode == "additive", (
-        "ShardedGenomeAdapter must declare _fusion_mode='additive' so the "
-        "downstream gates interpret the router's IDF-corrected "
-        "additive-scale scores on the correct scale (Tier-0 PR-3, "
-        "Decision 2 Option (b))."
-    )
+    from cymatix_context.genome import Genome
+
+    shard = Genome(":memory:")
+    try:
+        assert adapter._fusion_mode == shard._fusion_mode == "rrf"
+    finally:
+        shard.close()
 
 
-def test_sharded_fusion_mode_runs_absolute_floors_in_tier_logic(adapter):
-    """Tier-0 PR-3, Decision 2 Option (b) — behavioural check.
+def test_sharded_scores_are_not_held_to_the_additive_floor(adapter):
+    """RRF-scale scores with a clear leader must not abstain on a sharded store.
 
-    The adapter's ``_fusion_mode`` flows into ``pipeline.tier_logic`` via
-    ``context_manager``'s ``getattr(self.genome, "_fusion_mode",
-    "additive")``. With the honest ``"additive"`` label,
-    ``tier_logic.apply_budget_tiers`` sets ``skip_absolute_floors`` to
-    False (it is ``fusion_mode == "rrf"``), so the absolute
-    TIGHT/FOCUSED/ABSTAIN floors RUN on sharded queries — they were
-    skipped under the pre-PR-3 ``"rrf"`` mislabel.
-
-    Proof: a score distribution (top=0.40, gradient to 0.05) whose
-    legacy ``top/mean`` ratio is ~1.78 (< the 1.8 abstain ratio floor)
-    and whose top is far below the 2.5 absolute abstain floor. Fed the
-    adapter's actual ``_fusion_mode``:
-      - "additive" -> absolute floor active, ratio gate trips -> ABSTAIN
-      - "rrf"      -> absolute floor SKIPPED, baseline-normalized ratio
-                      is 2.0 (>= 1.5) -> NO abstain
-    The outcomes diverge, so this pins that the floors actually run for
-    the sharded path under the corrected label.
+    top=0.40 is far below the 2.5 additive floor, and its legacy top/mean ratio
+    (~1.78) is below 1.8: labelled "additive", tier_logic abstains. On the RRF
+    scale the baseline-normalised ratio is 2.0 (>= 1.5), so it does not.
     """
     from cymatix_context.config import AbstainClassFloors
     from cymatix_context.pipeline.tier_logic import apply_budget_tiers
@@ -377,27 +354,15 @@ def test_sharded_fusion_mode_runs_absolute_floors_in_tier_logic(adapter):
     ]
     scores = {candidates[i].gene_id: top - i * step for i in range(n)}
 
-    # The adapter declares "additive"; feed exactly that to tier_logic.
-    result_sharded = apply_budget_tiers(
-        candidates, scores, AbstainClassFloors(),
-        abstain_enabled=True, fusion_mode=adapter._fusion_mode,
-    )
-    assert result_sharded.abstain is True, (
-        "with the honest 'additive' label the absolute abstain floor runs "
-        "and this weak distribution abstains"
-    )
+    def abstains(mode, s=scores):
+        return apply_budget_tiers(
+            candidates, s, AbstainClassFloors(), abstain_enabled=True, fusion_mode=mode,
+        ).abstain
 
-    # Counterfactual: the pre-PR-3 "rrf" mislabel would have skipped the
-    # floor and NOT abstained on the identical distribution.
-    result_mislabel = apply_budget_tiers(
-        candidates, scores, AbstainClassFloors(),
-        abstain_enabled=True, fusion_mode="rrf",
-    )
-    assert result_mislabel.abstain is False, (
-        "sanity: the same distribution under the old 'rrf' label skips "
-        "the absolute floor and does not abstain — confirms the relabel "
-        "changes gate behaviour, which is the point of Option (b)"
-    )
+    assert abstains(adapter._fusion_mode) is False
+    assert abstains("additive") is True
+    # The gate still works: a flat score list is refused.
+    assert abstains(adapter._fusion_mode, {g.gene_id: 0.4 for g in candidates}) is True
 
 
 def test_adapter_resolve_symbol_empty_route_returns_empty(adapter):

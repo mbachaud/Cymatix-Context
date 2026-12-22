@@ -25,6 +25,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+import weakref
 import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -1297,7 +1298,10 @@ class KnowledgeStore:
         # own mode=ro connection, tracked in a registry for close().
         self._thread_readers = threading.local()
         self._reader_owner_thread = threading.get_ident()
+        # Entries whose thread has ended are closed when the next one opens
+        # (id(conn) -> weakref to the owning thread).
         self._thread_reader_registry: list = []
+        self._thread_reader_owners: Dict[int, Any] = {}
         self._thread_reader_registry_lock = threading.Lock()
         # SPLADE sparse expansion was removed in #593 (last tree with it: tag
         # tombstone/encoders-v0.13.1). New stores no longer create the
@@ -1486,11 +1490,37 @@ class KnowledgeStore:
                     conn = self._reader
                 else:
                     conn = self._open_reader_conn()
-                    with self._thread_reader_registry_lock:
-                        self._thread_reader_registry.append(conn)
+                    self._register_thread_reader(conn)
                 local.conn = conn
             return conn
         return self.conn
+
+    def _register_thread_reader(self, conn: sqlite3.Connection) -> None:
+        """Track this thread's reader and close those of ended threads.
+
+        Nothing else can use a dead thread's reader, but the registry kept it
+        open, so callers on short-lived threads leaked one connection (and its
+        file handles and page cache) per thread.
+        """
+        stale = []
+        with self._thread_reader_registry_lock:
+            keep = []
+            for c in self._thread_reader_registry:
+                ref = self._thread_reader_owners.get(id(c))
+                owner = ref() if ref is not None else None
+                if owner is not None and owner.is_alive():
+                    keep.append(c)
+                else:
+                    self._thread_reader_owners.pop(id(c), None)
+                    stale.append(c)
+            keep.append(conn)
+            self._thread_reader_owners[id(conn)] = weakref.ref(threading.current_thread())
+            self._thread_reader_registry[:] = keep
+        for c in stale:
+            try:
+                c.close()
+            except sqlite3.Error:
+                log.warning("closing an ended thread's reader failed", exc_info=True)
 
     def _open_writer_conn(self) -> sqlite3.Connection:
         """The long-lived writer connection with every boot-path PRAGMA.
@@ -2570,15 +2600,24 @@ class KnowledgeStore:
         """Total document count in this knowledge store's FTS5 index.
 
         Used by ShardRouter for cross-shard BM25 IDF normalization (#118).
-        Returns 0 if FTS is unavailable.
+        Returns 0 if FTS is unavailable. The count walks the whole table, so
+        it is kept per connection until the store changes: ``data_version``
+        moves on another connection's commit, ``total_changes`` on this one's.
         """
         if not self._fts_available:
             return 0
         try:
-            row = self.read_conn.execute(
+            conn = self.read_conn
+            key = (id(conn), conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+            cached = self.__dict__.get("_fts_count_cache", {}).get(key[0])
+            if cached is not None and cached[0] == key:
+                return cached[1]
+            row = conn.execute(
                 "SELECT COUNT(*) FROM genes_fts"
             ).fetchone()
-            return int(row[0]) if row else 0
+            n = int(row[0]) if row else 0
+            self.__dict__.setdefault("_fts_count_cache", {})[key[0]] = (key, n)
+            return n
         except Exception:
             return 0
 
