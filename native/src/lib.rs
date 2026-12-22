@@ -595,6 +595,67 @@ mod py {
         res.map_err(pyo3::exceptions::PyRuntimeError::new_err)
     }
 
+    /// Install a finished index directory; see `bm25::swap_dir`.
+    #[pyfunction]
+    fn bm25_swap_dir(py: Python<'_>, tmp_dir: String, index_dir: String, old_dir: String) -> PyResult<()> {
+        py.detach(|| crate::bm25::swap_dir(&tmp_dir, &index_dir, &old_dir))
+            .map_err(pyo3::exceptions::PyOSError::new_err)
+    }
+
+    /// Documents written since a BM25 sidecar was built; see `bm25::Overlay`.
+    #[pyclass(name = "Bm25Overlay", frozen)]
+    struct PyBm25Overlay {
+        inner: crate::bm25::Overlay,
+    }
+
+    #[pymethods]
+    impl PyBm25Overlay {
+        #[new]
+        fn new(py: Python<'_>, index_dir: String) -> PyResult<Self> {
+            py.detach(|| crate::bm25::Overlay::new(&index_dir))
+                .map(|inner| PyBm25Overlay { inner })
+                .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+        }
+
+        fn __len__(&self, py: Python<'_>) -> usize {
+            py.detach(|| self.inner.len())
+        }
+
+        /// `docs` are `(gene_id, content, complement, source_id)` rows.
+        fn apply(
+            &self,
+            py: Python<'_>,
+            changed: Vec<String>,
+            docs: Vec<(String, String, String, String)>,
+        ) -> PyResult<()> {
+            py.detach(|| {
+                let docs: Vec<crate::bm25::OverlayDoc> = docs
+                    .into_iter()
+                    .map(|(gene_id, content, complement, source_id)| crate::bm25::OverlayDoc {
+                        gene_id, content, complement, source_id,
+                    })
+                    .collect();
+                self.inner.apply(&changed, &docs)
+            })
+            .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+        }
+
+        #[pyo3(signature = (terms, limit, exact_boost=1.0, stem_boost=1.0, meta_boost=1.0))]
+        fn search(
+            &self,
+            py: Python<'_>,
+            terms: Vec<String>,
+            limit: usize,
+            exact_boost: f32,
+            stem_boost: f32,
+            meta_boost: f32,
+        ) -> PyResult<Vec<(String, f64)>> {
+            let boosts = crate::bm25::Boosts { exact: exact_boost, stem: stem_boost, meta: meta_boost };
+            py.detach(|| self.inner.search(&terms, limit, boosts))
+                .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+        }
+    }
+
     /// Drop cached Tantivy readers: one index_dir, or all with `None`.
     #[pyfunction]
     #[pyo3(signature = (index_dir=None))]
@@ -614,6 +675,8 @@ mod py {
         m.add_function(wrap_pyfunction!(bm25_build_from_sqlite, m)?)?;
         m.add_function(wrap_pyfunction!(bm25_search, m)?)?;
         m.add_function(wrap_pyfunction!(clear_bm25_pool, m)?)?;
+        m.add_function(wrap_pyfunction!(bm25_swap_dir, m)?)?;
+        m.add_class::<PyBm25Overlay>()?;
         m.add_function(wrap_pyfunction!(clear_scan_pool, m)?)?;
         m.add_class::<PyRrfFuser>()?;
         m.add_class::<PyTier>()?;

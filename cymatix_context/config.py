@@ -457,6 +457,11 @@ class IngestionConfig:
     # without the native extension or on :memory: stores.
     # CYMATIX_BUILD_SIDECARS=0 disables.
     build_sidecars_on_ingest: bool = True
+    # The server rebuilds sidecars that already exist (it never creates one)
+    # in a background thread after the store has had no document writes for
+    # this many seconds. 0 = never; build_sidecars_on_ingest = false also
+    # turns it off.
+    sidecar_refresh_quiet_s: float = 30.0
     # Default worker count for multi-file `cymatix ingest`: 0 = auto-size
     # from CPU count (parallel.auto_workers()), 1 = serial, N > 1 = N workers.
     # Single-file ingests always stay in-process.
@@ -2082,6 +2087,9 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             defer_indexes=bool(i.get("defer_indexes", cfg.ingestion.defer_indexes)),
             build_sidecars_on_ingest=bool(
                 i.get("build_sidecars_on_ingest", cfg.ingestion.build_sidecars_on_ingest)
+            ),
+            sidecar_refresh_quiet_s=float(
+                i.get("sidecar_refresh_quiet_s", cfg.ingestion.sidecar_refresh_quiet_s)
             ),
             ingest_workers=int(i.get("ingest_workers", cfg.ingestion.ingest_workers)),
             # Removed knob (#593): parsed so old configs load; warns, ignored.

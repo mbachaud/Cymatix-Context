@@ -104,7 +104,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[telemetry]` | OpenTelemetry export defaults. | `enabled = false`, `endpoint = "localhost:4317"`, `insecure = true`, `sampler_ratio = 1.0`, `redact_query = true`, `logs_enabled = true`, `logs_level = "INFO"` |
 | `[trace]` | Packet trace (0.11.2; on by default from 0.13.2). Shipped commented out. | `enabled = true`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
 | `[headroom]` | Optional Headroom compression-proxy lifecycle — launcher only. | `enabled = true`, `autostart = true`, `port = 8787`, `mode = "token"`, `route_upstream = false` |
-| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(0.13.2; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, from 0.13.2)*, `entity_graph = true`, `splade_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `sema_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `dense_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
+| `[ingestion]` | What happens to content on the way in. | `backend = "cpu"`, `tagger_impl = "rules"` *(0.13.2; was spaCy)*, `defer_indexes = true`, `build_sidecars_on_ingest = true`, `ingest_workers = 0` *(the last three: `cymatix ingest` only, from 0.13.2)*, `sidecar_refresh_quiet_s = 30.0` *(server only)*, `entity_graph = true`, `splade_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `sema_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `dense_embed_on_ingest = false` *(removed in 0.14.0, #593: still parses, ignored, warns once)*, `symbol_graph = false`, `entity_autolink_hub_cutoff = 200` *(0.9.2; was 0)*, `locale_demotion_enabled = true` |
 | `[context]` | The fingerprint profile and what decides freshness. | `cold_tier_enabled = false` *(removed in 0.14.0 with SEMA, #593: still parses, ignored, warns once when true; `cold_tier_min_hot_genes`, `cold_tier_k` and `cold_tier_min_cosine` are gone)*, `fingerprint_mode_profile = "balanced"`, `freshness_basis = "clock"` *(0.11.2; `"source"` is opt-in)* |
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (or `"w1"`), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
@@ -450,11 +450,26 @@ Database panel.
   `<db>.tantivy` after `cymatix ingest` when the `cymatix_native` extension
   is installed, and does nothing without it. While `.tantivy` is fresh,
   queries read BM25 from it instead of SQLite FTS5; delivered recall moves
-  per bed (the README board has both columns). Any later write to the store
-  sends queries back to FTS5 until the next rebuild.
+  per bed (the README board has both columns). After a later write, queries
+  keep using it: documents changed since the build are hidden in it and
+  searched in a small in-memory index instead, so new, edited and deleted
+  documents are correct at once. Past 5,000 changed documents, or on a store
+  that was already stale when it was first opened by a version with this
+  change log, queries use FTS5 until the next rebuild. The tag index has no
+  such overlay: after a write the tag tiers read SQL until it is rebuilt.
   `CYMATIX_BUILD_SIDECARS=0` or `--no-sidecars` skips the build;
   `CYMATIX_TANTIVY=0` keeps queries on FTS5.
-- The last three are read only by the `cymatix ingest` CLI, once per run.
+- **`sidecar_refresh_quiet_s = 30.0`** (server only) rebuilds sidecars in a
+  background thread once the store has had no document writes for that many
+  seconds, whoever wrote: `/ingest`, MCP, `[sync]`, saved chat turns or
+  another process. The tag index is rebuilt after any change (about 10 s at
+  947k documents); the BM25 index only after 1,000 documents or 10% of the
+  store changed (about 70 s more). It rests at least ten build times between
+  builds and never creates a sidecar a store does not have. `0` turns it off,
+  and so does `build_sidecars_on_ingest = false`. Turn it off when
+  benchmarking a server you also write to.
+- `ingest_workers`, `defer_indexes` and the build after ingest apply only to
+  the `cymatix ingest` CLI, once per run.
   Server `/ingest`, MCP ingest and `[sync]` use `tagger_impl` only.
 
 ### `[retrieval]` BM25-dominant fusion and coverage rerank (0.13.2)

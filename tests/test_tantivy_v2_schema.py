@@ -118,7 +118,7 @@ def test_build_bm25_index_passes_schema(tmp_path, monkeypatch):
     db = tmp_path / "s.db"
     db.write_bytes(b"")
     seen = {}
-    monkeypatch.setattr(native, "has", lambda name: True)
+    monkeypatch.setattr(native, "has", lambda name: name == "bm25_build_from_sqlite")
     monkeypatch.setattr(sidecars, "_stamp_or_read_gen", lambda *a, **k: 1)
 
     def _fake_build(db_path, index_dir, *, num_threads, heap_mb, schema="v1"):
