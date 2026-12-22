@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from .hardware import READER_CACHED_STATEMENTS
+
 log = logging.getLogger("cymatix.replication")
 
 
@@ -196,6 +198,7 @@ class ReplicationManager:
                 f"file:{path}?mode=ro",
                 uri=True,
                 check_same_thread=False,
+                cached_statements=READER_CACHED_STATEMENTS,
             )
             conn.row_factory = sqlite3.Row
             self._reader_cache[path] = conn

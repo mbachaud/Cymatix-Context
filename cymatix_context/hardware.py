@@ -461,6 +461,15 @@ _MEM_PROFILES: Dict[str, tuple] = {
     # across many readers would not fit.
     "bulk_load":  (0.25, 0.50, 2.0, 4096),
 }
+#: ``cached_statements`` for read connections. sqlite3 keeps the last 128
+#: distinct statements per connection with their bound values, and retrieval's
+#: ``IN (?, ?, ...)`` lists change length every query, so a long-lived reader
+#: kept 128 large ones that were almost never reused. That cost about 40 MB per
+#: question on a 101-shard 947k store (about 5 MB on a single file) until every
+#: connection's cache filled. The writer keeps the default: ingest repeats the
+#: same fixed statements.
+READER_CACHED_STATEMENTS = 8
+
 _CACHE_MIN_MIB = 2  # never drop a page cache below the v0.6.1 writer floor
 
 

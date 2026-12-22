@@ -41,7 +41,7 @@ from .accel import (
 )
 from . import native as _native
 from .exceptions import PromoterMismatch
-from .hardware import SqliteMemPlan, sqlite_memory_budget
+from .hardware import READER_CACHED_STATEMENTS, SqliteMemPlan, sqlite_memory_budget
 from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
@@ -1279,6 +1279,7 @@ class KnowledgeStore:
                 f"file:{self.path}?mode=ro", uri=True,
                 check_same_thread=False, timeout=10,
                 isolation_level=None,
+                cached_statements=READER_CACHED_STATEMENTS,
             )
             self._reader.row_factory = sqlite3.Row
             self._reader.execute("PRAGMA busy_timeout=10000")
@@ -1529,6 +1530,7 @@ class KnowledgeStore:
             f"file:{self.path}?mode=ro", uri=True,
             check_same_thread=False, timeout=10,
             isolation_level=None,
+            cached_statements=READER_CACHED_STATEMENTS,
         )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
