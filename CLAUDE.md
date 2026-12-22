@@ -143,7 +143,7 @@ POST /admin/refresh        — force retrieval-layer refresh
 POST /admin/vacuum         — reclaim SQLite pages
 POST /admin/compact        — run compaction pass
 POST /admin/checkpoint     — WAL checkpoint
-GET  /admin/config-dump    — loaded runtime config (secrets redacted) + lane + engine commit + store identity
+GET  /admin/config-dump    — loaded runtime config (secrets redacted) + config source (file path, or missing = built-in defaults) + lane + engine commit + store identity
 GET  /sync/status          — delta-sync state: roots, tracked files, guard trips, last pass
 POST /sync/rescan          — run a delta-sync pass now ({"allow_mass_delete": true} to confirm a bulk delete)
 ```
