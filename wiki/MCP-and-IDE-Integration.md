@@ -204,10 +204,10 @@ falls back to a default that erodes attribution: badges read `unknown` and the
 | `CYMATIX_MCP_URL` | Backend base URL. Default `http://127.0.0.1:11437` |
 | `CYMATIX_MCP_TIMEOUT` | Per-request timeout in seconds. Default 30 |
 | `CYMATIX_MCP_HANDLE` | This session's handle in the registry. Default `mcp-<pid>` |
-| `CYMATIX_PARTY_ID` | Party this participant belongs to. Falls back to `CYMATIX_DEVICE`, then `CYMATIX_PARTY`, then the hostname |
+| `CYMATIX_PARTY_ID` | Party this participant belongs to, for presence, context calls and ingest attribution alike. Falls back to `CYMATIX_DEVICE` (unless it holds a hardware device name such as `cpu`), then `CYMATIX_PARTY`, then the hostname. Trimmed and lowercased |
 | `CYMATIX_MCP_HOST` | Which IDE spawned the process — becomes a capability tag. **Optional since 2026-05-06:** the adapter auto-detects the host from `VSCODE_PID` / `CURSOR_TRACE_ID`. Set it only to override the detection |
 | `CYMATIX_AGENT_KIND` | The vendor/family axis (`claude-code`, `gemini-cli`, `codex`) — orthogonal to host |
-| `CYMATIX_ORG` / `CYMATIX_USER` / `CYMATIX_AGENT` / `CYMATIX_DEVICE` | The four attribution layers stamped on ingested content |
+| `CYMATIX_ORG` / `CYMATIX_USER` / `CYMATIX_AGENT` / `CYMATIX_PARTY_ID` | The four attribution layers stamped on ingested content. `CYMATIX_DEVICE` is the legacy name for the party layer, kept in the snippet for older servers |
 | `CYMATIX_ADMIN_TOKEN` | Sent as `Authorization: Bearer <token>` on every call (0.11.0). Set it when the server has `[server] admin_token`, or `cymatix_ingest` gets a 401 |
 | `CYMATIX_MCP_FULL` | Expose the full tool surface |
 | `CYMATIX_MCP_HTTP_TOKEN` | Server side, HTTP transport only (0.12.0): the bearer `cymatix mcp serve --http` requires when set |

@@ -31,22 +31,28 @@ def _resolve_requested_device(config_device: str = "auto") -> str:
     """Resolve the user's requested device.
 
     Order of precedence:
-      1. ``CYMATIX_DEVICE`` env var (operator override at launch).
-      2. ``config_device`` arg (from ``[hardware] device`` in cymatix.toml).
-      3. ``"auto"`` (sentinel; the picker walks CUDA -> ROCm -> MPS -> CPU).
+      1. ``CYMATIX_HARDWARE_DEVICE`` env var (operator override at launch).
+      2. ``CYMATIX_DEVICE`` env var, only when its value is a device name
+         (legacy pin). Any other value is the party name (MCP install
+         snippets set ``CYMATIX_DEVICE=<party-id>``) and is skipped quietly.
+      3. ``config_device`` arg (from ``[hardware] device`` in cymatix.toml).
+      4. ``"auto"`` (sentinel; the picker walks CUDA -> ROCm -> MPS -> CPU).
 
-    Returns one of ``_VALID_DEVICES``; invalid env/config values log a
-    warning and fall through to the next layer."""
-    env_value = os.environ.get("CYMATIX_DEVICE")
-    if env_value is not None:
+    Returns one of ``_VALID_DEVICES``; an invalid
+    ``CYMATIX_HARDWARE_DEVICE`` or config value logs a warning and falls
+    through to the next layer."""
+    env_value = os.environ.get("CYMATIX_HARDWARE_DEVICE")
+    if env_value is not None and env_value.strip():
         normalized = env_value.strip().lower()
         if normalized in _VALID_DEVICES:
             return normalized
         log.warning(
-            "Invalid CYMATIX_DEVICE=%r (valid: %s); ignoring CYMATIX_DEVICE",
+            "Invalid CYMATIX_HARDWARE_DEVICE=%r (valid: %s); ignoring it",
             env_value, ", ".join(_VALID_DEVICES),
         )
-        # fall through to config / auto
+    legacy_value = (os.environ.get("CYMATIX_DEVICE") or "").strip().lower()
+    if legacy_value in _VALID_DEVICES:
+        return legacy_value
     cfg_norm = config_device.strip().lower() if isinstance(config_device, str) else ""
     if cfg_norm in _VALID_DEVICES:
         return cfg_norm
@@ -461,6 +467,15 @@ _MEM_PROFILES: Dict[str, tuple] = {
     # across many readers would not fit.
     "bulk_load":  (0.25, 0.50, 2.0, 4096),
 }
+#: ``cached_statements`` for read connections. sqlite3 keeps the last 128
+#: distinct statements per connection with their bound values, and retrieval's
+#: ``IN (?, ?, ...)`` lists change length every query, so a long-lived reader
+#: kept 128 large ones that were almost never reused. That cost about 40 MB per
+#: question on a 101-shard 947k store (about 5 MB on a single file) until every
+#: connection's cache filled. The writer keeps the default: ingest repeats the
+#: same fixed statements.
+READER_CACHED_STATEMENTS = 8
+
 _CACHE_MIN_MIB = 2  # never drop a page cache below the v0.6.1 writer floor
 
 

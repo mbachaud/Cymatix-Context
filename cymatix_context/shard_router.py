@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .genome import Genome
 from .hardware import sqlite_memory_budget
+from .open_files import ensure_for_shards
 from .retrieval.profiles import bind_active_profile
 from .schemas import Gene
 from .shard_schema import list_shards, open_main_db
@@ -648,6 +649,7 @@ class ShardRouter:
         except Exception:
             _n = 1
         self._mem_plan = sqlite_memory_budget(max(1, int(_n or 1)))
+        ensure_for_shards(max(1, int(_n or 1)))
 
         # Retrieval introspection — mirrors KnowledgeStore's interface so
         # callers can use either interchangeably.
