@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Fixed: the server could freeze for good when `/stats` met an ingest.** The
+  commit counter was a SQLite trace callback on the write connection. SQLite
+  ran it with the connection locked while it waited for Python's GIL, and any
+  other thread entering that connection held the GIL while it waited for the
+  lock. Seen live with folder sync (`[sync]`) running; #563 was the same
+  deadlock from the cover-index build. Commits are now counted by the
+  connection class, with no callback, and `/stats` and `/health/history` read
+  the health log through a reader connection.
+
 ## 0.14.1 (2026-12-22)
 
 - **Release check: retrieval at shipped defaults is unchanged from the last
@@ -157,14 +166,6 @@
   `launcher` and `plugins` extras. Note: no plugin publisher key is trusted
   yet (`plugins/trusted_keys.py` is empty), so installs are refused until
   one is added.
-- **Fixed: the server could freeze for good when `/stats` met an ingest.** The
-  commit counter was a SQLite trace callback on the write connection. SQLite
-  ran it with the connection locked while it waited for Python's GIL, and any
-  other thread entering that connection held the GIL while it waited for the
-  lock. Seen live with folder sync (`[sync]`) running; #563 was the same
-  deadlock from the cover-index build. Commits are now counted by the
-  connection class, with no callback, and `/stats` and `/health/history` read
-  the health log through a reader connection.
 - **Security: the launcher's plugin routes now check the client address, not
   only the `Host` header.** On a launcher started with a non-loopback
   `--host` and no `CYMATIX_LAUNCHER_TOKEN`, a remote client that sent `Host:
