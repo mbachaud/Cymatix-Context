@@ -28,6 +28,12 @@
   (new native function `bm25_search_shards`), and the store's fusion and
   rerank run once over all candidates. It needs the native extension and a
   current text index on every shard; otherwise the previous merge is used.
+- **Fixed: a store whose path contains `#`, `?` or `%xx` could not be read.**
+  Read-only connections are opened as `file:<path>?mode=ro` without escaping
+  the path, so SQLite cut it at `#` or `?` and decoded `%20`, then opened a
+  different file. The store, replicas, launcher snapshots, the launcher's
+  store list, `cymatix diag bed` and the fixture builder now share one
+  escaping helper. Ordinary paths give the same URI as before.
 - **Fixed: one document write no longer turns off the native search path.**
   Any write marked `<db>.tagidx` and `<db>.tantivy` stale, and only
   `cymatix ingest` rebuilt them, so after a server `/ingest`, MCP ingest,
