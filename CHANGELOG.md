@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Fixed: folder sync could freeze the server for minutes.** Three causes.
+  (1) On a store with the older contentful `genes_fts` (created before the
+  external-content form, #338), updating or deleting a chunk scanned the whole
+  full-text table. The rows are now found through the index and deleted by
+  rowid. No migration is needed and search results do not change. The same
+  fix stops `GenomeWriter` adding a second full-text row on each update.
+  (2) `stats()`, `refresh()` and queries waited for the store's write lock,
+  which a file's transaction holds for all of its chunks. On a file-backed
+  store they no longer wait; they read the last committed state.
+  (3) `/health`, `/context/packet`, `/fingerprint` and most other routes did
+  store work on the event loop, so one waiting call stopped every request.
+  That work now runs in a pool of 8 threads, and `/health` uses a different
+  pool. Requests that write still wait for the file being synced.
+
+## 0.14.1 (2026-12-22)
+
+- **Release check: retrieval at shipped defaults is unchanged from the last
+  beta receipt.** On 10 lean beds (7,039 questions, BASELINES row
+  `2026-12-22-v0141-merged-stack-witness`) there are 0 differences in first-gold
+  rank, delivered ids, delivered characters and delivered gold. Against
+  0.14.0, seven beds are exact; CodeRAG docs, SWE-bench and MULoc differ by
+  +10/−6 delivered questions, from the long-query fix below (#631).
+- **Upgrade note: rebuild `cymatix_native` if you use it.** The live-write
+  fix and the sharded ranking need the new build; an older one keeps the old
+  fallbacks.
 - **Fixed: large sharded stores failed on Linux with "Too many open files".**
   An open shard holds about 17 file handles and Linux starts a process with a
   limit of 1,024, so a store with 101 shards failed every query. Opening a
@@ -153,19 +178,6 @@
   plugin panels. These now need a loopback client address as well, with or
   without a launcher token. The default `127.0.0.1` bind was not reachable
   this way. The core dashboard still serves a non-loopback `--host`.
-- **Fixed: folder sync could freeze the server for minutes.** Three causes.
-  (1) On a store with the older contentful `genes_fts` (created before the
-  external-content form, #338), updating or deleting a chunk scanned the whole
-  full-text table. The rows are now found through the index and deleted by
-  rowid. No migration is needed and search results do not change. The same
-  fix stops `GenomeWriter` adding a second full-text row on each update.
-  (2) `stats()`, `refresh()` and queries waited for the store's write lock,
-  which a file's transaction holds for all of its chunks. On a file-backed
-  store they no longer wait; they read the last committed state.
-  (3) `/health`, `/context/packet`, `/fingerprint` and most other routes did
-  store work on the event loop, so one waiting call stopped every request.
-  That work now runs in a pool of 8 threads, and `/health` uses a different
-  pool. Requests that write still wait for the file being synced.
 - **Security: the launcher's benchmark routes now check the client address,
   not only the `Host` header.** `/api/bench/*` had the same gap as the plugin
   routes: on a launcher started with a non-loopback `--host` and no
