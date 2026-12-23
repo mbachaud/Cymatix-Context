@@ -11,8 +11,9 @@
   party) and return only documents that belong to it or to nobody. The MCP tools
   `cymatix_context_packet` and `cymatix_refresh_targets` now send the party
   named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. The CLI and the Python API
-  read the store directly and are unchanged. Documents a hit
-  links to are covered by the linked-documents fix below.
+  read the store directly and are unchanged. Packets also rely on the
+  linked-documents fix below, which makes the search itself apply the rule to
+  documents reached through a link.
 - **Security fix: the retrieval preview could cross parties, and most MCP
   searches did not say who was asking.** `GET /debug/preview` never told the
   search which party was asking, so it listed other parties' documents with
