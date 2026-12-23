@@ -24,7 +24,6 @@ import logging
 import os
 import re
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -3237,7 +3236,7 @@ class CymatixContextManager:
                     implicit |= path_tokens(str(p))
                 if implicit:
                     existing = {e.lower() for e in entities}
-                    entities = entities + [t for t in implicit if t not in existing]
+                    entities = entities + [t for t in sorted(implicit) if t not in existing]
             except Exception:
                 log.debug("session_context plumb failed", exc_info=True)
 

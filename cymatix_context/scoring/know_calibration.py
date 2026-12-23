@@ -49,7 +49,7 @@ from typing import Collection, Optional, Sequence
 
 from .. import clock
 
-log =logging.getLogger("cymatix.know_calibration")
+log = logging.getLogger("cymatix.know_calibration")
 
 
 # ─────────────────────────────────────────────────────────────────────

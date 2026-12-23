@@ -338,6 +338,8 @@ Details that change answers:
 
 - The spectrum is the `loops` one: a peak covers all 256 bins, as with numpy. The plain-Python fallback cuts it off at 4 standard deviations; do not port that. The query weight vector (`build_weight_vector`) is separate
   and does keep its cut-offs, 3 widths for query terms and 2 for synonyms.
+- The spectrum has its own `extract_query_signals` in `cymatics.py`, with a different stop-word list and different
+  rules from the one in `accel.py`. Port both; do not share them.
 - Document tags are sorted before the spectrum is built, and `decay_score` is rounded to 2 places first.
 - The random walk uses seed 0, 100 rays, 2 bounces, starting from the top 3 documents, and picks from `co_activated_with` in stored order. It draws no number when a document has no neighbours.
 - The list is cut to `max_genes` between the two refiners.

@@ -45,7 +45,7 @@ from typing import List, Optional, Tuple
 
 from .. import clock
 
-log =logging.getLogger("cymatix.session_delivery")
+log = logging.getLogger("cymatix.session_delivery")
 
 
 # ── Schema ────────────────────────────────────────────────────────────
