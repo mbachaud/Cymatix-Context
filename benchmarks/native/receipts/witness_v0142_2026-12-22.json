@@ -1,0 +1,450 @@
+{
+ "row": "2026-12-22-v0142-merged-stack-witness",
+ "head": "0894354db2836009085364f1641b7d2b0b58c0f4",
+ "head_label": "v0.14.2 candidate: #655 head holding #634, #635, #640, #643, #644 and #654",
+ "comparator": {
+  "row": "2026-12-11-query-title-weight",
+  "arm": "w3f (query_title_weight 3.0)",
+  "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+ },
+ "env": {
+  "PYTHONHASHSEED": "0",
+  "CYMATIX_DISABLE_LEARN": "1",
+  "CYMATIX_TANTIVY": "1",
+  "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+  "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+  "encoder_daemon": "off",
+  "workers": 1,
+  "native_site": "F:/tmp/v0141-witness-2026-12-22/native_site (native/ is unchanged since v0.14.1)",
+  "beds": "F:/tmp/v014-board-2026-12-09/beds (same copies and v2 sidecars as the comparator)"
+ },
+ "config": "shipped cymatix.toml, sha256 34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "runner": "F:/tmp/v0142-witness-2026-12-22/{run_witness.ps1, head/sweep.py, compare.py, make_receipt.py}",
+ "latency": "no claim: four streams in parallel on a shared host",
+ "criterion": "v0.14.2 merged-stack witness.\n\nPass criterion, fixed before the run: on every one of the 10 beds, per question,\n  final_rank_of_first_gold, delivered_gene_ids, delivered_chars and delivered_gold are identical to\n  #634's own shipped-default receipts (2026-12-11-query-title-weight, arm w3f, dbf98b27). That is the\n  only PR in this release that is meant to change ranking, and v0.14.1 was EXACT against the same base.\nSame bed copies and v2 sidecars, PYTHONHASHSEED=0, shipped defaults.\n\nThe v0.14.1 witness is compared too, to state what changed since the last release.",
+ "pass": true,
+ "questions": 7039,
+ "beds": {
+  "locomo": {
+   "n": 2378,
+   "delivered": 1339,
+   "delivered_rate": 0.5630782169890665,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\locomo\\sweep_locomo_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "56b8cf53f83848fa198cf4ba4ab176debe048356d7cdc433cb425b449d58dcea",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_locomo_w3f.json",
+    "sha256": "8bae1b410005f956ec5404a4dd63c87b692e3fc39c71d5305d5ed1beda7bacbd",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.5630782169890665,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\locomo\\sweep_locomo_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "9948dc7b5e10cc3037394148f6e4133dee17dfbdd19caa631ab2e734902c481b",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.5630782169890665,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "coderag_solutions": {
+   "n": 663,
+   "delivered": 663,
+   "delivered_rate": 1.0,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "06dd3e92d20682c66da529570286fe2179dc02701ca96e567e4d5dcfab2d9f5c",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_coderag_solutions_w3f.json",
+    "sha256": "68b39f4ef7ed4b23d99ff04e144bb483c9ab3532859f91f6c6f7eaee02d86576",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 1.0,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "0611c5f5f2298f82c41891a6277bd4eb0f45650a3833c6e0300c99f7e03b1382",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 1.0,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 41,
+     "delivered_chars": 40,
+     "delivered_gold": 0
+    },
+    "exact": false,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "cosqa": {
+   "n": 500,
+   "delivered": 248,
+   "delivered_rate": 0.496,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "1c9ac1b9c90d1430606333f8bf07d83cb69791f3cced025f330399de90f89a47",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_cosqa_w3f.json",
+    "sha256": "d549ad27bbdbe63cfcd036f2b16a1543ceee900200fb11d9792acb9675c899e2",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.496,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "b71a0ff382f8b3451aa35bb91de217686b529abafa9c4bd61b19bcad15dd8db8",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.496,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "coderag_docs": {
+   "n": 709,
+   "delivered": 220,
+   "delivered_rate": 0.31029619181946405,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "205061311a80cddf359abd3558aea4231467e84ad6ffc2071b29787f885a65b7",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_coderag_docs_w3f.json",
+    "sha256": "511975fad601fd971fe94ed3519ddea22d3b79f320b6197cd8f288e889e286b0",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.31029619181946405,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "7c36c8453d8c411d2c7b6fdddcaa75704a9611d332d435cacc94dfeda4405789",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.31029619181946405,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 6,
+     "delivered_gene_ids": 10,
+     "delivered_chars": 10,
+     "delivered_gold": 0
+    },
+    "exact": false,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "financebench": {
+   "n": 150,
+   "delivered": 24,
+   "delivered_rate": 0.16,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\financebench\\sweep_financebench_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "d904babc3c03ad3af5923b7ce39e089c8b36eecaa7bfe8fb027fcbaf275acc16",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_financebench_w3f.json",
+    "sha256": "68a6f60631fd2e05f8b213be766f9bc339d02be6ff90be8183b896e03aaee403",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.16,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\financebench\\sweep_financebench_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "7afddc9dbf3a55f01dae9fbb702929d1af564c1954a84026b6d81db775d596ae",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.16,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "enronqa_v2": {
+   "n": 500,
+   "delivered": 474,
+   "delivered_rate": 0.948,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "5c4ab634fcfa043153c7a7411c0ba94a423b17f78d72230995f2960c408cb4b3",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_enronqa_v2_w3f.json",
+    "sha256": "acc52c7aab3094481db8796188e0354a9e8703868c4c192132b18a0e53afe9b1",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.948,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "86cd578e60bce8a07ee4c7ea4089c846a7cded7cba411f02ff2bd6ec55662d7d",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.948,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "swebench": {
+   "n": 489,
+   "delivered": 345,
+   "delivered_rate": 0.7055214723926381,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\swebench\\sweep_swebench_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "e254cbd2cd11abff743104663c4fb04a7da78d646b37238428d009f6fd71d2da",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_swebench_w3f.json",
+    "sha256": "ca77540bf4603a472fa79476fca3eb78088c9febf0514bb709c61e5457197b64",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.7055214723926381,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\swebench\\sweep_swebench_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "95c98518aad92517f8e6fea2a5c94d9d881b37c80159cae57fd3284a9928ce53",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.5930470347648262,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 254,
+     "delivered_gene_ids": 436,
+     "delivered_chars": 433,
+     "delivered_gold": 91
+    },
+    "exact": false,
+    "gain": 73,
+    "loss": 18
+   }
+  },
+  "muloc": {
+   "n": 680,
+   "delivered": 340,
+   "delivered_rate": 0.5,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\muloc\\sweep_muloc_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "4df723ea274c6859b7f59cdec06a918dd9504c5ff757556a22389671349b65bb",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_muloc_w3f.json",
+    "sha256": "d6c5b77e1ab1b9630e88c617e648349037177da269d94c11b608151a2478fa93",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.5,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\muloc\\sweep_muloc_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "1e6dad419a616b8696c166e5292827d40ebff19db375d86f3dc4054feeb4ec3f",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.4073529411764706,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 262,
+     "delivered_gene_ids": 533,
+     "delivered_chars": 522,
+     "delivered_gold": 95
+    },
+    "exact": false,
+    "gain": 79,
+    "loss": 16
+   }
+  },
+  "enronqa_padded": {
+   "n": 500,
+   "delivered": 443,
+   "delivered_rate": 0.886,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "f9c89aecb2c56bf09a4ac3490892c9372c57d8776183c40796f8c7c7925038f4",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_enronqa_padded_w3f.json",
+    "sha256": "cc0c7aafb40541354b9d6a73f3e3018368acb1c3cb8aeedc35cdad400208c864",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.886,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "3b206b8299593ed68cb28a8fb8daf3c64e2b98c490ccc57201a2eb71bf2f0e7f",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.886,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "erb947k_lean": {
+   "n": 470,
+   "delivered": 362,
+   "delivered_rate": 0.7702127659574468,
+   "new": {
+    "receipt": "F:\\tmp\\v0142-witness-2026-12-22\\head\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-22-v0142-witness.json",
+    "sha256": "9576dc2134604382ed90702076ac21181acfa7d8cdf007c00babdb5e9c3c4a54",
+    "git_sha": "0894354db2836009085364f1641b7d2b0b58c0f4"
+   },
+   "vs_pr634": {
+    "receipt": "F:\\tmp\\issue620-2026-12-11\\title620_erb947k_lean_w3f.json",
+    "sha256": "d841d705c1c3a91cea972b9e5a39474b7f457fbf0e56a9f849853e3365db7ce6",
+    "git_sha": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+    "delivered_rate": 0.7702127659574468,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0141": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "51d005d12a0b4722a49d9645287f802195416f3a2858f0b18dd1e9e14a417190",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+    "delivered_rate": 0.7702127659574468,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  }
+ },
+ "full_receipts": "untracked, pending the private receipts archive: F:/tmp/v0142-witness-2026-12-22/head/receipts/"
+}

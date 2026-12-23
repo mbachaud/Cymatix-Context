@@ -5,6 +5,24 @@ Official references: [Antigravity Agent Skills](https://antigravity.google/docs/
 (accessed 2026-08-27). The [shared overview](cymatix-context.md) covers the
 common contract.
 
+## Quick install (native plugin or CLI)
+
+Install Cymatix Context as a self-contained Google Antigravity plugin
+(`~/.gemini/config/plugins/cymatix-context/` containing `plugin.json`,
+`mcp_config.json`, and `skills/cymatix-context/SKILL.md`):
+
+```bash
+cymatix mcp install-plugin --host antigravity
+# or workspace-scoped (.agents/plugins/cymatix-context/):
+cymatix mcp install-plugin --host antigravity --scope workspace
+```
+
+Or install standalone MCP config + shared skill:
+
+```bash
+cymatix mcp install --host antigravity --with-skill
+```
+
 ## Install the shared skill
 
 Copy the canonical file unchanged to either supported destination:

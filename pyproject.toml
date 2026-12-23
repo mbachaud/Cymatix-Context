@@ -5,6 +5,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["cymatix_context"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"skills/cymatix-context/SKILL.md" = "cymatix_context/_bundled/skills/cymatix-context/SKILL.md"
+"deploy/antigravity-plugin/plugin.json" = "cymatix_context/_bundled/plugins/antigravity/plugin.json"
+
 [tool.hatch.build.targets.sdist]
 # Bench receipts and research data are repo artifacts, not package sources
 # (the wheel above never carried them). Without this exclude they grew the
@@ -17,7 +21,7 @@ exclude = [
 
 [project]
 name = "cymatix-context"
-version = "0.14.1"
+version = "0.14.2"
 description = "Same query, same answer: deterministic RAG for agents"
 readme = "README.md"
 requires-python = ">=3.11"
