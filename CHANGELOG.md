@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.2 (2026-12-22)
+
 - **Release check: only the title fix below changes what is found.** On 10
   lean beds (7,039 questions, BASELINES row
   `2026-12-22-v0142-merged-stack-witness`) every question matches the title fix's
