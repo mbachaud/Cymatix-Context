@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Release check: only the title fix below changes what is found.** On 10
+  lean beds (7,039 questions, BASELINES row
+  `2026-12-22-v0142-merged-stack-witness`) every question matches the title fix's
+  own receipt exactly. Against 0.14.1 that is +152/−34 delivered
+  questions, all on SWE-bench (0.593 → 0.706) and MULoc (0.407 → 0.500).
 - **Fixed: the server could freeze for good when `/stats` met an ingest.** The
   commit counter was a SQLite trace callback on the write connection. SQLite
   ran it with the connection locked while it waited for Python's GIL, and any

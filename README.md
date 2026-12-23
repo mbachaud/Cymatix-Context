@@ -157,7 +157,7 @@ Single stream, 1 worker, nothing else on the host, shipped `cymatix.toml`, `PYTH
 
 These rows reproduce the v0.13.3 release board: delivered gold is identical on every question of all 10 beds.
 
-SWE-bench and MULoc deliver less than they did on v0.13.1; that regression is open as [#620](https://github.com/mbachaud/Cymatix-Context/issues/620). The library-docs profile used SPLADE, which was removed in 0.14.0, so it can no longer be loaded.
+These SWE-bench and MULoc rows predate v0.14.2, which gives a long query's title its weight back ([#634](https://github.com/mbachaud/Cymatix-Context/pull/634)) and delivers 0.706 and 0.500 at shipped defaults ([receipt](benchmarks/native/receipts/witness_v0142_2026-12-22.json)), above v0.13.1's 0.638 and 0.484. The weight was tuned on these same questions, so expect a smaller gain on new ones. The library-docs profile used SPLADE, which was removed in 0.14.0, so it can no longer be loaded.
 
 The profiles do not combine into one config. `filing_scope_enabled` is FinanceBench's largest single gain, but it cuts EnronQA v2 from 0.948 to 0.498.
 
@@ -402,7 +402,7 @@ Three ways in, same retrieval primitives, same JSON shapes. Direct MCP needs nei
 - **The shape is stable; `know` needs calibration.** At shipped settings the confidence never reaches the emit floor, so every response is a `miss` until you calibrate your store ([#535](https://github.com/mbachaud/Cymatix-Context/issues/535); how-to in [SETUP.md](docs/SETUP.md#confidence-calibration-optional-recommended-after-stage-1-bench-output-exists)). Until then, an uncalibrated `miss(reason="sparse")` does not mean nothing was found — act on the `miss` reason and the delivered context. Full semantics: [Agent Contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract).
 
 <details>
-<summary><strong>Gotchas</strong>: checked against v0.14.1, December 2026</summary>
+<summary><strong>Gotchas</strong>: checked against v0.14.2, December 2026</summary>
 
 <br>
 
@@ -465,7 +465,7 @@ The package is classified **Beta**. What holds today, and what does not yet:
 - [x] **Published receipts** for every number in this README, including the losses.
 - [ ] **`know` / `miss`:** the shape is stable, but `know` needs per-store calibration before it fires.
 - [ ] **Native Rust kernels** are experimental ([#552](https://github.com/mbachaud/Cymatix-Context/issues/552)) and ship as source only, with no wheels.
-- [ ] **Code beds:** SWE-bench and MULoc deliver less than on v0.13.1 ([#620](https://github.com/mbachaud/Cymatix-Context/issues/620)).
+- [x] **Code beds:** SWE-bench and MULoc deliver more than on v0.13.1 again, from 0.14.2 ([#634](https://github.com/mbachaud/Cymatix-Context/pull/634)); the setting was tuned on those same questions.
 - [x] **Hash-seed independence** for very long queries, from 0.14.1 ([#631](https://github.com/mbachaud/Cymatix-Context/pull/631)).
 - [ ] **Weak beds:** FinanceBench, CosQA, library docs and the BRIGHT reasoning sets are open problems.
 - [ ] **Sharded path:** delivers about as much as a single store from 0.14.1 ([#649](https://github.com/mbachaud/Cymatix-Context/pull/649)), but queries are several times slower.
