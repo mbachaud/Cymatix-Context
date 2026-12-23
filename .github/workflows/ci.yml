@@ -196,6 +196,18 @@ jobs:
           PYTORCH_MPS_HIGH_WATERMARK_RATIO: "0.0"
         run: pytest tests/test_hardware.py tests/test_hardware_real_device.py tests/test_hardware_mps_smoke.py -v
 
+      # Framework Pythons and launchd paths exist only here.
+      - name: Run uninstall tests
+        run: >
+          pytest tests/test_lifecycle_roots.py tests/test_lifecycle_mcp_entries.py
+          tests/test_lifecycle_processes.py tests/test_lifecycle_footprint.py
+          tests/test_lifecycle_uninstall.py tests/test_cli_uninstall.py
+          tests/test_cli_mcp_remove.py -v -rs
+
+      # Installs, uses and uninstalls Cymatix in the runner's real home folder.
+      - name: Uninstall for real
+        run: python scripts/smoke_uninstall.py
+
   test-windows:
     runs-on: windows-latest
     steps:

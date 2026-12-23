@@ -20,7 +20,8 @@ _CSIDL_DESKTOPDIRECTORY = 0x10
 class Roots:
     home: Path                          # ~
     state: Path                         # ~/.cymatix
-    launcher_state: Path                # $CYMATIX_LAUNCHER_STATE_DIR or state/launcher
+    launcher_state: Path                # state/launcher
+    selection_dir: Path                 # $CYMATIX_LAUNCHER_STATE_DIR or state/launcher
     plugin_dir: Path                    # default plugin folder
     observability: Path                 # telemetry data and logs
     native_otel: Path                   # tools/native-otel
@@ -95,7 +96,10 @@ def real_roots() -> Roots:
     return Roots(
         home=home,
         state=state,
-        launcher_state=Path(override) if override else state / "launcher",
+        launcher_state=state / "launcher",
+        # Only the saved store selection follows this variable. The launcher's
+        # state file and logs always go to ~/.cymatix/launcher.
+        selection_dir=Path(override) if override else state / "launcher",
         plugin_dir=_default_plugin_dir()
         or user_data_dir_fallback("cymatix", doubled=True) / "plugins",
         observability=observability,

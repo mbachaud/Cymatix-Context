@@ -19,6 +19,9 @@ from cymatix_context.store_settings import store_companions
 from tests.lifecycle_helpers import make_roots, no_real_machine  # noqa: F401
 
 
+METRICS = '{"prompt_tokens": 1, "completion_tokens": 2, "first_seen_at": 3.0}'
+
+
 class Tokens:
     def __init__(self, values=(), unavailable=False):
         self.values, self.unavailable = dict(values), unavailable
@@ -84,7 +87,7 @@ def user_data(roots):
     genome = put_store(roots.cwd / "genomes/main/genome.db")
     return [
         genome, put(genome.with_name("genome.db-wal")), put(genome.with_name("genome.db.tagidx")),
-        put(genome.with_name("genome.db.tantivy") / "seg.bin"), put(genome.with_name("metrics.json")),
+        put(genome.with_name("genome.db.tantivy") / "seg.bin"), put(genome.with_name("metrics.json"), METRICS),
         put(genome.parent / "traces" / "packets.jsonl"), put(genome.parent / "traces" / ".trace_key"),
         put(roots.state / "vault" / "note.md"), put(roots.state / "lanes/staging/vault/note.md"),
         put(roots.state / "bench" / "runs" / "r.json"), put(roots.state / "shared/inbox/todo.md"),
@@ -128,7 +131,9 @@ def test_known_state_is_removed_by_name(tmp_path):
     roots = make_roots(tmp_path)
     known = [put(roots.state / n) for n in ("mem_sync_state.json", "mcp_targets.json")]
     known += [put(roots.launcher_state / n) for n in (
-        "state.json", "stage-state.json", "cymatix.log", "launcher.log.3", "selected_genome.json")]
+        "state.json", "cymatix.log", "cymatix-stage.log", "headroom.log", "launcher.log.3",
+        "selected_genome.json")]
+    known.append(put(roots.launcher_state / "stage-state.json", '{"cymatix_pid": null}'))
     known += [put(roots.state / d / "a.json").parent for d in (
         "shared/outbox", "shared/signals", "lanes/stage/shared/signals")]
     (roots.state / "shared" / "inbox").mkdir()
@@ -139,6 +144,62 @@ def test_known_state_is_removed_by_name(tmp_path):
     assert [i.kind for i in fp.items if i.action == "remove"] == ["state"]
     kept = {p for i in fp.items if i.reason == "not recognised" for p in i.paths}
     assert all(covers(kept, p) for p in unknown)
+
+
+@pytest.mark.parametrize("name", ["notes.log", "deploy.log.1", "terraform-state.json"])
+def test_users_own_logs_and_state_files_are_kept(tmp_path, name):
+    roots = make_roots(tmp_path)
+    mine = put(roots.launcher_state / name, '{"version": 4}')
+    assert fate(listing(roots), mine) == ("keep", "not recognised")
+
+
+def test_moved_selection_folder_gives_up_only_the_selection(tmp_path):
+    # CYMATIX_LAUNCHER_STATE_DIR moves one file; state and logs stay in ~/.cymatix.
+    ops = tmp_path / "ops"
+    roots = make_roots(tmp_path, selection_dir=ops)
+    mine = [put(ops / n, "{}") for n in ("deploy.log", "terraform-state.json", "state.json", "launcher.log")]
+    picked = put_store(tmp_path / "picked.db")
+    selection = put(ops / "selected_genome.json", json.dumps({"genome_path": str(picked)}))
+    state = put(roots.launcher_state / "state.json", "{}")
+    fp = listing(roots, delete_data=True)
+    assert removed(fp) == {selection, state, picked}
+    [item] = [i for i in fp.items if selection in i.paths]
+    assert str(selection) in item.label
+    assert not [p for p in mine if fate(fp, p)]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_macos_service_logs(tmp_path, platform):
+    roots = make_roots(tmp_path, platform=platform)
+    logs = {put(roots.home / "Library/Logs" / n) for n in ("cymatix-launcher.log", "cymatix-launcher.err.log")}
+    put(roots.home / "Library/Logs/other.log")
+    assert removed(listing(roots)) == (logs if platform == "darwin" else set())
+
+
+def test_a_cymatix_parent_is_reported_and_blocks(tmp_path):
+    fp = listing(make_roots(tmp_path), procs=[CymatixProc(5, "launcher", "parent")])
+    [item] = [i for i in fp.items if i.kind == "process"]
+    assert (item.action, item.blocking) == ("unchecked", True)
+    assert "started this command" in item.reason
+
+
+def test_any_keyring_error_is_could_not_check(tmp_path):
+    class Broken(Tokens):
+        def get(self, key):
+            raise RuntimeError("backend crashed")
+    [item] = [i for i in listing(make_roots(tmp_path), token_store=Broken()).items if i.kind == "account"]
+    assert item.action == "unchecked"
+
+
+def test_metrics_file_beside_a_store(tmp_path):
+    roots = make_roots(tmp_path)
+    db = put_store(roots.cwd / "genomes/main/genome.db")
+    metrics = put(db.with_name("metrics.json"), '{"accuracy": 0.9}')
+    assert metrics not in removed(listing(roots, delete_data=True))
+    put(metrics, METRICS)
+    fp = listing(roots, delete_data=True)
+    assert metrics in removed(fp)
+    assert "metrics.json" in next(i.label for i in fp.items if db in i.paths)
 
 
 def test_linked_state_folder_is_not_entered(tmp_path):

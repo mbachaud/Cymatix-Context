@@ -758,7 +758,9 @@ It stops Cymatix's processes and removes:
 - add-ons, the account token in the OS keyring, telemetry programs and data;
 - the launcher's state in `~/.cymatix`.
 
-Then it looks again, and exits 1 if anything is still there.
+Then it looks again, and exits 1 if anything is still there. Without `psutil`
+(part of the `launcher` extra) it only finds servers on the ports it knows. It
+says so, and then you should quit the tray and your chat apps first.
 
 **Kept:** knowledge stores, packet traces, vault exports, benchmark results,
 `cymatix.toml`, and any file it does not recognise. The default vault export is

@@ -21,13 +21,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from .mcp_entries import is_inside, program_stem
+from .mcp_entries import belongs_to, is_inside, program_stem
 from .roots import Roots
 
 log = logging.getLogger("cymatix.lifecycle.processes")
 
 SERVER_APP = "cymatix_context._asgi:app"
 _PYTHON_RE = re.compile(r"^(python|pythonw|pypy|py)[0-9.]*$")
+_FRAMEWORK = "/Python.app/Contents/MacOS/"  # says nothing about which environment runs
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _TERM_GRACE_S = 3.0
 
@@ -44,7 +45,7 @@ class RawProc:
 class CymatixProc:
     pid: int                  # 0: something answered on the port but gave no pid
     kind: str                 # "launcher" | "server" | "mcp" | "telemetry"
-    owner: str                # "this" | "other" | "unknown"
+    owner: str                # "this" | "other" | "unknown" | "parent" (it started us)
     port: Optional[int] = field(default=None, compare=False)
     cmdline: Tuple[str, ...] = field(default=(), compare=False)
 
@@ -72,6 +73,13 @@ def _started_as(proc, psutil, cmdline: Sequence[str]) -> str:
     process itself has.
     """
     program = cmdline[0] if cmdline else ""
+    if _FRAMEWORK in program:
+        # macOS framework builds re-launch themselves through Python.app and
+        # note the path they were really started as here.
+        try:
+            return proc.environ().get("__PYVENV_LAUNCHER__") or ""
+        except (psutil.Error, OSError, RuntimeError):
+            return ""
     if os.path.isabs(program):
         return program
     if program:
@@ -180,8 +188,9 @@ def _runs_from(p: RawProc, roots: Roots) -> bool:
     candidates = [p.exe, *p.cmdline[:1]]
     if len(p.cmdline) > 1 and _PYTHON_RE.match(program_stem(p.cmdline[0])):
         candidates.append(p.cmdline[1])
-    return any(os.path.isabs(c) and (is_inside(c, roots.prefix) or is_inside(c, roots.package_root))
-               for c in candidates if c)
+    return any(belongs_to(c, env) for c in candidates
+               if c and os.path.isabs(c) and _FRAMEWORK not in c
+               for env in (roots.prefix, roots.package_root))
 
 
 def _lineage(pid: Optional[int], by_pid: Dict[int, RawProc]) -> List[RawProc]:
@@ -196,7 +205,19 @@ def _lineage(pid: Optional[int], by_pid: Dict[int, RawProc]) -> List[RawProc]:
 
 
 def _owner(p: RawProc, by_pid: Dict[int, RawProc], roots: Roots) -> str:
-    if any(_runs_from(q, roots) for q in _lineage(p.pid, by_pid)):
+    """Ours when it, or a Cymatix process that started it, runs from here.
+
+    Other parents say nothing: with a system-wide Python, the whole desktop
+    session runs from the same prefix.
+    """
+    kind = classify(p, roots.native_otel)
+    for q in _lineage(p.pid, by_pid):
+        if classify(q, roots.native_otel) and _runs_from(q, roots):
+            return "this"
+    # A Windows command stub can sit outside the environment it starts.
+    if program_stem(p.cmdline[0] if p.cmdline else p.exe).startswith("cymatix") and any(
+            q.ppid == p.pid and classify(q, roots.native_otel) == kind and _runs_from(q, roots)
+            for q in by_pid.values()):
         return "this"
     return "other" if os.path.isabs(p.exe) else "unknown"
 
@@ -212,7 +233,8 @@ def find(
     roots: Roots, ports: Sequence[int], *, procs: Optional[List[RawProc]] = None,
     own_pid: Optional[int] = None, health: Optional[Callable[[int], Optional[int]]] = None,
 ) -> List[CymatixProc]:
-    """Cymatix processes on this machine, except this one and its parents."""
+    """Cymatix processes on this machine, except this one. Those that started
+    this command are marked ``parent``: they must not be stopped from here."""
     if procs is None:
         procs = iter_processes()
     own_pid = os.getpid() if own_pid is None else own_pid
@@ -221,10 +243,11 @@ def find(
 
     found: Dict[int, CymatixProc] = {}
     for p in procs or []:
-        kind = classify(p, roots.native_otel) if p.pid not in skip else None
+        kind = classify(p, roots.native_otel) if p.pid != own_pid else None
         if kind:
             port = _port_of(p.cmdline) if kind == "server" else None
-            found[p.pid] = CymatixProc(p.pid, kind, _owner(p, by_pid, roots), port, p.cmdline)
+            owner = "parent" if p.pid in skip else _owner(p, by_pid, roots)
+            found[p.pid] = CymatixProc(p.pid, kind, owner, port, p.cmdline)
 
     out = list(found.values())
     unique = list(dict.fromkeys(ports))
@@ -249,7 +272,8 @@ def _server_on_port(pid: int, port: int, roots: Roots) -> CymatixProc:
     pid 0, which ``stop`` refuses.
     """
     cmdline = (command_line(pid) or ()) if pid else ()
-    p = RawProc(pid, None, cmdline[0] if cmdline else "", cmdline)
+    program = cmdline[0] if cmdline else ""
+    p = RawProc(pid, None, "" if _FRAMEWORK in program else program, cmdline)
     if classify(p, roots.native_otel) != "server":
         return CymatixProc(0, "server", "unknown", port)
     return CymatixProc(pid, "server", _owner(p, {pid: p}, roots), port, cmdline)
@@ -352,22 +376,37 @@ def command_line(pid: int) -> Optional[Tuple[str, ...]]:
         return ()
 
 
+def _helpers(proc, psutil) -> list:
+    """The children that belong to a Cymatix process: Python, our commands and
+    the Headroom proxy. Not everything below it does. The launcher opens the
+    dashboard in a browser, and that browser can end up as its child."""
+    out = []
+    for child in proc.children():
+        try:
+            stem = program_stem(child.name())
+            if _PYTHON_RE.match(stem) or stem.startswith(("cymatix", "headroom", "uvicorn")):
+                out += [child, *_helpers(child, psutil)]
+        except psutil.NoSuchProcess:
+            continue
+    return out
+
+
 def kill(pid: int) -> None:
-    """Stop *pid* and its children. Never the process group: a server started
-    from a shell may share one with the shell."""
-    if sys.platform == "win32":
-        subprocess.run([system_program("taskkill.exe"), "/T", "/F", "/PID", str(pid)],
-                       capture_output=True, check=False, timeout=30, creationflags=_NO_WINDOW)
-        return
+    """Stop *pid* and its helpers. Never the whole tree or process group:
+    either can hold programs that are not ours."""
     psutil = _psutil()
     if psutil is None:
-        _kill_one_posix(pid)
+        if sys.platform == "win32":
+            subprocess.run([system_program("taskkill.exe"), "/F", "/PID", str(pid)],
+                           capture_output=True, check=False, timeout=30, creationflags=_NO_WINDOW)
+        else:
+            _kill_one_posix(pid)
         return
     # Process objects remember the start time, so a pid that is reused during
     # the grace period is never signalled.
     try:
         target = psutil.Process(pid)
-        procs = [target, *target.children(recursive=True)]
+        procs = [target, *_helpers(target, psutil)]
         for proc in procs:
             try:
                 proc.terminate()
@@ -407,6 +446,8 @@ def stop(proc: CymatixProc, *, timeout: float = 10.0) -> Optional[str]:
     """
     if proc.pid <= 0:
         return f"could not tell which process serves port {proc.port}"
+    if proc.owner == "parent":
+        return f"pid {proc.pid} started this command, so it was left alone"
     if not proc.cmdline:
         return f"could not check what pid {proc.pid} is, so it was left alone"
     now = command_line(proc.pid)

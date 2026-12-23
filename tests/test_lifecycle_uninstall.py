@@ -136,6 +136,13 @@ def test_server_we_cannot_identify_protects_its_files(tmp_path):
     assert "stop server" not in m.log
 
 
+def test_running_under_our_own_launcher_protects_its_files(tmp_path):
+    m = Machine(tmp_path, procs=[CymatixProc(4, "launcher", "parent")], delete_data=True)
+    files = furnish(m)
+    assert m.uninstall().exit_code() == 1
+    assert files["store"].exists() and files["state"].exists() and m.log == []
+
+
 def test_respawned_mcp_process_is_stopped(tmp_path):
     m = Machine(tmp_path, procs=[CymatixProc(1, "mcp", "this")])
     furnish(m)

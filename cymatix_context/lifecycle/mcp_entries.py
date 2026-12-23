@@ -64,6 +64,41 @@ def is_inside(path: str | Path, folder: Path) -> bool:
     return False
 
 
+def _is_environment(folder: str) -> bool:
+    return any(os.path.exists(os.path.join(folder, m)) for m in ("pyvenv.cfg", "conda-meta"))
+
+
+def _in_nested_environment(path: str, env: Path) -> bool:
+    """Is there another environment between *path* and *env*?"""
+    stops = {os.path.normcase(os.path.abspath(env)), os.path.normcase(os.path.realpath(env))}
+    folder = os.path.abspath(path)
+    while os.path.normcase(folder) not in stops:
+        if _is_environment(folder):
+            return True
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return False
+        folder = parent
+    return False
+
+
+def belongs_to(program: str | Path, env: Path) -> bool:
+    """Does *program* run from the environment (or checkout) at *env*?
+
+    Being inside the folder is not enough: conda keeps other environments in
+    its base, and a checkout can hold ``.venv`` folders. A link outside every
+    environment, such as pipx's ``~/.local/bin`` commands, counts as its target.
+    """
+    path = os.path.abspath(program)
+    if is_inside(path, env):
+        return not _in_nested_environment(path, env)
+    parent = os.path.dirname(path)
+    if _is_environment(parent) or _is_environment(os.path.dirname(parent)):
+        return False
+    real = os.path.realpath(path)
+    return is_inside(real, env) and not _in_nested_environment(real, env)
+
+
 def program_stem(token: str) -> str:
     """``C:/x/Cymatix-Server.exe`` -> ``cymatix-server``, on any platform."""
     name = ntpath.basename(token).lower()
@@ -103,7 +138,7 @@ def entry_owner(entry: object, prefix: Path) -> str:
         return "desktop"
     if runs_module(argv) or _SCRIPT_RE.match(program_stem(program)):
         absolute = ntpath.isabs(program) or posixpath.isabs(program)
-        return "other" if absolute and not is_inside(program, prefix) else "pip"
+        return "other" if absolute and not belongs_to(program, prefix) else "pip"
     if any(_is_loopback(entry.get(key)) for key in ("url", "httpUrl", "serverUrl")):
         return "pip"
     return "unrecognized"

@@ -17,6 +17,7 @@ def make_roots(tmp_path: Path, **overrides) -> Roots:
         home=home,
         state=home / ".cymatix",
         launcher_state=home / ".cymatix" / "launcher",
+        selection_dir=home / ".cymatix" / "launcher",
         plugin_dir=tmp_path / "data" / "cymatix" / "plugins",
         observability=tmp_path / "data" / "cymatix-context" / "observability",
         native_otel=tmp_path / "pkg" / "tools" / "native-otel",

@@ -63,6 +63,8 @@ def test_real_roots_without_platformdirs_finds_the_same_folders(monkeypatch):
 def test_real_roots_honours_the_launcher_state_override(monkeypatch, tmp_path):
     monkeypatch.setenv("CYMATIX_LAUNCHER_STATE_DIR", str(tmp_path))
     r = real_roots()
-    assert r.launcher_state == tmp_path
+    # Only the store selection follows the variable; state and logs do not.
+    assert r.selection_dir == tmp_path
+    assert r.launcher_state == Path.home() / ".cymatix" / "launcher"
     assert r.state == Path.home() / ".cymatix"
     assert (r.package_root / "cymatix_context" / "lifecycle").is_dir()

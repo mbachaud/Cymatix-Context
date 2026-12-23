@@ -154,6 +154,13 @@ def test_absolute_python_is_ours_only_inside_our_environment(tmp_path):
     assert entry_owner({"command": str(theirs / "bin" / "cymatix")}, ours) == "other"
 
 
+def test_entry_of_an_environment_nested_in_ours_is_other(tmp_path):
+    work = tmp_path / "base" / "envs" / "work"
+    (work / "conda-meta").mkdir(parents=True)
+    entry = {"command": str(work / "bin" / "python"), "args": ["-m", "cymatix_context.mcp_server"]}
+    assert entry_owner(entry, tmp_path / "base") == "other"
+
+
 def _claude(tmp_path) -> Path:
     path = tmp_path / "home" / ".claude.json"
     path.parent.mkdir(parents=True, exist_ok=True)

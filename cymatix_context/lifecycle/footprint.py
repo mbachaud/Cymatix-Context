@@ -27,7 +27,7 @@ from ..sqlite_uri import sqlite_ro_uri
 from ..store_settings import store_companions
 from . import mcp_entries, processes
 from .install_kind import InstallKind, removal_command
-from .mcp_entries import McpEntry, is_inside
+from .mcp_entries import McpEntry, belongs_to, is_inside
 from .processes import CymatixProc
 from .roots import Roots
 
@@ -39,6 +39,9 @@ NSSM_SERVICE = "CymatixLauncher"
 
 _STATE_FILES = re.compile(r"mem_sync_state\.json|mcp_targets\.json(\.tmp)?")
 _TRACE_FILES = re.compile(r"packets(-.+)?\.jsonl|\.trace_key")
+# What the launcher and its supervisors write, one pair of files per lane.
+_LAUNCHER_LOGS = re.compile(r"(launcher|cymatix(-[a-z0-9_-]+)?|headroom)\.log(\.\d+)?")
+_LAUNCHD_LOGS = ("cymatix-launcher.log", "cymatix-launcher.err.log")  # deploy/launchd
 _REPARSE_POINT = 0x400
 
 
@@ -157,6 +160,9 @@ class _Collector:
             if p.pid <= 0:
                 self.add("process", f"server on port {p.port}", "unchecked", ref=p, blocking=True,
                          reason="something answers there, but which process it is could not be checked")
+            elif p.owner == "parent":
+                self.add("process", f"{p.kind} pid {p.pid}{where}", "unchecked", ref=p, blocking=True,
+                         reason="it started this command; quit it and run this from another terminal")
             elif p.owner == "other":
                 self.add("process", f"{p.kind} pid {p.pid}{where}", "keep", ref=p,
                          reason="belongs to another install")
@@ -194,8 +200,7 @@ class _Collector:
         return None
 
     def _is_our_script(self, script: str) -> bool:
-        ours = (self.roots.prefix, self.roots.package_root)
-        if any(is_inside(p, o) for p in (script, os.path.realpath(script)) for o in ours):
+        if any(belongs_to(script, env) for env in (self.roots.prefix, self.roots.package_root)):
             return True
         # `pip install --user` puts scripts elsewhere; they still name our Python.
         try:
@@ -203,7 +208,7 @@ class _Collector:
                 first = fh.readline(4096).decode("utf-8", "replace").strip()
         except OSError:
             return False
-        return first.startswith("#!") and is_inside(first[2:].split(" ")[0], self.roots.prefix)
+        return first.startswith("#!") and belongs_to(first[2:].split(" ")[0], self.roots.prefix)
 
     def service(self) -> None:
         for unit in self.service_files():
@@ -376,7 +381,9 @@ class _Collector:
         try:
             store = token_store if token_store is not None else KeyringTokenStore()
             found = any([store.get(key) for key in (TOKEN_KEY, EMAIL_KEY)])
-        except KeyringUnavailable:
+        except Exception as exc:  # noqa: BLE001 - keyring backends raise anything
+            if not isinstance(exc, KeyringUnavailable):
+                log.warning("reading the OS keyring failed: %s", exc)
             self.add("account", label, "unchecked", reason="the OS keyring could not be opened",
                      blocking=present(self.roots.plugin_dir))
             return
@@ -418,7 +425,17 @@ class _Collector:
 
         sort_out(r.state, lambda p: _is_file(p) and bool(_STATE_FILES.fullmatch(p.name)),
                  skip={"launcher", "shared", "lanes", "vault", "bench"})
-        sort_out(r.launcher_state, lambda p: _is_file(p) and _is_launcher_file(p.name))
+        sort_out(r.launcher_state, lambda p: _is_file(p) and _is_launcher_file(p))
+        if not _same(r.selection_dir, r.launcher_state):
+            # A folder the user chose, where only the store selection is ours.
+            for path in _children(r.selection_dir):
+                if _is_file(path) and path.name in _selection_names():
+                    self.shared("state", f"saved store selection {_short(path, r)}", path)
+        if r.platform == "darwin":
+            logs = [r.home / "Library" / "Logs" / n for n in _LAUNCHD_LOGS]
+            logs = [p for p in logs if _is_file(p)]
+            if logs:
+                self.shared("state", f"login service logs {_short(logs[0].parent, r)}", *logs)
         for link in (r.state, r.launcher_state, r.state / "shared", r.state / "lanes"):
             if is_link(link):
                 self.add("state", _short(link, r), "keep", link, reason=IS_LINK)
@@ -454,7 +471,7 @@ class _Collector:
         from ..lanes import resolve_lanes
         from ..launcher.genome_registry import _SELECTION_FILENAME
         named = [lane.genome_path for lane in resolve_lanes(self.config)]
-        named.append(_read_json(self.roots.launcher_state / _SELECTION_FILENAME).get("genome_path"))
+        named.append(_read_json(self.roots.selection_dir / _SELECTION_FILENAME).get("genome_path"))
         paths = [Path(os.path.normpath(self.roots.cwd / Path(n).expanduser()))
                  for n in named if isinstance(n, str) and n and n != ":memory:"]
         unique = {os.path.normcase(p): p for p in reversed(paths)}
@@ -480,8 +497,10 @@ class _Collector:
                 continue
             paths = [db, *(p for p in store_companions(db) if not is_link(p))]
             metrics = db.parent / "metrics.json"
-            if _is_file(metrics):
+            # A common name, so take it only with the server's own fields in it.
+            if _is_file(metrics) and {"prompt_tokens", "first_seen_at"} <= set(_read_json(metrics)):
                 paths.append(metrics)
+                label += " with its metrics.json"
             self.data("store", label, *paths)
         # Match the server's own rule: a set path wins, else beside the store.
         folders = ([self.roots.cwd / Path(trace_path).expanduser()] if trace_path
@@ -608,10 +627,18 @@ def _files_under(folder: Path) -> List[Path]:
     return out
 
 
-def _is_launcher_file(name: str) -> bool:
+def _selection_names() -> Tuple[str, str]:
     from ..launcher.genome_registry import _SELECTION_FILENAME
-    return (name in (_SELECTION_FILENAME, _SELECTION_FILENAME + ".tmp", "state.json")
-            or re.fullmatch(r".+-state\.json|.+\.log(\.\d+)?|state_.+\.tmp", name) is not None)
+    return _SELECTION_FILENAME, _SELECTION_FILENAME + ".tmp"
+
+
+def _is_launcher_file(path: Path) -> bool:
+    name = path.name
+    if name.endswith("-state.json"):  # a lane's; other tools use this ending too
+        return "cymatix_pid" in _read_json(path)
+    return (name in _selection_names() or name == "state.json"
+            or _LAUNCHER_LOGS.fullmatch(name) is not None
+            or re.fullmatch(r"state_.+\.tmp", name) is not None)
 
 
 def _read_json(path: Path) -> Dict[str, Any]:

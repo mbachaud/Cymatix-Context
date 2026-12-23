@@ -77,19 +77,85 @@ def test_other_environment_is_other(tmp_path):
     assert p.owner == "other"
 
 
+def owners(roots, procs):
+    return {p.pid: p.owner for p in find(roots, [], procs=procs, own_pid=99, health=no_health)}
+
+
+def test_an_ordinary_parent_from_our_prefix_grants_nothing(tmp_path):
+    # `pip install --user`: sys.prefix is /usr, and so is the whole desktop session.
+    roots = make_roots(tmp_path)
+    procs = [raw(3, roots.prefix / "lib" / "systemd"), raw(4, roots.prefix / "bin" / "code", ppid=3),
+             raw(5, tmp_path / "venv2" / "bin" / "python", *SERVER, ppid=4)]
+    assert owners(roots, procs) == {5: "other"}
+
+
+@pytest.mark.parametrize("marker", ["pyvenv.cfg", "conda-meta"])
+def test_an_environment_nested_in_ours_is_another_one(tmp_path, marker):
+    # Conda base holds envs/work; a checkout can hold .venv folders.
+    roots = make_roots(tmp_path)
+    for base in (roots.prefix, roots.package_root):
+        nested = base / "envs" / "work"
+        nested.mkdir(parents=True)
+        (nested / marker).mkdir()
+        assert owners(roots, [raw(5, nested / "bin" / "python", *SERVER)]) == {5: "other"}
+
+
+def test_our_own_environment_marker_does_not_disown_us(tmp_path):
+    roots = make_roots(tmp_path)
+    (roots.prefix / "pyvenv.cfg").touch()
+    assert owners(roots, [raw(5, roots.prefix / "bin" / "python", *SERVER)]) == {5: "this"}
+
+
+FRAMEWORK = "/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python"
+
+
+def test_macos_framework_python(tmp_path):
+    # Its command line names Python.app, whichever environment it was started from.
+    roots = make_roots(tmp_path)
+    cmd = (FRAMEWORK, *SERVER)
+    assert owners(roots, [RawProc(5, 1, str(roots.prefix / "bin/python"), cmd),
+                          RawProc(6, 1, "", cmd),
+                          RawProc(7, 1, str(tmp_path / "venv2/bin/python"), cmd)]) == {
+        5: "this", 6: "unknown", 7: "other"}
+
+
+@pytest.mark.parametrize("env,exe", [({"__PYVENV_LAUNCHER__": "/v/bin/python"}, "/v/bin/python"), ({}, "")])
+def test_macos_framework_python_is_read_from_its_environment(env, exe):
+    psutil = pytest.importorskip("psutil")
+
+    class Proc:
+        def environ(self):
+            return env
+
+        def exe(self):
+            return FRAMEWORK
+    assert processes._started_as(Proc(), psutil, (FRAMEWORK, *SERVER)) == exe
+
+
+def test_command_stub_of_our_install_is_ours(tmp_path):
+    # pipx, uv and pip --user keep the .exe stub outside the environment.
+    roots = make_roots(tmp_path)
+    stub = tmp_path / "local" / "bin" / "cymatix-launcher.exe"
+    procs = [raw(5, stub), raw(6, roots.prefix / "Scripts" / "python.exe", str(stub), ppid=5),
+             raw(7, stub), raw(8, tmp_path / "venv2" / "python.exe", str(stub), ppid=7)]
+    assert owners(roots, procs) == {5: "this", 6: "this", 7: "other", 8: "other"}
+
+
 def test_program_we_cannot_place_is_unknown(tmp_path):
     [p] = find(make_roots(tmp_path), [], procs=[raw(5, "python", *SERVER)], own_pid=99, health=no_health)
     assert p.owner == "unknown"
 
 
-def test_never_lists_itself_or_parents(tmp_path):
+def test_never_offers_itself_or_parents_for_stopping(tmp_path):
     roots = make_roots(tmp_path)
     py = roots.prefix / "bin" / "python"
     procs = [raw(5, py, "-m", "cymatix_context.launcher.app", ppid=7),  # a pid loop must not hang
              raw(6, py, "-m", "cymatix_context.mcp_server", ppid=5),
              raw(7, py, *SERVER, ppid=6),
              raw(8, py, *SERVER)]
-    assert [p.pid for p in find(roots, [11437], procs=procs, own_pid=7, health=lambda _p: 7)] == [8]
+    found = find(roots, [11437], procs=procs, own_pid=7, health=lambda _p: 7)
+    assert {p.pid: p.owner for p in found} == {5: "parent", 6: "parent", 8: "this"}
+    assert "started this command" in stop(found[0])
 
 
 def test_without_psutil_uses_health(tmp_path, monkeypatch):
@@ -188,6 +254,45 @@ def test_real_kill_stops_a_child_we_started(monkeypatch, with_psutil):
     finally:
         if child.poll() is None:
             child.kill()
+
+
+def test_kill_spares_programs_the_launcher_opened(tmp_path, monkeypatch):
+    # The tray opens the dashboard in a browser, which can become its child.
+    import shutil
+    import subprocess
+    import sys
+    psutil = pytest.importorskip("psutil")
+    if sys.platform == "win32":
+        browser = [processes.system_program("ping.exe"), "-n", "60", "127.0.0.1"]
+    else:
+        browser = [shutil.which("sleep"), "60"]
+    worker = [sys.executable, "-c", "import time; time.sleep(60)"]
+    script = tmp_path / "parent.py"
+    script.write_text(
+        "import subprocess, time\n"
+        "flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)\n"
+        f"for cmd in ({browser!r}, {worker!r}):\n"
+        "    p = subprocess.Popen(cmd, creationflags=flags, stdout=subprocess.DEVNULL)\n"
+        "    print(p.pid, flush=True)\n"
+        "time.sleep(60)\n", encoding="utf-8")
+    parent = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    opened, helper = (psutil.Process(int(parent.stdout.readline())) for _ in range(2))
+    try:
+        real_kill(parent.pid)
+        parent.wait(timeout=10)
+        psutil.wait_procs([helper], timeout=5)
+        assert not helper.is_running() or helper.status() == psutil.STATUS_ZOMBIE
+        assert opened.is_running() and opened.status() != psutil.STATUS_ZOMBIE
+    finally:
+        for proc in (opened, helper):
+            try:
+                proc.kill()
+            except psutil.NoSuchProcess:
+                pass
+        if parent.poll() is None:
+            parent.kill()
+        parent.stdout.close()
 
 
 def test_system_programs_are_called_by_full_path():
