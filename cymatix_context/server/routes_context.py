@@ -261,16 +261,15 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         A dump holds document ids, scores and text hashes for the whole
         candidate pool, so it takes both ``CYMATIX_STAGE_DUMP=1`` and a
         ``stage_dump`` field (``true`` or a list of stage names), and a server
-        that signs callers in or scopes their reads never returns one.
+        that controls access in any way never returns one.
         """
         data = await request.json()
         asked = data.get("stage_dump") if isinstance(data, dict) else None
-        security = getattr(app.state, "security", None)
         if (
             not asked
             or os.environ.get("CYMATIX_STAGE_DUMP", "").strip() != "1"
-            or getattr(config.server, "require_auth", False)
-            or getattr(security, "scope_plugins", None)
+            or app.state.security.controls_access
+            or getattr(request.state, "principal", None) is not None
             or getattr(request.state, "query_scope", None) is not None
         ):
             return await answer()

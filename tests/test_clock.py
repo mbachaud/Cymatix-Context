@@ -16,9 +16,11 @@ QUERY_PATH = (
     "context_packet.py",
     "knowledge_store.py",
     "identity/session_delivery.py",
+    "schemas.py",
     "scoring/know_calibration.py",
     "server/helpers.py",
     "server/routes_context.py",
+    "storage/co_activation.py",
 )
 
 # Real elapsed time or telemetry: must keep running when the clock is frozen.
@@ -60,6 +62,15 @@ def test_now_is_frozen_by_env(monkeypatch):
 def test_bad_value_falls_back_to_real_time(monkeypatch, value):
     monkeypatch.setenv("CYMATIX_TEST_NOW", value)
     assert abs(clock.now() - time.time()) < 5
+
+
+def test_missing_created_at_defaults_to_the_frozen_clock(monkeypatch):
+    # Such a row must not look recent (or old) depending on when the test runs.
+    from cymatix_context.accel import clear_parse_caches, parse_epigenetics
+
+    monkeypatch.setenv("CYMATIX_TEST_NOW", "1500000000")
+    clear_parse_caches()
+    assert parse_epigenetics("{}", use_cache=False).created_at == 1500000000.0
 
 
 def test_query_path_has_no_direct_clock_reads():

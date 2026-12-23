@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import time
 from typing import Dict, List, Optional, Tuple
 
+from .. import clock
 from ..accel import parse_epigenetics
 from ..schemas import ChromatinState, Gene
 from ..embedding_blob import decode_embedding
@@ -90,7 +90,7 @@ def auto_link_by_entity(
             "INSERT OR REPLACE INTO gene_relations "
             "(gene_id_a, gene_id_b, relation, confidence, updated_at) "
             "VALUES (?, ?, ?, ?, ?)",
-            (gene_id, peer_id, 5, confidence, time.time()),
+            (gene_id, peer_id, 5, confidence, clock.now()),
         )
 
 
@@ -365,7 +365,7 @@ def store_harmonic_weights(
             cur.execute(f"ALTER TABLE harmonic_links ADD COLUMN {col} {defn}")
         except sqlite3.OperationalError:
             pass
-    now = time.time()
+    now = clock.now()
     for a, b, w in weights:
         cur.execute(
             """INSERT INTO harmonic_links
@@ -395,7 +395,7 @@ def store_relation(
         "INSERT OR REPLACE INTO gene_relations "
         "(gene_id_a, gene_id_b, relation, confidence, updated_at) "
         "VALUES (?, ?, ?, ?, ?)",
-        (gene_id_a, gene_id_b, relation, confidence, time.time()),
+        (gene_id_a, gene_id_b, relation, confidence, clock.now()),
     )
     conn.commit()
 
@@ -412,7 +412,7 @@ def store_relations_batch(
     into a document-scoped ``deferred_commits()`` transaction. The default
     stays True for direct callers of this storage helper.
     """
-    now = time.time()
+    now = clock.now()
     conn.executemany(
         "INSERT OR REPLACE INTO gene_relations "
         "(gene_id_a, gene_id_b, relation, confidence, updated_at) "

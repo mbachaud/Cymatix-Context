@@ -93,3 +93,36 @@ def test_server_that_requires_sign_in_refuses_dump(monkeypatch):
         response = c.post("/context", json={**ASK, "stage_dump": True})
     assert response.status_code == 200  # answered, so the guard is what dropped the dump
     assert "stage_dump" not in response.text
+
+
+class _SignIn:
+    name, version, requires_core = "sign-in", "0.1.0", ">=0.13.0"
+
+    def authenticate(self, request):
+        from cymatix_context.plugins.api import Principal
+
+        return Principal(subject="user1", auth_method="api_key")
+
+
+class _AccessRules:
+    name, version, requires_core = "access-rules", "0.1.0", ">=0.13.0"
+
+    def authorize(self, principal, action, resource):
+        from cymatix_context.plugins.api import AuthzDecision
+
+        return AuthzDecision(allowed=True)
+
+
+@pytest.mark.parametrize("plugin", [_SignIn, _AccessRules])
+@pytest.mark.parametrize("path", PATHS)
+def test_access_plugin_alone_refuses_dump(monkeypatch, path, plugin):
+    """These plugins control access even with ``require_auth`` off."""
+    from fastapi.testclient import TestClient
+
+    from cymatix_context.server import create_app
+
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    app = create_app(make_cymatix_config(), plugins=[plugin()])
+    response = TestClient(app).post(path, json={**ASK, "stage_dump": True})
+    assert response.status_code == 200
+    assert "stage_dump" not in response.text
