@@ -499,6 +499,7 @@ def _query_genes(
     max_genes: int = 8,
     read_only: bool = False,
     query_scope=None,
+    party_id: str | None = None,
 ) -> tuple[list[Gene], dict, dict]:
     domains, entities = extract_query_signals(query)
     if not domains and not entities and query.strip():
@@ -513,6 +514,9 @@ def _query_genes(
     if handle is None:
         raise ValueError("build_context_packet requires a genome or router")
 
+    # Kept in the fallback below: a store that cannot filter by party must
+    # fail rather than answer with every party's documents.
+    party_kw = {} if party_id is None else {"party_id": party_id}
     try:
         try:
             genes = handle.query_docs(
@@ -521,6 +525,7 @@ def _query_genes(
                 max_genes=max_genes,
                 read_only=read_only,
                 query_scope=query_scope,
+                **party_kw,
             )
         except TypeError:
             if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
@@ -530,6 +535,7 @@ def _query_genes(
                 entities=entities,
                 max_genes=max_genes,
                 read_only=read_only,
+                **party_kw,
             )
     except PromoterMismatch:
         # Issue #462: zero genes matched across all tiers. /context swallows
@@ -557,6 +563,7 @@ def build_context_packet(
     budget_config=None,
     freshness_basis: str = "clock",
     query_scope=None,
+    party_id: str | None = None,
 ) -> ContextPacket:
     """Return a freshness-labeled packet for the given query.
 
@@ -572,6 +579,9 @@ def build_context_packet(
     2026-04-22 research review (Proposal 3) — use when the packet is the
     only context source and the downstream LLM needs real bytes, not
     thumbnails.
+
+    ``party_id`` limits items, companions and refresh targets to documents
+    that belong to that party or to nobody. ``None`` applies no party filter.
     """
     policy_enabled = budget_config is not None and budget_config.full_text_delivery
     full_text = policy_enabled and max_item_chars is None
@@ -606,6 +616,7 @@ def build_context_packet(
         max_genes=max_genes,
         read_only=read_only,
         query_scope=query_scope,
+        party_id=party_id,
     )
     packet = ContextPacket(task_type=task_type, query=query)
     # #350: attach the request-scoped snapshot for the server-layer
@@ -711,12 +722,13 @@ def build_context_packet(
                 return True
 
             _src_ids = [d.source_id for d in genes if d.source_id]
+            _party_kw = {} if party_id is None else {"party_id": party_id}
             try:
-                _companion_docs = lookup(_src_ids, query_scope=query_scope)
+                _companion_docs = lookup(_src_ids, query_scope=query_scope, **_party_kw)
             except TypeError:
                 if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
                     raise
-                _companion_docs = lookup(_src_ids)
+                _companion_docs = lookup(_src_ids, **_party_kw)
             rank_companions(query, genes, _companion_docs,
                 accept=accept_companion, max_added=budget_config.companion_chunks)
             packet.refresh_targets.sort(key=lambda target: target.priority, reverse=True)
@@ -1009,6 +1021,7 @@ def get_refresh_targets(
     now_ts: float | None = None,
     read_only: bool = False,
     query_scope=None,
+    party_id: str | None = None,
 ) -> list[RefreshTarget]:
     """Convenience helper for just the reread plan."""
     packet = build_context_packet(
@@ -1021,5 +1034,6 @@ def get_refresh_targets(
         now_ts=now_ts,
         read_only=read_only,
         query_scope=query_scope,
+        party_id=party_id,
     )
     return packet.refresh_targets
