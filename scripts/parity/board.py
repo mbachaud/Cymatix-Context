@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import sys
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -33,6 +34,8 @@ FIELDS = ("status", "final_rank_of_first_gold", "delivered_gene_ids", "delivered
           "delivered_gold", "text_sha256")
 STAGES = ["ranked"]
 EDGE_BYTES = 64 * 1024 * 1024
+RETRIES = 3
+RETRY_WAIT_S = 2.0
 
 
 def _sha256(data: bytes) -> str:
@@ -82,6 +85,23 @@ def _row(needle: dict, gold: set, answer: dict, wall_ms: float) -> dict:
     }
 
 
+def _ask(url: str, body: dict, timeout: float) -> Tuple[dict, int]:
+    """The answer and how many times the connection had to be made again.
+
+    Only a lost connection is retried, never an answer: the request is
+    read-only, and an engine that is really gone still ends the run.
+    """
+    for attempt in range(RETRIES + 1):
+        try:
+            return request(url, body, timeout=timeout), attempt
+        except (OSError, http.client.HTTPException) as exc:
+            if attempt == RETRIES or isinstance(exc, TimeoutError):
+                raise exc if isinstance(exc, OSError) else ConnectionError(repr(exc)) from exc
+            print(f"connection lost ({exc!r}); trying again", flush=True)
+            time.sleep(RETRY_WAIT_S)
+    raise AssertionError("unreachable")
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     questions_raw, gold_raw = args.questions.read_bytes(), args.gold.read_bytes()
     needles = json.loads(questions_raw)["needles"][: args.limit or None]
@@ -126,10 +146,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             if needle["name"] in done:
                 continue
             t0 = time.perf_counter()
-            answer = request(args.url + "/context", {
+            answer, retries = _ask(args.url + "/context", {
                 "query": needle["query"], "clean": True, "read_only": True,
-                "ignore_delivered": True, "stage_dump": STAGES}, timeout=args.timeout)
+                "ignore_delivered": True, "stage_dump": STAGES}, args.timeout)
             row = _row(needle, gold.get(needle["name"], set()), answer, (time.perf_counter() - t0) * 1000)
+            if retries:
+                row["retries"] = retries
             failed += row["status"] != 200
             fh.write(json.dumps(row) + "\n")
             fh.flush()

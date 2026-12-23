@@ -137,6 +137,30 @@ def test_server_error_is_recorded_and_fails_the_run(stub, inputs):
     assert [r["status"] for r in rows(out)] == [200, 500, 200, 200]
 
 
+def test_a_dropped_connection_is_retried_and_noted(stub, inputs, monkeypatch):
+    monkeypatch.setattr(board, "RETRY_WAIT_S", 0)
+    answer, dropped = Handler.do_POST, []
+
+    def drop_first(self):
+        if not dropped:
+            dropped.append(1)
+            self.connection.close()  # no status line: the client sees a broken connection
+            return None
+        return answer(self)
+
+    monkeypatch.setattr(Handler, "do_POST", drop_first)
+    code, out = run(stub, inputs)
+    assert code == 0
+    assert [r.get("retries", 0) for r in rows(out)] == [1, 0, 0, 0]
+
+
+def test_an_engine_that_is_gone_stops_the_run(stub, inputs, monkeypatch):
+    monkeypatch.setattr(board, "RETRY_WAIT_S", 0)
+    monkeypatch.setattr(Handler, "do_POST", lambda self: self.connection.close())
+    with pytest.raises(OSError):
+        run(stub, inputs)
+
+
 def test_a_missing_dump_fails_loudly(stub, inputs, monkeypatch):
     # The engine was started without CYMATIX_STAGE_DUMP=1: ranks would all be None.
     monkeypatch.setattr(Handler, "do_POST", lambda self: (
