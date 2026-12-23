@@ -99,7 +99,7 @@ pub fn retrieve(
         .filter(|id| shortlist.as_ref().is_none_or(|s| s.contains(*id)))
         .cloned()
         .collect();
-    let fused = pool.fuser.scores_for_ids(&eligible);
+    let fused = pool.fused(&eligible)?;
     let combinator = request.combinator.unwrap_or(&r.rerank_combinator);
     let coverage = if combinator == "eps_band_coverage" {
         Some(term_coverage(reader, &fused, &terms.tags)?)
@@ -152,11 +152,10 @@ pub fn retrieve(
     if let Some(shortlist) = shortlist {
         // Boosts were only worked out for the shortlist. A linked document
         // from the rest of the pool shows its own, too.
-        let late: Vec<String> = documents
-            .iter()
-            .map(|d| d.gene_id.clone())
-            .filter(|id| !shortlist.contains(id) && pool.scores.contains_key(id))
-            .collect();
+        let mut late: Vec<String> = documents.iter().map(|d| d.gene_id.clone()).collect();
+        late.retain(|id| !shortlist.contains(id));
+        pool.copy_contributions(&late);
+        late.retain(|id| pool.contains(id));
         add_late_boosts(reader, &mut pool.contrib, &late, &terms.tags, now)?;
     }
     if let Some(dump) = dump {

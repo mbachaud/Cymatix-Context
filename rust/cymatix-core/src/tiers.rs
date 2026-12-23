@@ -6,6 +6,7 @@
 //! fuser. Documents keep the place in which they were first found.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::types::Value as Sql;
@@ -13,8 +14,9 @@ use rusqlite::{params_from_iter, OptionalExtension};
 
 use crate::config::Config;
 use crate::dump::StageDump;
-use crate::kernels::rrf::RrfAccumulator;
+use crate::kernels::tagidx::TagIdx;
 use crate::kernels::tags;
+use crate::kernels::tier::{union_len_tiers, LazyRrf, Tier};
 use crate::pytext;
 use crate::sidecars::{self, TagIndex, TextIndex};
 use crate::signals;
@@ -126,10 +128,23 @@ pub fn party_scope(reader: &Reader<'_>, party: Option<&str>) -> Result<PartyScop
 pub struct Pool {
     pub scores: IndexMap<String, f64>,
     pub contrib: Contributions,
-    pub fuser: RrfAccumulator,
+    fuser: LazyRrf,
     /// The best full-text hits as `(id, -score)`: the shortlist. `None` when
     /// it is switched off or full text could not be searched.
     pub shortlist: Option<Pairs>,
+    /// Set for a large pool: the tag tiers, of which `scores` and `contrib`
+    /// hold only documents that can still be ranked.
+    uncopied: Option<TagTiers>,
+}
+
+/// What the tag searches found. From the tag index these are document
+/// numbers, and only become text for the documents somebody asks about.
+#[derive(Clone)]
+struct TagTiers {
+    exact: Tier,
+    prefix: Tier,
+    /// Rare tags.
+    rare: Tier,
 }
 
 impl Pool {
@@ -137,8 +152,9 @@ impl Pool {
         Self {
             scores: IndexMap::new(),
             contrib: IndexMap::new(),
-            fuser: RrfAccumulator::new(config.retrieval.rrf_k.max(0) as usize, 0, 0.0),
+            fuser: LazyRrf::new(config.retrieval.rrf_k.max(0) as usize, 0, 0.0),
             shortlist: None,
+            uncopied: None,
         }
     }
 
@@ -170,12 +186,106 @@ impl Pool {
         weight: f64,
         dump: Option<&mut StageDump>,
     ) -> Result<(), StoreError> {
-        if let Some(dump) = dump {
-            let scores = pairs.iter().map(|(id, score)| (id.as_str(), *score));
-            dump.put_scores(&format!("tier.{tier}"), scores);
-        }
-        Ok(self.fuser.add_tier(pairs, weight)?)
+        self.fuse_tier(tier, &Tier::Str(Arc::new(pairs)), weight, dump)
     }
+
+    fn fuse_tier(
+        &mut self,
+        name: &str,
+        tier: &Tier,
+        weight: f64,
+        dump: Option<&mut StageDump>,
+    ) -> Result<(), StoreError> {
+        let stage = format!("tier.{name}");
+        if let Some(dump) = dump.filter(|dump| dump.wants(&stage)) {
+            let pairs = tier.to_pairs();
+            dump.put_scores(&stage, pairs.iter().map(|(id, s)| (id.as_str(), *s)));
+        }
+        Ok(self.fuser.add(tier.clone(), weight)?)
+    }
+
+    /// The fused scores of these documents.
+    pub fn fused(&self, ids: &[String]) -> Result<Pairs, StoreError> {
+        // Ranking a few among many needs no sorting; ranking all of them does.
+        const FEW: usize = 1000;
+        Ok(if ids.len() <= FEW {
+            self.fuser.scores_for_ids(ids)
+        } else {
+            self.fuser.to_eager()?.scores_for_ids(ids)
+        })
+    }
+
+    /// Whether a tier found this document.
+    pub fn contains(&self, id: &str) -> bool {
+        self.scores.contains_key(id) || self.contrib.contains_key(id)
+    }
+
+    /// Notes what the tag tiers gave these documents, if that was not copied.
+    pub fn copy_contributions(&mut self, ids: &[String]) {
+        let Some(tags) = self.uncopied.clone() else {
+            return;
+        };
+        let missing: Vec<String> = ids
+            .iter()
+            .filter(|id| !self.contains(id))
+            .cloned()
+            .collect();
+        for (name, tier) in [
+            ("tag_exact", &tags.exact),
+            ("tag_prefix", &tags.prefix),
+            ("lex_anchor", &tags.rare),
+        ] {
+            for (id, score) in pairs_of(tier, Some(&missing)).iter() {
+                self.note(name, id, *score);
+            }
+        }
+    }
+
+    /// Whether there are too many documents to look for links between them.
+    fn is_large(&self) -> bool {
+        self.uncopied.is_some() || 2 * self.scores.len() > SQLITE_VARIABLE_LIMIT
+    }
+}
+
+/// The pairs of a tier in its own order: all, or only those of these ids.
+fn pairs_of(tier: &Tier, only: Option<&[String]>) -> Arc<Pairs> {
+    let Some(ids) = only else {
+        return tier.to_pairs();
+    };
+    let found = ids.iter().zip(tier.lookup(ids));
+    let mut found: Vec<_> = found
+        .filter_map(|(id, hit)| hit.map(|(at, score)| (at, id, score)))
+        .collect();
+    found.sort_unstable_by_key(|(at, ..)| *at);
+    found.dedup_by_key(|(at, ..)| *at);
+    let pairs = found.into_iter().map(|(_, id, score)| (id.clone(), score));
+    Arc::new(pairs.collect())
+}
+
+/// The documents that anything after the tiers can ask about, when that is
+/// not all of them: copying the others would only cost time (Python's
+/// "compact mode").
+fn worth_copying(
+    pool: &Pool,
+    tags: &TagTiers,
+    text: Option<&TextHits>,
+    terms: &QueryTerms,
+    party: &PartyScope,
+    corpus: usize,
+    dump: Option<&StageDump>,
+) -> Option<Vec<String>> {
+    let whole = ["tier.tag_exact", "tier.tag_prefix", "tier.lex_anchor"];
+    if party.party.is_some() || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage))) {
+        return None;
+    }
+    // Only a shortlist that is really used limits who can be ranked.
+    pool.shortlisted(terms)?;
+    let hits = text?.hits.iter().chain(&pool.shortlist).flatten();
+    let ids: IndexSet<&String> = pool.scores.keys().chain(hits.map(|(id, _)| id)).collect();
+    // The links of a small pool are looked up, and that needs all of it.
+    let found = union_len_tiers(&[tags.exact.clone(), tags.prefix.clone()]);
+    let is_large = 2 * found > SQLITE_VARIABLE_LIMIT && found + ids.len() <= corpus;
+    is_large.then(|| ids.into_iter().cloned().collect())
 }
 
 /// Runs the tiers. `None`: nothing matched.
@@ -212,49 +322,62 @@ pub fn run_tiers(
     };
     let corpus = reader.corpus_size()?.max(100) as usize;
     let (exact, rare) = exact_tags(reader, terms, config, party, index.as_ref(), corpus)?;
-    for (id, score) in &exact {
-        // Python assigns here: a filename score so far is replaced.
-        pool.scores.insert(id.clone(), *score);
-        pool.note("tag_exact", id, *score);
-    }
-    pool.fuse("tag_exact", exact, r.tag_exact_weight, dump.as_deref_mut())?;
-
     let prefix = prefix_tags(reader, terms, config, party, index.as_ref())?;
-    for (id, score) in &prefix {
-        pool.add("tag_prefix", id, *score);
-    }
-    pool.fuse(
-        "tag_prefix",
+    let tags = TagTiers {
+        exact,
         prefix,
-        r.tag_prefix_weight,
-        dump.as_deref_mut(),
-    )?;
-
+        rare,
+    };
+    let mut text = None;
     if reader.features().has_table("genes_fts") && !terms.text.is_empty() {
         // Text that is not a valid full-text query leaves this tier out.
         match full_text(reader, terms, config, party) {
             Ok(found) => {
-                pool.shortlist = found.shortlist;
-                if let Some(hits) = found.hits {
-                    let cap = 2.0 * r.fts5_weight;
-                    for (id, score) in &hits {
-                        pool.add("fts5", id, score.min(cap));
-                    }
-                    // Ranked by the uncapped score.
-                    pool.fuse("fts5", hits, r.fts5_weight, dump.as_deref_mut())?;
-                }
+                pool.shortlist = found.shortlist.clone();
+                text = Some(found);
             }
             Err(e) => log::warn!("full-text search failed: {e}"),
         }
     }
+    let only = worth_copying(
+        &pool,
+        &tags,
+        text.as_ref(),
+        terms,
+        party,
+        corpus,
+        dump.as_deref(),
+    );
+    let only = only.as_deref();
 
+    for (id, score) in pairs_of(&tags.exact, only).iter() {
+        // Python assigns here: a filename score so far is replaced.
+        pool.scores.insert(id.clone(), *score);
+        pool.note("tag_exact", id, *score);
+    }
+    let weight = r.tag_exact_weight;
+    pool.fuse_tier("tag_exact", &tags.exact, weight, dump.as_deref_mut())?;
+    for (id, score) in pairs_of(&tags.prefix, only).iter() {
+        pool.add("tag_prefix", id, *score);
+    }
+    let weight = r.tag_prefix_weight;
+    pool.fuse_tier("tag_prefix", &tags.prefix, weight, dump.as_deref_mut())?;
+    if let Some(hits) = text.and_then(|text| text.hits) {
+        let cap = 2.0 * r.fts5_weight;
+        for (id, score) in &hits {
+            pool.add("fts5", id, score.min(cap));
+        }
+        // Ranked by the uncapped score.
+        pool.fuse("fts5", hits, r.fts5_weight, dump.as_deref_mut())?;
+    }
     if pool.scores.is_empty() {
         return Ok(None);
     }
-    for (id, score) in &rare {
+    for (id, score) in pairs_of(&tags.rare, only).iter() {
         pool.add("lex_anchor", id, *score);
     }
-    pool.fuse("lex_anchor", rare, r.lex_anchor_weight, dump)?;
+    pool.fuse_tier("lex_anchor", &tags.rare, r.lex_anchor_weight, dump)?;
+    pool.uncopied = only.is_some().then_some(tags);
     Ok(Some(pool))
 }
 
@@ -268,7 +391,7 @@ pub fn harmonic_tier(
     config: &Config,
     dump: Option<&mut StageDump>,
 ) -> Result<(), StoreError> {
-    if 2 * pool.scores.len() > SQLITE_VARIABLE_LIMIT {
+    if pool.is_large() {
         return Ok(());
     }
     let weight = config.retrieval.harmonic_weight;
@@ -337,10 +460,10 @@ fn exact_tags(
     party: &PartyScope,
     index: Option<&TagIndex>,
     corpus: usize,
-) -> Result<(Pairs, Pairs), StoreError> {
+) -> Result<(Tier, Tier), StoreError> {
     let r = &config.retrieval;
     if let Some(TagIndex { index, excluded }) = index {
-        let found = index.exact_and_lex(
+        let (exact, rare) = index.exact_and_lex_ord(
             &terms.tags,
             r.tag_exact_weight,
             r.lex_anchor_weight,
@@ -349,14 +472,14 @@ fn exact_tags(
             0.0,
             excluded,
         );
-        return Ok((found.tag_exact, found.lex_anchor));
+        return Ok((numbered(index, exact), numbered(index, rare)));
     }
 
     let mut unique: Vec<&str> = terms.tags.iter().map(String::as_str).collect();
     unique.sort_unstable();
     unique.dedup();
     if unique.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((named(Vec::new()), named(Vec::new())));
     }
     let conn = reader.connection();
     let marks = placeholders(unique.len());
@@ -408,7 +531,7 @@ fn exact_tags(
         .collect();
     let valid: Vec<bool> = ids.iter().map(|id| findable.contains(id)).collect();
     let asked: Vec<usize> = terms.tags.iter().map(|t| position[t.as_str()]).collect();
-    Ok(tags::score_exact_and_lex(
+    let (exact, rare) = tags::score_exact_and_lex(
         &valid,
         &ids,
         &postings,
@@ -422,7 +545,8 @@ fn exact_tags(
         corpus,
         false,
         0.0,
-    ))
+    );
+    Ok((named(exact), named(rare)))
 }
 
 /// Tags that start with a term: how many a document has, times the weight.
@@ -432,14 +556,14 @@ fn prefix_tags(
     config: &Config,
     party: &PartyScope,
     index: Option<&TagIndex>,
-) -> Result<Pairs, StoreError> {
+) -> Result<Tier, StoreError> {
     let weight = config.retrieval.tag_prefix_weight;
     let ranges: Vec<(String, String)> = terms.tags.iter().map(|t| prefix_range(t)).collect();
     if let Some(TagIndex { index, excluded }) = index {
-        return Ok(index.prefix(&ranges, weight, excluded));
+        return Ok(numbered(index, index.prefix_ord(&ranges, weight, excluded)));
     }
     if ranges.is_empty() {
-        return Ok(Vec::new());
+        return Ok(named(Vec::new()));
     }
     // One index range per term, never LIKE. A document counts once for every
     // term and tag that match.
@@ -466,12 +590,19 @@ fn prefix_tags(
     );
     let bounds = ranges.into_iter().flat_map(|(low, high)| [low, high]);
     let params: Vec<Sql> = bounds.map(Sql::Text).chain(party.params()).collect();
-    Ok(tags::run_prefix(
-        reader.connection(),
-        &sql,
-        &params,
-        weight,
-    )?)
+    let found = tags::run_prefix(reader.connection(), &sql, &params, weight)?;
+    Ok(named(found))
+}
+
+fn named(pairs: Pairs) -> Tier {
+    Tier::Str(Arc::new(pairs))
+}
+
+fn numbered(index: &Arc<TagIdx>, pairs: Vec<(u32, f64)>) -> Tier {
+    Tier::Ord {
+        idx: index.clone(),
+        pairs: Arc::new(pairs),
+    }
 }
 
 /// The tags from `term` up to, not including, the first that does not start

@@ -4,13 +4,14 @@ mod common;
 
 use cymatix_core::config::Config;
 use cymatix_core::dump::StageDump;
+use cymatix_core::retrieve::retrieve;
 use cymatix_core::signals;
 use cymatix_core::store::Store;
 use cymatix_core::tiers::{party_scope, run_tiers, Pool, QueryTerms};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 
-use common::{assert_stage, config, config_for, goldens, stages_of, Golden, Stores, TempDir};
+use common::{assert_stage, config, config_for, goldens, stages_of, Golden, Stores, TempDir, NOW};
 
 const TIERS: [&str; 5] = [
     "tier.filename_anchor",
@@ -214,4 +215,95 @@ fn many_terms_stay_within_sqlites_limits() {
     let (pool, stages) = search(&store, &config, &query);
     assert!(pool.is_some());
     assert!(!ids(&stages, "tier.tag_prefix").is_empty());
+}
+
+/// On a large store most documents share a tag with the query, and only the
+/// shortlist can be ranked. The rest is counted but not copied, and that must
+/// not show.
+#[test]
+fn a_large_pool_is_not_copied_and_answers_the_same() {
+    const MANY: usize = 20_000;
+    let mut config = config();
+    // Leaves room in the answer for linked documents.
+    config.retrieval.bm25_shortlist_size = 10;
+    let dir = TempDir::new("large");
+    let path = dir.copy_fixture("store");
+    let queries = [
+        "cache eviction policy",
+        "winonly.md cache eviction",
+        "how does the cache handle a login token session",
+    ];
+    let request = |query: &str| common::Retrieval {
+        query: Some(query.to_string()),
+        domains: cymatix_core::signals::extract(query).0,
+        entities: cymatix_core::signals::extract(query).1,
+        max_genes: 12,
+        party: None,
+        combinator: Some("eps_band".into()),
+    };
+    let first = {
+        let store = Store::open(&path, &config).unwrap();
+        let reader = store.reader().unwrap();
+        let found = retrieve(&reader, &request(queries[0]).borrow(), &config, NOW, None);
+        found.unwrap().ranked[0].clone()
+    };
+    // `linked00007` is outside the shortlist and comes back as a link.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(&format!(
+            "BEGIN;
+             CREATE TEMP TABLE many AS WITH RECURSIVE n(i) AS
+               (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {MANY})
+               SELECT i, printf('linked%05d', i) AS id FROM n;
+             INSERT INTO genes (gene_id, content, complement, chromatin, source_id)
+               SELECT id, 'nothing of note', '', i % 50 = 0, 'cache/' || id || '.md' FROM many;
+             INSERT INTO promoter_index SELECT id, 'domain', 'cache' FROM many;
+             INSERT INTO promoter_index SELECT id, 'entity', 'evictions' FROM many WHERE i % 3 = 0;
+             INSERT INTO promoter_index SELECT id, 'entity', 'eviction' FROM many WHERE i < 9;
+             UPDATE genes SET chromatin = 2 WHERE gene_id IN ('linked00003', 'linked00011');
+             UPDATE genes SET epigenetics = '{{\"co_activated_with\": [\"linked00007\"]}}'
+               WHERE gene_id = '{first}';
+             COMMIT;"
+        ))
+        .unwrap();
+
+    let mut linked = 0;
+    for with_sidecars in [false, true] {
+        if with_sidecars {
+            common::build_sidecars(&path);
+        }
+        let store = Store::open(&path, &config).unwrap();
+        let reader = store.reader().unwrap();
+        assert_eq!(
+            cymatix_core::sidecars::status(&reader, &config).unwrap(),
+            (with_sidecars, with_sidecars)
+        );
+        for query in queries {
+            let request = request(query);
+            let run = |stage: &str| {
+                let mut dump = StageDump::new(Some(vec![stage.into()]));
+                let dump = Some(&mut dump);
+                retrieve(&reader, &request.borrow(), &config, NOW, dump).unwrap()
+            };
+            // Asking for a whole tier needs every document of the pool.
+            let (whole, short) = (run("tier.tag_exact"), run("ranked"));
+            assert!(whole.contrib.len() > MANY, "{}", whole.contrib.len());
+            assert!(short.contrib.len() < 400, "{}", short.contrib.len());
+            assert_eq!(whole.ranked, short.ranked, "{query}");
+            assert_eq!(whole.scores, short.scores);
+            let ids = |r: &cymatix_core::retrieve::Retrieved| -> Vec<String> {
+                r.documents.iter().map(|d| d.gene_id.clone()).collect()
+            };
+            assert_eq!(ids(&whole), ids(&short));
+            for id in ids(&whole) {
+                let tiers = |r: &cymatix_core::retrieve::Retrieved| {
+                    let tiers = r.contrib.get(&id).cloned().unwrap_or_default();
+                    tiers.into_iter().collect::<Vec<_>>()
+                };
+                assert_eq!(tiers(&whole), tiers(&short), "{query} {id}");
+                linked += usize::from(id == "linked00007");
+            }
+        }
+    }
+    assert!(linked >= 2, "{linked}");
 }
