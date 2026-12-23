@@ -51,6 +51,7 @@ def as_read(row: sqlite3.Row) -> Optional[Dict[str, Any]]:
         "key_values": doc.key_values, "chromatin": int(doc.chromatin), "source_id": doc.source_id,
         "source_kind": doc.source_kind, "observed_at": doc.observed_at, "mtime": doc.mtime,
         "volatility_class": doc.volatility_class, "authority_class": doc.authority_class,
+        "repo_root": doc.repo_root, "support_span": doc.support_span,
         "last_verified_at": doc.last_verified_at, "supersedes": doc.supersedes,
     }
 
@@ -83,6 +84,7 @@ def odd_rows() -> List[Dict[str, Any]]:
         {"source_id": None}, {"source_id": ""}, {"version": None}, {"version": "two"},
         {"observed_at": "yesterday"}, {"observed_at": 12}, {"mtime": 3.5}, {"last_verified_at": "x"},
         {"is_fragment": None}, {"is_fragment": 1}, {"supersedes": "other"},
+        {"repo_root": "/r"}, {"support_span": "1-2"},
     ]
     return rows
 

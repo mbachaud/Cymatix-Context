@@ -33,6 +33,7 @@ fn as_json(d: &Document) -> Value {
         "key_values": d.key_values, "chromatin": d.chromatin, "source_id": d.source_id,
         "source_kind": d.source_kind, "observed_at": d.observed_at, "mtime": d.mtime,
         "volatility_class": d.volatility_class, "authority_class": d.authority_class,
+        "repo_root": d.repo_root, "support_span": d.support_span,
         "last_verified_at": d.last_verified_at, "supersedes": d.supersedes,
     })
 }

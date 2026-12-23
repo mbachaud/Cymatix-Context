@@ -39,11 +39,13 @@ pub struct Document {
     /// 0 open, 1 normal, 2 compacted.
     pub chromatin: i64,
     pub source_id: Option<String>,
+    pub repo_root: Option<String>,
     pub source_kind: Option<String>,
     pub observed_at: Option<f64>,
     pub mtime: Option<f64>,
     pub volatility_class: Option<String>,
     pub authority_class: Option<String>,
+    pub support_span: Option<String>,
     pub last_verified_at: Option<f64>,
     pub supersedes: Option<String>,
 }
@@ -111,11 +113,13 @@ impl Document {
                 _ => 0,
             },
             source_id: text(row, "source_id")?,
+            repo_root: newer(row, "repo_root", text)?,
             source_kind: newer(row, "source_kind", text)?,
             observed_at: newer(row, "observed_at", number)?,
             mtime: newer(row, "mtime", number)?,
             volatility_class: newer(row, "volatility_class", text)?,
             authority_class: newer(row, "authority_class", text)?,
+            support_span: newer(row, "support_span", text)?,
             last_verified_at: newer(row, "last_verified_at", number)?,
             supersedes: text(row, "supersedes")?,
         })

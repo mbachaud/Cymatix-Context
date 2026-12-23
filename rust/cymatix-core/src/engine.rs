@@ -1,0 +1,625 @@
+//! Answers requests: reads their fields the way the Python routes do, and
+//! builds the bodies they send (`server/routes_context.py`).
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use indexmap::IndexMap;
+use rusqlite::params_from_iter;
+use serde_json::{json, Map, Value};
+
+use crate::clock::Clock;
+use crate::config::{Config, ProfileError};
+use crate::dump::StageDump;
+use crate::know::{
+    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale,
+    MtimeCache, Verdict,
+};
+use crate::packet::{build_packet, PacketRequest};
+use crate::pytext::{self, char_prefix, fmt_fixed, round_to};
+use crate::signals::{is_true, py_str};
+use crate::store::{placeholders, Reader, Store, StoreError};
+use crate::window::{build_window, Window, WindowRequest};
+use crate::wire::to_canonical;
+
+#[derive(Debug)]
+pub enum EngineError {
+    Store(StoreError),
+    /// `[budget] context_max_chars` leaves no room for a packet's own fields.
+    PacketTooSmall,
+    /// The answer has no form in the canonical vocabulary.
+    Wire(String),
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(e) => e.fmt(f),
+            Self::PacketTooSmall => {
+                f.write_str("context_max_chars is too small for packet metadata")
+            }
+            Self::Wire(e) => f.write_str(e),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+impl From<StoreError> for EngineError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+/// What goes back to the caller.
+#[derive(Debug)]
+pub struct Answer {
+    pub status: u16,
+    pub body: Value,
+    /// Also sent as a header; `None` for a refused request.
+    pub packet_id: Option<String>,
+}
+
+type Fields = Map<String, Value>;
+
+/// One store and its settings. Shared by all requests; keeps nothing about
+/// any of them, except when source files were last seen to change.
+pub struct Engine {
+    config: Config,
+    store: Store,
+    clock: Arc<dyn Clock>,
+    /// Who an anonymous caller is.
+    local_party: Option<String>,
+    modified: MtimeCache,
+}
+
+impl Engine {
+    pub fn open(
+        store: &Path,
+        config: Config,
+        clock: Arc<dyn Clock>,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self, StoreError> {
+        Ok(Self {
+            store: Store::open(store, &config)?,
+            local_party: local_party(&config, env),
+            config,
+            clock,
+            modified: MtimeCache::default(),
+        })
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// `POST /context`. `may_dump` allows a request to ask for the stages.
+    pub fn context(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
+        self.answered(fields, may_dump, |dump| self.context_body(fields, dump))
+    }
+
+    /// `POST /context/packet`
+    pub fn packet(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
+        self.answered(fields, may_dump, |dump| {
+            let query = match fields.get("query") {
+                Some(query) if is_true(query) => py_str(query),
+                _ => String::new(),
+            };
+            if pytext::strip(&query).is_empty() {
+                return Err(Refusal::new(400, "No query provided").into());
+            }
+            let (config, profile) = self.profiled(fields)?;
+            refuse_session(fields)?;
+            let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
+            let request = PacketRequest {
+                query: &query,
+                task: &task_type(fields),
+                max_genes: max_genes.clamp(1, 32) as usize,
+                raw: flag(fields, "include_raw"),
+                max_item_chars: fields.get("max_item_chars").and_then(whole),
+            };
+            let (know, mut packet, packet_id) =
+                self.packet_body(&request, &config, profile, dump)?;
+            // The verdict leads here, and only the one that is there is sent.
+            let mut body = Map::new();
+            body.extend(know);
+            packet.retain(|key, _| key != "know" && key != "miss");
+            body.append(&mut packet);
+            Ok((body.into(), packet_id))
+        })
+    }
+
+    /// Runs one request and adds what every answer shares.
+    fn answered(
+        &self,
+        fields: &Fields,
+        may_dump: bool,
+        body: impl FnOnce(Option<&mut StageDump>) -> Result<(Value, String), Failure>,
+    ) -> Result<Answer, EngineError> {
+        let mut dump = asked_dump(fields).filter(|_| may_dump);
+        let (status, mut body, packet_id) = match body(dump.as_mut()) {
+            Ok((body, packet_id)) => (200, body, Some(packet_id)),
+            Err(Failure::Refused(refusal)) => (refusal.status, refusal.body, None),
+            Err(Failure::Failed(e)) => return Err(e),
+        };
+        if let Some(dump) = dump.filter(|_| packet_id.is_some()) {
+            let target = match &mut body {
+                Value::Array(answers) => answers.first_mut(),
+                body => Some(body),
+            };
+            if let Some(Value::Object(fields)) = target {
+                fields.insert("stage_dump".into(), dump.as_json());
+            }
+        }
+        if self.config.budget.wire_format == "canonical" {
+            body = to_canonical(body).map_err(EngineError::Wire)?;
+        }
+        Ok(Answer {
+            status,
+            body,
+            packet_id,
+        })
+    }
+
+    /// The config for this request, and the name of the profile that changed it.
+    fn profiled<'a>(
+        &'a self,
+        fields: &'a Fields,
+    ) -> Result<(Cow<'a, Config>, Option<&'a str>), Refusal> {
+        let name = match fields.get("retrieval_profile") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(name)) => Some(name.as_str()),
+            Some(_) => {
+                return Err(Refusal::with_allowed(
+                    "retrieval_profile must be a string",
+                    &self.config.profile_names(),
+                ))
+            }
+        };
+        let refused = |e: ProfileError| Refusal::with_allowed(&e.to_string(), &e.allowed);
+        Ok(match self.config.get_profile(name).map_err(refused)? {
+            Some(config) => (Cow::Owned(config), name.map(pytext::strip)),
+            None => (Cow::Borrowed(&self.config), None),
+        })
+    }
+
+    /// The verdict under its name, the packet's fields, and its id.
+    #[allow(clippy::type_complexity)]
+    fn packet_body(
+        &self,
+        request: &PacketRequest<'_>,
+        config: &Config,
+        profile: Option<&str>,
+        dump: Option<&mut StageDump>,
+    ) -> Result<(Option<(String, Value)>, Fields, String), EngineError> {
+        let reader = self.store.reader()?;
+        let now = self.clock.now();
+        let packet = build_packet(&reader, request, config, now, &self.modified, dump)?;
+        let know = match (&packet.know, &packet.miss) {
+            (Some(know), _) => Some(("know".to_string(), json!(know))),
+            (None, Some(miss)) => Some(("miss".to_string(), json!(miss))),
+            (None, None) => None,
+        };
+        let Value::Object(mut fields) = json!(packet) else {
+            unreachable!("a packet is an object");
+        };
+        let packet_id = new_packet_id();
+        fields.insert("response_mode".into(), "packet".into());
+        fields.insert("packet_id".into(), packet_id.clone().into());
+        if let Some(name) = profile {
+            fields.insert("retrieval_profile".into(), name.into());
+        }
+        Ok((know, fields, packet_id))
+    }
+
+    fn context_body(
+        &self,
+        fields: &Fields,
+        dump: Option<&mut StageDump>,
+    ) -> Result<(Value, String), Failure> {
+        let started = Instant::now();
+        let query = match fields.get("query") {
+            Some(Value::String(query)) if !query.is_empty() => query,
+            // Python fails on these with a server error.
+            Some(other) if is_true(other) => {
+                return Err(Refusal::new(400, "query must be a string").into())
+            }
+            _ => return Err(Refusal::new(400, "No query provided").into()),
+        };
+        let mode = fields.get("response_mode").or_else(|| fields.get("format"));
+        let mode = mode.map_or("continue".into(), py_str);
+        let mode = pytext::lower(pytext::strip(&mode));
+        let modes = ["continue", "packet"];
+        if !modes.contains(&mode.as_str()) {
+            return Err(Refusal::with_allowed("Invalid response_mode", &modes).into());
+        }
+        let (config, profile) = self.profiled(fields)?;
+
+        if mode == "packet" {
+            if pytext::strip(query).is_empty() {
+                return Err(Refusal::new(400, "No query provided").into());
+            }
+            refuse_session(fields)?;
+            let default = config.budget.max_genes_per_turn;
+            let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(default);
+            let request = PacketRequest {
+                query,
+                task: &task_type(fields),
+                max_genes: max_genes.clamp(1, 32) as usize,
+                raw: false,
+                max_item_chars: None,
+            };
+            let (_, packet, packet_id) = self.packet_body(&request, &config, profile, dump)?;
+            return Ok((packet.into(), packet_id));
+        }
+
+        let classes = ["generic", "small_moe", "frontier"];
+        let caller_class = match fields.get("caller_model_class") {
+            None | Some(Value::Null) => "generic",
+            Some(asked) => {
+                let asked = py_str(asked);
+                let known = classes.into_iter().find(|c| *c == asked);
+                known
+                    .ok_or_else(|| Refusal::with_allowed("Invalid caller_model_class", &classes))?
+            }
+        };
+        refuse_session(fields)?;
+        let decoder = fields.get("decoder_mode").and_then(Value::as_str);
+        let model = fields.get("model").or(match fields.contains_key("model") {
+            true => None,
+            false => fields.get("downstream_model"),
+        });
+        let party = match fields.get("party_id").and_then(identity) {
+            Some(party) => Some(party),
+            None => self.local_party.clone(),
+        };
+        let request = WindowRequest {
+            query,
+            session_context: fields.get("session_context"),
+            party: party.as_deref(),
+            caller_class,
+            decoder: decoder.filter(|d| ["full", "condensed", "minimal", "none"].contains(d)),
+            model: model.and_then(Value::as_str),
+        };
+
+        let reader = self.store.reader().map_err(EngineError::from)?;
+        let now = self.clock.now();
+        let mut dump = dump;
+        let window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
+            .map_err(EngineError::from)?;
+        let verdict = decide_for_window(&reader, &window, query, &config, now, &self.modified);
+        if let Some(dump) = dump {
+            dump.put("know", json!(verdict));
+        }
+        let packet_id = new_packet_id();
+        let mut body = Map::new();
+        let name = match verdict {
+            Verdict::Know(_) => "know",
+            Verdict::Miss(_) => "miss",
+        };
+        body.insert(name.into(), json!(verdict));
+        let health = &window.health;
+        body.insert("packet_id".into(), packet_id.clone().into());
+        body.insert("name".into(), "Cymatix Genome Context".into());
+        let description = format!(
+            "{} genes expressed, {}x compression, health={} (Δε={})",
+            health.genes_expressed,
+            fmt_fixed(window.compression_ratio, 1),
+            health.status,
+            fmt_fixed(health.ellipticity, 2)
+        );
+        body.insert("description".into(), description.into());
+        body.insert("content".into(), window.text.as_str().into());
+        body.insert("context_health".into(), json!(health));
+        if let Some(delivery) = &window.delivery {
+            let value = json!({
+                "pool_size": delivery.pool_size,
+                "delivered_count": window.gene_ids.len(),
+                "delivered_gene_ids": window.gene_ids,
+                "cap_binding": delivery.cap_binding,
+            });
+            body.insert("delivery".into(), value);
+        }
+
+        let verbose = flag(fields, "verbose");
+        let (recommendation, hint) = advice(&verdict, health.status);
+        let age = calibration_age_days(config.know.calibrated_at.as_deref(), now);
+        let mut agent = json!({
+            "caller_model_class": caller_class,
+            "recommendation": recommendation,
+            "hint": hint,
+            "citations": citations(&reader, &window, verbose)?,
+            "latency_ms": round_to(started.elapsed().as_secs_f64() * 1000.0, 1),
+            "total_tokens_est": window.est_tokens,
+            "compression_ratio": round_to(window.compression_ratio, 2),
+            "moe_mode": window.has_slate,
+            "budget_tier": window.budget_tier,
+            "budget_tokens_est": window.budget_tokens_est,
+            // These three are kept for old readers and never change.
+            "cold_tier_used": false,
+            "cold_tier_count": 0,
+            "ann_threshold_mode": "absolute",
+            "abstain_mode": config.abstain.mode,
+            "calibration_age_days": age,
+            "calibration_stale": is_calibration_stale(&config.know, age),
+            "warnings": calibration_warnings(&config.know, age),
+        });
+        if verbose {
+            let mut totals: IndexMap<&str, f64> = IndexMap::new();
+            let mut delivered = Map::new();
+            for (id, tiers) in &window.contrib {
+                if window.gene_ids.contains(id) {
+                    delivered.insert(id.clone(), json!(tiers));
+                    for (tier, score) in tiers {
+                        *totals.entry(tier).or_insert(0.0) += score;
+                    }
+                }
+            }
+            totals.values_mut().for_each(|x| *x = round_to(*x, 3));
+            agent["tier_contributions"] = delivered.into();
+            agent["tier_totals"] = json!(totals);
+        }
+        body.insert("agent".into(), agent);
+        Ok((json!([body]), packet_id))
+    }
+}
+
+// -- Reading requests --------------------------------------------------------
+
+/// A request that is answered with an error.
+struct Refusal {
+    status: u16,
+    body: Value,
+}
+
+impl Refusal {
+    fn new(status: u16, error: &str) -> Self {
+        Self {
+            status,
+            body: json!({ "error": error }),
+        }
+    }
+
+    fn with_allowed(error: &str, allowed: &[impl AsRef<str>]) -> Self {
+        let allowed: Vec<&str> = allowed.iter().map(AsRef::as_ref).collect();
+        Self {
+            status: 400,
+            body: json!({"error": error, "allowed": allowed}),
+        }
+    }
+}
+
+enum Failure {
+    Refused(Refusal),
+    Failed(EngineError),
+}
+
+impl From<Refusal> for Failure {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<EngineError> for Failure {
+    fn from(e: EngineError) -> Self {
+        Self::Failed(e)
+    }
+}
+
+fn flag(fields: &Fields, name: &str) -> bool {
+    fields.get(name).is_some_and(is_true)
+}
+
+/// `int(value)`; `None` where Python raises. Beyond 64 bits it stays at the
+/// end of the range, and every caller has a smaller limit.
+fn whole(value: &Value) -> Option<i64> {
+    match value {
+        Value::Bool(b) => Some(i64::from(*b)),
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|x| x as i64)),
+        Value::String(s) => pytext::parse_int(s),
+        _ => None,
+    }
+}
+
+fn task_type(fields: &Fields) -> String {
+    match fields.get("task_type") {
+        Some(task) if is_true(task) => py_str(task),
+        _ => "explain".into(),
+    }
+}
+
+/// `_normalize_identity_token`
+fn identity(value: &Value) -> Option<String> {
+    let name = is_true(value).then(|| py_str(value))?;
+    let name = pytext::lower(pytext::strip(&name));
+    Some(char_prefix(&name, 64).to_string()).filter(|n| !n.is_empty())
+}
+
+/// What a session was already sent is not remembered yet, so an answer would
+/// repeat it. Better none than a wrong one.
+fn refuse_session(fields: &Fields) -> Result<(), Refusal> {
+    match fields.get("session_id") {
+        Some(Value::String(id)) if !pytext::strip(id).is_empty() => {
+            Err(Refusal::new(501, "sessions are not supported yet"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `"stage_dump": true`, or a list of stage names.
+fn asked_dump(fields: &Fields) -> Option<StageDump> {
+    match fields.get("stage_dump")? {
+        Value::Bool(true) => Some(StageDump::new(None)),
+        Value::Array(names) if !names.is_empty() => {
+            Some(StageDump::new(Some(names.iter().map(py_str).collect())))
+        }
+        _ => None,
+    }
+}
+
+/// `_anonymous_party_id`: the configured party, else the name of this device,
+/// which is also what documents added without a party get.
+fn local_party(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let configured = &config.session.default_party_id;
+    let named = identity(&json!(configured)).filter(|p| p != "default");
+    let from_env = || {
+        // CYMATIX_DEVICE can also pick the hardware; that is no party.
+        const HARDWARE: [&str; 5] = ["auto", "cuda", "rocm", "mps", "cpu"];
+        ["CYMATIX_PARTY_ID", "CYMATIX_DEVICE", "CYMATIX_PARTY"]
+            .into_iter()
+            .find_map(|name| {
+                let party = identity(&env(name)?.into())?;
+                let is_pin = name == "CYMATIX_DEVICE" && HARDWARE.contains(&party.as_str());
+                (!is_pin).then_some(party)
+            })
+    };
+    let host = || identity(&gethostname::gethostname().to_string_lossy().into());
+    named
+        .or_else(from_env)
+        .or_else(host)
+        .or_else(|| Some(configured.clone()).filter(|p| !p.is_empty()))
+}
+
+// -- Writing answers ---------------------------------------------------------
+
+/// What the agent should do with this answer.
+fn advice(verdict: &Verdict, status: &str) -> (&'static str, String) {
+    let quoted = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| format!("'{n}'")).collect();
+        names.join(", ")
+    };
+    let (what, hint) = match verdict {
+        Verdict::Miss(miss) if !miss.refresh_targets.is_empty() => {
+            let targets: Vec<&str> = miss
+                .refresh_targets
+                .iter()
+                .take(3)
+                .map(String::as_str)
+                .collect();
+            return (
+                "refresh",
+                format!(
+                    "Genome has a {} candidate. Do not answer from genome. Re-read \
+                     refresh_targets and re-call /context: {}",
+                    miss.reason,
+                    targets.join(", ")
+                ),
+            );
+        }
+        Verdict::Miss(miss) => {
+            return (
+                "escalate",
+                format!(
+                    "Genome has no usable signal for query. Do not answer from genome. Use a \
+                     tool from escalate_to: [{}]",
+                    quoted(&miss.escalate_to)
+                ),
+            )
+        }
+        Verdict::Know(know) if know.soft_stale => (
+            "refresh",
+            "Top-1 is fresh; supporting context is stale. Answer is safe to use, plan a refresh \
+             of lower-ranked supporting genes.",
+        ),
+        Verdict::Know(_) => match status {
+            "aligned" => ("trust", "Context is well-grounded. Use directly."),
+            "sparse" => (
+                "verify",
+                "Context has gaps. Verify specific values before acting on them.",
+            ),
+            "stale" => (
+                "refresh",
+                "Expressed genes are outdated. Re-ingest source files or verify from disk.",
+            ),
+            _ => (
+                "reread_raw",
+                "Context is unreliable. Read raw files instead of trusting the genome.",
+            ),
+        },
+    };
+    (what, hint.to_string())
+}
+
+/// Where each delivered document comes from, and who added it.
+fn citations(
+    reader: &Reader<'_>,
+    window: &Window,
+    verbose: bool,
+) -> Result<Vec<Value>, EngineError> {
+    let authors = authors(reader, &window.gene_ids).map_err(StoreError::from)?;
+    let first = |tags: &[String]| json!(tags[..tags.len().min(5)]);
+    let cite = |document: &crate::document::Document| {
+        let id = &document.gene_id;
+        let score = window.scores.get(id).copied().unwrap_or(0.0);
+        let mut out = json!({
+            "gene_id": id,
+            "source": document.source_id.as_deref().unwrap_or_default(),
+            "score": round_to(score, 3),
+        });
+        if let Some((party, handle)) = authors.get(id) {
+            out["authored_by_party"] = json!(party);
+            if let Some(handle) = handle.as_deref().filter(|h| !h.is_empty()) {
+                out["authored_by_handle"] = handle.into();
+            }
+        }
+        if verbose && !document.domains.is_empty() {
+            out["domains"] = first(&document.domains);
+        }
+        if verbose && !document.entities.is_empty() {
+            out["entities"] = first(&document.entities);
+        }
+        out
+    };
+    Ok(window.documents.iter().map(cite).collect())
+}
+
+type Authors = HashMap<String, (Option<String>, Option<String>)>;
+
+/// The party of each document and the current name of who added it.
+fn authors(reader: &Reader<'_>, ids: &[String]) -> rusqlite::Result<Authors> {
+    let features = reader.features();
+    if ids.is_empty() || !features.has_table("gene_attribution") {
+        return Ok(Authors::new());
+    }
+    let (handle, join) = if features.has_table("participants") {
+        let join = "LEFT JOIN participants p ON p.participant_id = ga.participant_id";
+        ("p.handle", join)
+    } else {
+        ("NULL", "")
+    };
+    let sql = format!(
+        "SELECT ga.gene_id, ga.party_id, {handle} FROM gene_attribution ga {join} \
+         WHERE ga.gene_id IN ({})",
+        placeholders(ids.len())
+    );
+    let mut statement = reader.connection().prepare(&sql)?;
+    let rows = statement.query_map(params_from_iter(ids), |row| {
+        Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+    })?;
+    rows.collect()
+}
+
+/// A ULID: the time in milliseconds and 80 random bits, in 26 characters.
+fn new_packet_id() -> String {
+    const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut random = [0u8; 16];
+    // Without a random source the ids still differ by time.
+    if let Err(e) = getrandom::fill(&mut random) {
+        log::warn!("no random numbers for a packet id: {e}");
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let milliseconds = now.map_or(0, |d| d.as_millis()) & ((1 << 48) - 1);
+    let value = (milliseconds << 80) | (u128::from_be_bytes(random) >> 48);
+    (0..26)
+        .rev()
+        .map(|i| LETTERS[(value >> (5 * i)) as usize & 31] as char)
+        .collect()
+}

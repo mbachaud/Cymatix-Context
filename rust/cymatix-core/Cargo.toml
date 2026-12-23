@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 cymatix-native.workspace = true
+gethostname = "1"
+getrandom = "0.3"
 indexmap = { version = "2", features = ["serde"] }
 log = "0.4"
 md-5 = "0.10"

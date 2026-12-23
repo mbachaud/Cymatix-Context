@@ -479,7 +479,7 @@ pub fn assemble(
                     && estimate_tokens(&all) + estimate_tokens(plain_prompt) <= budget
             };
             let seeds: Vec<Document> = blocks.iter().map(|b| b.document.clone()).collect();
-            let sources = documents_from(reader, &seeds, input.party)?;
+            let sources = documents_from(reader, &seeds, input.party, 0.0)?;
             let max = b.companion_chunks as usize;
             rank_companions(
                 input.query,
@@ -709,10 +709,11 @@ impl Writer<'_> {
 
 /// All documents from the same sources that the party may see
 /// (`get_source_documents`).
-fn documents_from(
+pub(crate) fn documents_from(
     reader: &Reader<'_>,
     seeds: &[Document],
     party: Option<&str>,
+    now: f64,
 ) -> Result<Vec<Document>, StoreError> {
     let mut sources: Vec<String> = seeds
         .iter()
@@ -740,8 +741,7 @@ fn documents_from(
         let mut statement = reader.connection().prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(params))?;
         while let Some(row) = rows.next()? {
-            // Creation dates play no part here.
-            if let Ok(document) = Document::from_row(row, 0.0) {
+            if let Ok(document) = Document::from_row(row, now) {
                 found.push(document);
             }
         }

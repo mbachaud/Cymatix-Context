@@ -372,11 +372,21 @@ fn is_network_path(path: &str) -> bool {
 /// `revalidate_source`
 pub fn revalidate(document: &Document, now: f64, cache: &MtimeCache) -> Freshness {
     let source = document.source_id.as_deref().unwrap_or_default();
+    revalidate_source(source, document.last_verified_at, now, cache)
+}
+
+/// As [`revalidate`], for a path.
+pub fn revalidate_source(
+    source: &str,
+    last_verified_at: Option<f64>,
+    now: f64,
+    cache: &MtimeCache,
+) -> Freshness {
     let is_url = pytext::char_prefix(source, 32).contains("://");
     if source.is_empty() || is_url || is_network_path(source) {
         return Freshness::Unknown;
     }
-    match (cache.modified(source, now), document.last_verified_at) {
+    match (cache.modified(source, now), last_verified_at) {
         (Err(e), _) => {
             log::warn!("could not check a source file for changes: {e}");
             Freshness::Unknown
