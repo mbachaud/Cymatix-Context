@@ -1,6 +1,6 @@
 # Clean uninstall and update: design
 
-**Status:** approved by Max 2026-12-22. Nothing here is built yet.
+**Status:** approved by Max 2026-12-22. Section 5 (uninstall) is built; 6 and 7 are not.
 **Date:** 2026-12-22. Read against `beta` at `d285c8b5`.
 **Author note:** drafted by Claude from the code and a conversation with Max.
 Items marked **[verify]** are expectations that no one has tested yet.
