@@ -45,11 +45,14 @@
   `/context` shortcut it is the window cap (`[budget] max_docs_per_turn`,
   legacy `max_genes_per_turn`, default **12**). All three clamp to `[1, 32]`.
 - **Party filter.** `/context` (its packet shortcut included),
-  `/context/packet`, `/context/refresh-plan` and `/fingerprint` return only
-  documents that belong to the caller's party or to nobody. That party is a verified
-  caller's own party, else `party_id` in the body, else the anonymous party (see
-  `[session]` in [Configuration](Configuration)). Up to 0.14.2 the packet and
-  refresh-plan routes ignored `party_id` and returned every party's documents.
+  `/context/packet`, `/context/refresh-plan`, `/fingerprint` and
+  `GET /debug/preview` return only documents that belong to the caller's party or
+  to nobody. That party is a verified caller's own party, else `party_id` in the
+  body (a query parameter on `/debug/preview`), else the anonymous party (see
+  `[session]` in [Configuration](Configuration)). Up to 0.14.2 the packet,
+  refresh-plan and preview routes ignored `party_id` and returned every party's
+  documents. `/v1/chat/completions` filters only for a verified caller with a
+  party; every other chat request still searches all parties' documents.
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.
@@ -115,7 +118,7 @@
 | `GET /genes/{gene_id}` | Single document detail |
 | `GET /documents/{gene_id}` | **Canonical alias of the route above.** Same handler, same response, its own OpenAPI operation id. Added by [#419](https://github.com/mbachaud/Cymatix-Context/pull/419) after the 0.9.1 tag — not on a 0.9.1 wheel |
 | `GET /debug/neighbors` | Kept for compatibility: always `{neighbors: [], count: 0}` from 0.14.0 (it was a SEMA vector search; SEMA was removed, [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
-| `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression |
+| `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression. Query parameters: `query` (required), `max_genes`, `profile`, `score_floor`, `party_id` |
 | `GET /debug/resonance` | Tier activation profile |
 | `GET /debug/pipeline/recent` | Recent pipeline traces |
 | `GET /metrics/tokens` | Session and lifetime token counters |

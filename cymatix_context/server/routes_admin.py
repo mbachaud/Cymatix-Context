@@ -18,6 +18,7 @@ from . import helpers as _helpers
 from .helpers import (
     _merge_tier_contributions,
     _paused_ribosomes,
+    _request_party_id,
     build_admin_auth,
     run_store_call,
     store_route,
@@ -216,8 +217,13 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         max_genes: int = 12,
         profile: str = "balanced",
         score_floor: float = 0.0,
+        party_id: Optional[str] = None,
     ):
-        """Dry-run the retrieval pipeline up to candidate selection."""
+        """Dry-run the retrieval pipeline up to candidate selection.
+
+        ``party_id`` resolves as on ``/context``: the candidates belong to
+        that party or to nobody.
+        """
         profile = str(profile or "balanced").strip().lower()
         if profile not in {"fast", "balanced", "quality"}:
             return JSONResponse(
@@ -258,6 +264,11 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 use_harmonic=use_harmonic,
                 use_sr=use_sr,
                 query_scope=query_scope,
+                party_id=_request_party_id(
+                    getattr(request.state, "principal", None),
+                    {"party_id": party_id},
+                    config,
+                ),
             )
             request.state.audit_resource_ids = tuple(g.gene_id for g in candidates)
             # Issue #350 (W1.6b): snapshot scores + tier contributions

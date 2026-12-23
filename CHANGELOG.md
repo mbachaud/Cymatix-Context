@@ -14,6 +14,20 @@
   read the store directly and are unchanged. This overlaps with the fix for
   linked documents (branch `fix/linked-docs-party-filter`): that one makes the
   search itself apply the rule to linked documents, and packets need both.
+- **Security fix: the retrieval preview could cross parties, and most MCP
+  searches did not say who was asking.** `GET /debug/preview` never told the
+  search which party was asking, so it listed other parties' documents with
+  their scores and a text preview. It now takes `party_id` as a query parameter,
+  picks the party as `/context` does, and lists only documents that belong to it
+  or to nobody. The MCP tools `cymatix_context`, `cymatix_document_query`,
+  `cymatix_fingerprint`, `cymatix_document_fingerprint`,
+  `cymatix_splice_preview` and `cymatix_document_preview` now send the party
+  named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. Without it they were
+  answered as the server's own party and could miss what they had ingested.
+  **What changes for you:** if you set a party for an MCP client and the
+  server's own party is a different one, these tools now find that client's
+  documents and no longer find the server party's. With no party set, only the
+  preview changes.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable

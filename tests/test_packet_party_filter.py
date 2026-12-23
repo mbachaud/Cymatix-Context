@@ -1,9 +1,9 @@
-"""Packets and refresh plans follow the party rule.
+"""Packets, refresh plans and the retrieval preview follow the party rule.
 
 A caller gets documents that belong to its party or to nobody. ``/context`` and
 ``/fingerprint`` passed the caller's party to retrieval; ``/context/packet``,
-``/context/refresh-plan`` and ``/context`` with ``response_mode: "packet"`` did
-not, so they returned other parties' documents.
+``/context/refresh-plan``, ``/context`` with ``response_mode: "packet"`` and
+``/debug/preview`` did not, so they returned other parties' documents.
 """
 
 from __future__ import annotations
@@ -141,7 +141,16 @@ def _refresh_plan(client, **extra):
     return _sources(resp.json()["refresh_targets"])
 
 
-@pytest.fixture(params=[_packet_route, _packet_mode, _refresh_plan], ids=["packet", "packet-mode", "refresh-plan"])
+def _preview(client, **extra):
+    resp = client.get("/debug/preview", params={"query": QUERY, **extra})
+    assert resp.status_code == 200, resp.text
+    return {c["gene_id"] for c in resp.json()["candidates"]}
+
+
+@pytest.fixture(
+    params=[_packet_route, _packet_mode, _refresh_plan, _preview],
+    ids=["packet", "packet-mode", "refresh-plan", "preview"],
+)
 def ask(request):
     return request.param
 
