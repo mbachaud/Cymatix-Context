@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "cymatix-context": {
+      "type": "stdio",
+      "command": "python",
+      "args": [
+        "-m",
+        "cymatix_context.mcp_server"
+      ],
+      "env": {
+        "CYMATIX_MCP_URL": "http://127.0.0.1:11437",
+        "CYMATIX_AGENT_KIND": "codex",
+        "CYMATIX_MCP_HOST": "codex"
+      }
+    }
+  }
+}

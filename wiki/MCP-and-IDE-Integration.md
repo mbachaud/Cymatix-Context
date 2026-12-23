@@ -35,13 +35,23 @@ pip install "cymatix-context[mcp]"
 cymatix-server                      # binds 127.0.0.1:11437
 ```
 
-For Claude Code, Claude Desktop, Cursor, and Gemini CLI the CLI can write the
-entry for you:
+For Claude Code, Claude Desktop, Codex, Gemini CLI, Antigravity, Cursor,
+VS Code, Windsurf, Qwen Code, Kimi Code, T3 Code, Grok Build, Pi, OpenCode,
+Roo Code, and Cline, the CLI can write the MCP entry (and optionally install
+the canonical `SKILL.md`) for you:
 
 ```bash
-cymatix mcp install --host claude-code          # or claude-desktop, cursor, gemini-cli
-cymatix mcp install --host claude-code --dry-run   # print the entry, write nothing
+cymatix mcp install --host claude-code --with-skill       # or claude-desktop, codex, gemini-cli, antigravity, cursor, t3-code, grok-build, pi, opencode, roo-code, cline
+cymatix mcp install --host vscode                         # or windsurf, qwen-code, kimi-code (MCP entry only, no skill path)
+cymatix mcp install --host grok-build --dry-run           # print the TOML/JSON entry, write nothing
+cymatix mcp install-skill --host antigravity              # install SKILL.md only
+cymatix mcp install-plugin --host antigravity             # install self-contained Antigravity plugin bundle
 ```
+
+For Perplexity Desktop (UI-managed connectors), paste
+`deploy/perplexity/connector.json` into **Connectors → Add Connector →
+Advanced** or connect over Streamable HTTP (`cymatix mcp serve --http`). See
+[`docs/clients/additional-hosts.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/clients/additional-hosts.md).
 
 It writes the `cymatix-context` entry (with `CYMATIX_MCP_HOST` and
 `CYMATIX_AGENT_KIND` set to the host) after backing the target file up; on an
@@ -64,12 +74,16 @@ existing entry it keeps your command, args, and `env` keys and rewrites only
 ```
 
 - Claude Code reads this from a project-level `.mcp.json` or the user-level
-  `~/.claude.json`. Gemini CLI (`.gemini/settings.json`) and Antigravity
-  (`~/.gemini/config/mcp_config.json`) take the same `mcpServers` entry;
-  Codex takes the equivalent `[mcp_servers.cymatix-context]` table in
-  `.codex/config.toml` (`cymatix mcp install` does not write TOML). The
-  native shapes and the per-host `CYMATIX_MCP_HOST`
-  values (`codex`, `gemini-cli`, `antigravity`) are in the guides under
+  `~/.claude.json`, and supports the repo's `.claude-plugin/plugin.json`
+  bundle. Claude Desktop reads `claude_desktop_config.json` or installs the
+  one-click `.mcpb` bundle (`python scripts/build_mcpb.py`). Gemini CLI
+  (`.gemini/settings.json` or `gemini-extension.json`) and Antigravity
+  (`~/.gemini/config/mcp_config.json` or `~/.gemini/config/plugins/cymatix-context/`)
+  take the same `mcpServers` entry; Codex takes the equivalent
+  `[mcp_servers.cymatix-context]` table in `.codex/config.toml` (which
+  `cymatix mcp install --host codex` writes directly) and ships
+  `.codex-plugin/plugin.json` for Codex / ChatGPT Desktop. The native shapes
+  and per-host `CYMATIX_MCP_HOST` values are in the guides under
   [`docs/clients/`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/clients/cymatix-context.md).
   Direct MCP needs neither the model proxy nor the tray; a healthy headless
   server is sufficient.
@@ -266,18 +280,17 @@ participants.
 
 [`skills/cymatix-context/SKILL.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/skills/cymatix-context/SKILL.md)
 is the contract the agent follows when calling these tools — the identity
-contract and the tool-use rules, portable across the four hosts. It is purely
-instructional; it runs no code. Install it project-scoped or user-global (the
-Claude Code paths are shown; Gemini CLI and Antigravity paths are in their
-guides):
+contract and the tool-use rules, portable across all supported hosts. It is
+purely instructional; it runs no code, and it is bundled inside the wheel so
+`cymatix mcp install --host <host> --with-skill` or
+`cymatix mcp install-skill --host <host>` works without cloning the repo:
 
 ```bash
-mkdir -p .claude/skills/cymatix-context
-cp <repo>/skills/cymatix-context/SKILL.md .claude/skills/cymatix-context/SKILL.md
-
-# or once, for every project
-mkdir -p ~/.claude/skills/cymatix-context
-cp <repo>/skills/cymatix-context/SKILL.md ~/.claude/skills/cymatix-context/SKILL.md
+cymatix mcp install-skill --host claude-code                # workspace .claude/skills/
+cymatix mcp install-skill --host claude-code --scope user   # ~/.claude/skills/
+cymatix mcp install-skill --host codex                      # ~/.agents/skills/
+cymatix mcp install-skill --host antigravity                # ~/.gemini/config/skills/
+cymatix mcp install-skill --host gemini-cli                 # ~/.gemini/skills/
 ```
 
 ## Continue IDE

@@ -4,7 +4,8 @@ This is the runbook for the beta-branch flow adopted on 2026-09-01, after
 v0.9.1 shipped from `master`. It covers the branch model, what CI runs where,
 the receipt gate, pre-releases, the final release, and the post-release
 sync, with the exact commands for each step. `scripts/release.py` does the
-file edits (version bump, CHANGELOG roll, tag message); it never runs
+file edits (version bump, including the desktop plugin manifests, CHANGELOG
+roll, tag message); it never runs
 `git commit`, `git tag` or `git push` itself, so every step that touches the
 remote is one you type.
 
@@ -115,7 +116,7 @@ python scripts/release.py pre --n 1             # dry run: prints the diff and t
 python scripts/release.py pre --n 1 --write     # 0.9.1 -> 0.9.2b1 in pyproject + __init__, note under Unreleased
 python -m pytest tests/test_version.py -q
 
-git add pyproject.toml cymatix_context/__init__.py CHANGELOG.md
+git add pyproject.toml cymatix_context/__init__.py CHANGELOG.md .claude-plugin/plugin.json .codex-plugin/plugin.json gemini-extension.json
 git commit -m "release: v0.9.2b1 pre-release"
 git push origin HEAD:refs/heads/beta
 
@@ -166,7 +167,7 @@ python -m pytest tests/test_version.py -q
 
 python scripts/release.py tag-message --version 0.9.2 > tagmsg.txt
 python scripts/release.py tag-message --version 0.9.2 --body-only > notes.md
-git add pyproject.toml cymatix_context/__init__.py CHANGELOG.md
+git add pyproject.toml cymatix_context/__init__.py CHANGELOG.md .claude-plugin/plugin.json .codex-plugin/plugin.json gemini-extension.json
 git commit -m "release: v0.9.2"
 git push origin HEAD:refs/heads/release/v0.9.2
 gh pr create --base master --head release/v0.9.2 --title "release: v0.9.2" --body-file notes.md

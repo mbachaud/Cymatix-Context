@@ -212,9 +212,9 @@ workflow below does not need one.
 ### MCP — Claude Code, Codex, Gemini CLI, Antigravity
 
 - Install the `mcp` extra, run the backend, then register the shim. For
-  Claude Code, Claude Desktop, Cursor, or Gemini CLI,
-  `cymatix mcp install --host claude-code` (or `claude-desktop`, `cursor`,
-  `gemini-cli`) writes the entry for you, backing up the file first. By hand:
+  Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI and eleven more hosts,
+  `cymatix mcp install --host claude-code` (or another id from
+  [CLI](CLI)) writes the entry for you, backing up the file first. By hand:
 
   ```json
   {

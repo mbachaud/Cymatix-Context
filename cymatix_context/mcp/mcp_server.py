@@ -132,7 +132,8 @@ from ..schemas import CALLER_MODEL_CLASS_DEFAULT, CallerModelClass
 
 log = logging.getLogger("cymatix.mcp")
 
-CYMATIX_URL = os.environ.get("CYMATIX_MCP_URL", "http://127.0.0.1:11437").rstrip("/")
+# `or`: a host whose URL setting was left blank passes an empty string.
+CYMATIX_URL = (os.environ.get("CYMATIX_MCP_URL") or "http://127.0.0.1:11437").rstrip("/")
 TIMEOUT_S = float(os.environ.get("CYMATIX_MCP_TIMEOUT", "30"))
 
 # HTTP error bodies originate outside the adapter. Eight KiB easily holds the

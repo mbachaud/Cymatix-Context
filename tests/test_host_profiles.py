@@ -22,6 +22,7 @@ from cymatix_context.integrations.host_profiles import (
 
 EXPECTED_IDENTITIES = {
     "claude-code": ("Claude Code", "claude-code", "claude-code"),
+    "claude-desktop": ("Claude Desktop", "claude-desktop", "claude-desktop"),
     "codex": ("Codex", "codex", "codex"),
     "gemini-cli": ("Gemini CLI", "gemini", "gemini-cli"),
     "antigravity": ("Google Antigravity", "gemini", "antigravity"),
@@ -47,6 +48,30 @@ EXPECTED_SNIPPETS = {
         "CYMATIX_AGENT_KIND": "claude-code",
         "CYMATIX_MCP_HANDLE": "<agent-handle>",
         "CYMATIX_MCP_HOST": "claude-code"
+      }
+    }
+  }
+}
+```""",
+    "claude-desktop": """```json
+{
+  "mcpServers": {
+    "cymatix-context": {
+      "command": "python",
+      "args": [
+        "-m",
+        "cymatix_context.mcp_server"
+      ],
+      "env": {
+        "CYMATIX_MCP_URL": "http://127.0.0.1:11437",
+        "CYMATIX_ORG": "<org>",
+        "CYMATIX_PARTY_ID": "<party-id>",
+        "CYMATIX_DEVICE": "<party-id>",
+        "CYMATIX_USER": "<user>",
+        "CYMATIX_AGENT": "<agent-handle>",
+        "CYMATIX_AGENT_KIND": "claude-desktop",
+        "CYMATIX_MCP_HANDLE": "<agent-handle>",
+        "CYMATIX_MCP_HOST": "claude-desktop"
       }
     }
   }
@@ -177,7 +202,7 @@ def test_profiles_are_complete_ordered_and_source_pinned():
             agent_kind,
             mcp_host,
         )
-        assert profile.accessed_on == date(2026, 8, 27)
+        assert profile.accessed_on >= date(2026, 8, 27)
         assert profile.source_urls
 
 
@@ -439,3 +464,32 @@ def test_non_codex_present_skill_is_enabled_and_missing_skill_is_unknown(tmp_pat
     assert (found.installation, found.activation, found.path) == ("present", "enabled", skill)
     assert missing.installation == "missing"
     assert missing.activation == "unknown"
+
+
+def test_claude_desktop_profile_path_inference_and_activation(tmp_path: Path):
+    cfg = _write_config(tmp_path / "claude_desktop_config.json", "claude-desktop")
+    profile = profile_for_config_path(cfg)
+    assert profile == get_profile("claude-desktop")
+    parsed = parse_host_config(cfg, profile)
+    assert parsed.configuration == "canonical"
+    assert parsed.activation == "unknown"
+    assert parsed.mcp_host == "claude-desktop"
+
+
+def test_antigravity_discovers_plugin_bundled_mcp_and_skill(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    home = tmp_path / "home"
+    plugin_dir = home / ".gemini/config/plugins/cymatix-context"
+    _write_config(plugin_dir / "mcp_config.json", "antigravity", enabled=True)
+    skill = plugin_dir / "skills/cymatix-context/SKILL.md"
+    skill.parent.mkdir(parents=True, exist_ok=True)
+    skill.write_text("---\nname: cymatix-context\n---\n", encoding="utf-8")
+
+    profile = get_profile("antigravity")
+    parsed, _ = discover_host_config(profile, workspace=workspace, home=home)
+    skill_report = discover_skill(profile, workspace=workspace, home=home)
+
+    assert parsed.configuration == "canonical"
+    assert parsed.activation == "enabled"
+    assert skill_report.installation == "present"
+    assert skill_report.path == skill

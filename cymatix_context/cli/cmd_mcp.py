@@ -1,4 +1,4 @@
-"""`cymatix mcp lanes|install` — point a chat host's MCP config at a lane.
+"""`cymatix mcp lanes|install|install-skill|install-plugin|serve` — wire chat hosts to Cymatix.
 
 Each lane (see ``cymatix_context/lanes.py``) is its own server on its own
 port, and a chat picks one through its MCP entry's ``CYMATIX_MCP_URL``.
@@ -54,6 +54,12 @@ _TARGETS: Dict[str, Dict[str, str]] = {
     "windsurf": {"user": ".codeium/windsurf/mcp_config.json"},
     "qwen-code": {"workspace": ".qwen/settings.json", "user": ".qwen/settings.json"},
     "kimi-code": {"user": ".kimi/mcp.json"},
+    "t3-code": {"user": ".t3/userdata/settings.json"},
+    "grok-build": {"workspace": ".grok/config.toml", "user": ".grok/config.toml"},
+    "pi": {"workspace": ".pi/mcp.json", "user": ".pi/agent/mcp.json"},
+    "opencode": {"workspace": "opencode.json", "user": ".config/opencode/opencode.json"},
+    "roo-code": {"workspace": ".roo/mcp.json"},
+    "cline": {"user": ".cline/data/settings/cline_mcp_settings.json"},
 }
 _DEFAULT_SCOPE = {
     "claude-desktop": "user",
@@ -63,16 +69,135 @@ _DEFAULT_SCOPE = {
     "windsurf": "user",
     "qwen-code": "user",
     "kimi-code": "user",
+    "t3-code": "user",
+    "grok-build": "user",
+    "pi": "user",
+    "opencode": "user",
+    "cline": "user",
 }
-_HOST_FORMAT: Dict[str, str] = {"codex": "toml"}
-_CONTAINER_KEY: Dict[str, str] = {"codex": "mcp_servers", "vscode": "servers"}
+_HOST_FORMAT: Dict[str, str] = {"codex": "toml", "grok-build": "toml"}
+_CONTAINER_KEY: Dict[str, str] = {
+    "codex": "mcp_servers",
+    "grok-build": "mcp_servers",
+    "vscode": "servers",
+}
 _ENTRY_TYPE: Dict[str, str] = {"vscode": "stdio"}
-_AGENT_KIND: Dict[str, str] = {"antigravity": "gemini", "gemini-cli": "gemini"}
+_AGENT_KIND: Dict[str, str] = {
+    "antigravity": "gemini",
+    "gemini-cli": "gemini",
+    "grok-build": "grok",
+}
+
+# host -> {scope: relative path for SKILL.md}
+_SKILL_TARGETS: Dict[str, Dict[str, str]] = {
+    "claude-code": {
+        "workspace": ".claude/skills/cymatix-context/SKILL.md",
+        "user": ".claude/skills/cymatix-context/SKILL.md",
+    },
+    "claude-desktop": {
+        "user": ".claude/skills/cymatix-context/SKILL.md",
+    },
+    "codex": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md",
+    },
+    "gemini-cli": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".gemini/skills/cymatix-context/SKILL.md",
+    },
+    "antigravity": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".gemini/config/skills/cymatix-context/SKILL.md",
+    },
+    "cursor": {
+        "workspace": ".cursor/skills/cymatix-context/SKILL.md",
+        "user": ".cursor/skills/cymatix-context/SKILL.md",
+    },
+    "t3-code": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md",
+    },
+    "grok-build": {
+        "workspace": ".grok/skills/cymatix-context/SKILL.md",
+        "user": ".grok/skills/cymatix-context/SKILL.md",
+    },
+    "pi": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md",
+    },
+    "opencode": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md",
+    },
+    "roo-code": {
+        "workspace": ".roo/skills/cymatix-context/SKILL.md",
+        "user": ".roo/skills/cymatix-context/SKILL.md",
+    },
+    "cline": {
+        "workspace": ".cline/skills/cymatix-context/SKILL.md",
+        "user": ".cline/skills/cymatix-context/SKILL.md",
+    },
+}
+
+# host -> {scope: relative directory for a self-contained native plugin bundle}
+_PLUGIN_TARGETS: Dict[str, Dict[str, str]] = {
+    "antigravity": {
+        "workspace": ".agents/plugins/cymatix-context",
+        "user": ".gemini/config/plugins/cymatix-context",
+    },
+}
+_PLUGIN_DEFAULT_SCOPE: Dict[str, str] = {
+    "antigravity": "user",
+}
 
 
 def supported_hosts() -> list:
     """Host ids ``install`` accepts: the one list the desktop rail offers."""
     return sorted(_TARGETS)
+
+
+def supported_skill_hosts() -> list:
+    """Host ids ``install-skill`` and ``--with-skill`` accept."""
+    return sorted(_SKILL_TARGETS)
+
+
+def supported_plugin_hosts() -> list:
+    """Host ids ``install-plugin`` accepts."""
+    return sorted(_PLUGIN_TARGETS)
+
+
+def skill_target_path(
+    host: str,
+    scope: str,
+    *,
+    workspace: Path,
+    home: Path,
+) -> Path:
+    """The native SKILL.md destination for *host* at *scope*."""
+    scopes = _SKILL_TARGETS.get(host)
+    if not scopes:
+        raise ValueError(f"{host} has no native skill install path")
+    rel = scopes.get(scope)
+    if rel is None:
+        raise ValueError(f"{host} has no {scope} skill install path")
+    return (workspace if scope == "workspace" else home) / rel
+
+
+def plugin_target_dir(
+    host: str,
+    scope: str,
+    *,
+    workspace: Path,
+    home: Path,
+) -> Path:
+    """The native plugin directory for *host* at *scope*."""
+    scopes = _PLUGIN_TARGETS.get(host)
+    if not scopes:
+        raise ValueError(f"{host} has no native plugin install path")
+    rel = scopes.get(scope)
+    if rel is None:
+        raise ValueError(f"{host} has no {scope} plugin install path")
+    return (workspace if scope == "workspace" else home) / rel
 
 
 def target_path(
@@ -133,8 +258,42 @@ def _build_parser() -> argparse.ArgumentParser:
                            "engine here so chats work without a Python install.")
     inst.add_argument("--server-arg", action="append", default=None,
                       help="Argument for --server-command (repeatable).")
+    inst.add_argument("--with-skill", action="store_true",
+                      help="Also install the canonical cymatix-context SKILL.md for this host.")
     inst.add_argument("--dry-run", action="store_true",
                       help="Print the entry and target file without writing.")
+    inst_skill = sub.add_parser(
+        "install-skill",
+        help="Install the canonical cymatix-context SKILL.md into a host's skill directory.",
+    )
+    inst_skill.add_argument("--host", required=True, choices=sorted(_SKILL_TARGETS),
+                            help="Chat host whose skill directory to write.")
+    inst_skill.add_argument("--scope", choices=("workspace", "user"), default=None,
+                            help="Project-level or user-level skill directory (default depends on host).")
+    inst_skill.add_argument("--workspace", default=None,
+                            help="Project root for workspace scope (default: cwd).")
+    inst_skill.add_argument("--home", default=None, help=argparse.SUPPRESS)
+    inst_skill.add_argument("--dry-run", action="store_true",
+                            help="Print the target skill path without writing.")
+    inst_plugin = sub.add_parser(
+        "install-plugin",
+        help="Install a self-contained native plugin bundle (MCP + skill + manifest).",
+    )
+    inst_plugin.add_argument("--host", required=True, choices=sorted(_PLUGIN_TARGETS),
+                             help="Chat host whose plugin directory to write.")
+    inst_plugin.add_argument("--lane", default="stable",
+                             help="Lane to point the plugin MCP entry at (default: stable).")
+    inst_plugin.add_argument("--scope", choices=("workspace", "user"), default=None,
+                             help="Project-level or user-level plugin directory (default depends on host).")
+    inst_plugin.add_argument("--workspace", default=None,
+                             help="Project root for workspace scope (default: cwd).")
+    inst_plugin.add_argument("--home", default=None, help=argparse.SUPPRESS)
+    inst_plugin.add_argument("--server-command", default=None,
+                             help="Command that starts the MCP server (default: python).")
+    inst_plugin.add_argument("--server-arg", action="append", default=None,
+                             help="Argument for --server-command (repeatable).")
+    inst_plugin.add_argument("--dry-run", action="store_true",
+                             help="Print the plugin files without writing.")
     serve = sub.add_parser("serve", help="Serve the MCP tools over loopback streamable HTTP.")
     serve.add_argument("--http", action="store_true",
                        help="Use the HTTP transport (required; stdio is the default `mcp_server`).")
@@ -192,6 +351,21 @@ def _updated_entry(
     command_args: Optional[list] = None,
 ) -> Dict[str, object]:
     entry: Dict[str, object] = dict(existing) if isinstance(existing, dict) else {}
+    if host == "opencode":
+        # OpenCode V2 schema: mcp.servers.<name> uses type="local",
+        # command=[exe, *args], and environment={...}.
+        entry["type"] = "local"
+        if command:
+            entry["command"] = [command, *list(command_args or [])]
+        else:
+            entry.setdefault("command", [_COMMAND, *_ARGS])
+        env = entry.get("environment")
+        env = dict(env) if isinstance(env, dict) else {}
+        env["CYMATIX_MCP_URL"] = url
+        env["CYMATIX_MCP_HOST"] = host
+        env.setdefault("CYMATIX_AGENT_KIND", _AGENT_KIND.get(host, host))
+        entry["environment"] = env
+        return entry
     entry_type = _ENTRY_TYPE.get(host)
     if entry_type:
         entry["type"] = entry_type
@@ -202,6 +376,10 @@ def _updated_entry(
     else:
         entry.setdefault("command", _COMMAND)
         entry.setdefault("args", list(_ARGS))
+    if host == "codex":
+        entry.setdefault("enabled", True)
+    elif host in {"antigravity", "cline"}:
+        entry.setdefault("disabled", False)
     env = entry.get("env")
     env = dict(env) if isinstance(env, dict) else {}
     env["CYMATIX_MCP_URL"] = url
@@ -328,6 +506,152 @@ def _write_atomic(path: Path, content: str) -> Optional[Path]:
     return backup
 
 
+def _install_skill_for_host(
+    host: str,
+    scope: str,
+    *,
+    workspace: Path,
+    home: Path,
+    dry_run: bool,
+) -> int:
+    from ..integrations.host_profiles import load_canonical_skill_text
+
+    try:
+        dest = skill_target_path(host, scope, workspace=workspace, home=home)
+    except ValueError as exc:
+        output.eprint(str(exc))
+        return output.EXIT_BAD_ARGS
+
+    try:
+        skill_text = load_canonical_skill_text()
+    except OSError as exc:
+        output.eprint(f"could not read canonical SKILL.md: {exc}")
+        return output.EXIT_ERROR
+
+    if dry_run:
+        print(f"# would write skill to {dest}")
+        return output.EXIT_OK
+
+    if dest.is_file() and dest.read_text(encoding="utf-8") == skill_text:
+        print(f"skill already up to date at {dest}")
+        return output.EXIT_OK
+
+    try:
+        backup = _write_atomic(dest, skill_text)
+    except OSError as exc:
+        output.eprint(f"could not write {dest}: {exc}")
+        return output.EXIT_ERROR
+    print(f"cymatix-context skill written to {dest}")
+    if backup is not None:
+        print(f"previous skill backed up to {backup}")
+    return output.EXIT_OK
+
+
+def _cmd_install_skill(args: argparse.Namespace) -> int:
+    scope = args.scope or _DEFAULT_SCOPE.get(args.host, "workspace")
+    return _install_skill_for_host(
+        args.host,
+        scope,
+        workspace=Path(args.workspace or os.getcwd()),
+        home=Path(args.home) if args.home else Path.home(),
+        dry_run=args.dry_run,
+    )
+
+
+def _antigravity_plugin_manifest() -> Dict[str, Any]:
+    pkg_dir = Path(__file__).resolve().parent.parent
+    for candidate in (
+        pkg_dir.parent / "deploy" / "antigravity-plugin" / "plugin.json",
+        pkg_dir / "_bundled" / "plugins" / "antigravity" / "plugin.json",
+    ):
+        if candidate.is_file():
+            return json.loads(candidate.read_text(encoding="utf-8"))
+    return {
+        "name": "cymatix-context",
+        "displayName": "Cymatix Context",
+        "description": (
+            "Deterministic context retrieval and memory compression for local "
+            "and team knowledge stores."
+        ),
+        "suggestedPrompts": [
+            "Check Cymatix server health and list active agent sessions",
+            "Retrieve architectural context from Cymatix before exploring the codebase",
+            "Build a freshness-labeled context packet to verify edit safety",
+        ],
+    }
+
+
+def _cmd_install_plugin(args: argparse.Namespace) -> int:
+    from ..integrations.host_profiles import load_canonical_skill_text
+
+    _cfg, lanes = _lanes()
+    by_name = {lane.name: lane for lane in lanes}
+    lane = by_name.get(args.lane)
+    if lane is None:
+        output.eprint(f"no lane named {args.lane!r}; known lanes: {', '.join(by_name)}")
+        return output.EXIT_BAD_ARGS
+
+    scope = args.scope or _PLUGIN_DEFAULT_SCOPE.get(args.host, "user")
+    try:
+        plugin_dir = plugin_target_dir(
+            args.host,
+            scope,
+            workspace=Path(args.workspace or os.getcwd()),
+            home=Path(args.home) if args.home else Path.home(),
+        )
+    except ValueError as exc:
+        output.eprint(str(exc))
+        return output.EXIT_BAD_ARGS
+
+    try:
+        skill_text = load_canonical_skill_text()
+    except OSError as exc:
+        output.eprint(f"could not read canonical SKILL.md: {exc}")
+        return output.EXIT_ERROR
+
+    manifest_path = plugin_dir / "plugin.json"
+    mcp_path = plugin_dir / "mcp_config.json"
+    skill_path = plugin_dir / "skills" / "cymatix-context" / "SKILL.md"
+
+    existing_mcp, err = _load_existing(mcp_path, "json")
+    if err is not None or existing_mcp is None:
+        output.eprint(err or f"could not read {mcp_path}")
+        return output.EXIT_ERROR
+    servers = existing_mcp.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        output.eprint(f"{mcp_path}: mcpServers is not an object; not modifying it")
+        return output.EXIT_ERROR
+
+    name = entry_name(lane.name)
+    url = f"http://127.0.0.1:{lane.port}"
+    servers = dict(servers)
+    servers[name] = _updated_entry(
+        servers.get(name), url, args.host, args.server_command, args.server_arg
+    )
+    existing_mcp["mcpServers"] = servers
+
+    manifest_json = json.dumps(_antigravity_plugin_manifest(), indent=2) + "\n"
+    mcp_json = _serialize_config(existing_mcp, "json")
+
+    if args.dry_run:
+        print(f"# would write plugin to {plugin_dir}")
+        print(f"#   {manifest_path}")
+        print(f"#   {mcp_path}")
+        print(f"#   {skill_path}")
+        return output.EXIT_OK
+
+    try:
+        _write_atomic(manifest_path, manifest_json)
+        _write_atomic(mcp_path, mcp_json)
+        _write_atomic(skill_path, skill_text)
+    except OSError as exc:
+        output.eprint(f"could not write plugin to {plugin_dir}: {exc}")
+        return output.EXIT_ERROR
+    print(f"cymatix-context plugin installed to {plugin_dir} ({name} -> {url})")
+    print(f"Refresh or restart {args.host} to pick up the plugin.")
+    return output.EXIT_OK
+
+
 def _cmd_install(args: argparse.Namespace) -> int:
     _cfg, lanes = _lanes()
     by_name = {lane.name: lane for lane in lanes}
@@ -343,6 +667,14 @@ def _cmd_install(args: argparse.Namespace) -> int:
             workspace=Path(args.workspace or os.getcwd()),
             home=Path(args.home) if args.home else Path.home(),
         )
+        if args.with_skill:
+            # Resolve the skill path before the config is written, so a host
+            # or scope without one fails with nothing half-installed.
+            skill_target_path(
+                args.host, scope,
+                workspace=Path(args.workspace or os.getcwd()),
+                home=Path(args.home) if args.home else Path.home(),
+            )
     except ValueError as exc:
         output.eprint(str(exc))
         return output.EXIT_BAD_ARGS
@@ -354,21 +686,47 @@ def _cmd_install(args: argparse.Namespace) -> int:
     if err is not None or data is None:
         output.eprint(err or f"could not read {path}")
         return output.EXIT_ERROR
-    servers = data.get(container_key, {})
-    if not isinstance(servers, dict):
-        output.eprint(f"{path}: {container_key} is not a table/object; not modifying it")
-        return output.EXIT_ERROR
 
     name = entry_name(lane.name)
     url = f"http://127.0.0.1:{lane.port}"
-    servers = dict(servers)
-    servers[name] = _updated_entry(servers.get(name), url, args.host,
-                                   args.server_command, args.server_arg)
-    data[container_key] = servers
+    if args.host == "opencode":
+        mcp_section = data.get("mcp", {})
+        if not isinstance(mcp_section, dict):
+            output.eprint(f"{path}: mcp is not an object; not modifying it")
+            return output.EXIT_ERROR
+        servers = mcp_section.get("servers", {})
+        if not isinstance(servers, dict):
+            output.eprint(f"{path}: mcp.servers is not an object; not modifying it")
+            return output.EXIT_ERROR
+        servers = dict(servers)
+        servers[name] = _updated_entry(servers.get(name), url, args.host,
+                                       args.server_command, args.server_arg)
+        mcp_section = dict(mcp_section)
+        mcp_section["servers"] = servers
+        data["mcp"] = mcp_section
+        dry_run_preview: Dict[str, Any] = {"mcp": {"servers": {name: servers[name]}}}
+    else:
+        servers = data.get(container_key, {})
+        if not isinstance(servers, dict):
+            output.eprint(f"{path}: {container_key} is not a table/object; not modifying it")
+            return output.EXIT_ERROR
+        servers = dict(servers)
+        servers[name] = _updated_entry(servers.get(name), url, args.host,
+                                       args.server_command, args.server_arg)
+        data[container_key] = servers
+        dry_run_preview = {container_key: {name: servers[name]}}
 
     if args.dry_run:
         print(f"# would write {path}")
-        print(_serialize_config({container_key: {name: servers[name]}}, fmt), end="")
+        print(_serialize_config(dry_run_preview, fmt), end="")
+        if args.with_skill:
+            return _install_skill_for_host(
+                args.host,
+                scope,
+                workspace=Path(args.workspace or os.getcwd()),
+                home=Path(args.home) if args.home else Path.home(),
+                dry_run=True,
+            )
         return output.EXIT_OK
 
     try:
@@ -379,6 +737,16 @@ def _cmd_install(args: argparse.Namespace) -> int:
     print(f"{name} -> {url} (lane {lane.name}) written to {path}")
     if backup is not None:
         print(f"previous file backed up to {backup}")
+    if args.with_skill:
+        skill_rc = _install_skill_for_host(
+            args.host,
+            scope,
+            workspace=Path(args.workspace or os.getcwd()),
+            home=Path(args.home) if args.home else Path.home(),
+            dry_run=False,
+        )
+        if skill_rc != output.EXIT_OK:
+            return skill_rc
     print(f"Restart {args.host} (or reload its MCP servers) to pick it up.")
     return output.EXIT_OK
 
@@ -390,6 +758,10 @@ def run(argv: list[str]) -> int:
         return _cmd_lanes()
     if args.action == "install":
         return _cmd_install(args)
+    if args.action == "install-skill":
+        return _cmd_install_skill(args)
+    if args.action == "install-plugin":
+        return _cmd_install_plugin(args)
     if args.action == "serve":
         return _cmd_serve(args)
     parser.print_help(file=sys.stderr)

@@ -19,6 +19,7 @@ def test_build_and_validate_mcpb_bundle(tmp_path):
         assert "manifest.json" in names
         assert "server/run_mcp.py" in names
         assert "icon.png" in names
+        assert "skills/cymatix-context/SKILL.md" in names
         manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
 
     assert manifest["manifest_version"] == "0.3"

@@ -20,6 +20,8 @@ from typing import Any, Collection, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ICON_PATH = REPO_ROOT / "assets" / "brand" / "generated" / "icon-512.png"
+DEFAULT_SKILL_PATH = REPO_ROOT / "skills" / "cymatix-context" / "SKILL.md"
+_SKILL_ARCHIVE_PATH = "skills/cymatix-context/SKILL.md"
 _ZIP_DATE_TIME = (2026, 1, 1, 0, 0, 0)
 
 _CORE_TOOLS_META: List[Dict[str, str]] = [
@@ -244,6 +246,7 @@ def build_mcpb(
     out_path: Optional[Path] = None,
     *,
     icon_path: Optional[Path] = DEFAULT_ICON_PATH,
+    skill_path: Optional[Path] = DEFAULT_SKILL_PATH,
     version: Optional[str] = None,
 ) -> Path:
     """Create the `.mcpb` archive at *out_path* and return its path."""
@@ -255,10 +258,16 @@ def build_mcpb(
     if icon_path is not None and icon_path.is_file():
         icon_bytes = icon_path.read_bytes()
 
+    skill_bytes: Optional[bytes] = None
+    if skill_path is not None and skill_path.is_file():
+        skill_bytes = skill_path.read_bytes()
+
     manifest = build_manifest(version=resolved_version, include_icon=icon_bytes is not None)
     members = {"manifest.json", manifest["server"]["entry_point"]}
     if icon_bytes is not None:
         members.add("icon.png")
+    if skill_bytes is not None:
+        members.add(_SKILL_ARCHIVE_PATH)
     errors = validate_manifest(manifest, archive_members=members)
     if errors:
         raise ValueError("Invalid MCPB manifest: " + "; ".join(errors))
@@ -269,6 +278,8 @@ def build_mcpb(
         _write_zip_bytes(zf, manifest["server"]["entry_point"], _RUN_MCP_SHIM.encode("utf-8"))
         if icon_bytes is not None:
             _write_zip_bytes(zf, "icon.png", icon_bytes)
+        if skill_bytes is not None:
+            _write_zip_bytes(zf, _SKILL_ARCHIVE_PATH, skill_bytes)
     return dest
 
 
