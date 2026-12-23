@@ -11,9 +11,18 @@
   party) and return only documents that belong to it or to nobody. The MCP tools
   `cymatix_context_packet` and `cymatix_refresh_targets` now send the party
   named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. The CLI and the Python API
-  read the store directly and are unchanged. This overlaps with the fix for
-  linked documents (branch `fix/linked-docs-party-filter`): that one makes the
-  search itself apply the rule to linked documents, and packets need both.
+  read the store directly and are unchanged. Packets also rely on the
+  linked-documents fix below, which makes the search itself apply the rule to
+  documents reached through a link.
+- **Security fix: linked documents could cross parties.** A search for one
+  party skips documents another party owns, but documents added afterwards
+  because a hit links to them were not checked. A shared or unowned document
+  that linked to another party's document returned that document too. This
+  covered co-activation links, entity-graph and symbol links, links between
+  shards, and two options that are off by default (`[retrieval] sr_enabled` and
+  `CYMATIX_LAYERED_FINGERPRINTS`). Linked documents now come back only if they
+  belong to the asking party or to nobody. Searches without a party are
+  unchanged.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable
