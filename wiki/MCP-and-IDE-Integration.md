@@ -147,7 +147,7 @@ cymatix mcp serve --http --profile remote-read   # read tools only
 | `cymatix_document_query` | Build a compressed context window for a query | `POST /context` |
 | `cymatix_context` | The same operation under its original name | `POST /context` |
 | `cymatix_context_packet` | Agent-safe bundle: `verified` / `stale_risk` items plus the reread plan and a `know` / `miss` block | `POST /context/packet` |
-| `cymatix_document_get` | Fetch one document by id | `GET /genes/{id}` |
+| `cymatix_document_get` | Fetch one document by id; another party's document is not found | `GET /genes/{id}` |
 | `cymatix_document_preview` | Which documents *would* be selected — retrieval through candidate selection, no compression. Takes `max_docs` | `GET /debug/preview` |
 | `cymatix_document_fingerprint` | Scores and pointers, no content. Takes `max_results`, `profile` | `POST /fingerprint` |
 | `cymatix_document_neighbors` | Kept for compatibility: returns no neighbors from 0.14.0 (it was a SEMA vector search; SEMA was removed, #593). Takes `k` (default 10) | `GET /debug/neighbors` |

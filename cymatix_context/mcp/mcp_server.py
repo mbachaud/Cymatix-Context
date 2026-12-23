@@ -491,6 +491,14 @@ def _preview_path(query: str, max_genes: int) -> str:
     )
 
 
+def _document_path(gene_id: str) -> str:
+    """The ``/genes/{id}`` request both document-get tools send."""
+    params: Dict[str, Any] = {}
+    _apply_party(params)
+    query = urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+    return f"/genes/{urllib.parse.quote(gene_id)}" + (f"?{query}" if query else "")
+
+
 def _default_ingest_identity() -> Dict[str, Any]:
     """Resolve explicit ingest attribution forwarded from the MCP process.
 
@@ -1084,7 +1092,7 @@ def cymatix_gene_get(gene_id: str) -> Dict[str, Any]:
 
     Returns {error: str} if the gene_id is unknown.
     """
-    return _http("GET", f"/genes/{urllib.request.quote(gene_id)}")
+    return _http("GET", _document_path(gene_id))
 
 
 # ── Tool: cymatix_neighbors ────────────────────────────────────────────
@@ -1161,7 +1169,7 @@ def cymatix_document_get(document_id: str) -> Dict[str, Any]:
     Identical behavior to ``cymatix_gene_get`` -- prefer this name in
     new code.
     """
-    return _http("GET", f"/genes/{urllib.request.quote(document_id)}")
+    return _http("GET", _document_path(document_id))
 
 
 @mcp.tool(annotations=_RETRIEVAL_ANNOTATIONS)
