@@ -4,6 +4,7 @@
 //! engine is the specification until the cutover: see
 //! `docs/specs/2026-12-23-rust-phase-1-query-plan.md`.
 
+pub mod config;
 pub mod pyrandom;
 pub mod pytext;
 

@@ -8,8 +8,11 @@ publish.workspace = true
 
 [dependencies]
 cymatix-native.workspace = true
+indexmap = { version = "2", features = ["serde"] }
 rusqlite.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+toml = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["limits"] }
