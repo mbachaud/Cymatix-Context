@@ -30,6 +30,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from . import clock
 from .request_scoped import LastQueryValue, own_last
 from .serialized_conn import CommitCountingConnection, SerializedConnection
 from .accel import (
@@ -47,6 +48,7 @@ from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
+from .retrieval.stage_dump import FULL_TIER_STAGES, current_dump, record_tiers
 from .sqlite_uri import sqlite_ro_uri
 from .retrieval.query_title import TITLE_FETCH_DEPTH, fuse_title_hits, query_title_terms, search_terms
 from .retrieval.profiles import (
@@ -1460,7 +1462,7 @@ class KnowledgeStore:
         2026-10-07 compaction-recall determinism diff). The TTL now only
         bounds how long other processes' writes go unseen.
         """
-        now = time.time()
+        now = clock.now()
         # Check the timestamp, not the value: a legitimately empty knowledge store
         # (count = 0) would otherwise never get cached and every call
         # would re-hit SQLite. _corpus_size_ts is initialized to 0.0 in
@@ -1915,7 +1917,7 @@ class KnowledgeStore:
         last_verified_at = (
             gene.last_verified_at
             if gene.last_verified_at is not None
-            else (observed_at if observed_at is not None else time.time())
+            else (observed_at if observed_at is not None else clock.now())
         )
 
         # Bug bash 2026-07-18: the write connection is shared across threads
@@ -2017,7 +2019,7 @@ class KnowledgeStore:
                         gene.supersedes,
                         json_dumps(gene.key_values) if gene.key_values else None,
                         tier,
-                        time.time(),  # last_seen: always stamp current epoch on every upsert
+                        clock.now(),  # last_seen: always stamp current epoch on every upsert
                     ),
                 )
                 # Invalidate parse cache for this document's promoter/epigenetics
@@ -2289,8 +2291,7 @@ class KnowledgeStore:
         if scope_ids is not None and not scope_ids:
             return None
 
-        import time as _time
-        now = _time.time()
+        now = clock.now()
         recency_window = 48 * 3600  # 48 hours in seconds
 
         gene_ids = list(gene_scores.keys()) if scope_ids is None else list(scope_ids)
@@ -2543,6 +2544,9 @@ class KnowledgeStore:
         ):
             return False
         if measurement is not None:
+            return False
+        dump = current_dump()
+        if dump is not None and any(dump.wants(s) for s in FULL_TIER_STAGES):
             return False
         if (not getattr(self, "_bm25_shortlist_enabled", False)
                 or self._bm25_prefilter_enabled or not self._fts_available):
@@ -3578,10 +3582,13 @@ class KnowledgeStore:
                     query_scope=query_scope,
                 )
         _measurement = current_retrieval()
+        _dump = current_dump()
         domains = self._expand_terms(domains)
         entities = self._expand_terms(entities)
 
         query_terms = domains + entities
+        if _dump is not None:
+            _dump.put("query_terms", list(query_terms))
         if not query_terms:
             raise PromoterMismatch("No query terms after expansion")
 
@@ -3685,6 +3692,8 @@ class KnowledgeStore:
             gate_min_score=_gate_min_score,
             lazy=_compact,
         )
+        if _dump is not None:
+            record_tiers(fuser, _dump)
 
         # ── Stage 3: re-rank-class additive collector ──────────────
         # The post-fusion additives — sema_boost (gate-only re-rank
@@ -3935,6 +3944,9 @@ class KnowledgeStore:
             query_title_terms(query_text, _fts_terms, self._query_title_min_terms)
             if _title_weight > 0 and query_text else []
         )
+        if _dump is not None:
+            _dump.put("fts_terms", list(_fts_terms))
+            _dump.put("title_terms", list(_title_terms))
 
         def _tantivy_hits(n: int):
             if not _title_terms:
@@ -4844,6 +4856,11 @@ class KnowledgeStore:
         # bm25_shortlist dropped should not resurface in the fused
         # output.
         eligible_ids = set(gene_scores.keys())
+        if _dump is not None:
+            for _cls, _members in rerank_by_class.items():
+                _dump.put_pairs(f"add.{_cls}", sorted(_members.items()))
+            _dump.put("shortlist",
+                      sorted(shortlist) if _shortlist_status == "applied" else None)
         # Restrict all three combinator inputs to the eligible set BEFORE
         # combining (issue #255, PR-2). scores_for_ids avoids materializing
         # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
@@ -4903,6 +4920,9 @@ class KnowledgeStore:
             coverage=_coverage_map,
         )
         _sig("rerank_combine", _combine_t0)
+        if _dump is not None:
+            _dump.put_scores("fused", dict(fused))
+            _dump.put_scores("combined", final_scores)
         # last_query_scores semantics under RRF: the combined final
         # score, NOT the raw additive accumulator. This is what
         # context_manager reads for ratio gates. Also stash the
@@ -5037,6 +5057,8 @@ class KnowledgeStore:
         # absent, which is an unmeasurable, not a rank of zero.
         with self._last_query_scores_lock:
             self.last_ranked_ids = list(ranked_ids)
+        if _dump is not None:
+            _dump.put("ranked", list(ranked_ids))
 
         # Walking tie-break (opt-in via CYMATIX_WALKING_TIEBREAK=1).
         # When adjacent top-k documents have bitwise-identical fused scores,
@@ -5130,6 +5152,8 @@ class KnowledgeStore:
 
         if _measurement is not None:
             _measurement.record("retrieval_returned", (g.gene_id for g in result[:limit]))
+        if _dump is not None:
+            _dump.put("retrieved", [g.gene_id for g in result[:limit]])
         return result[:limit]
 
     def _note_commit(self) -> None:
@@ -5266,7 +5290,7 @@ class KnowledgeStore:
         # parse/dump inside is pure CPU (mirrors upsert_doc).
         with self._write_lock:
             cur = self.conn.cursor()
-            now = time.time()
+            now = clock.now()
 
             # Batch fetch all signals in one query
             placeholders = ",".join("?" * len(gene_ids))
@@ -5886,7 +5910,7 @@ class KnowledgeStore:
                 "INSERT INTO health_log (timestamp, query, ellipticity, coverage, "
                 "density, freshness, genes_expressed, genes_available, status) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (time.time(), query, ellipticity, coverage, density, freshness,
+                (clock.now(), query, ellipticity, coverage, density, freshness,
                  genes_expressed, genes_available, status),
             )
             self.conn.commit()

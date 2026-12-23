@@ -24,11 +24,11 @@ import logging
 import os
 import re
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from . import clock
 from .request_scoped import own_last
 from .accel import extract_query_signals, estimate_tokens
 from .codons import CodonChunker, CodonEncoder
@@ -43,6 +43,7 @@ from .ribosome import DisabledBackend, LiteLLMBackend, Ribosome, OllamaBackend
 from .identity.provenance import apply_metadata_hints, apply_provenance
 from .retrieval.query_classifier import ClassifierResult, classify_query
 from .retrieval.measurement import current_capture
+from .retrieval.stage_dump import bind_dump, current_dump, sha256_text
 from .retrieval.profiles import (
     RetrievalOverride,
     bind_active_profile as _bind_active_profile,
@@ -1381,7 +1382,7 @@ class CymatixContextManager:
         self._consolidation_threshold = 10  # auto-consolidate every N learns
 
         # Compaction timer
-        self._last_compact = time.time()
+        self._last_compact = clock.now()
 
     # -- Ingest: add new content to the knowledge store -------------------------
 
@@ -1952,6 +1953,14 @@ class CymatixContextManager:
                 )
         finally:
             _request_timing.reset(_timing_tok)
+        _dump = current_dump()
+        if _dump is not None:
+            _dump.put("packet", {
+                "text_sha256": sha256_text(window.expressed_context),
+                "chars": len(window.expressed_context),
+                "gene_ids": list(window.expressed_gene_ids or []),
+                "est_tokens": window.total_estimated_tokens,
+            })
         # Issue #493: hand the request-scoped timings to the window (dict
         # references only; formatting happens at trace-emit time).
         try:
@@ -2014,6 +2023,13 @@ class CymatixContextManager:
         with _pipeline_stage_span("classify"), _stage_timer("classify"):
             if classifier_enabled:
                 classifier_result = classify_query(query)
+        _dump = current_dump()
+        if _dump is not None and classifier_result is not None:
+            _dump.put("classify", {
+                "cls": classifier_result.cls,
+                "cap": classifier_result.assembly_max_genes_cap,
+                "decoder": classifier_result.decoder_mode,
+            })
 
         # Defensive defaults — referenced later by the classifier metadata
         # block; must be defined on every code path that reaches the bottom.
@@ -2107,6 +2123,9 @@ class CymatixContextManager:
                     session_context=session_context,
                     expand_query=True,
                 )
+
+        if _dump is not None:
+            _dump.put("signals", {"domains": list(domains), "entities": list(entities)})
 
         # Issue #255 (classifier-gated combinator): resolve a per-query rerank
         # combinator override from the stage-0 classifier class. Empty map (the
@@ -2295,6 +2314,10 @@ class CymatixContextManager:
             _measurement.record("post_blend_scores", query_scores)
             _measurement.record("post_blend_candidates", (g.gene_id for g in candidates))
 
+        if _dump is not None:
+            _dump.put_pairs("refined", [
+                (g.gene_id, query_scores.get(g.gene_id, 0.0)) for g in candidates])
+
         # Dynamic budget tiers — delegates to pipeline.tier_logic.
         # Issue #207 item 4: the tier/abstain constants thread from
         # [budget] tier_* + [abstain] ratio_threshold* config knobs;
@@ -2324,6 +2347,8 @@ class CymatixContextManager:
             focused_chars=_budget_cfg.tier_focused_chars,
         )
         if _tier.abstain:
+            if _dump is not None:
+                _dump.put("budget", {"tier": "abstain", "abstain": True, "gene_ids": []})
             _abstain_win = self._build_abstain_window(
                 query=query,
                 effective_decoder_prompt=effective_decoder_prompt,
@@ -2448,6 +2473,10 @@ class CymatixContextManager:
             if _classifier_cap is None and len(candidates) > _frontier_cap:
                 candidates = candidates[:_frontier_cap]
                 _applied_assembly_cap = _frontier_cap
+
+        if _dump is not None:
+            _dump.put("budget", {"tier": budget_tier, "abstain": False,
+                                 "gene_ids": [g.gene_id for g in candidates]})
 
         # Foveated-splice (spec §4-5): for BROAD only, replace uniform per-document
         # compression with a rank-scaled power-law schedule AND reverse the
@@ -2593,6 +2622,10 @@ class CymatixContextManager:
                     spliced_map[g.gene_id] = content
                 else:
                     spliced_map[g.gene_id] = f"<GENE{src_attr}{kv_attrs}>\n{content}\n</GENE>"
+
+        if _dump is not None:
+            _dump.put("spliced", [
+                [gid, sha256_text(text), len(text)] for gid, text in spliced_map.items()])
 
         # Step 5: Assemble (MoE/small-model aware)
         # Stage 5 §4: caller_model_class refines slate emission (small_moe
@@ -2808,7 +2841,7 @@ class CymatixContextManager:
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             _get_executor(),
-            self.build_context,
+            bind_dump(self.build_context),
             query,
             downstream_model,
             include_cold,
@@ -3236,7 +3269,7 @@ class CymatixContextManager:
                     implicit |= path_tokens(str(p))
                 if implicit:
                     existing = {e.lower() for e in entities}
-                    entities = entities + [t for t in implicit if t not in existing]
+                    entities = entities + [t for t in sorted(implicit) if t not in existing]
             except Exception:
                 log.debug("session_context plumb failed", exc_info=True)
 
@@ -3602,7 +3635,7 @@ class CymatixContextManager:
             and not ignore_delivered
         )
         _prior_deliveries: Dict[str, Tuple[float, Optional[str], Optional[str]]] = {}
-        _now_ts = time.time()
+        _now_ts = clock.now()
         if session_on:
             # Perf slice 1 (W0.2): this lookup is one SQL round trip per
             # candidate on the write connection — a campaign-flagged blind
@@ -4349,7 +4382,7 @@ class CymatixContextManager:
     # -- Internal: compaction ------------------------------------------
 
     def _maybe_compact(self) -> None:
-        now = time.time()
+        now = clock.now()
         if now - self._last_compact > self.config.genome.compact_interval:
             self.genome.refresh()  # See changes from external writers
             self.genome.compact()

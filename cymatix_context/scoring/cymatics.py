@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import os
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
@@ -72,6 +73,30 @@ except ImportError:
     _HAS_NUMPY = False
 
 MATH_BACKEND = "numpy" if _HAS_NUMPY else "python"
+
+
+def math_backend() -> str:
+    """``"loops"`` when ``CYMATIX_MATH=loops``, else :data:`MATH_BACKEND`.
+
+    ``loops`` is numpy's formula written as plain loops, for comparing engines:
+    numpy's dot product varies in the last digits between CPUs, and the
+    no-numpy fallback computes something else (it cuts each peak at 4 sigma).
+    It adds with ``+=``: ``sum()`` of floats compensates rounding from 3.12 on.
+    """
+    if os.environ.get("CYMATIX_MATH", "").strip().lower() == "loops":
+        return "loops"
+    return MATH_BACKEND
+
+
+def _loop_cosine(a: List[float], b: List[float]) -> float:
+    dot = aa = bb = 0.0
+    for x, y in zip(a, b):
+        dot += x * y
+        aa += x * x
+        bb += y * y
+    if aa == 0 or bb == 0:
+        return 0.0
+    return dot / (math.sqrt(aa) * math.sqrt(bb))
 
 
 # ── Constants ──────────────────────────────────────────────────────
@@ -140,8 +165,11 @@ def build_spectrum(
     if weights is None:
         weights = [1.0] * len(terms)
 
-    if _HAS_NUMPY:
+    backend = math_backend()
+    if backend == "numpy":
         return _build_spectrum_numpy(terms, weights, decay, peak_width)
+    if backend == "loops":
+        return _build_spectrum_loops(terms, weights, decay, peak_width)
 
     # Pure-Python fallback
     spectrum = [0.0] * N_BINS
@@ -175,6 +203,30 @@ def _build_spectrum_numpy(
         spectrum += amplitude * _gaussian_kernel(freq, peak_width)
 
     return spectrum.tolist()
+
+
+@lru_cache(maxsize=16 * N_BINS)
+def _loop_kernel(freq: int, peak_width: float) -> Tuple[float, ...]:
+    out = []
+    for i in range(N_BINS):
+        dist = (i - freq) / max(peak_width, 0.1)
+        out.append(math.exp(-0.5 * dist * dist))
+    return tuple(out)
+
+
+def _build_spectrum_loops(
+    terms: List[str],
+    weights: List[float],
+    decay: float,
+    peak_width: float,
+) -> List[float]:
+    """``_build_spectrum_numpy`` without numpy; see :func:`math_backend`."""
+    spectrum = [0.0] * N_BINS
+    for term, weight in zip(terms, weights):
+        amplitude = weight * decay
+        for i, k in enumerate(_loop_kernel(term_to_frequency(term), peak_width)):
+            spectrum[i] += amplitude * k
+    return spectrum
 
 
 _KERNELS: Dict[Tuple[int, float], "np.ndarray"] = {}
@@ -261,6 +313,7 @@ def _cached_doc_spectrum(
     entities_key: str,
     decay_score: float,
     peak_width: float,
+    backend: str,  # part of the key only; build_spectrum resolves it again
 ) -> Tuple[float, ...]:
     """
     LRU-cached document spectrum computation.
@@ -285,7 +338,7 @@ def cached_doc_spectrum(doc: Document, peak_width: float = 3.0) -> List[float]:
     t = _cached_doc_spectrum(
         doc.gene_id, domains_key, entities_key,
         round(doc.epigenetics.decay_score, 2),  # Round for cache stability
-        peak_width,
+        peak_width, math_backend(),
     )
     return list(t)
 
@@ -311,7 +364,10 @@ def resonance_score(spec_a: List[float], spec_b: List[float]) -> float:
 
     Returns 0.0-1.0.
     """
-    if _HAS_NUMPY:
+    backend = math_backend()
+    if backend == "loops":
+        return _loop_cosine(spec_a, spec_b)
+    if backend == "numpy":
         a = np.array(spec_a)
         b = np.array(spec_b)
         mag_a = np.linalg.norm(a)
@@ -406,7 +462,7 @@ def flux_score_w1(
     cosine-derived flux_score and the additive bonus in
     context_manager.py keeps its meaning.
     """
-    if _HAS_NUMPY:
+    if math_backend() == "numpy":
         a = np.array(spec_a, dtype=float) * np.array(weights, dtype=float)
         b = np.array(spec_b, dtype=float) * np.array(weights, dtype=float)
         sa, sb = a.sum(), b.sum()
@@ -471,7 +527,11 @@ def flux_score(
 
     Returns 0.0-1.0.
     """
-    if _HAS_NUMPY:
+    backend = math_backend()
+    if backend == "loops":
+        return _loop_cosine([a * w for a, w in zip(spec_a, weights)],
+                            [b * w for b, w in zip(spec_b, weights)])
+    if backend == "numpy":
         a = np.array(spec_a)
         b = np.array(spec_b)
         w = np.array(weights)

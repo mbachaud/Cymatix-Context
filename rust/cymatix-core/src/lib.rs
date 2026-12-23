@@ -1,0 +1,15 @@
+//! Cymatix store, retrieval, scoring and assembly.
+//!
+//! No HTTP and no async, so everything here can be tested directly. The Python
+//! engine is the specification until the cutover: see
+//! `docs/specs/2026-12-23-rust-phase-1-query-plan.md`.
+
+/// The search kernels, shared with the Python engine until the cutover.
+pub use cymatix_native as kernels;
+
+/// How many values one SQL statement may bind.
+///
+/// SQLite builds differ here, and the harmonic tier is skipped when a pool
+/// needs more, so the number changes answers. This is the value the Python
+/// engine was measured with, whatever the linked library allows.
+pub const SQLITE_VARIABLE_LIMIT: usize = 32_766;

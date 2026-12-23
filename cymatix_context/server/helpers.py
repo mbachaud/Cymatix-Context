@@ -24,6 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from .. import clock
 from ..accel import json_loads
 from ..config import CymatixConfig
 from ..context_manager import CymatixContextManager
@@ -507,8 +508,7 @@ def _compute_know_or_miss_block(
                     getattr(top_gene_obj, "supersedes", None),
                 )
 
-                import time as _time
-                now_ts = _time.time()
+                now_ts = clock.now()
                 # Read-only contract -- /context is a read endpoint, so
                 # mark_verified is a no-op here. The cache MAY still
                 # update (in-memory; not a knowledge store write).

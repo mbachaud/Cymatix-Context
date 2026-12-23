@@ -1,0 +1,24 @@
+# The Rust version of Cymatix. Design: docs/specs/2026-12-23-rust-rewrite-design.md
+[workspace]
+resolver = "2"
+members = ["cymatix-core", "cymatix-server", "cymatix"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+cymatix-core = { path = "cymatix-core" }
+cymatix-server = { path = "cymatix-server" }
+# The search kernels, without their Python binding.
+cymatix-native = { path = "../native" }
+# Bundled everywhere: only one copy of SQLite is ever in this process. Cargo
+# merges features, so the kernels use the same copy. Their Python build shares
+# the system library on Linux and macOS and is not affected.
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

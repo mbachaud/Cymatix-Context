@@ -14,9 +14,11 @@ from pathlib import PurePath
 from types import SimpleNamespace
 from typing import Optional
 
+from . import clock
 from .request_scoped import own_last
 from .accel import extract_query_signals
 from .exceptions import PromoterMismatch
+from .retrieval.stage_dump import current_dump
 from .genome import file_tokens, path_tokens
 from .schemas import (
     ContextItem,
@@ -503,6 +505,9 @@ def _query_genes(
         fallback = query.strip().lower()
         if len(fallback) > 2:
             domains = [fallback]
+    dump = current_dump()
+    if dump is not None:
+        dump.put("signals", {"domains": list(domains), "entities": list(entities)})
 
     handle = router if router is not None else genome
     if handle is None:
@@ -586,8 +591,7 @@ def build_context_packet(
 
     now_ts = float(now_ts) if now_ts is not None else 0.0
     if now_ts <= 0.0:
-        import time
-        now_ts = time.time()
+        now_ts = clock.now()
 
     # Issue #350 (W1.6b): _query_genes captures (score_map,
     # tier_contributions) atomically under _last_query_scores_lock right
@@ -813,6 +817,13 @@ def build_context_packet(
                 packet.delivery.delivered_gene_ids = [i.gene_id for i in (*packet.verified, *packet.stale_risk, *packet.companions)]
                 packet.delivery.delivered_count = len(packet.delivery.delivered_gene_ids)
                 packet.delivery.cap_binding = "token_budget"
+    dump = current_dump()
+    if dump is not None:
+        dump.put("items", [
+            [i.gene_id, i.status, i.relevance_score, i.live_truth_score]
+            for i in (*packet.verified, *packet.stale_risk, *packet.companions)])
+        block = packet.know or packet.miss
+        dump.put("know", None if block is None else block.model_dump())
     return packet
 
 
