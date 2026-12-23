@@ -356,6 +356,34 @@ def test_packet_is_model_independent(monkeypatch):
     assert "caller_model_class" not in sent
 
 
+@pytest.mark.parametrize("tool", ["cymatix_context_packet", "cymatix_refresh_targets"])
+def test_packet_tools_send_the_configured_party(monkeypatch, tool):
+    """Packets are filtered by party, so these must name the one ingest files under."""
+    from cymatix_context import mcp_server
+
+    sent = {}
+    monkeypatch.setattr(
+        mcp_server, "_http", lambda _method, _path, body=None: sent.update(body or {}) or {},
+    )
+    for key in ("CYMATIX_PARTY_ID", "CYMATIX_DEVICE", "CYMATIX_PARTY"):
+        monkeypatch.delenv(key, raising=False)
+
+    # Nothing configured: ingest leaves the party to the server, so do these.
+    getattr(mcp_server, tool)("q")
+    assert "party_id" not in sent
+
+    monkeypatch.setenv("CYMATIX_PARTY_ID", " Alice ")
+    getattr(mcp_server, tool)("q")
+    assert sent["party_id"] == "alice" == _default_ingest_identity()["party_id"]
+
+    token = mcp_server._identity_headers.set({"party": "bob"})
+    try:
+        getattr(mcp_server, tool)("q")
+    finally:
+        mcp_server._identity_headers.reset(token)
+    assert sent["party_id"] == "bob"
+
+
 _HTTP_ERROR_BODY_MAX_BYTES = 8 * 1024
 _HTTP_ERROR_STRING_MAX_CHARS = 512
 _HTTP_ERROR_ALLOWED_MAX_ITEMS = 16

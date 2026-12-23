@@ -541,7 +541,9 @@ schemas, follow the route handler line numbers.
 
 Handler: [`server/routes_context.py`](../../cymatix_context/server/routes_context.py).
 Request fields: `query` (required), `task_type` (default `"explain"`),
-`max_genes` (default 8, clamped to `[1, 32]`), `clean`, `read_only`,
+`max_genes` (default 8, clamped to `[1, 32]`), `party_id` (resolved as on
+`/context`; limits items, companions and refresh targets to that party's
+and unowned documents), `clean`, `read_only`,
 `include_raw` (default `false` — when true, item content is the full
 document body instead of the 280-char compressor-compressed thumbnail),
 `max_item_chars` (per-item cap when `include_raw`).
@@ -559,7 +561,7 @@ Thin wrapper over `get_refresh_targets`; returns
 `{"query", "task_type", "refresh_targets": [RefreshTarget...],
 "response_mode": "refresh_plan"}`. Useful when the caller already has
 the content cached and only needs to decide which sources to reread.
-Honors `clean` / `read_only` identically to `/context`.
+Honors `party_id` / `clean` / `read_only` identically to `/context`.
 
 ### 9.3 `POST /fingerprint` — navigation-first payload
 

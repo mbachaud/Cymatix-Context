@@ -35,7 +35,7 @@
   surface (it was an HTTP 500 before 0.10.0, [#462](https://github.com/mbachaud/Cymatix-Context/issues/462)).
 - `POST /context` with `response_mode: "packet"` is a **subset shortcut**, not
   an alias for `/context/packet`. It honors `query`, `task_type`, `max_genes`,
-  `clean`, and `read_only`, and returns the raw packet dump (a single object,
+  `party_id`, `clean`, and `read_only`, and returns the raw packet dump (a single object,
   not an array) plus `response_mode` and `packet_id`. It does **not** read `include_raw` or `max_item_chars`, does
   **not** attach `plr_confidence`, and leaves the unused verdict key present as
   an explicit `null` rather than omitting it. Reach for the dedicated route
@@ -44,6 +44,12 @@
   `POST /context/packet` and `POST /context/refresh-plan` it is **8**; on the
   `/context` shortcut it is the window cap (`[budget] max_docs_per_turn`,
   legacy `max_genes_per_turn`, default **12**). All three clamp to `[1, 32]`.
+- **Party filter.** `/context` (its packet shortcut included),
+  `/context/packet`, `/context/refresh-plan` and `/fingerprint` return only
+  documents that belong to the caller's party or to nobody. That party is a verified
+  caller's own party, else `party_id` in the body, else the anonymous party (see
+  `[session]` in [Configuration](Configuration)). Up to 0.14.2 the packet and
+  refresh-plan routes ignored `party_id` and returned every party's documents.
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.

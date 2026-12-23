@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Security fix: evidence packets and refresh plans could cross parties.**
+  `POST /context/packet`, `POST /context/refresh-plan` and `POST /context` with
+  `response_mode: "packet"` never told the search which party was asking, so
+  they returned documents another party owns: items, `full_text_delivery`
+  companions and refresh targets. They now pick the party as `/context` does (a
+  verified caller's party, then `party_id` in the body, then the anonymous
+  party) and return only documents that belong to it or to nobody. The MCP tools
+  `cymatix_context_packet` and `cymatix_refresh_targets` now send the party
+  named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. The CLI and the Python API
+  read the store directly and are unchanged. Packets also rely on the
+  linked-documents fix below, which makes the search itself apply the rule to
+  documents reached through a link.
 - **Security fix: linked documents could cross parties.** A search for one
   party skips documents another party owns, but documents added afterwards
   because a hit links to them were not checked. A shared or unowned document
