@@ -265,3 +265,65 @@ fn referenced_definitions_come_along_up_to_the_cap() {
     assert_eq!(definitions(0), 0);
     assert_eq!(definitions(-1), 12);
 }
+
+/// A link must not carry a document past its owner. The searches leave out
+/// other parties' documents, and so does everything added after them.
+#[test]
+fn links_do_not_reach_another_partys_documents() {
+    let config = config();
+    let gene = "INSERT INTO genes (gene_id, content, chromatin, epigenetics) VALUES";
+    let links = [
+        (
+            "used together",
+            format!("{gene} ('shared', 'zzgizmo', 0, '{{\"co_activated_with\": [\"theirs\", \"free\"]}}');"),
+        ),
+        (
+            "typed",
+            format!(
+                "{gene} ('shared', 'zzgizmo', 0, '{{\"typed_co_activated\": \
+                 [{{\"gene_id\": \"theirs\", \"relation\": 0}}, {{\"gene_id\": \"free\", \"relation\": 0}}]}}');"
+            ),
+        ),
+        (
+            "symbol",
+            format!(
+                "{gene} ('shared', 'zzgizmo', 0, NULL);
+                 INSERT INTO gene_relations (gene_id_a, gene_id_b, relation, confidence)
+                   VALUES ('shared', 'theirs', 101, 1.0), ('shared', 'free', 101, 1.0);"
+            ),
+        ),
+    ];
+    for (kind, sql) in links {
+        let dir = TempDir::new("party-links");
+        let path = dir.copy_fixture("store-parties");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!(
+                "{sql}
+                 INSERT INTO promoter_index (gene_id, tag_type, tag_value)
+                   VALUES ('shared', 'domain', 'zzgizmo');
+                 {gene} ('theirs', 'secret', 0, NULL), ('free', 'open', 0, NULL);
+                 INSERT OR IGNORE INTO parties (party_id, display_name, created_at) VALUES ('party-b', 'b', 0);
+                 INSERT INTO gene_attribution (gene_id, party_id, authored_at)
+                   VALUES ('theirs', 'party-b', 0);"
+            ))
+            .unwrap();
+        let store = Store::open(&path, &config).unwrap();
+        let reader = store.reader().unwrap();
+        let terms = ["zzgizmo".to_string()];
+        let found_by = |party: &str| {
+            let request = RetrieveRequest {
+                query: Some("zzgizmo"),
+                domains: &terms,
+                entities: &[],
+                max_genes: 12,
+                party: Some(party),
+                combinator: None,
+                rerank: None,
+            };
+            ids(&retrieve(&reader, &request, &config, NOW, None).unwrap())
+        };
+        assert_eq!(found_by("stranger"), ["shared", "free"], "{kind}");
+        assert_eq!(found_by("party-b"), ["shared", "free", "theirs"], "{kind}");
+    }
+}

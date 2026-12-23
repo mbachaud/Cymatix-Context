@@ -16,7 +16,7 @@ use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
 use crate::store::{placeholders, Reader, StoreError};
 use crate::symbols;
-use crate::tiers::{party_scope, run_tiers, Contributions, QueryTerms};
+use crate::tiers::{party_scope, run_tiers, Contributions, PartyScope, QueryTerms};
 
 /// `eps_band_coverage` reads this many documents.
 const COVERAGE_DEPTH: usize = 60;
@@ -145,7 +145,7 @@ pub fn retrieve(
 
     let found = reader.documents(&ranked, now)?;
     let mut documents: Vec<Document> = found.into_values().collect();
-    let linked = linked_documents(reader, &documents, config, now)?;
+    let linked = linked_documents(reader, &documents, &party, config, now)?;
     documents.extend(linked);
     documents.truncate(limit);
 
@@ -229,10 +229,12 @@ fn term_coverage(
 }
 
 /// Documents used together with the ones found, and the definitions their
-/// code refers to (`expand_coactivated`), without those already there.
+/// code refers to (`expand_coactivated`), without those already there and
+/// without those of another party.
 fn linked_documents(
     reader: &Reader<'_>,
     documents: &[Document],
+    party: &PartyScope,
     config: &Config,
     now: f64,
 ) -> Result<Vec<Document>, StoreError> {
@@ -257,11 +259,13 @@ fn linked_documents(
         return Ok(Vec::new());
     }
     let sql = format!(
-        "SELECT * FROM genes WHERE gene_id IN ({}) AND chromatin < 2",
-        placeholders(linked.len())
+        "SELECT g.* FROM genes g WHERE g.gene_id IN ({}) AND g.chromatin < 2 {}",
+        placeholders(linked.len()),
+        party.clause()
     );
+    let params = linked.into_iter().map(Sql::Text).chain(party.params());
     let mut statement = reader.connection().prepare(&sql)?;
-    let mut rows = statement.query(params_from_iter(&linked))?;
+    let mut rows = statement.query(params_from_iter(params))?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
         if let Ok(document) = Document::from_row(row, now) {

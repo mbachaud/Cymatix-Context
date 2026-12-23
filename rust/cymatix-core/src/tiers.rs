@@ -79,7 +79,7 @@ pub struct PartyScope {
 
 impl PartyScope {
     /// For a query whose `genes` table is called `g`.
-    fn clause(&self) -> &'static str {
+    pub(crate) fn clause(&self) -> &'static str {
         if self.filters {
             " AND (g.gene_id IN (SELECT gene_id FROM gene_attribution WHERE party_id = ?) \
              OR g.gene_id NOT IN (SELECT gene_id FROM gene_attribution))"
@@ -88,7 +88,7 @@ impl PartyScope {
         }
     }
 
-    fn params(&self) -> impl Iterator<Item = Sql> + '_ {
+    pub(crate) fn params(&self) -> impl Iterator<Item = Sql> + '_ {
         let party = self.party.iter().filter(|_| self.filters);
         party.map(|p| Sql::Text(p.clone()))
     }
