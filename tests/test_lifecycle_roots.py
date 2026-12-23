@@ -9,6 +9,7 @@ import pytest
 from cymatix_context.lifecycle import roots as roots_mod
 from cymatix_context.lifecycle.install_kind import InstallKind, detect, removal_command
 from cymatix_context.lifecycle.roots import user_data_dir_fallback
+from tests.lifecycle_helpers import no_real_machine  # noqa: F401
 
 real_roots = roots_mod.real_roots  # read-only; taken before the guard replaces it
 
