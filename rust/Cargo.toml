@@ -18,6 +18,9 @@ cymatix-native = { path = "../native" }
 # merges features, so the kernels use the same copy. Their Python build shares
 # the system library on Linux and macOS and is not affected.
 rusqlite = { version = "0.37", features = ["bundled"] }
+# Without float_roundtrip the parser can be off by one bit. Key order reaches
+# the output, so objects keep theirs.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [profile.release]
 lto = "fat"
