@@ -24,7 +24,7 @@
 | `POST /context/refresh-plan` | `refresh_targets` only. Cheaper than a full packet when the caller already has content cached and just needs to know what to reread |
 | `POST /fingerprint` | Navigation-first. Scored document pointers, tier contributions, and honest floor accounting (`evaluated_total` / `above_floor_total` / `returned` / `filtered_by_floor` / `truncated_by_cap`) — no content |
 | `GET /context/expand` | 1-hop neighborhood from a document id. Query params: `gene_id` (required), `direction` (`forward` default), `k` (default 5, clamped to `[1, 100]`), `session_id` |
-| `POST /v1/chat/completions` | OpenAI-compatible proxy. Intercepts the messages, builds the context window, injects it into the system message, forwards to the configured upstream |
+| `POST /v1/chat/completions` | OpenAI-compatible proxy. Intercepts the messages, builds the context window, injects it into the system message, forwards to the configured upstream. An optional `party_id` in the body picks the party and is not forwarded |
 
 - `/context` and `/context/packet` take the same body. `query` is the only
   required field. A missing or empty string returns **400** on every route;
@@ -45,14 +45,14 @@
   `/context` shortcut it is the window cap (`[budget] max_docs_per_turn`,
   legacy `max_genes_per_turn`, default **12**). All three clamp to `[1, 32]`.
 - **Party filter.** `/context` (its packet shortcut included),
-  `/context/packet`, `/context/refresh-plan`, `/fingerprint` and
-  `GET /debug/preview` return only documents that belong to the caller's party or
-  to nobody. That party is a verified caller's own party, else `party_id` in the
+  `/context/packet`, `/context/refresh-plan`, `/fingerprint`,
+  `/v1/chat/completions` and `GET /debug/preview` use only documents that belong
+  to the caller's party or to nobody. That party is a verified caller's own party, else `party_id` in the
   body (a query parameter on `/debug/preview`), else the anonymous party (see
   `[session]` in [Configuration](Configuration)). Up to 0.14.2 the packet,
   refresh-plan and preview routes ignored `party_id` and returned every party's
-  documents. `/v1/chat/completions` filters only for a verified caller with a
-  party; every other chat request still searches all parties' documents.
+  documents, and so did `/v1/chat/completions` except for a verified caller with a
+  party.
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.

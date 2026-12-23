@@ -22,7 +22,6 @@ from .helpers import (
     _forward_raw,
     _merge_tier_contributions,
     _munge_messages,
-    _normalize_identity_token,
     _request_party_id,
     _resolve_caller_agent,
     _stream_and_tee,
@@ -52,6 +51,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
     @app.post("/v1/chat/completions")
     async def chat_proxy(request: Request, background_tasks: BackgroundTasks):
         body = await request.json()
+        # Ours, not the upstream's: taken out before any forward.
+        body_party = body.pop("party_id", None)
         messages = body.get("messages", [])
 
         if not messages:
@@ -95,10 +96,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 _proxy_caller_model_class = CALLER_MODEL_CLASS_DEFAULT
         _proxy_principal = getattr(request.state, "principal", None)
         _proxy_scope = getattr(request.state, "query_scope", None)
-        _proxy_party = (
-            _normalize_identity_token(getattr(_proxy_principal, "party_id", None))
-            if _proxy_principal is not None and getattr(_proxy_principal, "auth_method", "anonymous") != "anonymous"
-            else None
+        _proxy_party = _request_party_id(
+            _proxy_principal, {"party_id": body_party}, config,
         )
         context_window = await cymatix.build_context_async(
             user_query,

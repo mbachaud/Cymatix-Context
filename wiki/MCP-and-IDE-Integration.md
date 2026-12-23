@@ -321,7 +321,9 @@ OPENAI_BASE_URL=http://localhost:11437/v1 your-app
 
 Zero code changes. Cymatix intercepts the messages, runs the retrieval
 pipeline, injects the assembled window into the system message, and forwards to
-`[server] upstream`. Details: [HTTP API](HTTP-API).
+`[server] upstream`. A chat request acts as the server's own party unless the
+body carries a `party_id`, so documents an MCP client filed under a different
+`CYMATIX_PARTY_ID` stay out of its context. Details: [HTTP API](HTTP-API).
 
 ## Which surface to pick
 

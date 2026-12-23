@@ -36,6 +36,17 @@
   `CYMATIX_LAYERED_FINGERPRINTS`). Linked documents now come back only if they
   belong to the asking party or to nobody. Searches without a party are
   unchanged.
+- **Security fix: chat requests could cross parties.**
+  `POST /v1/chat/completions` limited its search only for a verified caller with
+  a party, so any other chat could get another party's documents in its prompt.
+  It now picks the party as `/context` does, and uses only documents that belong
+  to it or to nobody. An optional `party_id` in the body names the party; it is
+  removed before the request is forwarded to the model. **What changes for
+  you:** a chat client that names no party now acts as the server's own party,
+  and no longer sees documents filed under another one, for example by an MCP
+  client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
+  verified caller without a party that sends none now sees only unowned
+  documents and those of `[session] default_party_id`.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable
