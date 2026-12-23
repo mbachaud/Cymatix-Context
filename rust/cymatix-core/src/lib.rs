@@ -5,6 +5,7 @@
 //! `docs/specs/2026-12-23-rust-phase-1-query-plan.md`.
 
 pub mod boosts;
+pub mod budget;
 pub mod clock;
 pub mod config;
 pub mod document;
@@ -20,6 +21,7 @@ pub mod signals;
 pub mod store;
 pub mod symbols;
 pub mod tiers;
+pub mod wire;
 
 /// The search kernels, shared with the Python engine until the cutover.
 pub use cymatix_native as kernels;

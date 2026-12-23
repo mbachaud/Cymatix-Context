@@ -14,7 +14,7 @@ pub struct TypedLink {
     pub confidence: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Document {
     pub gene_id: String,
     pub content: String,

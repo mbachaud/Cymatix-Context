@@ -66,6 +66,8 @@ pub struct Golden {
     pub stages: Map<String, Value>,
     /// Without per-request values and without the dump.
     pub body: Value,
+    /// Recorded with the canonical field names.
+    pub canonical: bool,
 }
 
 impl Golden {
@@ -181,6 +183,7 @@ pub fn goldens(variant: &str) -> Vec<Golden> {
                 id,
                 stages,
                 body,
+                canonical: variant == "canonical",
             }
         })
         .collect()
@@ -264,6 +267,11 @@ pub fn first_difference(want: &Value, got: &Value, path: &str) -> Option<String>
 /// `actual` is what the engine recorded; `None` means the stage did not run.
 #[track_caller]
 pub fn assert_stage(golden: &Golden, stage: &str, actual: Option<&Value>) {
+    let actual = actual.cloned().map(|value| match golden.canonical {
+        true => cymatix_core::wire::to_canonical(value).unwrap(),
+        false => value,
+    });
+    let actual = actual.as_ref();
     let found = match (golden.stages.get(stage), actual) {
         (None, None) => None,
         (Some(want), Some(got)) => first_difference(want, got, ""),

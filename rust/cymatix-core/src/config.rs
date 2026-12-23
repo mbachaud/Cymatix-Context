@@ -1211,6 +1211,9 @@ impl Config {
             self.encoder_daemon.url = url;
         }
 
+        if env_text(env, "CYMATIX_ABSTAIN_DISABLE").is_some_and(|v| is_on(&v)) {
+            self.budget.abstain_enabled = false;
+        }
         let switched_off = |name: &str| env_text(env, name).is_some_and(|v| is_off(&v));
         self.sidecars.tantivy = !switched_off("CYMATIX_TANTIVY");
         self.sidecars.tagidx =
