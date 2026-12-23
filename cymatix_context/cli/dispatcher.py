@@ -114,6 +114,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "plugins",
         help="List installed add-ons (`cymatix plugins list`).",
     )
+    sub.add_parser(
+        "uninstall",
+        help="Remove Cymatix from this machine (`--dry-run` shows the plan; stores are kept).",
+    )
 
     return parser
 
@@ -122,7 +126,7 @@ def _build_parser() -> argparse.ArgumentParser:
 BUILTIN_COMMANDS = frozenset({
     "query", "packet", "refresh-targets", "document", "gene", "neighbors",
     "ingest", "status", "diag", "config", "mcp", "compare", "bench", "trace",
-    "serve", "plugins",
+    "serve", "plugins", "uninstall",
 })
 
 
@@ -173,6 +177,9 @@ def _resolve(name: str) -> Optional[Callable[[list[str]], int]]:
     if name == "plugins":
         from . import cmd_plugins
         return cmd_plugins.run
+    if name == "uninstall":
+        from . import cmd_uninstall
+        return cmd_uninstall.run
     return None
 
 

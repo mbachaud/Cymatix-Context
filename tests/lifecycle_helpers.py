@@ -47,3 +47,5 @@ def no_real_machine(monkeypatch):
         return
     monkeypatch.setattr(processes, "iter_processes", refuse)
     monkeypatch.setattr(processes, "kill", refuse)
+    from cymatix_context.plugins import account
+    monkeypatch.setattr(account, "KeyringTokenStore", refuse)

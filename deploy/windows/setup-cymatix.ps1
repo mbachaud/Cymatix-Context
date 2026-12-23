@@ -231,4 +231,4 @@ if (-not $WithObservability) {
     Write-Host "  rerun with -WithObservability"
     Write-Host ""
 }
-Write-Host "To remove: delete the .lnk files above + 'pip uninstall cymatix-context'." -ForegroundColor Gray
+Write-Host "To remove: run 'cymatix uninstall', then the pip command it prints." -ForegroundColor Gray

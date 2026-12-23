@@ -251,6 +251,14 @@ malformed config, an unreachable upstream, a locked or frozen knowledge
 store, all-stale misses, and the empty-`/context` cases are all indexed there
 by symptom.
 
+## Removing Cymatix
+
+`cymatix uninstall --dry-run` shows everything Cymatix has put on your machine;
+`cymatix uninstall` removes it (after 0.14.2). Your knowledge stores, vault
+exports and `cymatix.toml` are kept unless you add `--delete-data`. The last
+line it prints removes the Python package itself. Don't delete `~/.cymatix` by
+hand: the default vault export lives in it. More on [CLI](CLI).
+
 ## Go deeper
 
 - [`docs/SETUP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/SETUP.md) — full extras matrix, tray flow, env-var table, uninstall
