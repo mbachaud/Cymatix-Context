@@ -16,3 +16,4 @@ toml = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["limits"] }
+sha2 = "0.10"

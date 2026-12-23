@@ -5,8 +5,11 @@
 //! `docs/specs/2026-12-23-rust-phase-1-query-plan.md`.
 
 pub mod config;
+pub mod document;
+pub mod dump;
 pub mod pyrandom;
 pub mod pytext;
+pub mod store;
 
 /// The search kernels, shared with the Python engine until the cutover.
 pub use cymatix_native as kernels;

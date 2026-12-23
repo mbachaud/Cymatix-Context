@@ -514,6 +514,24 @@ pub struct Source {
     pub error: Option<String>,
 }
 
+/// Memory for each connection. It changes speed, never answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SqliteMemory {
+    /// As `PRAGMA cache_size`: pages, or KiB when negative.
+    pub cache_size: i64,
+    /// Bytes of the file to map.
+    pub mmap_size: i64,
+}
+
+impl Default for SqliteMemory {
+    fn default() -> Self {
+        Self {
+            cache_size: -65_536,
+            mmap_size: 2 << 30,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Config {
     pub ribosome: Ribosome,
@@ -536,6 +554,8 @@ pub struct Config {
     profiles: IndexMap<String, Table>,
     #[serde(skip)]
     pub source: Source,
+    #[serde(skip)]
+    pub sqlite_memory: SqliteMemory,
 }
 
 // -- Rules ------------------------------------------------------------------
@@ -1142,6 +1162,12 @@ impl Config {
         }
         if let Some(limit) = number("CYMATIX_SERVER_RATE_LIMIT_RPM") {
             server.rate_limit_rpm = limit;
+        }
+        if let Some(size) = number("CYMATIX_SQLITE_CACHE_SIZE") {
+            self.sqlite_memory.cache_size = size;
+        }
+        if let Some(bytes) = number("CYMATIX_SQLITE_MMAP_SIZE") {
+            self.sqlite_memory.mmap_size = bytes;
         }
         if let Some(text) = env_text(env, "CYMATIX_SERVER_UPSTREAM_TIMEOUT") {
             match pytext::parse_float(&text) {
