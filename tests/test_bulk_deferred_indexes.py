@@ -126,7 +126,7 @@ def test_bulk_writes_never_need_a_dropped_index(tmp_path):
             for gene in _genes():
                 g.upsert_doc(gene)
         finally:
-            g._install_commit_trace()
+            g.conn.set_trace_callback(None)
         deletes = sorted({s for s in seen if s.lstrip().upper().startswith("DELETE")})
         for sql in deletes:
             plan = " ".join(r[-1] for r in g.conn.execute("EXPLAIN QUERY PLAN " + sql).fetchall())
@@ -142,7 +142,7 @@ def test_new_gene_issues_no_index_deletes_in_bulk_mode(tmp_path):
         try:
             g.upsert_doc(_genes(1)[0])
         finally:
-            g._install_commit_trace()
+            g.conn.set_trace_callback(None)
     for table in ("promoter_index", "entity_graph", "filename_index"):
         assert not [s for s in seen if s.lstrip().upper().startswith(f"DELETE FROM {table.upper()}")
                     or f"DELETE FROM {table}" in s], table
@@ -157,7 +157,7 @@ def test_normal_mode_unchanged_outside_scope(tmp_path):
     try:
         g.upsert_doc(_genes(1)[0])
     finally:
-        g._install_commit_trace()
+        g.conn.set_trace_callback(None)
     assert any("DELETE FROM entity_graph WHERE gene_id" in s for s in seen)
     assert any("DELETE FROM promoter_index WHERE gene_id" in s for s in seen)
     g.close()

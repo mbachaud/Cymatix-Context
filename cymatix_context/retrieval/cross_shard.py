@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from .. import native
 from ..schemas import Gene
 from .fusion import Fuser
+from .query_title import TITLE_FETCH_DEPTH, query_title_terms, search_terms
 from .rerank_combinators import combine_rerank
 
 log = logging.getLogger(__name__)
@@ -28,9 +29,13 @@ _RERANK_CLASSES = ("authority", "party_attr", "access_rate")
 _TEXT_DEPTH = 200
 
 
-def text_scores(stores: Sequence[Any], terms: Sequence[str]) -> Optional[Dict[str, float]]:
+def text_scores(
+    stores: Sequence[Any], terms: Sequence[str], query_text: Optional[str] = None,
+) -> Optional[Dict[str, float]]:
     """``{gene_id: bm25}`` over ``stores`` as if they were one index.
 
+    A long ``query_text`` with a title line is scored as one store scores it
+    (``query_title.py``): all its terms, plus the title's own weighted score.
     ``None`` when the kernel or a current index is missing for any store.
     """
     if not native.has("bm25_search_shards"):
@@ -38,12 +43,20 @@ def text_scores(stores: Sequence[Any], terms: Sequence[str]) -> Optional[Dict[st
     dirs = [store._tantivy_dir_if_fresh(store.path) for store in stores]
     if not dirs or not all(dirs):
         return None
-    per_store = native.bm25_search_shards(
-        dirs, [t for t in terms if len(t) > 2], _TEXT_DEPTH, **stores[0]._tantivy_boost_kwargs())
-    if per_store is None:
-        return None
-    # A document held by two shards scores the same in both.
-    return {gid: -score for hits in per_store for gid, score in hits}
+    weight = stores[0]._query_title_weight
+    raw = search_terms(query_text) if weight > 0 else []
+    title = query_title_terms(query_text or "", raw, stores[0]._query_title_min_terms)
+    searches = [(raw, 1.0), (title, weight)] if title else [([t for t in terms if len(t) > 2], 1.0)]
+    total: Dict[str, float] = {}
+    for words, factor in searches:
+        per_store = native.bm25_search_shards(
+            dirs, words, TITLE_FETCH_DEPTH if title else _TEXT_DEPTH, **stores[0]._tantivy_boost_kwargs())
+        if per_store is None:
+            return None
+        # A document held by two shards scores the same in both.
+        for gid, score in {g: -s for hits in per_store for g, s in hits}.items():
+            total[gid] = total.get(gid, 0.0) + factor * score
+    return total
 
 
 def rank_candidates(

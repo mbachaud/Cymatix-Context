@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..identity.registry import DEFAULT_HEARTBEAT_INTERVAL_S, DEFAULT_TTL_S
+from .helpers import run_store_call, store_route
 from .security import NO_ORG_SENTINEL, _PayloadTooLarge, caller_org_constraint
 
 log = logging.getLogger("cymatix.server")
@@ -63,7 +64,17 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
             raise
         except Exception:
             return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        return await run_store_call(_register_session, request, data)
 
+    def _register_session(request: Request, data: dict):
+        if _caller_org_constraint(request) is None:
+            return _register(request, data)
+        # Calls run in worker threads: the org check, the insert and the org
+        # link are one step, or two orgs could both claim one new party.
+        with registry._wlock():
+            return _register(request, data)
+
+    def _register(request: Request, data: dict):
         party_id = data.get("party_id")
         handle = data.get("handle")
         # Validate identity tokens before touching the registry.
@@ -162,7 +173,9 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
             raise
         except Exception:
             return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        return await run_store_call(_announce_session, participant_id, request, data)
 
+    def _announce_session(participant_id: str, request: Request, data: dict):
         caller_org = _caller_org_constraint(request)
         if caller_org is not None:
             conn = getattr(getattr(registry, "genome", None), "conn", None)
@@ -204,6 +217,15 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         request: Request,
     ):
         """Refresh last_heartbeat for a participant. Returns 404 if unknown."""
+        try:
+            body = await request.json()
+        except _PayloadTooLarge:
+            raise
+        except Exception:
+            body = None
+        return await run_store_call(_heartbeat_session, participant_id, request, body)
+
+    def _heartbeat_session(participant_id: str, request: Request, body):
         caller_org = _caller_org_constraint(request)
         if caller_org is not None:
             conn = getattr(getattr(registry, "genome", None), "conn", None)
@@ -227,12 +249,6 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
 
         # Optional presence-document emit.
         presence_gene_id: Optional[str] = None
-        try:
-            body = await request.json()
-        except _PayloadTooLarge:
-            raise
-        except Exception:
-            body = None
         if isinstance(body, dict) and body:
             sec_runtime = getattr(getattr(app, "state", None), "security", None)
             if sec_runtime is not None and getattr(sec_runtime, "ingest_plugins", None):
@@ -270,7 +286,8 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         }
 
     @app.get("/sessions")
-    async def session_list_endpoint(
+    @store_route
+    def session_list_endpoint(
         request: Request,
         party_id: Optional[str] = None,
         status: str = "active",
@@ -299,7 +316,8 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         }
 
     @app.get("/sessions/{handle}/recent")
-    async def session_recent_endpoint(
+    @store_route
+    def session_recent_endpoint(
         request: Request,
         handle: str,
         limit: int = 10,
@@ -345,7 +363,8 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
     # -- AI-Consumer Sprint 3: 1-hop neighborhood expand --
 
     @app.get("/context/expand")
-    async def context_expand_endpoint(
+    @store_route
+    def context_expand_endpoint(
         request: Request,
         gene_id: str,
         direction: str = "forward",
@@ -385,7 +404,8 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
     # -- AI-Consumer Sprint 2: session working-set introspection --
 
     @app.get("/session/{session_id}/manifest")
-    async def session_manifest_endpoint(request: Request, session_id: str, limit: int = 500):
+    @store_route
+    def session_manifest_endpoint(request: Request, session_id: str, limit: int = 500):
         """List document deliveries recorded for a session."""
         query_scope = getattr(request.state, "query_scope", None)
         principal = getattr(request.state, "principal", None)
@@ -433,7 +453,9 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
             raise
         except Exception:
             return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        return await run_store_call(_emit_hitl, request, data)
 
+    def _emit_hitl(request: Request, data: dict):
         pause_type = data.get("pause_type")
         if not pause_type:
             return JSONResponse(
@@ -488,7 +510,8 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         return {"event_id": event_id, "ok": True}
 
     @app.get("/hitl/recent")
-    async def hitl_recent_endpoint(
+    @store_route
+    def hitl_recent_endpoint(
         request: Request,
         party_id: Optional[str] = None,
         participant_id: Optional[str] = None,

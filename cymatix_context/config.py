@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import warnings
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -963,6 +964,13 @@ class RetrievalConfig:
     # 0.7255). Opt in per corpus if a paired receipt shows it pays.
     long_query_fts5_min_terms: int = 10
     long_query_fts5_fallback: bool = False
+    # Long multi-line queries (bug reports): the first line's BM25 score is
+    # added again, times this, so the body does not drown the title out
+    # (#620). 0 = off. One-line and short queries are never affected.
+    query_title_weight: float = 3.0
+    # Distinct search terms a query needs before its first line counts as a
+    # title for query_title_weight.
+    query_title_min_terms: int = 24
     # Tantivy sidecar schema (native ABI 10). "v2" (default since 2026-12-07) =
     # body_exact (unicode61) + body_stem (split + English Porter) + meta
     # (gene_id + source_id path parts). "v1" = the legacy single body field.
@@ -1049,7 +1057,8 @@ class RetrievalConfig:
             raise ValueError(
                 f"[retrieval] tantivy_schema must be \"v1\" or \"v2\", got {self.tantivy_schema!r}"
             )
-        for _name in ("tantivy_exact_boost", "tantivy_stem_boost", "tantivy_meta_boost"):
+        for _name in ("tantivy_exact_boost", "tantivy_stem_boost", "tantivy_meta_boost",
+                      "query_title_weight"):
             if float(getattr(self, _name)) < 0.0:
                 raise ValueError(f"[retrieval] {_name} must be >= 0, got {getattr(self, _name)}")
         _cd = list(self.rerank_cascade_depths or [])
@@ -1848,19 +1857,67 @@ def _apply_env_overrides(cfg: CymatixConfig) -> CymatixConfig:
     return cfg
 
 
+# Where the most recent load_config() call read its settings from. Read with
+# config_source(); /admin/config-dump reports it so a receipt shows whether a
+# run used a cymatix.toml or the built-in defaults.
+_LAST_CONFIG_SOURCE: dict = {}
+# Resolved paths already warned about, so a missing file warns once per path
+# even though some callers (the know gate) call load_config() per request.
+_WARNED_CONFIG_FALLBACK: set = set()
+_config_source_lock = threading.Lock()
+
+
+def _record_config_source(requested: str, via: str, status: str, error: Optional[str] = None) -> None:
+    try:
+        resolved = str(Path(requested).resolve())
+    except (OSError, RuntimeError):
+        resolved = requested
+    info = {"path": resolved, "requested": requested, "via": via, "status": status}
+    if error:
+        info["error"] = error
+    with _config_source_lock:
+        _LAST_CONFIG_SOURCE.clear()
+        _LAST_CONFIG_SOURCE.update(info)
+        first = status != "file" and resolved not in _WARNED_CONFIG_FALLBACK
+        if first:
+            _WARNED_CONFIG_FALLBACK.add(resolved)
+    if status == "missing" and first:
+        log.warning(
+            "No cymatix.toml at %s (from %s); using the built-in defaults, which differ "
+            "from the shipped cymatix.toml (for example the [know] calibration). Set "
+            "CYMATIX_CONFIG or start in the folder that holds cymatix.toml.",
+            resolved, via,
+        )
+
+
+def config_source() -> dict:
+    """Where the most recent :func:`load_config` read its settings from.
+
+    Keys: ``path`` (resolved), ``requested`` (as given), ``via`` (``"argument"``,
+    ``"CYMATIX_CONFIG"`` or ``"cwd"``) and ``status``: ``"file"`` (loaded),
+    ``"missing"`` (no file, built-in defaults) or ``"malformed"`` (unreadable,
+    built-in defaults, with ``error``). Empty before the first load.
+    """
+    with _config_source_lock:
+        return dict(_LAST_CONFIG_SOURCE)
+
+
 def load_config(path: Optional[str] = None) -> CymatixConfig:
     """
     Load cymatix.toml from the given path, or auto-discover from cwd / env.
-    Returns defaults if no config file is found.
+    Returns defaults if no config file is found; config_source() says which.
     """
+    via = "argument"
     if path is None:
         path = os.environ.get("CYMATIX_CONFIG")
+        via = "CYMATIX_CONFIG"
         if path is None:
             path = "cymatix.toml"
+            via = "cwd"
 
     config_path = Path(path)
     if not config_path.exists():
-        log.info("No config file at %s, using defaults", path)
+        _record_config_source(str(path), via, "missing")
         return _warn_retired_knobs(_apply_env_overrides(CymatixConfig()))
 
     with open(config_path, "rb") as f:
@@ -1868,6 +1925,7 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             raw = tomllib.load(f)
         except tomllib.TOMLDecodeError as exc:
             log.error("cymatix.toml is malformed (%s) — using defaults", exc)
+            _record_config_source(str(path), via, "malformed", error=str(exc))
             return _warn_retired_knobs(_apply_env_overrides(CymatixConfig()))
 
     # Known sections must be tables (#418). Discard malformed shapes before
@@ -2239,6 +2297,8 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
             filing_scope_enabled=bool(r.get("filing_scope_enabled", cfg.retrieval.filing_scope_enabled)),
             long_query_fts5_min_terms=int(r.get("long_query_fts5_min_terms", cfg.retrieval.long_query_fts5_min_terms)),
             long_query_fts5_fallback=bool(r.get("long_query_fts5_fallback", cfg.retrieval.long_query_fts5_fallback)),
+            query_title_weight=float(r.get("query_title_weight", cfg.retrieval.query_title_weight)),
+            query_title_min_terms=int(r.get("query_title_min_terms", cfg.retrieval.query_title_min_terms)),
             tantivy_schema=str(r.get("tantivy_schema", cfg.retrieval.tantivy_schema)),
             tantivy_exact_boost=float(r.get("tantivy_exact_boost", cfg.retrieval.tantivy_exact_boost)),
             tantivy_stem_boost=float(r.get("tantivy_stem_boost", cfg.retrieval.tantivy_stem_boost)),
@@ -2590,4 +2650,5 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
         cfg.retrieval_profiles = parse_retrieval_profiles(raw["retrieval_profiles"], cfg)
 
     log.info("Config loaded from %s", config_path)
+    _record_config_source(str(path), via, "file")
     return _warn_retired_knobs(cfg)

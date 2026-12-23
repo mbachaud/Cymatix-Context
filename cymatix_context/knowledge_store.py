@@ -31,7 +31,7 @@ from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .request_scoped import LastQueryValue, own_last
-from .serialized_conn import SerializedConnection
+from .serialized_conn import CommitCountingConnection, SerializedConnection
 from .accel import (
     json_loads,
     json_dumps,
@@ -48,6 +48,7 @@ from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
 from .sqlite_uri import sqlite_ro_uri
+from .retrieval.query_title import TITLE_FETCH_DEPTH, fuse_title_hits, query_title_terms, search_terms
 from .retrieval.profiles import (
     RetrievalOverride,
     active_profile,
@@ -995,6 +996,10 @@ class KnowledgeStore:
         filing_scope_enabled: bool = False,
         long_query_fts5_min_terms: int = 10,
         long_query_fts5_fallback: bool = False,
+        # #620: extra weight for a long query's title line (0 = off); see
+        # retrieval/query_title.py. Config ships it on; a bare store does not.
+        query_title_weight: float = 0.0,
+        query_title_min_terms: int = 24,
         # (exact, stem, meta) field boosts for v2 Tantivy sidecars; v1 ignores them.
         tantivy_boosts: Tuple[float, float, float] = (1.0, 0.35, 0.5),
         # DI seam: a (query, texts) -> scores callable. None (the default)
@@ -1129,6 +1134,8 @@ class KnowledgeStore:
         self._filing_scope_enabled: bool = bool(filing_scope_enabled)
         self._long_query_fts5_min_terms: int = int(long_query_fts5_min_terms)
         self._long_query_fts5_fallback: bool = bool(long_query_fts5_fallback)
+        self._query_title_weight: float = float(query_title_weight)
+        self._query_title_min_terms: int = int(query_title_min_terms)
         self._tantivy_boosts: Tuple[float, float, float] = tuple(float(b) for b in tantivy_boosts)
         self._rerank_scorer: Optional[Callable[[str, List[str]], List[float]]] = (
             rerank_scorer
@@ -1252,12 +1259,12 @@ class KnowledgeStore:
         self.last_rerank_diag: Dict[str, int] = {}
         # Perf slice 1 (W0.3): every COMMIT executed on the writer connection,
         # including raw conn.commit() calls from call sites that bypass
-        # _write_lock (Registry, session_delivery, cwola). Uses the sqlite3
-        # authorizer-free trace hook so no caller has to cooperate. Counter
+        # _write_lock (Registry, session_delivery, cwola). Counted by the
+        # connection class (_open_writer_conn), so no caller has to cooperate
+        # and no SQLite callback re-enters Python on a shared connection. Counter
         # is process-cumulative; per-request deltas are computed by the
         # pipeline ring. Approximate under concurrent writers by design.
         self.commit_count: int = 0
-        self._install_commit_trace()
         # Memoized corpus size for IDF weighting (refreshed every
         # _CORPUS_SIZE_TTL seconds). Prevents the IDF denominator from
         # collapsing to the scored-candidate count on every query.
@@ -1360,16 +1367,27 @@ class KnowledgeStore:
 
         Calling commit() ends the implicit transaction. The next SELECT
         will start a new one with the latest WAL state.
+
+        Never waits for another thread's write on a file-backed store: a
+        document transaction can hold the lock for minutes, and /health,
+        /stats and every query come through here. There is nothing to end in
+        that case (the open transaction is the other thread's, which commits
+        it), and reads go to autocommit reader connections that already see
+        the last commit. A ``:memory:`` store reads on the writer connection
+        itself, so it has to wait.
         """
+        # W2.3 Phase A: a bare commit on the shared writer can publish
+        # ANOTHER thread's half-written transaction (the commit-steal class) —
+        # only commit with the write lock, so it lands between complete
+        # writer transactions.
+        if not self._write_lock.acquire(blocking=self.path == ":memory:"):
+            return
         try:
-            # W2.3 Phase A: a bare commit on the shared writer can publish
-            # ANOTHER thread's half-written transaction (the commit-steal
-            # class) — take the write lock so it only ever lands between
-            # complete writer transactions.
-            with self._write_lock:
-                self.conn.commit()
+            self.conn.commit()
         except Exception:
             pass  # No active transaction — safe to ignore
+        finally:
+            self._write_lock.release()
 
     def mark_verified(
         self,
@@ -1529,8 +1547,8 @@ class KnowledgeStore:
 
         Boot, vacuum() and the refresh() fallback all open through here, so a
         reopen cannot silently drop synchronous / cache_size / mmap_size back
-        to SQLite's defaults (tech-debt audit 2026-10-22, finding 9). The
-        caller installs the commit trace.
+        to SQLite's defaults (tech-debt audit 2026-10-22, finding 9), or
+        stop ``commit_count``.
         """
         if self.path == ":memory:":
             # Issue #505: reads share this one connection (see read_conn), so
@@ -1543,7 +1561,11 @@ class KnowledgeStore:
             if _store_lock is not None:
                 conn.serial_lock = _store_lock
         else:
-            conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+            conn = sqlite3.connect(
+                self.path, check_same_thread=False, timeout=30,
+                factory=CommitCountingConnection,
+            )
+        conn.on_commit = self._note_commit
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(f"PRAGMA busy_timeout={WRITER_BUSY_MS}")  # retry on lock
@@ -3786,22 +3808,7 @@ class KnowledgeStore:
         # Build BM25/FTS terms cleanly from raw query_text when available so
         # tagger plural expansions ("handlings", "includings", "specifys") and
         # duplicate tag terms do not distort BM25 IDF weights or drop raw tokens.
-        _fts_terms: List[str] = []
-        if query_text:
-            _fts_stop = frozenset({
-                "the", "and", "for", "that", "this", "with", "from", "have", "are", "was",
-                "were", "not", "but", "can", "all", "one", "has", "had", "you", "your",
-                "they", "their", "will", "would", "could", "should", "about", "into",
-                "than", "then", "them", "these", "those", "which", "when", "where", "what",
-                "who", "how", "why", "also", "been", "being", "some", "such", "only", "more",
-                "does", "did", "any", "its", "out", "our", "his", "her", "she", "him",
-            })
-            _seen_ft: set = set()
-            for _raw_tok in re.findall(r"[A-Za-z0-9_]{3,}", query_text):
-                _tl = _raw_tok.lower()
-                if _tl not in _fts_stop and _tl not in _seen_ft:
-                    _fts_terms.append(_tl)
-                    _seen_ft.add(_tl)
+        _fts_terms: List[str] = search_terms(query_text)
         if not _fts_terms:
             _fts_terms = list(dict.fromkeys(t for t in query_terms if len(t) > 2))
         _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()
@@ -3922,12 +3929,30 @@ class KnowledgeStore:
             from .scoring.filing_scope import resolve_filing_scope_gene_ids
             _filing_scope_ids = resolve_filing_scope_gene_ids(self, query_text)
 
+        # #620: a long query's title line, scored again on top of the full query.
+        _title_weight = self._query_title_weight
+        _title_terms = (
+            query_title_terms(query_text, _fts_terms, self._query_title_min_terms)
+            if _title_weight > 0 and query_text else []
+        )
+
+        def _tantivy_hits(n: int):
+            if not _title_terms:
+                return self._tantivy_search(_tantivy_src, _fts_terms, n)
+            found = [
+                self._tantivy_search(_tantivy_src, terms, max(n, TITLE_FETCH_DEPTH))
+                for terms in (_fts_terms, _title_terms)
+            ]
+            if found[0] is None or found[1] is None:
+                return None
+            return fuse_title_hits(found[0], found[1], _title_weight, n)
+
         def _run_fts_fetch(conn):
             if _tantivy_src is not None:
                 _fetch_n = max(_fts_sql_limit, self._bm25_prefilter_size) if _prefilter_set is not None else _fts_sql_limit
                 if _filing_scope_ids is not None:
                     _fetch_n = max(_fetch_n, 2000)
-                hits = self._tantivy_search(_tantivy_src, _fts_terms, _fetch_n)
+                hits = _tantivy_hits(_fetch_n)
                 if hits is not None:
                     if _filing_scope_ids is not None:
                         _scoped_hits = [(g, s) for g, s in hits if g in _filing_scope_ids]
@@ -3948,6 +3973,18 @@ class KnowledgeStore:
                 ).fetchall()
                 if _scoped_rows:
                     return _scoped_rows
+            if _title_terms:
+                _title_query = " OR ".join(f'"{t}"' for t in _title_terms)
+                _depth = max(_fts_sql_limit, TITLE_FETCH_DEPTH)
+                _full, _title = (
+                    [(r["gene_id"], r["rank"])
+                     for r in conn.execute(_fts_sql, (q, *_prefilter_params, _depth)).fetchall()]
+                    for q in (_fts_query, _title_query)
+                )
+                return [
+                    {"gene_id": gid, "rank": rank}
+                    for gid, rank in fuse_title_hits(_full, _title, _title_weight, _fts_sql_limit)
+                ]
             return conn.execute(_fts_sql, _fts_params).fetchall()
 
         _fts_fut = (
@@ -5095,31 +5132,9 @@ class KnowledgeStore:
             _measurement.record("retrieval_returned", (g.gene_id for g in result[:limit]))
         return result[:limit]
 
-    def _trace_commit(self, sql: str) -> None:
-        """sqlite3 trace hook on the writer connection (W0.3).
-
-        Counts every COMMIT — conn.commit() surfaces here as the literal
-        statement "COMMIT" — so unlocked committers that bypass
-        _write_lock are counted without any call-site cooperation.
-        """
-        try:
-            if sql.lstrip()[:6].upper() == "COMMIT":
-                self.commit_count += 1
-        except Exception:
-            pass
-
-    def _install_commit_trace(self) -> None:
-        """(Re)register the commit trace hook on the CURRENT self.conn.
-
-        Must be called at every site that rebinds self.conn (init, the
-        refresh() bad-connection fallback, the vacuum() reopen) — the hook
-        lives on the connection object, so a reopen without this call
-        silently freezes commit_count for the rest of the process.
-        """
-        try:
-            self.conn.set_trace_callback(self._trace_commit)
-        except Exception:
-            log.debug("commit trace callback unavailable", exc_info=True)
+    def _note_commit(self) -> None:
+        """``on_commit`` of the writer connection (W0.3)."""
+        self.commit_count += 1
 
     def _load_genes_by_ids(self, gene_ids: list[str]) -> dict[str, Gene]:
         """Bulk-load Document objects by id (the lex rerank path fetches
@@ -5878,7 +5893,8 @@ class KnowledgeStore:
 
     def health_history(self, limit: int = 50) -> List[Dict]:
         """Return recent health signals, newest first."""
-        rows = self.conn.execute(
+        # read_conn: /health/history must not queue behind an ingest on the writer.
+        rows = self.read_conn.execute(
             "SELECT timestamp, query, ellipticity, coverage, density, freshness, "
             "genes_expressed, genes_available, status "
             "FROM health_log ORDER BY id DESC LIMIT ?",
@@ -5901,7 +5917,9 @@ class KnowledgeStore:
 
     def health_summary(self) -> Dict:
         """Aggregate health stats across all logged queries."""
-        cur = self.conn.cursor()
+        # read_conn: /stats runs this on the event loop, so it must not wait on
+        # an ingest that is using the writer.
+        cur = self.read_conn.cursor()
         total = cur.execute("SELECT COUNT(*) FROM health_log").fetchone()[0]
         if total == 0:
             return {"total_queries": 0, "avg_ellipticity": 0, "status_counts": {}}
@@ -5986,8 +6004,13 @@ class KnowledgeStore:
         self._invalidate_corpus_size()
         try:
             self._refresh_snapshot()
-            # Verify the connection is healthy
-            self.conn.execute("SELECT 1").fetchone()
+            # Verify the connection is healthy. If another thread is writing
+            # on it, skip: the probe would queue behind that statement.
+            if self._write_lock.acquire(blocking=self.path == ":memory:"):
+                try:
+                    self.conn.execute("SELECT 1").fetchone()
+                finally:
+                    self._write_lock.release()
         except Exception:
             log.warning("Snapshot refresh failed, reopening connection", exc_info=True)
             # W2.3 Phase A: hold the write lock across the close→reopen so
@@ -5999,7 +6022,6 @@ class KnowledgeStore:
                 except Exception:
                     pass
                 self.conn = self._open_writer_conn()
-                self._install_commit_trace()
 
     # ── Close ───────────────────────────────────────────────────────
 
@@ -6135,7 +6157,6 @@ class KnowledgeStore:
 
             # Reopen the long-lived connection
             self.conn = self._open_writer_conn()
-            self._install_commit_trace()
 
         after = os.path.getsize(path) if os.path.exists(path) else 0
         reclaimed = before - after
@@ -6401,9 +6422,8 @@ class KnowledgeStore:
                         if prior_fts_row is not None:
                             fts_delete_row(cur, prior_fts_row)
                     else:
-                        cur.execute(
-                            "DELETE FROM genes_fts WHERE gene_id = ?", (gene_id,)
-                        )
+                        from .storage.indexes import fts_delete_gene_legacy
+                        fts_delete_gene_legacy(cur, gene_id)
                 for table in optional_tables:
                     try:
                         cur.execute(

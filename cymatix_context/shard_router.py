@@ -1325,7 +1325,7 @@ class ShardRouter:
 
         stores = [self._open_shard(name) for name in self.known_shards()]
         terms = stores[0]._expand_terms([t for t in (domains or []) + (entities or []) if t])
-        text = text_scores(stores, terms)
+        text = text_scores(stores, terms, query_kwargs.get("query_text"))
         if text is None:
             return None
         return rank_candidates(
