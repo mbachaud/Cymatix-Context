@@ -233,10 +233,13 @@ _WHITELIST: dict[str, tuple[str, ...]] = {
     "cross_store_import.py": ("helix_format_version",),
     # Read-only fallback to a pre-rename ~/.helix launcher selection record.
     "launcher/genome_registry.py": (".helix", "helix-era"),
+    # `cymatix uninstall` reports pre-rename folders; it never removes them.
+    "lifecycle/footprint.py": ('r.home / ".helix"',),
 }
 _EXPECTED_WHITELISTED_LINES = {
     "cross_store_import.py": 2,
     "launcher/genome_registry.py": 4,
+    "lifecycle/footprint.py": 1,
 }
 
 

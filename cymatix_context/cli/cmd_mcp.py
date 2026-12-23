@@ -1,4 +1,4 @@
-"""`cymatix mcp lanes|install|install-skill|install-plugin|serve` — wire chat hosts to Cymatix.
+"""`cymatix mcp lanes|install|install-skill|install-plugin|remove|serve` — wire chat hosts to Cymatix.
 
 Each lane (see ``cymatix_context/lanes.py``) is its own server on its own
 port, and a chat picks one through its MCP entry's ``CYMATIX_MCP_URL``.
@@ -223,6 +223,13 @@ def target_path(
     return (workspace if scope == "workspace" else home) / rel
 
 
+def container_path(host: str) -> Tuple[str, ...]:
+    """Keys leading to the server table in *host*'s config file."""
+    if host == "opencode":
+        return ("mcp", "servers")
+    return (_CONTAINER_KEY.get(host, "mcpServers"),)
+
+
 def entry_name(lane: str) -> str:
     from ..lanes import PRIMARY_LANE
     return _SERVER_NAME if lane == PRIMARY_LANE else f"{_SERVER_NAME}-{lane}"
@@ -294,6 +301,19 @@ def _build_parser() -> argparse.ArgumentParser:
                              help="Argument for --server-command (repeatable).")
     inst_plugin.add_argument("--dry-run", action="store_true",
                              help="Print the plugin files without writing.")
+    rem = sub.add_parser("remove", help="Remove Cymatix entries from a host's MCP config.")
+    which = rem.add_mutually_exclusive_group(required=True)
+    which.add_argument("--host", choices=sorted(_TARGETS), help="Chat host to clean.")
+    which.add_argument("--all", action="store_true", help="Clean every supported chat host.")
+    rem.add_argument("--lane", default=None,
+                     help="Remove only this lane's entry (default: every Cymatix entry).")
+    rem.add_argument("--scope", choices=("workspace", "user"), default=None,
+                     help="Project-level or user-level config (default: both).")
+    rem.add_argument("--workspace", default=None,
+                     help="Project root for workspace scope (default: cwd).")
+    rem.add_argument("--home", default=None, help=argparse.SUPPRESS)
+    rem.add_argument("--dry-run", action="store_true",
+                     help="Print what would be removed without writing.")
     serve = sub.add_parser("serve", help="Serve the MCP tools over loopback streamable HTTP.")
     serve.add_argument("--http", action="store_true",
                        help="Use the HTTP transport (required; stdio is the default `mcp_server`).")
@@ -477,7 +497,7 @@ def _load_existing(path: Path, fmt: str) -> Tuple[Optional[Dict[str, Any]], Opti
             parsed = tomllib.loads(raw)
         else:
             parsed = json.loads(raw or "{}")
-    except (OSError, json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
         label = "TOML" if fmt == "toml" else "JSON"
         return None, f"{path} is not readable {label} ({exc}); not modifying it"
     if not isinstance(parsed, dict):
@@ -486,9 +506,9 @@ def _load_existing(path: Path, fmt: str) -> Tuple[Optional[Dict[str, Any]], Opti
     return parsed, None
 
 
-def _write_atomic(path: Path, content: str) -> Optional[Path]:
+def _write_atomic(path: Path, content: str, newline: Optional[str] = None) -> Optional[Path]:
     """Back up *path* (if present), then replace it atomically. Returns the
-    backup path."""
+    backup path. ``newline=""`` writes *content*'s own line endings."""
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = None
     if path.exists():
@@ -497,13 +517,29 @@ def _write_atomic(path: Path, content: str) -> Optional[Path]:
         shutil.copy2(path, backup)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
             fh.write(content)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
     return backup
+
+
+def _record(home: Path, kind: str, host: str, path: Path) -> None:
+    """Note what we wrote so ``cymatix uninstall`` can find it. An install
+    that worked never fails over this."""
+    from ..lifecycle import mcp_entries
+
+    write = {
+        "config": mcp_entries.record_target,
+        "skill": mcp_entries.record_skill,
+        "plugin": mcp_entries.record_plugin,
+    }[kind]
+    try:
+        write(home / ".cymatix", host, path)
+    except OSError as exc:
+        output.eprint(f"could not record {path} for a later uninstall: {exc}")
 
 
 def _install_skill_for_host(
@@ -541,6 +577,7 @@ def _install_skill_for_host(
     except OSError as exc:
         output.eprint(f"could not write {dest}: {exc}")
         return output.EXIT_ERROR
+    _record(home, "skill", host, dest)
     print(f"cymatix-context skill written to {dest}")
     if backup is not None:
         print(f"previous skill backed up to {backup}")
@@ -647,6 +684,7 @@ def _cmd_install_plugin(args: argparse.Namespace) -> int:
     except OSError as exc:
         output.eprint(f"could not write plugin to {plugin_dir}: {exc}")
         return output.EXIT_ERROR
+    _record(Path(args.home) if args.home else Path.home(), "plugin", args.host, plugin_dir)
     print(f"cymatix-context plugin installed to {plugin_dir} ({name} -> {url})")
     print(f"Refresh or restart {args.host} to pick up the plugin.")
     return output.EXIT_OK
@@ -734,6 +772,7 @@ def _cmd_install(args: argparse.Namespace) -> int:
     except OSError as exc:
         output.eprint(f"could not write {path}: {exc}")
         return output.EXIT_ERROR
+    _record(Path(args.home) if args.home else Path.home(), "config", args.host, path)
     print(f"{name} -> {url} (lane {lane.name}) written to {path}")
     if backup is not None:
         print(f"previous file backed up to {backup}")
@@ -751,9 +790,66 @@ def _cmd_install(args: argparse.Namespace) -> int:
     return output.EXIT_OK
 
 
+def _cmd_remove(args: argparse.Namespace) -> int:
+    from ..lifecycle import mcp_entries
+
+    home = Path(args.home) if args.home else Path.home()
+    workspace = Path(args.workspace or os.getcwd())
+    hosts = sorted(_TARGETS) if args.all else [args.host]
+    targets = [t for t in mcp_entries.host_targets(
+        home, [workspace], platform=sys.platform, appdata=os.environ.get("APPDATA"))
+        if t[0] in hosts and args.scope in (None, t[1])]
+    entries, problems = mcp_entries.scan(targets, Path(sys.prefix))
+    if args.lane is not None:
+        entries = [e for e in entries if e.name == entry_name(args.lane)]
+
+    failed = bool(problems)
+    for problem in problems:
+        output.eprint(problem)
+    if not entries and not problems:
+        print("no Cymatix entries found")
+    for entry in entries:
+        # The user named these, so another install's entries go too. One that
+        # does not start Cymatix only shares the name.
+        if entry.owner == "unrecognized":
+            print(f"kept {entry.name} in {entry.path}: it does not start Cymatix")
+            continue
+        if args.dry_run:
+            print(f"would remove {entry.name} from {entry.path}")
+            continue
+        result = mcp_entries.remove_entry(entry)
+        if not result.ok:
+            output.eprint(result.message)
+            failed = True
+            continue
+        print(result.message)
+        if result.backup is not None:
+            print(f"previous file backed up to {result.backup}")
+
+    if args.lane is None:
+        _print_skills_and_plugins_left(hosts, args.scope, workspace, home)
+    return output.EXIT_ERROR if failed else output.EXIT_OK
+
+
+def _print_skills_and_plugins_left(
+    hosts: List[str], scope: Optional[str], workspace: Path, home: Path,
+) -> None:
+    left = {}
+    for label, table in (("skill file", _SKILL_TARGETS), ("plugin folder", _PLUGIN_TARGETS)):
+        for host in hosts:
+            for name, rel in table.get(host, {}).items():
+                path = (workspace if name == "workspace" else home) / rel
+                if scope in (None, name) and path.exists():
+                    left[path] = label
+    for path, label in left.items():
+        print(f"{label} stays at {path} (other hosts may read it); delete it if you are done with it")
+
+
 def run(argv: list[str]) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.action == "remove":
+        return _cmd_remove(args)
     if args.action == "lanes":
         return _cmd_lanes()
     if args.action == "install":
