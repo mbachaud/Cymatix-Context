@@ -2130,6 +2130,13 @@ class KnowledgeStore:
 
         return gene_id
 
+    def _publish_no_match(self) -> None:
+        """Replace the previous query's scores: this one matched nothing."""
+        with self._last_query_scores_lock:
+            self.last_query_scores = {}
+            self.last_tier_contributions = {}
+            self.last_ranked_ids = []
+
     # ── Fix 1: synonym expansion ────────────────────────────────────
 
     def _expand_terms(self, terms: List[str]) -> List[str]:
@@ -3590,6 +3597,7 @@ class KnowledgeStore:
         if _dump is not None:
             _dump.put("query_terms", list(query_terms))
         if not query_terms:
+            self._publish_no_match()
             raise PromoterMismatch("No query terms after expansion")
 
         # Perf slice 1 (W0.2): per-signal wall-time collector. Every
@@ -4357,6 +4365,7 @@ class KnowledgeStore:
                     _sig("fts5", _fts5_t0)
 
         if not gene_scores:
+            self._publish_no_match()
             raise PromoterMismatch("Zero genes matched across all tiers")
 
         # ── Lexical anchoring: IDF-weighted rare-term boost ────────

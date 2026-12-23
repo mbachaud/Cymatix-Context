@@ -23,6 +23,9 @@
   said deleting `~/.cymatix` loses no documents, but the default vault export
   is `~/.cymatix/vault`.
 - **Fixed: store sizes in the launcher left out the `.tagidx` index.**
+- **Fixed: a `/context` question that matched nothing reported the scores of the
+  question before it.** Only `top_score` and `ratio` in the `miss` block were
+  wrong; the answer was a miss either way.
 
 - **Added: desktop plugins, and one-command setup for more AI apps.** The repo
   now carries plugin manifests for Claude Code, Codex / ChatGPT Desktop, Gemini
