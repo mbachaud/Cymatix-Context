@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 import time
 from collections import Counter
@@ -114,8 +113,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         raise SystemExit(f"{args.out} exists without its meta file; not adding to it")
     else:
         meta = {**identity, "store": bed_identity(Path(dump["genome"]["path"])), "config_dump": dump,
-                "runner_env": {k: v for k, v in sorted(os.environ.items())
-                               if k.startswith("CYMATIX_") and "TOKEN" not in k and "KEY" not in k},
                 "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         meta_path.write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
 

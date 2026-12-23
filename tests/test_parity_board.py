@@ -84,7 +84,8 @@ def rows(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-def test_records_rank_text_and_delivery(stub, inputs):
+def test_records_rank_text_and_delivery(stub, inputs, monkeypatch):
+    monkeypatch.setenv("CYMATIX_ADMIN_PASSWORD", "hunter2")  # receipts get shared
     code, out = run(stub, inputs)
     assert code == 0
     first, _, missing, _ = rows(out)
@@ -96,6 +97,7 @@ def test_records_rank_text_and_delivery(stub, inputs):
     assert missing["final_rank_of_first_gold"] is None and missing["delivered_gold"] == 0
     meta = json.loads((out.parent / "locomo.meta.json").read_text(encoding="utf-8"))
     assert meta["questions"] == 4 and meta["engine"]["commit"] == "aaaa"
+    assert "hunter2" not in json.dumps(meta)
 
 
 def test_asks_read_only_without_elision(stub, inputs):

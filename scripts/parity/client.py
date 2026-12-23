@@ -78,13 +78,15 @@ def clean_env(extra: Mapping[str, str]) -> Dict[str, str]:
     return env
 
 
-def wait_ready(server: Server, timeout: float = 120.0) -> Server:
+def wait_ready(server: Server, timeout: float = 900.0) -> Server:
+    """Wait for ``/health``, whose first answer takes minutes on a cold 13 GB store."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if server.process.poll() is not None:
             break
         try:
-            if request(server.url + "/health", timeout=5)["status"] == 200:
+            left = max(1.0, deadline - time.monotonic())
+            if request(server.url + "/health", timeout=left)["status"] == 200:
                 return server
         except OSError:
             pass
