@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from cymatix_context import native
 from scripts.parity import goldens
 
 
@@ -143,7 +144,10 @@ def test_the_other_text_formats_are_really_on():
 def _needs_native(variant):
     if variant != "tantivy" or os.environ.get("CYMATIX_REQUIRE_NATIVE") == "1":
         return
-    pytest.importorskip("cymatix_native")
+    # Installed is not enough: CYMATIX_NATIVE=0 turns the extension off.
+    status = native.status()
+    if not status["available"]:
+        pytest.skip(f"native extension unavailable: {status['reason']}")
 
 
 @pytest.mark.parametrize("variant", goldens.VARIANTS)
