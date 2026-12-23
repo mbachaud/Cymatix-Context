@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,15 @@ def put(path: Path, text: str = "x") -> Path:
     return path
 
 
+def put_store(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE genes (gene_id TEXT)")
+    conn.commit()
+    conn.close()
+    return path
+
+
 def listing(roots, **kw):
     kw.setdefault("config", CymatixConfig())
     kw.setdefault("kind", InstallKind.PIP)
@@ -71,7 +81,7 @@ def covers(paths, target: Path) -> bool:
 
 def user_data(roots):
     """One of everything the user would miss."""
-    genome = put(roots.cwd / "genomes/main/genome.db")
+    genome = put_store(roots.cwd / "genomes/main/genome.db")
     return [
         genome, put(genome.with_name("genome.db-wal")), put(genome.with_name("genome.db.tagidx")),
         put(genome.with_name("genome.db.tantivy") / "seg.bin"), put(genome.with_name("metrics.json")),
@@ -159,8 +169,8 @@ def _config(tmp_path, roots):
 def test_delete_data_lists_config_lanes_and_selection(tmp_path):
     roots = make_roots(tmp_path)
     data = user_data(roots)
-    lane = put(roots.cwd / "genomes/staging/genome.db")
-    picked = put(tmp_path / "picked" / "mine.db")
+    lane = put_store(roots.cwd / "genomes/staging/genome.db")
+    picked = put_store(tmp_path / "picked" / "mine.db")
     put(roots.launcher_state / "selected_genome.json", json.dumps({"genome_path": str(picked)}))
     fp = listing(roots, config=_config(tmp_path, roots), delete_data=True)
     gone = removed(fp)
@@ -184,16 +194,51 @@ def test_delete_data_skips_links_memory_and_shard_routers(tmp_path):
     cfg.genome.path = ":memory:"
     assert not [i for i in listing(roots, config=cfg, delete_data=True).items if i.kind == "store"]
 
-    real = put(tmp_path / "real" / "genome.db")
+    real = put_store(tmp_path / "real" / "genome.db")
     _link(roots.cwd / "linked", real.parent)
     cfg.genome.path = "linked/genome.db"
     fp = listing(roots, config=cfg, delete_data=True)
     assert fate(fp, roots.cwd / "linked" / "genome.db") == ("keep", "is a link")
 
     cfg.genome.path = "shards/main.genome.db"
-    routed = put(roots.cwd / "shards" / "main.genome.db")
+    routed = put_store(roots.cwd / "shards" / "main.genome.db")
     action, reason = fate(listing(roots, config=cfg, delete_data=True), routed)
     assert action == "keep" and "shard" in reason
+
+
+@pytest.mark.parametrize("make", ["text", "empty", "folder", "other-database"])
+def test_delete_data_only_takes_real_stores(tmp_path, make):
+    # A wrong or planted [genome] path can name any file.
+    roots = make_roots(tmp_path)
+    path = tmp_path / "docs" / "thesis.docx"
+    if make == "folder":
+        put(path / "chapter.txt")
+    elif make == "other-database":
+        path.parent.mkdir()
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE photos (id)")
+        conn.commit()
+        conn.close()
+    else:
+        put(path, "text" if make == "text" else "")
+    put(path.parent / "traces" / "packets.jsonl")
+    cfg = CymatixConfig()
+    cfg.genome.path = str(path)
+    fp = listing(roots, config=cfg, delete_data=True)
+    assert fate(fp, path) == ("keep", "not a Cymatix store")
+    assert removed(fp) == set()
+
+
+def test_store_whose_tables_are_still_in_the_wal_is_real(tmp_path):
+    db = tmp_path / "genome.db"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE genes (gene_id TEXT)")
+    conn.commit()
+    before = sorted(p.name for p in tmp_path.iterdir())
+    assert footprint.is_store(db)
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+    conn.close()
 
 
 def test_sync_roots_are_never_listed(tmp_path):

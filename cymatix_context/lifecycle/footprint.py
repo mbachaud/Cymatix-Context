@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -22,6 +23,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 from ..cli import cmd_mcp
 from ..config import CymatixConfig, VaultConfig
+from ..sqlite_uri import sqlite_ro_uri
 from ..store_settings import store_companions
 from . import mcp_entries, processes
 from .install_kind import InstallKind, removal_command
@@ -58,6 +60,7 @@ class Item:
 class Footprint:
     items: List[Item] = field(default_factory=list)
     other_install: Optional[str] = None  # why shared state is kept, or None
+    prune: Tuple[Path, ...] = ()         # our own folders to drop if they end up empty
 
 
 # ── files, without following links ────────────────────────────────────
@@ -460,9 +463,14 @@ class _Collector:
     def stores(self) -> None:
         from ..telemetry.trace import resolve_trace_settings
         trace_path = resolve_trace_settings(self.config.trace)["path"]
-        stores = self.store_paths()
-        for db in stores:
+        stores = []
+        for db in self.store_paths():
             label = f"store {_short(db, self.roots)}"
+            # The path comes from a config file, so it can name anything.
+            if self.delete_data and not is_link(db) and not is_store(db):
+                self.add("store", label, "keep", db, reason="not a Cymatix store")
+                continue
+            stores.append(db)
             if is_link(db) or is_link(db.parent):
                 self.add("store", label, "keep", db, reason=IS_LINK)
                 continue
@@ -567,6 +575,32 @@ def _is_file(path: Path) -> bool:
     return path.is_file() and not is_link(path)
 
 
+def is_store(path: Path) -> bool:
+    """Is this a SQLite file with Cymatix's document table? Opened read-only.
+    A shard router has a ``shards`` table instead."""
+    try:
+        with open(path, "rb") as fh:
+            if fh.read(16) != b"SQLite format 3\0":
+                return False
+    except OSError:
+        return False
+    # Plain read-only sees tables still in the write-ahead log. It fails when
+    # the log's index file is missing, and then the file alone will do.
+    for uri in (sqlite_ro_uri(path), sqlite_ro_uri(path) + "&immutable=1"):
+        try:
+            conn = sqlite3.connect(uri, uri=True, timeout=1.0)
+            try:
+                row = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                                   "AND name IN ('genes', 'shards')").fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            continue
+        if row:
+            return True
+    return False
+
+
 def _files_under(folder: Path) -> List[Path]:
     out: List[Path] = []
     for path in _children(folder):
@@ -668,7 +702,18 @@ def collect(
     c.config_file()
     c.leftovers()
     c.add("package", removal_command(kind, sys.executable), "manual")
-    return Footprint(_without_nested(c.items), c.other)
+    return Footprint(_without_nested(c.items), c.other, () if c.other else _own_folders(roots))
+
+
+def _own_folders(roots: Roots) -> Tuple[Path, ...]:
+    """Folders only Cymatix makes, innermost first."""
+    lanes = [lane for lane in _children(roots.state / "lanes") if lane.is_dir()]
+    out = [folder for lane in lanes for folder in (lane / "shared", lane)]
+    out += [roots.state / "lanes", roots.state / "shared", roots.state / "launcher", roots.state,
+            roots.plugin_dir.parent, roots.observability.parent]
+    if roots.plugin_dir.parent.parent.name == "cymatix":  # Windows repeats the name
+        out.append(roots.plugin_dir.parent.parent)
+    return tuple(out)
 
 
 def _without_nested(items: List[Item]) -> List[Item]:
