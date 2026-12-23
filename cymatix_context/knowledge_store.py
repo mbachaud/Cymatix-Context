@@ -2518,6 +2518,30 @@ class KnowledgeStore:
             return None, False
         return (party_id, False) if own else (None, False)
 
+    @staticmethod
+    def _party_visible_ids(cur, gene_ids, party_id: str) -> set:
+        """``gene_ids`` minus the documents another party owns.
+
+        The party rule of ``query_docs`` for ids a graph step adds after the
+        SQL tiers ran. Errors propagate: callers must drop the added
+        documents, not return them unchecked.
+        """
+        visible = set(gene_ids)
+        try:
+            for _ph, _batch in _iter_in_batches(sorted(visible)):
+                visible.difference_update(
+                    r[0] for r in cur.execute(
+                        f"SELECT gene_id FROM gene_attribution "
+                        f"WHERE gene_id IN ({_ph}) AND party_id != ?",
+                        (*_batch, party_id),
+                    ).fetchall()
+                )
+        except sqlite3.OperationalError as exc:
+            # No gene_attribution table: nothing is attributed to anyone.
+            if "no such table" not in str(exc):
+                raise
+        return visible
+
     def _compact_tiers_possible(
         self,
         party_id: Optional[str],
@@ -4577,6 +4601,11 @@ class KnowledgeStore:
                     weight=self._sr_weight,
                     cap=self._sr_cap,
                 )
+                if _party_filter:
+                    # SR reaches documents no tier matched, so none of them
+                    # passed the tiers' party clause.
+                    _sr_visible = self._party_visible_ids(cur, sr_bonus, party_id)
+                    sr_bonus = {g: b for g, b in sr_bonus.items() if g in _sr_visible}
                 _sr_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
                 for gid, bonus in sr_bonus.items():
                     gene_scores[gid] = gene_scores.get(gid, 0) + bonus
@@ -4675,7 +4704,10 @@ class KnowledgeStore:
         # CYMATIX_LAYERED_FINGERPRINTS=1. See docs/FUTURE/LAYERED_FINGERPRINTS.md.
         if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
             try:
-                self._aggregate_parent_fingerprints(gene_scores, tier_contrib)
+                self._aggregate_parent_fingerprints(
+                    gene_scores, tier_contrib,
+                    party_id=party_id if _party_filter else None,
+                )
             except Exception:
                 log.warning("parent fingerprint aggregation failed", exc_info=True)
 
@@ -5120,6 +5152,12 @@ class KnowledgeStore:
         # Co-activation pull-forward
         _coact_t0 = time.monotonic()
         expanded = self._expand_coactivated(genes, limit=limit)
+        if _party_filter and expanded:
+            # Links are followed by id, so they never met the tiers' clause.
+            _party_exp = self._party_visible_ids(
+                cur, (g.gene_id for g in expanded), party_id,
+            )
+            expanded = [g for g in expanded if g.gene_id in _party_exp]
         if query_scope is not None and not query_scope.is_unrestricted and expanded:
             _allowed_exp = filter_gene_ids_by_scope(
                 cur, (g.gene_id for g in expanded), query_scope,
@@ -5451,9 +5489,12 @@ class KnowledgeStore:
         self,
         gene_scores: Dict[str, float],
         tier_contrib: Dict[str, Dict[str, float]],
+        *,
+        party_id: Optional[str] = None,
     ) -> None:
         """Inject parent-document aggregate scores into gene_scores + tier_contrib
-        when ≥ 2 chunks of the same file hit current candidates.
+        when ≥ 2 chunks of the same file hit current candidates. With
+        ``party_id``, a parent another party owns is left out.
 
         Mutates the two dicts in place. Called only when
         CYMATIX_LAYERED_FINGERPRINTS=1. Errors are swallowed by the caller.
@@ -5492,6 +5533,9 @@ class KnowledgeStore:
         parent_children: Dict[str, set] = defaultdict(set)
         for r in rows:
             parent_children[r["parent"]].add(r["child"])
+        if party_id is not None:
+            visible = self._party_visible_ids(self.conn.cursor(), parent_children, party_id)
+            parent_children = {p: c for p, c in parent_children.items() if p in visible}
 
         for parent_gid, children in parent_children.items():
             n_hits = len(children)
