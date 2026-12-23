@@ -67,6 +67,14 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         return await run_store_call(_register_session, request, data)
 
     def _register_session(request: Request, data: dict):
+        if _caller_org_constraint(request) is None:
+            return _register(request, data)
+        # Calls run in worker threads: the org check, the insert and the org
+        # link are one step, or two orgs could both claim one new party.
+        with registry._wlock():
+            return _register(request, data)
+
+    def _register(request: Request, data: dict):
         party_id = data.get("party_id")
         handle = data.get("handle")
         # Validate identity tokens before touching the registry.

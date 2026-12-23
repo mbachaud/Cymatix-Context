@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from cymatix_context.config import IngestionConfig, SyncConfig, load_config
-from cymatix_context.sync.worker import SyncWorker
+from cymatix_context.sync.worker import PassReport, SyncWorker
 from tests.conftest import make_client, make_cymatix_config as _base_config
 
 
@@ -278,6 +278,77 @@ def test_deleting_the_original_keeps_the_copys_chunks_live(cymatix, tmp_path):
     worker.run_pass()
 
     assert _hot(cymatix, copy_ids) == copy_ids
+
+
+def test_restore_does_not_read_a_file_outside_the_configured_roots(cymatix, tmp_path):
+    """A folder taken out of [sync] roots keeps its owner rows, but its files
+    are no longer ours to read."""
+    old_root, root = tmp_path / "old", tmp_path / "now"
+    former = _write(old_root / "former.md", _ONE_CHUNK)
+    _worker(cymatix, old_root).run_pass()
+    shared = set(_live(cymatix, former))
+    _, _, copy, _ = _original_and_copy(cymatix, root, "Something unrelated.")
+    twin = _write(root / "twin.md", _ONE_CHUNK)
+    worker = _worker(cymatix, root)
+    worker.run_pass()
+
+    _write(former, "Private text written after the folder was removed.", bump=5)
+    twin.unlink()
+    report = worker.run_pass()
+
+    assert (report.deleted, report.restored, report.errors) == (1, 0, 0)
+    assert not any("Private text" in r[0] for r in
+                   cymatix.genome.conn.execute("SELECT content FROM genes").fetchall())
+    assert _hot(cymatix, shared) == shared
+
+
+@pytest.mark.parametrize("limit", ["size", "exclude", "include"])
+def test_restore_applies_the_walk_filters(cymatix, tmp_path, limit):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, _ONE_CHUNK)
+    if limit == "size":
+        _write(original, "Too big now. " * 50, bump=5)
+        kw = {"max_file_bytes": 200}
+    elif limit == "exclude":
+        original = _write(tmp_path / "vendor" / "third.md", _ONE_CHUNK)
+        worker.run_pass()
+        kw = {"exclude": ["vendor"]}
+    else:
+        kw = {"include": [".txt"]}
+    worker = _worker(cymatix, tmp_path, **kw)
+    report = PassReport()
+    worker._budget = 10
+    worker._restore(str(original.resolve()), report, set(), set())
+    assert (report.restored, report.errors) == (0, 0)
+    assert _hot(cymatix, orig_ids) == orig_ids
+
+
+def test_one_holder_is_enough_to_restore_a_shared_chunk(cymatix, tmp_path):
+    """A chunk many files share does not re-ingest all of them."""
+    for i in range(9):
+        _write(tmp_path / f"same{i}.md", _ONE_CHUNK)
+    worker = _worker(cymatix, tmp_path)
+    worker.run_pass()
+    ids = {g for i in range(9) for g in _live(cymatix, tmp_path / f"same{i}.md")}
+    victim = Path(_source_of(cymatix, next(iter(ids))))
+    victim.unlink()
+    report = worker.run_pass()
+
+    assert (report.deleted, report.restored) == (1, 1)
+    assert _hot(cymatix, ids) == ids
+    assert all(Path(_source_of(cymatix, g)).exists() for g in ids)
+
+
+def test_restores_share_the_per_pass_budget(cymatix, tmp_path):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, _ONE_CHUNK)
+    copy.unlink()
+    worker.config.max_files_per_pass = 0
+    report = worker.run_pass()
+    assert (report.restored, report.pending) == (0, 1)
+    assert _hot(cymatix, orig_ids) == orig_ids  # not hidden while it waits
+
+    worker.config.max_files_per_pass = 5
+    worker.run_pass()
+    assert {_source_of(cymatix, g) for g in orig_ids} == {str(original.resolve())}
 
 
 def test_store_synced_before_owner_table_records_owners_once(cymatix, tmp_path):

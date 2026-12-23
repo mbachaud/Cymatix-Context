@@ -106,6 +106,8 @@ class SyncWorker:
         self._last: Optional[PassReport] = None
         self._guard_trips = 0
         self._missing_roots: List[str] = []
+        self._budget = 0  # files this pass may still ingest
+        self._unrestored: set = set()  # holders this pass could not re-ingest
 
     # ── public surface ─────────────────────────────────────────────
 
@@ -150,14 +152,15 @@ class SyncWorker:
             log.info("sync pass skipped: store is synced by %s", holder)
             return report
 
-        budget = self.config.max_files_per_pass
+        self._budget = self.config.max_files_per_pass
+        self._unrestored = set()
         missing: List[str] = []
         for root in self.roots:
             if not root.is_dir():
                 missing.append(str(root))
                 log.warning("sync root %s is missing; skipping it (nothing tombstoned)", root)
                 continue
-            budget = self._sync_root(root, report, budget, allow_mass_delete)
+            self._sync_root(root, report, allow_mass_delete)
         self._missing_roots = missing
 
         report.duration_s = time.monotonic() - t0
@@ -170,8 +173,7 @@ class SyncWorker:
             log.info("sync pass: %s", report.to_dict())
         return report
 
-    def _sync_root(self, root: Path, report: PassReport, budget: int,
-                   allow_mass_delete: bool) -> int:
+    def _sync_root(self, root: Path, report: PassReport, allow_mass_delete: bool) -> None:
         root_key = str(root)
         tracked = self.tracker.for_root(root_key)
         seen = set()
@@ -205,14 +207,14 @@ class SyncWorker:
                 len(vanished), len(tracked), root,
                 self.config.max_delete_fraction * 100,
             )
-            return budget
+            return
 
         gone = set(vanished)
         done: set = set()
         for path, st, row in work:
             if str(path) in done:
                 continue  # already re-ingested this pass to restore a shared gene
-            if budget <= 0:
+            if self._budget <= 0:
                 report.pending += 1
                 continue
             try:
@@ -226,7 +228,7 @@ class SyncWorker:
                 self.tracker.upsert(str(path), root_key, sha, st.st_mtime, st.st_size)
                 report.unchanged += 1
                 continue
-            budget -= 1
+            self._budget -= 1
             try:
                 self._ingest_file(path, root_key, data, sha, st, report, gone, done)
             except Exception:
@@ -247,7 +249,6 @@ class SyncWorker:
             self.tracker.delete(key)
             report.deleted += 1
         report.tombstoned += self._release(dropped, report, gone, done)
-        return budget
 
     def _ingest_file(self, path: Path, root_key: str, data: bytes, sha: str,
                      st: os.stat_result, report: PassReport, gone: set, done: set) -> None:
@@ -268,24 +269,52 @@ class SyncWorker:
     def _release(self, gene_ids: set, report: PassReport, gone: set, done: set) -> int:
         """Genes no longer held by the file(s) that just changed or
         vanished: tombstone those no other tracked file holds; for the rest,
-        re-ingest a holder, which restores the gene's ``source_id``, mtime
-        and full-text row (the source path is part of it). Returns the
-        number tombstoned."""
+        re-ingest one holder, which restores the gene's ``source_id``, mtime
+        and full-text row (the source path is part of it). A gene whose
+        holders may not be read now stays live as it is. Returns the number
+        tombstoned."""
         if not gene_ids:
             return 0
         held = self.tracker.holders(gene_ids, exclude=gone)
         genome = self.cymatix.genome
         tombstoned = len(genome.tombstone_genes(sorted(set(gene_ids) - set(held))))
-        for holder in sorted({p for paths in held.values() for p in paths} - done):
-            self._restore(holder, report, gone, done)
+        for gene_id in sorted(held):
+            paths = set(held[gene_id])
+            if paths & done - self._unrestored:
+                continue  # a holder was re-ingested (or queued) this pass
+            for holder in sorted(paths - done):
+                if self._restore(holder, report, gone, done):
+                    break
         return tombstoned
 
-    def _restore(self, source: str, report: PassReport, gone: set, done: set) -> None:
+    def _in_scope(self, path: Path, root_key: Optional[str]) -> bool:
+        """Whether a walk of the configured roots would yield *path*."""
+        if root_key is None or Path(root_key) not in self.roots:
+            return False
+        try:
+            folders = path.relative_to(root_key).parts[:-1]
+        except ValueError:
+            return False
+        return path.suffix.lower() in self._include and not self._exclude.intersection(folders)
+
+    def _restore(self, source: str, report: PassReport, gone: set, done: set) -> bool:
+        """Re-ingest *source*, a tracked file that still holds a released
+        gene, or queue it when the pass is out of budget. False: it could
+        not be, so another holder should be tried."""
         path = Path(source)
         root_key = self.tracker.root_of(source)
         try:
-            if root_key is None:
-                raise OSError(f"{source} is no longer tracked")
+            # Rows outlive a config change, so apply the walk's limits here too.
+            if (not self._in_scope(path, root_key)
+                    or path.stat().st_size > self.config.max_file_bytes):
+                self._unrestored.add(source)
+                return False
+            if self._budget <= 0:
+                done.add(source)
+                self.tracker.invalidate(source)
+                report.pending += 1
+                return True
+            self._budget -= 1
             st = path.stat()
             data = path.read_bytes()
             self._ingest_file(path, root_key, data, hashlib.sha256(data).hexdigest(),
@@ -296,10 +325,12 @@ class SyncWorker:
             log.warning("sync: could not re-ingest %s to restore shared chunks "
                         "(retried next pass)", source, exc_info=True)
             done.add(source)
+            self._unrestored.add(source)
             self.tracker.invalidate(source)
             report.errors += 1
-            return
+            return False
         report.restored += 1
+        return True
 
     def _walk(self, root: Path) -> Iterator[Path]:
         for dirpath, dirnames, filenames in os.walk(root):

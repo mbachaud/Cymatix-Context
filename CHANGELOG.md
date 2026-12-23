@@ -39,7 +39,9 @@
   tracked file is re-ingested once (throttled by `[sync]
   max_files_per_pass`) to record its owner rows; until then a chunk shared
   with that file is not known to be shared. Pass reports gain a `restored`
-  count.
+  count. Restoring re-ingests one remaining file per chunk, counts towards
+  `max_files_per_pass`, and never reads a file that the current `roots`,
+  `include`, `exclude` or `max_file_bytes` leave out.
 - **Added: `/admin/config-dump` says which `cymatix.toml` was loaded.** The
   server reads `cymatix.toml` from the folder it starts in (or
   `CYMATIX_CONFIG`). With no file there it ran on the built-in defaults and
