@@ -74,6 +74,8 @@ QUERY_TIME_RETRIEVAL_KEYS: Dict[str, Optional[str]] = {
     "filing_scope_enabled": "_filing_scope_enabled",
     "long_query_fts5_fallback": "_long_query_fts5_fallback",
     "long_query_fts5_min_terms": "_long_query_fts5_min_terms",
+    "query_title_weight": "_query_title_weight",
+    "query_title_min_terms": "_query_title_min_terms",
     "rerank_enabled": "_rerank_enabled",
     "rerank_depth": "_rerank_depth",
     "rerank_model": "_rerank_model",
