@@ -1,0 +1,10 @@
+[package]
+name = "cymatix-server"
+description = "HTTP and MCP front end for cymatix-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cymatix-core.workspace = true

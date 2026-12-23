@@ -254,6 +254,37 @@ jobs:
           CYMATIX_REQUIRE_NATIVE: "1"
         run: pytest tests/test_native_authority.py tests/test_native_authority_scan.py tests/test_native_tag_scan.py tests/test_native_rrf_and_fused_tags.py tests/test_native_bm25_sidecar.py tests/test_sidecar_live_writes.py tests/test_cross_shard_ranking.py tests/test_shortlist_fts_dedup.py tests/test_authority_head_index.py tests/test_access_rate_index.py tests/test_knowledge_store_batched_in.py tests/test_tier_sql_overlap.py -v -rs
 
+      # The answer key for the Rust engine (scripts/parity/): this Python tree
+      # has to reproduce the recorded answers on both systems, sidecars
+      # included. If a change is meant to alter answers, record them again.
+      - name: Python still gives its recorded answers
+        env:
+          CYMATIX_REQUIRE_NATIVE: "1"
+        run: pytest tests/test_parity_goldens.py tests/test_parity_fixture.py -v -rs
+
+  # The Rust version (rust/, docs/specs/2026-12-23-rust-rewrite-design.md).
+  # Formatting is checked for its own crates only; native/ keeps its layout.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Formatting
+        run: cargo fmt -p cymatix-core -p cymatix-server -p cymatix -- --check
+
+      - name: Lints
+        run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch
   # protection or in a ruleset, so the guard is this status check, required on
