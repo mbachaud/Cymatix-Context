@@ -2,6 +2,89 @@
 
 ## Unreleased
 
+## 0.14.2 (2026-12-22)
+
+- **Release check: only the title fix below changes what is found.** On 10
+  lean beds (7,039 questions, BASELINES row
+  `2026-12-22-v0142-merged-stack-witness`) every question matches the title fix's
+  own receipt exactly. Against 0.14.1 that is +152/−34 delivered
+  questions, all on SWE-bench (0.593 → 0.706) and MULoc (0.407 → 0.500).
+- **Fixed: the server could freeze for good when `/stats` met an ingest.** The
+  commit counter was a SQLite trace callback on the write connection. SQLite
+  ran it with the connection locked while it waited for Python's GIL, and any
+  other thread entering that connection held the GIL while it waited for the
+  lock. Seen live with folder sync (`[sync]`) running; #563 was the same
+  deadlock from the cover-index build. Commits are now counted by the
+  connection class, with no callback, and `/stats` and `/health/history` read
+  the health log through a reader connection.
+- **Fixed: folder sync could freeze the server for minutes.** Three causes.
+  (1) On a store with the older contentful `genes_fts` (created before the
+  external-content form, #338), updating or deleting a chunk scanned the whole
+  full-text table. The rows are now found through the index and deleted by
+  rowid. No migration is needed and search results do not change. The same
+  fix stops `GenomeWriter` adding a second full-text row on each update.
+  (2) `stats()`, `refresh()` and queries waited for the store's write lock,
+  which a file's transaction holds for all of its chunks. On a file-backed
+  store they no longer wait; they read the last committed state.
+  (3) `/health`, `/context/packet`, `/fingerprint` and most other routes did
+  store work on the event loop, so one waiting call stopped every request.
+  That work now runs in a pool of 8 threads, and `/health` uses a different
+  pool. Requests that write still wait for the file being synced.
+- **Fixed: folder sync hid a file's chunks when a copy of it was deleted or
+  edited.** Gene ids are content hashes and `genes.source_id` holds one
+  path, so when a tracked folder held `original.md` and a copy with the same
+  text, ingesting the copy moved the shared chunks' `source_id` to the copy.
+  Deleting or editing the copy then tombstoned those chunks, and the
+  unchanged original was never re-read, so its text stayed hidden until it
+  was edited. The sync worker now records every (file, gene) pair it ingests
+  in a new `sync_gene_owner` table. A chunk a deleted or edited file no
+  longer holds is tombstoned only if no other tracked file holds it;
+  otherwise that file is re-ingested, which restores the chunk's
+  `source_id`. A chunk held only by files that all vanished in the same pass
+  is still hidden, and the mass-delete guard is unchanged. Stores synced
+  before this change: `sync_tracked` gains an `owned` column, and each
+  tracked file is re-ingested once (throttled by `[sync]
+  max_files_per_pass`) to record its owner rows; until then a chunk shared
+  with that file is not known to be shared. Pass reports gain a `restored`
+  count. Restoring re-ingests one remaining file per chunk, counts towards
+  `max_files_per_pass`, and never reads a file that the current `roots`,
+  `include`, `exclude` or `max_file_bytes` leave out.
+- **Added: `/admin/config-dump` says which `cymatix.toml` was loaded.** The
+  server reads `cymatix.toml` from the folder it starts in (or
+  `CYMATIX_CONFIG`). With no file there it ran on the built-in defaults and
+  logged that at INFO only. The defaults differ from the shipped file: on the
+  AssetOpsBench sample bed, every answer packet said `know` (confidence 0.70 to
+  0.94 against `emit_floor` 0.55) when started outside the repo, and `miss`
+  (0.06 to 0.10 against 0.45) when started inside it. `config-dump` now has
+  `config_source` (`path`, `via`, `status`: `file`, `missing` or
+  `malformed`), `config.config_source()` returns the same, and a missing file
+  logs one WARNING per path. Settings are unchanged.
+- **Fixed: SWE-bench and MULoc found fewer answers since 0.13.2 (#620).**
+  0.13.2 stopped counting a query's lead words twice in text search, so a bug
+  report's long body drowned out its title. `[retrieval] query_title_weight`
+  (new, default 3.0; 0 turns it off) adds the first line's own BM25 score
+  back. It applies only to multi-line queries with at least
+  `query_title_min_terms` (24) distinct search terms; every other query runs
+  the same search as before.
+  **Receipt (BASELINES row `2026-12-11-query-title-weight`, 10 lean beds,
+  7,039 questions):** SWE-bench 290 → 345 of 489 (0.13.1: 312) and MULoc
+  277 → 340 of 680 (0.13.1: 329); the other eight beds deliver the same gold.
+  The weight was chosen on these same questions, so expect a smaller gain on
+  new ones.
+  Sharded stores rank the title the same way (new here; the receipt covers
+  single-file stores only).
+- **Fixed: bench beds built from the same corpus differed between Windows
+  and Linux.** `scripts/build_fixture_matrix.py` walked corpus folders in
+  filesystem order (alphabetical on NTFS, hash order on ext4). Identical
+  files collapse to one document that keeps the path of the file ingested
+  last, and its domain tags come from that path, so a Linux build kept
+  different paths and tags for duplicated files. The builder now sorts each
+  folder's subfolders and files in NTFS order, so Linux builds match
+  Windows ones. Windows builds should not change, since NTFS already lists
+  ASCII names in this order; no Windows rebuild was run to confirm it.
+  **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
+  different tags from the Windows bed went from 2,236 to 8.
+
 ## 0.14.1 (2026-12-22)
 
 - **Release check: retrieval at shipped defaults is unchanged from the last

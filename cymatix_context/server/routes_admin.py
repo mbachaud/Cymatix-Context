@@ -13,11 +13,14 @@ from typing import Dict, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from ..request_scoped import own_last
 from . import helpers as _helpers
 from .helpers import (
     _merge_tier_contributions,
     _paused_ribosomes,
     build_admin_auth,
+    run_store_call,
+    store_route,
 )
 
 log = logging.getLogger("cymatix.server")
@@ -72,7 +75,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Stats endpoint ------------------------------------------------
 
     @app.get("/stats")
-    async def stats_endpoint():
+    @store_route
+    def stats_endpoint():
         # Refresh OTel gauges
         try:
             from ..telemetry import emit_gauges_snapshot
@@ -147,7 +151,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Debug: single-document fetch ---
 
     @app.get("/genes/{gene_id}")
-    async def gene_get_endpoint(gene_id: str, request: Request):
+    @store_route
+    def gene_get_endpoint(gene_id: str, request: Request):
         """Fetch a single document by ID."""
         query_scope = getattr(request.state, "query_scope", None)
         try:
@@ -204,7 +209,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Debug: context-pipeline dry run (no splice) ---
 
     @app.get("/debug/preview")
-    async def preview_endpoint(
+    @store_route
+    def preview_endpoint(
         request: Request,
         query: str,
         max_genes: int = 12,
@@ -259,14 +265,11 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             # request's retrieval (request-scoped capture, mirroring
             # /fingerprint) — the old post-refiner unlocked read could
             # hand this response a concurrent request's maps.
-            _lock = getattr(cymatix.genome, "_last_query_scores_lock", None)
-            if _lock is not None:
-                with _lock:
-                    scores = dict(cymatix.genome.last_query_scores or {})
-                    _tier_contribs = dict(getattr(cymatix.genome, "last_tier_contributions", {}) or {})
-            else:
-                scores = dict(cymatix.genome.last_query_scores or {})
-                _tier_contribs = dict(getattr(cymatix.genome, "last_tier_contributions", {}) or {})
+            # own_last: what THIS thread's retrieval published; several of
+            # these can run at once in the route pool.
+            scores = dict(own_last(cymatix.genome, "last_query_scores") or {})
+            _tier_contribs = dict(
+                own_last(cymatix.genome, "last_tier_contributions") or {})
             # query_scores= threads the snapshot through the refiners so
             # the cymatics/harmonic mutations land in THIS request's map
             # (byte-identical single-request; see /fingerprint).
@@ -365,7 +368,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Health history endpoint ---
 
     @app.get("/health/history")
-    async def health_history_endpoint(limit: int = 50):
+    @store_route
+    def health_history_endpoint(limit: int = 50):
         return cymatix.genome.health_history(limit=limit)
 
     # -- Pipeline viewer feed (launcher dashboard) ---
@@ -396,7 +400,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # -- Active genome path (launcher dashboard) ---
 
     @app.get("/admin/genome", dependencies=_admin_auth)
-    async def admin_genome_endpoint():
+    @store_route
+    def admin_genome_endpoint():
         """Describe the genome file the running process actually opened.
 
         Used by the launcher's Database panel to confirm that the
@@ -465,7 +470,10 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         genome_ready = True
         total_genes = 0
         try:
-            total_genes = cymatix.genome.stats()["total_genes"]
+            # Off the loop, and in asyncio's own pool rather than the route
+            # pool: requests waiting on the store must not delay /health.
+            genome_stats = await asyncio.to_thread(cymatix.genome.stats)
+            total_genes = genome_stats["total_genes"]
         except Exception:
             genome_ready = False
             log.warning("/health genome stats failed", exc_info=True)
@@ -603,7 +611,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         return {"enabled": True, **cymatix._replication_mgr.status()}
 
     @app.post("/replicas/sync")
-    async def replicas_sync_endpoint():
+    @store_route
+    def replicas_sync_endpoint():
         if cymatix._replication_mgr is None:
             return {"synced": 0, "error": "replication not configured"}
         synced = cymatix._replication_mgr.sync_now()
@@ -612,7 +621,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
     # ---- Admin: knowledge store management ----
 
     @app.post("/admin/refresh", dependencies=_admin_auth)
-    async def admin_refresh():
+    @store_route
+    def admin_refresh():
         """Reopen knowledge store connection to see external changes."""
         cymatix.genome.refresh()
         getattr(cymatix, "_mtime_cache", {}).clear()
@@ -636,8 +646,10 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                 {"error": "source_id required"},
                 status_code=400,
             )
-        tombstoned = cymatix.genome.tombstone_genes(
-            cymatix.genome.live_gene_ids_for_source(source_id),
+        tombstoned = await run_store_call(
+            lambda: cymatix.genome.tombstone_genes(
+                cymatix.genome.live_gene_ids_for_source(source_id),
+            )
         )
         return {
             "source_id": source_id,
@@ -646,14 +658,15 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         }
 
     @app.get("/admin/config-dump", dependencies=_admin_auth)
-    async def admin_config_dump():
+    @store_route
+    def admin_config_dump():
         """The configuration this process actually loaded (not the file on
         disk), plus engine and store identity — what a benchmark or
         `cymatix compare` receipt cites. Secrets are redacted."""
         import dataclasses
         from .. import __version__
         from .. import native
-        from ..config import deprecated_knobs_set
+        from ..config import config_source, deprecated_knobs_set
         from ..lanes import current_lane
 
         dumped = dataclasses.asdict(config)
@@ -671,12 +684,16 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             "genome": {"path": str(cymatix.genome.path), "total_genes": total_genes,
                        "reader_cache": _reader_cache_status(cymatix.genome)},
             "config": dumped,
+            # Which cymatix.toml the settings came from, or "missing" when the
+            # built-in defaults are in use (they differ from the shipped file).
+            "config_source": config_source(),
             # Issue #593: retired knobs this process has turned on.
             "deprecated_knobs_set": deprecated_knobs_set(config),
         }
 
     @app.post("/admin/vacuum", dependencies=_admin_auth)
-    async def admin_vacuum():
+    @store_route
+    def admin_vacuum():
         """Reclaim free pages from the knowledge store database."""
         try:
             result = cymatix.genome.vacuum()
@@ -689,7 +706,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             )
 
     @app.post("/admin/kv-backfill", dependencies=_admin_auth)
-    async def admin_kv_backfill():
+    @store_route
+    def admin_kv_backfill():
         """Run CPU regex KV extraction on documents missing key_values."""
         import re as _re
         cur = cymatix.genome.conn.cursor()
@@ -731,7 +749,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         return {"backfilled": updated, "total": cymatix.genome.stats()["total_genes"]}
 
     @app.post("/admin/compact", dependencies=_admin_auth)
-    async def admin_compact(dry_run: bool = False, density_threshold: float = 0.3, access_threshold: int = 5):
+    @store_route
+    def admin_compact(dry_run: bool = False, density_threshold: float = 0.3, access_threshold: int = 5):
         """Run compaction sweep."""
         result = cymatix.genome.compact_genome(
             density_threshold=density_threshold,
@@ -741,7 +760,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         return result
 
     @app.post("/admin/compact-pki", dependencies=_admin_auth)
-    async def admin_compact_pki(
+    @store_route
+    def admin_compact_pki(
         dry_run: bool = False, noise_cutoff: int = -1, drop: bool = False,
     ):
         """Issue #165 Option-B: compact ``path_key_index``.
@@ -778,7 +798,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             )
 
     @app.post("/admin/checkpoint", dependencies=_admin_auth)
-    async def admin_checkpoint(mode: str = "PASSIVE"):
+    @store_route
+    def admin_checkpoint(mode: str = "PASSIVE"):
         """Force a WAL checkpoint."""
         cymatix.genome.checkpoint(mode)
         return {"checkpointed": True, "mode": mode}
@@ -1019,7 +1040,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         }
 
     @app.post("/admin/reload", dependencies=_admin_auth)
-    async def admin_reload():
+    @store_route
+    def admin_reload():
         """Hot-reload server runtime state without killing the process."""
         changes = {}
         restart_required = []
@@ -1128,7 +1150,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             # missing 32 knobs at audit time (filename_anchor/bm25 among
             # them — the 2026-08-09 receipt invalidations). See
             # tests/test_swap_db_knob_sync.py for the per-knob contract.
-            new_store = open_read_source(
+            new_store = await run_store_call(
+                open_read_source,
                 genome_path=path,
                 **build_genome_kwargs(config),
             )
@@ -1175,14 +1198,14 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
             # Close old store (best-effort)
             try:
-                old_store.close()
+                await run_store_call(old_store.close)
             except Exception:
                 log.warning("swap-db: failed to close old store", exc_info=True)
 
             elapsed_ms = round((_time.time() - t0) * 1000, 1)
             # 2026-08-03 ERB fix: stats() here cost 72.7s cold on a 49GB bed and
             # broke the bench 60s swap timeout; only the count is reported.
-            genes = new_store.total_genes(exact=True)
+            genes = await run_store_call(new_store.total_genes, exact=True)
 
             log.info(
                 "swap-db: %s -> %s (%d genes, read_only=%s, %.1fms)",
@@ -1237,7 +1260,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
         # Update shared context
         try:
-            stats_snapshot = cymatix.stats()
+            stats_snapshot = await run_store_call(cymatix.stats)
             await asyncio.to_thread(bridge.update_shared_context, stats_snapshot)
         except Exception:
             log.warning("Bridge shared-context update failed", exc_info=True)

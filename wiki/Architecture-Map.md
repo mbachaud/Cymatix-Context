@@ -80,7 +80,7 @@ which keep their legacy spellings; the software meaning is on the left.
 | What each session has already been delivered | `session_delivery_log` |
 | Human-in-the-loop pause events | `hitl_events` |
 | Store health snapshots, calibration rows, CWoLa traces | `health_log`, `genome_calibration`, `cwola_log` |
-| Delta-sync tracking (created on first use when `[sync]` is on) | `sync_tracked`, `sync_lock` |
+| Delta-sync tracking (created on first use when `[sync]` is on) | `sync_tracked`, `sync_gene_owner`, `sync_lock` |
 
 ### A document row
 

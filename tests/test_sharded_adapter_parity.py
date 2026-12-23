@@ -128,17 +128,16 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "seeded_edges_enabled", "read_only",
     "_reader", "_fusion_mode",
 
-    # Perf slice 1 (W0.3): writer-connection commit trace hook + its
-    # (re)installer — the V1 adapter has no single writer connection to
-    # trace (writes are no-ops).
-    "_trace_commit", "_install_commit_trace",
+    # Perf slice 1 (W0.3): on_commit hook of the writer connection — the V1
+    # adapter has no single writer connection (writes are no-ops).
+    "_note_commit",
 
     # Perf slice 2: per-thread reader-connection factory — single-db
     # machinery; the adapter's per-shard stores each own their readers.
     "_open_reader_conn", "_register_thread_reader",
     # Tech-debt audit 2026-10-22 (finding 9): the shared writer-connection
     # opener for boot / vacuum() / refresh() — single-db machinery, same as
-    # the commit-trace installer above; the V1 adapter has no writer.
+    # the commit hook above; the V1 adapter has no writer.
     "_open_writer_conn",
     # #552 follow-up: reader page cache sized to idx_genes_authority — part
     # of the single-db reader factory above; config-dump reads the status via

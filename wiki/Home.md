@@ -4,14 +4,19 @@ Coordinate-index engine for LLM agents. It retrieves, weighs, and compresses
 a corpus into a context window — without a single LLM call on the retrieval
 path.
 
-- **Version:** this wiki documents **v0.14.1**, released 2026-12-22
-  (PyPI `0.14.1`). It is mostly fixes: a document write no longer turns off
+- **Version:** this wiki documents **v0.14.2**, released 2026-12-22
+  (PyPI `0.14.2`). It fixes a server deadlock ([#640](https://github.com/mbachaud/Cymatix-Context/pull/640)) and
+  freezes during folder sync ([#643](https://github.com/mbachaud/Cymatix-Context/pull/643)), stops sync from hiding
+  a file when its copy is deleted ([#644](https://github.com/mbachaud/Cymatix-Context/pull/644)), and gives the
+  title of a long query its weight back ([#634](https://github.com/mbachaud/Cymatix-Context/pull/634)), which
+  brings SWE-bench and MULoc above 0.13.1.
+  **0.14.1** (2026-12-22) was mostly fixes: a document write no longer turns off
   the native search path ([#645](https://github.com/mbachaud/Cymatix-Context/pull/645)),
   server memory no longer grows with every question
   ([#650](https://github.com/mbachaud/Cymatix-Context/pull/650)), and sharded stores
   answer and rank like a single store ([#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
-  It also adds the launcher's Plugins page
-  ([#639](https://github.com/mbachaud/Cymatix-Context/pull/639)) and removes the Headroom
+  It also added the launcher's Plugins page
+  ([#639](https://github.com/mbachaud/Cymatix-Context/pull/639)) and removed the Headroom
   Kompress compressors ([#632](https://github.com/mbachaud/Cymatix-Context/pull/632)).
   **0.14.0** (2026-12-09) removed the retired encoder paths and killed
   retrieval arms ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593):
@@ -25,7 +30,7 @@ path.
   rules tagger, sidecars built at ingest, v2 Tantivy schema, BM25-dominant
   fusion with coverage rerank, packet trace on. Stores built before 0.13.2
   are not comparable with ones built after without a rebuild, and SWE-bench
-  and MULoc regress on the v2 path
+  and MULoc regressed on the v2 path until 0.14.2
   ([#620](https://github.com/mbachaud/Cymatix-Context/issues/620)).
   Changes are cited by PR number where they appear.
   The Tier-2 lexicon aliases the pages present as canonical

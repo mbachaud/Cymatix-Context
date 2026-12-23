@@ -170,7 +170,7 @@ def test_commit_count_sees_raw_unlocked_commits(genome):
 
 
 def test_commit_count_survives_vacuum(tmp_path):
-    """vacuum() rebinds self.conn — the trace hook must be re-registered
+    """vacuum() rebinds self.conn — the commit hook must come with it
     or the counter silently freezes for the rest of the process (review
     finding, perf slice 1)."""
     g = Genome(path=str(tmp_path / "g.db"))
@@ -183,7 +183,7 @@ def test_commit_count_survives_vacuum(tmp_path):
         g.conn.execute("INSERT INTO _probe2 VALUES (1)")
         g.conn.commit()
         assert g.commit_count == before + 1, (
-            "commit trace hook died across the vacuum reopen"
+            "commit hook died across the vacuum reopen"
         )
     finally:
         g.close()

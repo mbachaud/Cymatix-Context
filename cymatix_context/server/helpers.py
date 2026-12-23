@@ -8,12 +8,15 @@ monolithic ``server.py`` -- NO logic changes, pure code motion.
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import getpass
 import hmac
 import logging
 import os
 import socket
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
 import httpx
@@ -78,6 +81,38 @@ _KNOWN_AGENTS_DEFAULT = frozenset({
 
 
 # ── Admin-surface auth (opt-in, 2026-08-08 audit) ────────────────────
+
+
+# Store work for the routes. Bounded and persistent, because each thread that
+# reads a store keeps its own reader connection open. Separate from asyncio's
+# default pool, which /health uses: requests waiting for the store's write lock
+# can fill this pool, and /health must still get a thread.
+_STORE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="cymatix-route")
+
+
+async def run_store_call(fn, /, *args, **kwargs):
+    """Run blocking store work for a route without blocking the event loop.
+
+    Anything that can wait on the store's write lock, or scan a table, belongs
+    here: one such call made directly in an ``async def`` route stops every
+    other request, /health included, until it returns. Context variables carry
+    over, as with ``asyncio.to_thread``.
+    """
+    call = functools.partial(contextvars.copy_context().run, fn, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(_STORE_POOL, call)
+
+
+def store_route(fn):
+    """Make a plain ``def`` route handler run through :func:`run_store_call`.
+
+    Not left to FastAPI's own handling of ``def`` routes: those threads exit
+    when idle, and each would leave its reader connection behind.
+    """
+    @functools.wraps(fn)
+    async def endpoint(*args, **kwargs):
+        return await run_store_call(fn, *args, **kwargs)
+
+    return endpoint
 
 
 def build_admin_auth(config: CymatixConfig, *, org_scoped: bool = False):

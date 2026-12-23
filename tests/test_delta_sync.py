@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from cymatix_context.config import IngestionConfig, SyncConfig, load_config
-from cymatix_context.sync.worker import SyncWorker
+from cymatix_context.sync.worker import PassReport, SyncWorker
 from tests.conftest import make_client, make_cymatix_config as _base_config
 
 
@@ -165,6 +165,240 @@ def test_chunk_now_owned_by_another_file_is_not_tombstoned(cymatix, tmp_path):
     _write(a, "File A now says something else.", bump=5)
     worker.run_pass()
     assert _chromatin(cymatix, shared_id) < 2
+
+
+# ── identical text in two tracked files (one gene, two owners) ──────────
+
+_ONE_CHUNK = "Shared boilerplate paragraph about the release checklist."
+# Varied sentences, well over the 4000-char strand cap: chunks into 2+.
+# Full 4000-char strands score below the density gate with the mock
+# compressor's tags and would be demoted at ingest, so the tests below pin
+# the gate open (the `open_gate` fixture); the gate is not under test.
+_WORDS = ("heron", "pebble", "river", "ledger", "audit", "lantern", "harbor",
+          "quarry", "violet", "copper", "meadow", "signal", "orchard", "glacier")
+_MULTI_CHUNK = "\n\n".join(
+    f"Section {i}: the {_WORDS[i % 14]} team moved {i * 7} crates past the "
+    f"{_WORDS[(i * 3) % 14]} gate before the {_WORDS[(i * 5) % 14]} review. "
+    f"Ledger code LX-{i:04d} records that {_WORDS[(i * 11) % 14]} inspector "
+    f"{i} signed off on shipment {i * 13 + 1} at hour {i % 24}, noting the "
+    f"{_WORDS[(i + 4) % 14]} and {_WORDS[(i + 9) % 14]} figures differ."
+    for i in range(60)
+)
+
+
+@pytest.fixture
+def open_gate(cymatix, monkeypatch):
+    from cymatix_context.schemas import ChromatinState
+    monkeypatch.setattr(type(cymatix.genome), "apply_density_gate",
+                        lambda self, gene: (ChromatinState.OPEN, "open"))
+
+
+def _hot(cymatix, gene_ids) -> set:
+    """The subset of *gene_ids* still in a hot tier, whatever their source."""
+    out = set()
+    for gid in gene_ids:
+        if _chromatin(cymatix, gid) < 2:
+            out.add(gid)
+    return out
+
+
+def _source_of(cymatix, gene_id: str) -> str:
+    return cymatix.genome.conn.execute(
+        "SELECT source_id FROM genes WHERE gene_id = ?", (gene_id,),
+    ).fetchone()[0]
+
+
+def _original_and_copy(cymatix, tmp_path, text):
+    """Sync original.md, then a copy with the same text. Keepers keep the
+    mass-delete guard out of the way when files vanish."""
+    for i in range(9):
+        _write(tmp_path / f"keep{i}.md", f"Keeper number {i}.")
+    original = _write(tmp_path / "original.md", text)
+    worker = _worker(cymatix, tmp_path)
+    worker.run_pass()
+    orig_ids = set(_live(cymatix, original))
+    assert orig_ids
+    copy = _write(tmp_path / "copy.md", text)
+    worker.run_pass()
+    return worker, original, copy, orig_ids
+
+
+@pytest.mark.usefixtures("open_gate")
+@pytest.mark.parametrize("text", [_ONE_CHUNK, _MULTI_CHUNK], ids=["one_chunk", "multi_chunk"])
+def test_deleting_a_copy_keeps_the_originals_chunks_live(cymatix, tmp_path, text):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, text)
+    if text is _MULTI_CHUNK:
+        assert len(orig_ids) >= 3  # 2+ chunks plus the parent document
+
+    copy.unlink()
+    report = worker.run_pass()
+
+    assert report.deleted == 1
+    assert _hot(cymatix, orig_ids) == orig_ids
+    assert set(_live(cymatix, original)) == orig_ids
+    for gid in orig_ids:
+        assert _source_of(cymatix, gid) == str(original.resolve())
+
+
+@pytest.mark.usefixtures("open_gate")
+@pytest.mark.parametrize("text", [_ONE_CHUNK, _MULTI_CHUNK], ids=["one_chunk", "multi_chunk"])
+def test_editing_a_copy_keeps_the_originals_chunks_live(cymatix, tmp_path, text):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, text)
+
+    _write(copy, "The copy now says something else entirely.", bump=5)
+    report = worker.run_pass()
+
+    assert report.ingested == 1
+    assert _hot(cymatix, orig_ids) == orig_ids
+    assert set(_live(cymatix, original)) == orig_ids
+    assert all("something else" in c for c in _live(cymatix, copy).values())
+
+
+@pytest.mark.usefixtures("open_gate")
+@pytest.mark.parametrize("text", [_ONE_CHUNK, _MULTI_CHUNK], ids=["one_chunk", "multi_chunk"])
+def test_deleting_both_copies_hides_the_shared_chunks(cymatix, tmp_path, text):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, text)
+    copy_ids = set(_live(cymatix, copy))
+
+    copy.unlink()
+    original.unlink()
+    report = worker.run_pass()
+
+    assert report.deleted == 2
+    assert _hot(cymatix, orig_ids | copy_ids) == set()
+    assert worker.status()["tracked"] == 9
+
+
+@pytest.mark.usefixtures("open_gate")
+def test_deleting_the_original_keeps_the_copys_chunks_live(cymatix, tmp_path):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, _MULTI_CHUNK)
+    copy_ids = set(_live(cymatix, copy))
+
+    original.unlink()
+    worker.run_pass()
+
+    assert _hot(cymatix, copy_ids) == copy_ids
+
+
+def test_restore_does_not_read_a_file_outside_the_configured_roots(cymatix, tmp_path):
+    """A folder taken out of [sync] roots keeps its owner rows, but its files
+    are no longer ours to read."""
+    old_root, root = tmp_path / "old", tmp_path / "now"
+    former = _write(old_root / "former.md", _ONE_CHUNK)
+    _worker(cymatix, old_root).run_pass()
+    shared = set(_live(cymatix, former))
+    _, _, copy, _ = _original_and_copy(cymatix, root, "Something unrelated.")
+    twin = _write(root / "twin.md", _ONE_CHUNK)
+    worker = _worker(cymatix, root)
+    worker.run_pass()
+
+    _write(former, "Private text written after the folder was removed.", bump=5)
+    twin.unlink()
+    report = worker.run_pass()
+
+    assert (report.deleted, report.restored, report.errors) == (1, 0, 0)
+    assert not any("Private text" in r[0] for r in
+                   cymatix.genome.conn.execute("SELECT content FROM genes").fetchall())
+    assert _hot(cymatix, shared) == shared
+
+
+@pytest.mark.parametrize("limit", ["size", "exclude", "include"])
+def test_restore_applies_the_walk_filters(cymatix, tmp_path, limit):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, _ONE_CHUNK)
+    if limit == "size":
+        _write(original, "Too big now. " * 50, bump=5)
+        kw = {"max_file_bytes": 200}
+    elif limit == "exclude":
+        original = _write(tmp_path / "vendor" / "third.md", _ONE_CHUNK)
+        worker.run_pass()
+        kw = {"exclude": ["vendor"]}
+    else:
+        kw = {"include": [".txt"]}
+    worker = _worker(cymatix, tmp_path, **kw)
+    report = PassReport()
+    worker._budget = 10
+    worker._restore(str(original.resolve()), report, set(), set())
+    assert (report.restored, report.errors) == (0, 0)
+    assert _hot(cymatix, orig_ids) == orig_ids
+
+
+def test_one_holder_is_enough_to_restore_a_shared_chunk(cymatix, tmp_path):
+    """A chunk many files share does not re-ingest all of them."""
+    for i in range(9):
+        _write(tmp_path / f"same{i}.md", _ONE_CHUNK)
+    worker = _worker(cymatix, tmp_path)
+    worker.run_pass()
+    ids = {g for i in range(9) for g in _live(cymatix, tmp_path / f"same{i}.md")}
+    victim = Path(_source_of(cymatix, next(iter(ids))))
+    victim.unlink()
+    report = worker.run_pass()
+
+    assert (report.deleted, report.restored) == (1, 1)
+    assert _hot(cymatix, ids) == ids
+    assert all(Path(_source_of(cymatix, g)).exists() for g in ids)
+
+
+def test_restores_share_the_per_pass_budget(cymatix, tmp_path):
+    worker, original, copy, orig_ids = _original_and_copy(cymatix, tmp_path, _ONE_CHUNK)
+    copy.unlink()
+    worker.config.max_files_per_pass = 0
+    report = worker.run_pass()
+    assert (report.restored, report.pending) == (0, 1)
+    assert _hot(cymatix, orig_ids) == orig_ids  # not hidden while it waits
+
+    worker.config.max_files_per_pass = 5
+    worker.run_pass()
+    assert {_source_of(cymatix, g) for g in orig_ids} == {str(original.resolve())}
+
+
+def test_store_synced_before_owner_table_records_owners_once(cymatix, tmp_path):
+    """A store whose sync_tracked predates sync_gene_owner: each tracked
+    file is re-ingested once to record what it holds, then left alone."""
+    import hashlib
+    for i in range(9):
+        _write(tmp_path / f"keep{i}.md", f"Keeper number {i}.")
+    original = _write(tmp_path / "original.md", _ONE_CHUNK)
+    copy = _write(tmp_path / "copy.md", _ONE_CHUNK)
+    conn = cymatix.genome.conn
+    conn.execute(  # the pre-ownership schema, as an older worker created it
+        "CREATE TABLE sync_tracked (path TEXT PRIMARY KEY, root TEXT NOT NULL,"
+        " sha256 TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL,"
+        " synced_at REAL NOT NULL)")
+    root = str(tmp_path.resolve())
+    for f in sorted(tmp_path.glob("*.md"), key=lambda p: p.name != "original.md"):
+        key = str(f.resolve())
+        data = f.read_bytes()
+        cymatix.ingest(data.decode(), "text", {"path": key})
+        st = f.stat()
+        conn.execute("INSERT INTO sync_tracked VALUES (?, ?, ?, ?, ?, 0)",
+                     (key, root, hashlib.sha256(data).hexdigest(), st.st_mtime, st.st_size))
+    conn.commit()
+    (shared_id,) = _live(cymatix, copy)  # the copy was ingested last
+
+    worker = _worker(cymatix, tmp_path)
+    first = worker.run_pass()
+    assert first.ingested == 11 and first.tombstoned == 0
+    assert worker.run_pass().unchanged == 11
+
+    copy.unlink()
+    worker.run_pass()
+    assert _chromatin(cymatix, shared_id) < 2
+    assert _source_of(cymatix, shared_id) == str(original.resolve())
+
+
+def test_mass_delete_guard_holds_with_shared_chunks(cymatix, tmp_path):
+    a = _write(tmp_path / "a.md", _ONE_CHUNK)
+    b = _write(tmp_path / "b.md", _ONE_CHUNK)
+    _write(tmp_path / "c.md", "A third, unrelated file.")
+    worker = _worker(cymatix, tmp_path, max_delete_fraction=0.5)
+    worker.run_pass()
+    (shared_id,) = _live(cymatix, b) or _live(cymatix, a)
+    a.unlink()
+    b.unlink()  # 2 of 3 vanish: guard trips
+    report = worker.run_pass()
+    assert report.guard_tripped and report.tombstoned == 0
+    assert _chromatin(cymatix, shared_id) < 2
+    assert worker.status()["tracked"] == 3
 
 
 # ── scope ───────────────────────────────────────────────────────────────
