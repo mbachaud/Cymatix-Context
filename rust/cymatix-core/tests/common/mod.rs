@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cymatix_core::config::Config;
+use cymatix_core::dump::StageDump;
+use cymatix_core::kernels;
+use cymatix_core::signals;
+use cymatix_core::store::Store;
+use cymatix_core::tiers::QueryTerms;
+use rusqlite::Connection;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -70,6 +76,42 @@ impl Golden {
     pub fn is_context(&self) -> bool {
         self.stages.contains_key("classify")
     }
+
+    /// What this request searches for, and the party it asks as.
+    pub fn search(&self, config: &Config) -> (QueryTerms, Option<String>) {
+        let query = self.query();
+        if self.is_context() {
+            let (domains, entities) = signals::extract(query);
+            let hint = self.request.get("session_context");
+            let entities = signals::with_session_context(entities, hint);
+            let max = config.budget.max_genes_per_turn as usize;
+            let terms = QueryTerms::new(Some(query), &domains, &entities, max, config);
+            let party = self.request.get("party_id").and_then(Value::as_str);
+            // `build_fixture.CALLER` asks when the request names nobody.
+            let party = party.unwrap_or("parity-caller").trim().to_lowercase();
+            (terms, Some(party))
+        } else {
+            let (domains, entities) = signals::extract_for_packet(query);
+            let default = match self.endpoint.as_str() {
+                "/context" => config.budget.max_genes_per_turn,
+                _ => 8,
+            };
+            let max = match self.request.get("max_genes") {
+                Some(Value::String(s)) => s.parse().unwrap_or(default),
+                Some(n) => n.as_i64().unwrap_or(default),
+                None => default,
+            };
+            let max = max.clamp(1, 32) as usize;
+            (
+                QueryTerms::new(None, &domains, &entities, max, config),
+                None,
+            )
+        }
+    }
+}
+
+pub fn stages_of(dump: &StageDump) -> Map<String, Value> {
+    dump.as_json()["stages"].as_object().unwrap().clone()
 }
 
 pub fn goldens(variant: &str) -> Vec<Golden> {
@@ -196,6 +238,53 @@ pub fn assert_stage(golden: &Golden, stage: &str, actual: Option<&Value>) {
     }
 }
 
+// -- Stores -----------------------------------------------------------------
+
+/// Both fixture stores, as a variant was recorded: `tantivy` has sidecars.
+pub struct Stores {
+    open: Vec<(&'static str, Store)>,
+    _dir: TempDir,
+}
+
+impl Stores {
+    pub fn for_variant(variant: &str, config: &Config) -> Self {
+        let dir = TempDir::new(variant);
+        let open = ["store", "store-parties"]
+            .map(|name| {
+                let path = dir.copy_fixture(name);
+                if variant == "tantivy" {
+                    build_sidecars(&path);
+                }
+                (name, Store::open(&path, config).unwrap())
+            })
+            .into();
+        Self { open, _dir: dir }
+    }
+
+    pub fn get(&self, name: &str) -> &Store {
+        &self.open.iter().find(|(n, _)| *n == name).unwrap().1
+    }
+}
+
+/// `storage.sidecars.build_all_sidecars(path, num_threads=1)`
+pub fn build_sidecars(path: &Path) {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch("UPDATE tagidx_state SET gen = gen + 1, dirty = 0 WHERE id = 0")
+        .unwrap();
+    let gen: i64 = db
+        .query_row("SELECT gen FROM tagidx_state", [], |r| r.get(0))
+        .unwrap();
+    db.execute("DELETE FROM sidecar_delta WHERE gen < ?", [gen])
+        .unwrap();
+    drop(db);
+    let path = path.to_str().unwrap();
+    kernels::tagidx::build(path, &format!("{path}.tagidx"), gen).unwrap();
+    let index = format!("{path}.tantivy");
+    let v2 = kernels::bm25::SchemaVersion::V2;
+    kernels::bm25::build_from_sqlite(path, &index, 1, 64, v2).unwrap();
+    std::fs::write(Path::new(&index).join(".cymatix_gen"), format!("{gen}\n")).unwrap();
+}
+
 // -- Scratch folders --------------------------------------------------------
 
 /// A folder of its own for one test, removed when the test ends.
@@ -226,6 +315,9 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
+        // Windows does not delete files that are still mapped.
+        kernels::bm25::clear_pool(None);
+        kernels::tagidx::release(None);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }

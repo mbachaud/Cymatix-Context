@@ -294,6 +294,7 @@ dependencies = [
  "cymatix-native",
  "flate2",
  "indexmap",
+ "log",
  "regex",
  "rusqlite",
  "serde",

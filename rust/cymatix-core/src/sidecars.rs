@@ -1,0 +1,365 @@
+//! The search indexes beside a store: `<store>.tagidx` for tags and
+//! `<store>.tantivy` for full text. Python builds them; here they are only
+//! read, and only when they are known to match the store.
+//!
+//! The store's own triggers keep the evidence: `tagidx_state` says which build
+//! is current and whether tags changed since, `sidecar_delta` lists documents
+//! whose text changed. Everything is read in the request's transaction, so it
+//! describes exactly the state the request sees.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use rusqlite::{Connection, OptionalExtension};
+
+use crate::config::Config;
+use crate::kernels::bm25::{self, Boosts, Overlay, OverlayDoc};
+use crate::kernels::tagidx::{self, TagIdx};
+use crate::store::{placeholders, Reader, StoreError};
+
+/// More compacted documents than this are not worth excluding one by one.
+const MAX_EXCLUDED: usize = 10_000;
+/// More changed documents than this are not worth indexing again in memory.
+const MAX_OVERLAY_DOCS: usize = 5_000;
+const BATCH: usize = 500;
+
+/// These keep `tag_clean_gen` honest (`ddl.TAG_CLEAN_GEN_TRIGGERS`).
+const TAG_COUNTER_TRIGGERS: [&str; 6] = [
+    "trg_tag_gen_genes_ins",
+    "trg_tag_gen_genes_del",
+    "trg_tag_gen_genes_upd",
+    "trg_tag_gen_promoter_ins",
+    "trg_tag_gen_promoter_del",
+    "trg_tag_gen_promoter_upd",
+];
+/// These mark the tag index as out of date (`ddl.TAGIDX_TRIGGERS`).
+const TAGIDX_TRIGGERS: [&str; 6] = [
+    "trg_tagidx_genes_ins",
+    "trg_tagidx_genes_del",
+    "trg_tagidx_genes_upd",
+    "trg_tagidx_promoter_ins",
+    "trg_tagidx_promoter_del",
+    "trg_tagidx_promoter_upd",
+];
+
+/// What one store remembers between requests.
+#[derive(Default)]
+pub struct SidecarState {
+    tags: Mutex<Option<TagSnapshot>>,
+    text: Mutex<TextState>,
+}
+
+#[derive(Default)]
+struct TextState {
+    /// The build whose files are open.
+    open_gen: Option<i64>,
+    overlay: Option<CachedOverlay>,
+}
+
+#[derive(Clone)]
+struct CachedOverlay {
+    gen: i64,
+    /// The last `sidecar_delta` row it holds.
+    seq: i64,
+    overlay: Arc<Overlay>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn beside(store: &Path, suffix: &str) -> String {
+    format!("{}{suffix}", store.display())
+}
+
+/// Checks the tag index once when the store opens, so the first request does
+/// not pay for it.
+pub(crate) fn prepare(reader: &Reader<'_>, config: &Config) -> Result<(), StoreError> {
+    tag_index(reader, config).map(|_| ())
+}
+
+/// Whether this request would read the tag index and the full-text index.
+pub fn status(reader: &Reader<'_>, config: &Config) -> Result<(bool, bool), StoreError> {
+    Ok((
+        tag_index(reader, config)?.is_some(),
+        text_index(reader, config)?.is_some(),
+    ))
+}
+
+// -- Tags -------------------------------------------------------------------
+
+/// Facts about the tags that are slow to establish, kept until `key` moves.
+#[derive(Clone)]
+struct TagSnapshot {
+    /// `PRAGMA schema_version`, `tag_clean_gen.n`
+    key: (i64, i64),
+    /// Compacted documents, which the index holds and no search may return.
+    /// `None`: the index cannot replace the checks SQL makes.
+    excluded: Option<Arc<Vec<String>>>,
+}
+
+pub struct TagIndex {
+    pub index: Arc<TagIdx>,
+    pub excluded: Arc<Vec<String>>,
+}
+
+/// The tag index, if it gives the same result as SQL would right now.
+pub fn tag_index(reader: &Reader<'_>, config: &Config) -> Result<Option<TagIndex>, StoreError> {
+    let path = beside(reader.store_path(), ".tagidx");
+    if !config.sidecars.tagidx || !Path::new(&path).is_file() {
+        return Ok(None);
+    }
+    let conn = reader.connection();
+    let (gen, dirty) = tagidx_state(reader)?;
+    let counter: Option<i64> = if reader.features().has_table("tag_clean_gen") {
+        conn.prepare_cached("SELECT n FROM tag_clean_gen WHERE id = 0")?
+            .query_row([], |r| r.get(0))
+            .optional()?
+    } else {
+        None
+    };
+    let Some(counter) = counter.filter(|_| gen > 0 && !dirty) else {
+        return Ok(None);
+    };
+    let schema = conn
+        .prepare_cached("PRAGMA schema_version")?
+        .query_row([], |r| r.get(0))?;
+    let key = (schema, counter);
+
+    let state = &reader.sidecar_state().tags;
+    let known = lock(state).clone().filter(|snapshot| snapshot.key == key);
+    let snapshot = match known {
+        Some(snapshot) => snapshot,
+        None => {
+            // Two requests may both do this; they get the same result.
+            let snapshot = TagSnapshot {
+                key,
+                excluded: excluded_documents(conn)?.map(Arc::new),
+            };
+            *lock(state) = Some(snapshot.clone());
+            snapshot
+        }
+    };
+    let Some(excluded) = snapshot.excluded else {
+        return Ok(None);
+    };
+    match tagidx::get(&path, gen) {
+        Ok(index) => Ok(Some(TagIndex { index, excluded })),
+        Err(e) => {
+            log::warn!("tag index not used, searching with SQL: {e}");
+            Ok(None)
+        }
+    }
+}
+
+/// The compacted documents, or `None` when the index and SQL could disagree:
+/// a trigger is missing, there are too many of them, or a tag belongs to a
+/// document that is not there.
+fn excluded_documents(conn: &Connection) -> rusqlite::Result<Option<Vec<String>>> {
+    let triggers: HashSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut needed = TAG_COUNTER_TRIGGERS.iter().chain(&TAGIDX_TRIGGERS);
+    if !needed.all(|name| triggers.contains(*name)) {
+        return Ok(None);
+    }
+    let excluded: Vec<String> = conn
+        .prepare(
+            "SELECT gene_id FROM genes WHERE chromatin IS NULL OR chromatin >= 2 \
+             ORDER BY gene_id LIMIT ?",
+        )?
+        .query_map([MAX_EXCLUDED as i64 + 1], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if excluded.len() > MAX_EXCLUDED {
+        return Ok(None);
+    }
+    let orphan: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM (SELECT DISTINCT gene_id FROM promoter_index) p \
+         WHERE NOT EXISTS (SELECT 1 FROM genes g WHERE g.gene_id = p.gene_id))",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok((!orphan).then_some(excluded))
+}
+
+/// The current build, and whether tags changed since. `(0, true)`: never built.
+fn tagidx_state(reader: &Reader<'_>) -> Result<(i64, bool), StoreError> {
+    if !reader.features().has_table("tagidx_state") {
+        return Ok((0, true));
+    }
+    let row = reader
+        .connection()
+        .prepare_cached("SELECT gen, dirty FROM tagidx_state WHERE id = 0")?
+        .query_row([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)))
+        .optional()?;
+    Ok(row.unwrap_or((0, true)))
+}
+
+// -- Full text --------------------------------------------------------------
+
+/// The BM25 index, with an overlay of the documents written since its build.
+pub struct TextIndex {
+    dir: String,
+    overlay: Option<Arc<Overlay>>,
+}
+
+impl TextIndex {
+    /// The best `limit` documents as `(id, -score)`, best first.
+    pub fn search(
+        &self,
+        terms: &[String],
+        limit: usize,
+        config: &Config,
+    ) -> Result<Vec<(String, f64)>, String> {
+        let boosts = Boosts {
+            exact: config.retrieval.tantivy_exact_boost as f32,
+            stem: config.retrieval.tantivy_stem_boost as f32,
+            meta: config.retrieval.tantivy_meta_boost as f32,
+        };
+        match &self.overlay {
+            None => bm25::search(&self.dir, terms, limit, boosts),
+            Some(overlay) => overlay.search(terms, limit, boosts),
+        }
+    }
+}
+
+/// `_tantivy_source`: `None` means SQLite has to answer.
+pub fn text_index(reader: &Reader<'_>, config: &Config) -> Result<Option<TextIndex>, StoreError> {
+    let dir = beside(reader.store_path(), ".tantivy");
+    if !config.sidecars.tantivy || !Path::new(&dir).is_dir() {
+        return Ok(None);
+    }
+    let whole = |dir| Ok(Some(TextIndex { dir, overlay: None }));
+    let stamp = Path::new(&dir).join(".cymatix_gen");
+    if !stamp.is_file() {
+        // Built before builds were numbered: used as it is, as in Python.
+        return whole(dir);
+    }
+    let built = std::fs::read_to_string(&stamp)
+        .ok()
+        .and_then(|text| text.trim().parse::<i64>().ok())
+        .filter(|gen| *gen > 0);
+    let Some(built) = built else {
+        return Ok(None);
+    };
+
+    let (tracked_from, seq) = last_change(reader, built)?;
+    let (current, tags_changed) = tagidx_state(reader)?;
+    let untouched = current == built && !tags_changed && seq == 0;
+    if !untouched && tracked_from.is_none_or(|from| from > built) {
+        return Ok(None); // changes from before the log began are unknown
+    }
+
+    let mut state = lock(&reader.sidecar_state().text);
+    if state.open_gen != Some(built) {
+        // Another process may have replaced the files.
+        bm25::clear_pool(Some(&dir));
+        *state = TextState {
+            open_gen: Some(built),
+            overlay: None,
+        };
+    }
+    if seq == 0 {
+        return whole(dir);
+    }
+    match overlay_at(reader, &mut state, &dir, built, seq) {
+        Ok(None) => Ok(None),
+        Ok(overlay) => Ok(Some(TextIndex { dir, overlay })),
+        Err(e) => {
+            log::warn!("full-text overlay failed, searching with SQLite: {e}");
+            state.overlay = None;
+            Ok(None)
+        }
+    }
+}
+
+/// Since which build changes are logged, and the last one after build `gen`
+/// (0: none).
+fn last_change(reader: &Reader<'_>, gen: i64) -> Result<(Option<i64>, i64), StoreError> {
+    let features = reader.features();
+    if !features.has_table("sidecar_delta") || !features.has_table("sidecar_delta_state") {
+        return Ok((None, 0));
+    }
+    let conn = reader.connection();
+    let tracked_from = conn
+        .prepare_cached("SELECT tracked_from FROM sidecar_delta_state WHERE id = 0")?
+        .query_row([], |r| r.get(0))
+        .optional()?;
+    // The log only grows and `gen` never falls, so the last row decides.
+    let last: Option<(i64, i64)> = conn
+        .prepare_cached("SELECT gen, seq FROM sidecar_delta ORDER BY seq DESC LIMIT 1")?
+        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let seq = last.map_or(0, |(at, seq)| if at >= gen { seq } else { 0 });
+    // Without a starting point Python ignores the log as a whole.
+    Ok((tracked_from, if tracked_from.is_some() { seq } else { 0 }))
+}
+
+/// The changed documents, indexed in memory up to log row `seq`. `None` when
+/// there are too many.
+fn overlay_at(
+    reader: &Reader<'_>,
+    state: &mut TextState,
+    dir: &str,
+    gen: i64,
+    seq: i64,
+) -> Result<Option<Arc<Overlay>>, StoreError> {
+    let cached = state.overlay.clone().filter(|o| o.gen == gen);
+    let done = cached.as_ref().map_or(0, |o| o.seq);
+    if let Some(cached) = cached.as_ref().filter(|_| done >= seq) {
+        return Ok(Some(cached.overlay.clone()));
+    }
+    let conn = reader.connection();
+    let changed: Vec<String> = conn
+        .prepare_cached(
+            "SELECT DISTINCT gene_id FROM sidecar_delta \
+             WHERE gen >= ? AND seq > ? AND seq <= ? LIMIT ?",
+        )?
+        .query_map((gen, done, seq, MAX_OVERLAY_DOCS as i64 + 1), |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let held = cached.as_ref().map_or(0, |o| o.overlay.len());
+    if changed.len() > MAX_OVERLAY_DOCS || held + changed.len() > MAX_OVERLAY_DOCS {
+        let all: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT gene_id) FROM sidecar_delta WHERE gen >= ?",
+            [gen],
+            |r| r.get(0),
+        )?;
+        if all > MAX_OVERLAY_DOCS as i64 {
+            return Ok(None);
+        }
+    }
+
+    let mut documents = Vec::new();
+    for batch in changed.chunks(BATCH) {
+        let sql = format!(
+            "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), \
+             COALESCE(source_id, '') FROM genes WHERE gene_id IN ({})",
+            placeholders(batch.len())
+        );
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(rusqlite::params_from_iter(batch), |r| {
+            Ok(OverlayDoc {
+                gene_id: r.get(0)?,
+                content: r.get(1)?,
+                complement: r.get(2)?,
+                source_id: r.get(3)?,
+            })
+        })?;
+        for document in rows {
+            documents.push(document?);
+        }
+    }
+    let overlay = match cached {
+        Some(cached) => cached.overlay,
+        None => Arc::new(Overlay::new(dir)?),
+    };
+    overlay.apply(&changed, &documents)?;
+    state.overlay = Some(CachedOverlay {
+        gen,
+        seq,
+        overlay: overlay.clone(),
+    });
+    Ok(Some(overlay))
+}

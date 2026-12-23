@@ -317,3 +317,23 @@ impl TypedLink {
         })
     }
 }
+
+// -- Single facts, for the boosts --------------------------------------------
+
+/// The domain tags in a `promoter` column; `None` when it is malformed.
+pub(crate) fn domains(promoter: &str) -> Option<Vec<String>> {
+    let value = serde_json::from_str(promoter).ok()?;
+    Some(Tags::read(&value)?.domains)
+}
+
+/// When the document was made, from its `epigenetics` column.
+pub(crate) fn created_at(signals: &str, now: f64) -> Option<f64> {
+    let value = serde_json::from_str(signals).ok()?;
+    Some(Signals::read(&value, now)?.created_at)
+}
+
+/// When the document was used, from its `epigenetics` column.
+pub(crate) fn recent_accesses(signals: &str, now: f64) -> Option<Vec<f64>> {
+    let value = serde_json::from_str(signals).ok()?;
+    Some(Signals::read(&value, now)?.recent_accesses)
+}

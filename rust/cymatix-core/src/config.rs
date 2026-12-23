@@ -532,6 +532,23 @@ impl Default for SqliteMemory {
     }
 }
 
+/// Which search indexes beside the store may be read. Off is for comparing:
+/// SQLite then answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SidecarSwitches {
+    pub tantivy: bool,
+    pub tagidx: bool,
+}
+
+impl Default for SidecarSwitches {
+    fn default() -> Self {
+        Self {
+            tantivy: true,
+            tagidx: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Config {
     pub ribosome: Ribosome,
@@ -556,6 +573,8 @@ pub struct Config {
     pub source: Source,
     #[serde(skip)]
     pub sqlite_memory: SqliteMemory,
+    #[serde(skip)]
+    pub sidecars: SidecarSwitches,
 }
 
 // -- Rules ------------------------------------------------------------------
@@ -1191,6 +1210,11 @@ impl Config {
         if let Some(url) = env_text(env, "CYMATIX_ENCODER_URL") {
             self.encoder_daemon.url = url;
         }
+
+        let switched_off = |name: &str| env_text(env, name).is_some_and(|v| is_off(&v));
+        self.sidecars.tantivy = !switched_off("CYMATIX_TANTIVY");
+        self.sidecars.tagidx =
+            !switched_off("CYMATIX_TAGIDX") && !switched_off("CYMATIX_TAG_CLEAN_FASTPATH");
 
         if let Some(value) = env_text(env, "CYMATIX_TAGGER_IMPL") {
             let value = pytext::lower(pytext::strip(&value));

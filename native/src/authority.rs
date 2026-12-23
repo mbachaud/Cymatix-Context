@@ -117,7 +117,7 @@ fn digits(b: &[u8], mut i: usize) -> usize {
 /// Port of `\{"created_at":(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)[,}]` with
 /// ASCII digits. Greedy scanning equals the regex: no backtrack can make the
 /// trailing `[,}]` match once the greedy scan fails.
-fn created_at(epi: &str) -> Option<f64> {
+pub fn created_at(epi: &str) -> Option<f64> {
     let rest = epi.strip_prefix(CREATED_PREFIX)?;
     let b = rest.as_bytes();
     let mut i = 0;

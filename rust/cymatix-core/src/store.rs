@@ -14,6 +14,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::config::Config;
 use crate::document::Document;
+use crate::sidecars::{self, SidecarState};
 use crate::SQLITE_VARIABLE_LIMIT;
 
 #[derive(Debug)]
@@ -24,6 +25,8 @@ pub enum StoreError {
         reason: String,
     },
     Sqlite(rusqlite::Error),
+    /// A search kernel or a sidecar failed.
+    Kernel(String),
 }
 
 impl fmt::Display for StoreError {
@@ -33,6 +36,7 @@ impl fmt::Display for StoreError {
                 write!(f, "cannot open the store {}: {reason}", path.display())
             }
             Self::Sqlite(e) => write!(f, "store query failed: {e}"),
+            Self::Kernel(e) => write!(f, "search failed: {e}"),
         }
     }
 }
@@ -75,6 +79,12 @@ impl Features {
     }
 }
 
+impl From<String> for StoreError {
+    fn from(e: String) -> Self {
+        Self::Kernel(e)
+    }
+}
+
 struct Pooled {
     conn: Connection,
     /// The document count, and the `data_version` it was counted at. That
@@ -87,6 +97,7 @@ pub struct Store {
     cache_size: i64,
     mmap_size: i64,
     idle: Mutex<Vec<Pooled>>,
+    sidecars: SidecarState,
 }
 
 impl Store {
@@ -103,17 +114,15 @@ impl Store {
             cache_size: config.sqlite_memory.cache_size,
             mmap_size: config.sqlite_memory.mmap_size,
             idle: Mutex::default(),
+            sidecars: SidecarState::default(),
         };
-        let is_store = store
-            .reader()
-            .map_err(|e| failed(e.to_string()))?
-            .features
-            .has_table("genes");
-        if is_store {
-            Ok(store)
-        } else {
-            Err(failed("it has no genes table".into()))
+        let reader = store.reader().map_err(|e| failed(e.to_string()))?;
+        if !reader.features.has_table("genes") {
+            return Err(failed("it has no genes table".into()));
         }
+        sidecars::prepare(&reader, config)?;
+        drop(reader);
+        Ok(store)
     }
 
     pub fn path(&self) -> &Path {
@@ -175,6 +184,10 @@ impl Reader<'_> {
 
     pub fn store_path(&self) -> &Path {
         &self.store.path
+    }
+
+    pub(crate) fn sidecar_state(&self) -> &SidecarState {
+        &self.store.sidecars
     }
 
     pub fn features(&self) -> &Features {
