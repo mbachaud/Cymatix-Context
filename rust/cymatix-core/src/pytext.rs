@@ -188,3 +188,20 @@ pub fn estimate_tokens(s: &str) -> i64 {
     let tokens = words + punct as f64 * 0.5 + long_words;
     (n / 6).max((tokens as i64).min(n / 2))
 }
+
+/// Underscores may only stand between digits.
+fn without_underscores(s: &str) -> Option<String> {
+    let s = strip(s);
+    let misplaced = s.starts_with('_') || s.ends_with('_') || s.contains("__");
+    (!misplaced).then(|| s.replace('_', ""))
+}
+
+/// `int(s)`, or `None` where Python raises.
+pub fn parse_int(s: &str) -> Option<i64> {
+    without_underscores(s)?.parse().ok()
+}
+
+/// `float(s)`, or `None` where Python raises.
+pub fn parse_float(s: &str) -> Option<f64> {
+    without_underscores(s)?.parse().ok()
+}

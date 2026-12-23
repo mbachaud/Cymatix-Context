@@ -314,3 +314,28 @@ fn unknown_profile_lists_the_known_ones() {
         5
     );
 }
+
+/// Python falls back to the defaults here, which would drop `require_auth`.
+#[test]
+fn a_broken_file_stops_the_start_without_quoting_it() {
+    let path = std::env::temp_dir().join(format!("cymatix-broken-{}.toml", std::process::id()));
+    std::fs::write(
+        &path,
+        "[server]\nrequire_auth = true\nadmin_token = \"hunter2\n",
+    )
+    .unwrap();
+    let result = Config::load(Some(&path), &env_of(&[]));
+    std::fs::remove_file(&path).unwrap();
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("line 3"), "{message}");
+    assert!(!message.contains("hunter2"), "{message}");
+
+    let (config, warnings) = parse("[server]\nadmin_token = \"hunter2\n").unwrap();
+    assert!(!format!("{:?}{warnings:?}", config.source).contains("hunter2"));
+}
+
+#[test]
+fn a_server_section_of_the_wrong_shape_is_refused() {
+    let message = parse("server = \"hunter2\"").unwrap_err().to_string();
+    assert!(message.contains("[server]") && !message.contains("hunter2"));
+}

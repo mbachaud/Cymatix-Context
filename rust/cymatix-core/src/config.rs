@@ -69,22 +69,6 @@ fn wrong(expected: &str, value: &Value) -> String {
     format!("must be {expected}, got {value}")
 }
 
-fn parse_int(text: &str) -> Option<i64> {
-    let text = pytext::strip(text);
-    let well_placed = !text.starts_with('_') && !text.ends_with('_') && !text.contains("__");
-    well_placed
-        .then(|| text.replace('_', "").parse().ok())
-        .flatten()
-}
-
-fn parse_float(text: &str) -> Option<f64> {
-    let text = pytext::strip(text);
-    let well_placed = !text.starts_with('_') && !text.ends_with('_') && !text.contains("__");
-    well_placed
-        .then(|| text.replace('_', "").parse().ok())
-        .flatten()
-}
-
 impl Field for bool {
     fn convert(value: &Value) -> Result<Self, String> {
         Ok(match value {
@@ -108,7 +92,7 @@ impl Field for i64 {
             Value::Boolean(b) => Some(*b as i64),
             Value::Integer(i) => Some(*i),
             Value::Float(x) if x.is_finite() => Some(x.trunc() as i64),
-            Value::String(s) => parse_int(s),
+            Value::String(s) => pytext::parse_int(s),
             _ => None,
         }
         .ok_or_else(|| wrong("a whole number", value))
@@ -124,7 +108,7 @@ impl Field for f64 {
             Value::Boolean(b) => Some(*b as u8 as f64),
             Value::Integer(i) => Some(*i as f64),
             Value::Float(x) => Some(*x),
-            Value::String(s) => parse_float(s),
+            Value::String(s) => pytext::parse_float(s),
             _ => None,
         }
         .ok_or_else(|| wrong("a number", value))
@@ -966,7 +950,7 @@ impl Config {
     /// Also returns warnings to log.
     ///
     /// Without `path` it takes `CYMATIX_CONFIG`, then `cymatix.toml` in the
-    /// working folder. No file, or one that is not TOML, means the defaults.
+    /// working folder. No file means the defaults.
     pub fn load(path: Option<&Path>, env: Env) -> Result<(Self, Vec<String>), ConfigError> {
         let (requested, via) = match (path, env("CYMATIX_CONFIG")) {
             (Some(path), _) => (path.to_path_buf(), "argument"),
@@ -986,6 +970,14 @@ impl Config {
         config.source.path = shown.display().to_string();
         config.source.requested = requested.display().to_string();
         config.source.via = via;
+        // Python starts with the defaults here. That would turn off
+        // `require_auth`, so this version does not start.
+        if let Some(error) = &config.source.error {
+            return Err(ConfigError::Invalid(format!(
+                "{} is not valid TOML: {error}",
+                shown.display()
+            )));
+        }
         if missing {
             warnings.push(format!(
                 "No cymatix.toml at {} (from {via}); using the built-in defaults, which differ \
@@ -1007,11 +999,18 @@ impl Config {
             Some(Ok(table)) => table,
             Some(Err(e)) => {
                 config.source.status = "malformed";
-                config.source.error = Some(e.to_string());
-                warnings.push(format!("cymatix.toml is malformed ({e}); using defaults"));
+                let error = describe(&e, text.unwrap_or_default());
+                warnings.push(format!(
+                    "cymatix.toml is malformed ({error}); using defaults"
+                ));
+                config.source.error = Some(error);
                 Table::new()
             }
         };
+        // Ignoring this section would drop `require_auth` without a word.
+        check(raw.get("server").is_none_or(Value::is_table), || {
+            "[server] must be a table".into()
+        })?;
         normalise(&mut raw, &mut warnings);
         config.read_sections(&raw, env, &mut warnings)?;
         for key in config.removed_switches() {
@@ -1128,7 +1127,7 @@ impl Config {
 
         let mut number = |name: &str| -> Option<i64> {
             let text = env_text(env, name)?;
-            let parsed = parse_int(&text);
+            let parsed = pytext::parse_int(&text);
             if parsed.is_none() {
                 warnings.push(format!("{name} is not a whole number; ignoring it"));
             }
@@ -1145,7 +1144,7 @@ impl Config {
             server.rate_limit_rpm = limit;
         }
         if let Some(text) = env_text(env, "CYMATIX_SERVER_UPSTREAM_TIMEOUT") {
-            match parse_float(&text) {
+            match pytext::parse_float(&text) {
                 Some(seconds) => server.upstream_timeout = seconds,
                 None => warnings
                     .push("CYMATIX_SERVER_UPSTREAM_TIMEOUT is not a number; ignoring it".into()),
@@ -1406,6 +1405,14 @@ impl Config {
             .filter_map(|(key, set)| set.then_some(key))
             .collect()
     }
+}
+
+/// A TOML error without the line it quotes, which may hold a token.
+fn describe(error: &toml::de::Error, text: &str) -> String {
+    let at = error.span().map_or(0, |span| span.start);
+    let before = text.as_bytes().get(..at).unwrap_or_default();
+    let line = 1 + before.iter().filter(|b| **b == b'\n').count();
+    format!("line {line}: {}", error.message())
 }
 
 /// Drops sections of the wrong shape, then moves the newer names onto the
