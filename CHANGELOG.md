@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Security fix: evidence packets and refresh plans could cross parties.**
+  `POST /context/packet`, `POST /context/refresh-plan` and `POST /context` with
+  `response_mode: "packet"` never told the search which party was asking, so
+  they returned documents another party owns: items, `full_text_delivery`
+  companions and refresh targets. They now pick the party as `/context` does (a
+  verified caller's party, then `party_id` in the body, then the anonymous
+  party) and return only documents that belong to it or to nobody. The MCP tools
+  `cymatix_context_packet` and `cymatix_refresh_targets` now send the party
+  named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. The CLI and the Python API
+  read the store directly and are unchanged. This overlaps with the fix for
+  linked documents (branch `fix/linked-docs-party-filter`): that one makes the
+  search itself apply the rule to linked documents, and packets need both.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable

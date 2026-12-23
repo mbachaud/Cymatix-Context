@@ -465,6 +465,22 @@ def _normalize_identity_token(value: Optional[str]) -> Optional[str]:
     return normalized or None
 
 
+def _explicit_party_id() -> Optional[str]:
+    """The party a header or the env names, else None.
+
+    Unlike ``_default_party_id`` this never guesses the hostname: with nothing
+    configured the server picks the party, for ingest and packets alike.
+    """
+    return _normalize_identity_token(_header_identity("party") or env_party_id())
+
+
+def _apply_party(body: Dict[str, Any]) -> None:
+    """Name the caller's party, so a packet finds what this shim ingested."""
+    party_id = _explicit_party_id()
+    if party_id:
+        body["party_id"] = party_id
+
+
 def _default_ingest_identity() -> Dict[str, Any]:
     """Resolve explicit ingest attribution forwarded from the MCP process.
 
@@ -475,9 +491,7 @@ def _default_ingest_identity() -> Dict[str, Any]:
     a different shell.
     """
     org_id = _normalize_identity_token(os.environ.get("CYMATIX_ORG"))
-    party_id = _normalize_identity_token(
-        _header_identity("party") or env_party_id()
-    )
+    party_id = _explicit_party_id()
     participant_handle = _normalize_identity_token(
         _header_identity("user") or os.environ.get("CYMATIX_USER")
     )
@@ -639,6 +653,7 @@ def cymatix_context_packet(
     }
     if retrieval_profile:
         body["retrieval_profile"] = retrieval_profile
+    _apply_party(body)
     return _http("POST", "/context/packet", body)
 
 
@@ -664,6 +679,7 @@ def cymatix_refresh_targets(
         "task_type": task_type,
         "max_genes": max_genes,
     }
+    _apply_party(body)
     return _http("POST", "/context/refresh-plan", body)
 
 
