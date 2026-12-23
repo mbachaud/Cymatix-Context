@@ -82,11 +82,15 @@ def bind_dump(fn: Callable) -> Callable:
 
 
 def record_tiers(fuser: Any, dump: StageDump) -> None:
-    """Record each tier exactly as it is handed to ``fuser``."""
+    """Record each tier handed to ``fuser``, in the order the fuser ranks it.
+
+    Not the order given: that depends on whether the native kernels ran, and
+    the fuser sorts by ``(-score, gene_id)`` before it uses the list.
+    """
     add_tier = fuser.add_tier
 
     def recording(name: str, ranked: List[Tuple[str, float]], weight: float = 1.0):
-        dump.put_pairs(f"tier.{name}", ranked)
+        dump.put_pairs(f"tier.{name}", sorted(ranked, key=lambda kv: (-kv[1], kv[0])))
         return add_tier(name, ranked, weight=weight)
 
     fuser.add_tier = recording

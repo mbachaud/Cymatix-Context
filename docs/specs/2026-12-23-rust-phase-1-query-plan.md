@@ -27,6 +27,10 @@
 - `cargo clippy --locked -- -D warnings` and `cargo fmt --check` pass at every commit.
 - Branch from `origin/beta`; PR to `beta`. No `Co-Authored-By: Claude` lines.
 
+**Goldens.** Phase 0 recorded three variants, not two: `fts`, `tantivy`, and `tight`, which is `fts` under
+`tests/parity/config-tight.toml`. At shipped settings the abstain, tight and focused tiers and the token-budget loop
+never run, so only `tight` covers them. Where a task below says "both modes", check all three.
+
 ## Review Focus
 
 - **A store from an older version** that lacks newer columns, `gene_attribution`, `filename_index` or `harmonic_links`. Expected: it opens and answers, as in Python. (Tasks 3 and 6)
@@ -456,6 +460,9 @@ impl Engine {
 `ContextAnswer` and `PacketAnswer` serialise to the response bodies Python sends, with keys in the same order. `Engine` holds no per-request state.
 
 A `/context` request without `party_id` acts as the local party: port `_anonymous_party_id` and `_local_attribution_defaults`, host name included. `/context/packet` passes no party.
+
+`/context/packet` also passes no `query_text` to `query_docs`. So on that endpoint there is no coverage rerank and no
+title weighting, and the full-text terms come from the expanded query terms instead of the raw question.
 
 - [ ] **Step 1: Write the failing tests:** the full body matches every golden after `normalise` (same removed fields as phase 0), for both endpoints and both modes; `eight_threads_get_the_serial_answers` (all goldens on 8 threads at once, each compared with its own golden).
 - [ ] **Step 2: Run.** Expected: FAIL to compile.

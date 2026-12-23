@@ -164,7 +164,7 @@ Stages, in order. `pairs` means `[[gene_id, score], ...]` in the engine's own or
 | `signals` | `{"domains", "entities"}` after extraction |
 | `query_terms` | terms after synonym expansion |
 | `fts_terms`, `title_terms` | lists |
-| `tier.filename_anchor`, `tier.tag_exact`, `tier.tag_prefix`, `tier.fts5`, `tier.lex_anchor`, `tier.harmonic` | pairs, exactly as given to the Fuser |
+| `tier.filename_anchor`, `tier.tag_exact`, `tier.tag_prefix`, `tier.fts5`, `tier.lex_anchor`, `tier.harmonic` | pairs sorted by `(-score, gene_id)`, as the Fuser ranks them |
 | `add.authority`, `add.party_attr`, `add.access_rate` | pairs sorted by gene_id, from `rerank_by_class` |
 | `shortlist` | gene ids, sorted, or `null` when not applied |
 | `fused`, `combined` | pairs sorted by `(-score, gene_id)` |
