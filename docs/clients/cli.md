@@ -267,6 +267,24 @@ loads the server twice.
 Exit codes: `0` success, `1` target unreadable or unwritable, `2` unknown
 lane or unsupported scope.
 
+### `cymatix mcp remove (--host HOST | --all) [--lane NAME] [--scope workspace|user] [--workspace PATH] [--dry-run]`
+
+Take Cymatix entries out of a chat host's MCP config, in both scopes unless
+`--scope` is given. Each file is backed up first; comments in TOML files are
+kept. Skill files and plugin folders stay.
+
+Exit codes: `0` removed or nothing found, `1` a file could not be read or
+edited, `2` not exactly one of `--host` and `--all`.
+
+### `cymatix uninstall [--dry-run] [--yes] [--delete-data] [--workspace PATH]... [--json]`
+
+Remove Cymatix from this machine: list, ask, remove, check again. Knowledge
+stores, traces, vault exports and `cymatix.toml` are kept unless
+`--delete-data` is given. See [Uninstall](../SETUP.md#uninstall--cleanup).
+
+Exit codes: `0` done, `1` something is left, could not be checked, or you
+declined, `2` no terminal to ask on and no `--yes`.
+
 ### `cymatix plugins list`
 
 List the add-ons (plugins) found in the `cymatix.plugins` entry-point group

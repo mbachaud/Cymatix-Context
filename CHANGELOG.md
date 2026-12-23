@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Added: `cymatix uninstall` and `cymatix mcp remove`.** `uninstall` lists
+  what Cymatix put on the machine, asks, removes it, and checks again: chat MCP
+  entries and skills, processes, the login service, shortcuts, add-ons, the
+  account token, telemetry and launcher state. Knowledge stores, traces, vault
+  exports and `cymatix.toml` stay unless you pass `--delete-data` and type
+  `delete`. What a second install also uses is kept. It prints the command that
+  removes the package instead of running it. `mcp remove` only disconnects chat
+  hosts, and keeps the comments in Codex and Grok configs. `mcp install` now
+  notes each file it writes in `~/.cymatix/mcp_targets.json`, so a later
+  uninstall finds project-level configs.
+- **Fixed: the setup guide's uninstall steps could delete vault exports.** They
+  said deleting `~/.cymatix` loses no documents, but the default vault export
+  is `~/.cymatix/vault`.
+- **Fixed: store sizes in the launcher left out the `.tagidx` index.**
+
 - **Added: desktop plugins, and one-command setup for more AI apps.** The repo
   now carries plugin manifests for Claude Code, Codex / ChatGPT Desktop, Gemini
   CLI and Antigravity. `cymatix mcp install` also writes T3 Code, Grok Build,

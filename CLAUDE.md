@@ -26,6 +26,10 @@ python -m uvicorn cymatix_context._asgi:app --host 127.0.0.1 --port 11437
 
 Full CLI reference: `docs/clients/cli.md`.
 
+`cymatix uninstall [--dry-run] [--delete-data]` takes Cymatix off a machine and
+`cymatix mcp remove` disconnects chat hosts (`cymatix_context/lifecycle/`). On a
+machine with live lanes or stores, run `uninstall` only with `--dry-run`.
+
 Cross-host MCP and Agent Skill guidance: [`docs/clients/cymatix-context.md`](docs/clients/cymatix-context.md),
 with native guides for [Claude Code](docs/clients/claude-code.md),
 [Codex](docs/clients/codex.md), [Gemini CLI](docs/clients/gemini-cli.md),
@@ -57,7 +61,7 @@ The pipeline emits a **know/miss agent contract** on `/context/packet`: every re
 
 ## Package Structure (post-PR #90)
 
-After the repo restructure, `cymatix_context/` is organized into 17 sub-packages plus a handful of top-level orchestration modules. (The old `helix_context` alias package was removed in 0.8.5.)
+After the repo restructure, `cymatix_context/` is organized into 18 sub-packages plus a handful of top-level orchestration modules. (The old `helix_context` alias package was removed in 0.8.5.)
 
 | Package | Purpose |
 |---------|---------|
@@ -76,6 +80,7 @@ After the repo restructure, `cymatix_context/` is organized into 17 sub-packages
 | `telemetry/` | OTel metrics, histogram instrumentation |
 | `vault/` | Obsidian vault export (read-only diagnostic traces) |
 | `launcher/` | System-tray supervisor (backend + telemetry stack) |
+| `lifecycle/` | Uninstall: machine locations, MCP entry removal, process stop, footprint, final check |
 | `mcp/` | MCP tool surface for Claude Code, Codex, Gemini CLI, and Antigravity |
 | `integrations/` | ScoreRift bridge |
 

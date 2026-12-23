@@ -744,82 +744,51 @@ tracks adding it). Until that file lands, the canonical source is the
 
 ## Uninstall / cleanup
 
-A clean uninstall has three steps. Each step is independent — you may
-keep the Python package installed but delete the knowledge store, or vice versa.
-
-### 1. Remove the Python package
-
 ```bash
-pip uninstall cymatix-context
+cymatix uninstall --dry-run   # show what is here and what would happen; changes nothing
+cymatix uninstall             # show it, ask, then do it
 ```
 
-If you used an editable install (`pip install -e .`), this removes
-the `.egg-link` and console scripts (`cymatix`, `cymatix-launcher`,
-`cymatix-status`, `cymatix-vault`) but leaves the source tree intact.
+Run it from the folder you run Cymatix in, so it reads the same `cymatix.toml`.
+It stops Cymatix's processes and removes:
 
-### 2. Delete the per-user state directory
+- `cymatix-context` entries in chat hosts' MCP configs, with the skill files
+  and Antigravity plugin that `cymatix mcp` installed;
+- the login service (Linux, macOS) and the Desktop and Start Menu shortcuts;
+- add-ons, the account token in the OS keyring, telemetry programs and data;
+- the launcher's state in `~/.cymatix`.
 
-```bash
-# Linux / macOS
-rm -rf ~/.cymatix/
+Then it looks again, and exits 1 if anything is still there. Without `psutil`
+(part of the `launcher` extra) it only finds servers on the ports it knows. It
+says so, and then you should quit the tray and your chat apps first.
 
-# Windows (PowerShell)
-Remove-Item -Recurse -Force "$env:USERPROFILE\.cymatix"
-```
+**Kept:** knowledge stores, packet traces, vault exports, benchmark results,
+`cymatix.toml`, and any file it does not recognise. The default vault export is
+`~/.cymatix/vault`, so **do not delete `~/.cymatix` as a whole** if you use it.
 
-This directory holds the supervisor's PID files and Unix sockets, the
-tray's state JSON, the launcher's update-check cache, and any
-session-registry metadata. Deleting it forces a fresh launcher boot;
-no documents are lost (documents live in `genomes/`).
+**Left to you**, because it can't do it safely: the last line it prints removes
+the Python package (usually `pip uninstall cymatix-context`). A Windows service
+made with NSSM and a Docker telemetry stack are listed with their commands too.
 
-### 3. Delete the knowledge store(s)
+| Option | Effect |
+|---|---|
+| `--delete-data` | Also delete the listed stores, traces and default vault exports. Asks you to type `delete` |
+| `--yes` | Don't ask. With `--delete-data`, this deletes data without a question |
+| `--workspace PATH` | Also check that project's MCP configs. Needed for projects set up with 0.14.2 or earlier (repeatable) |
+| `--json` | Machine-readable output, with `--dry-run` or `--yes` |
 
-```bash
-# All genomes
-rm -rf genomes/
+**More than one install.** If the desktop app or another Python environment
+with Cymatix is found, everything both use is kept until you remove the last
+one. An environment that is not running and has no chat entry can't be found.
 
-# Specific shard only
-rm -rf genomes/main/
-```
+**Stores in other folders** are not listed. They are SQLite `.db` files with
+sidecars named after them (`-wal`, `-shm`, `.tagidx`, `.tantivy`,
+`.cymatix.json`). Back them up before you delete them.
 
-KnowledgeStores are SQLite `.db` files (plus their `-wal` and `-shm`
-companions). They are durable data — back them up before deleting if
-you might need them again.
+**To disconnect chat apps only**, use `cymatix mcp remove --all`, or
+`--host NAME` for one.
 
-### 4. Headroom cache (optional)
-
-If `[codec]` is installed, the headroom proxy caches downloaded
-ModernBERT ONNX weights under:
-
-```bash
-# Linux / macOS
-rm -rf ~/.cache/headroom/
-
-# Windows
-Remove-Item -Recurse -Force "$env:LOCALAPPDATA\headroom"
-```
-
-(Path may differ — `headroom-ai` uses `platformdirs` for cache
-discovery. Check `python -c "import platformdirs;
-print(platformdirs.user_cache_dir('headroom'))"` for your platform's
-exact path.)
-
-### 5. Native observability sidecar binaries (optional)
-
-If you used `start-cymatix-tray.bat` and let it install the native OTel
-binaries:
-
-```bash
-# Linux / macOS
-rm -rf tools/native-otel/
-
-# Windows
-Remove-Item -Recurse -Force tools\native-otel
-```
-
-The launcher's first-run install lives there. Reinstall via
-`scripts/install-native-observability.ps1` (Windows) or
-`scripts/install-native-observability.sh` (Linux/macOS).
+**Not touched:** Headroom and its model cache, Ollama, Docker, NSSM and Python.
 
 ## Cross-links
 

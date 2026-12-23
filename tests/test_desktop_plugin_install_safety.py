@@ -37,7 +37,9 @@ def _run(action, tmp_path, *args):
 
 
 def _written(tmp_path):
-    return [p for base in ("ws", "home") for p in (tmp_path / base).rglob("*") if p.is_file()]
+    # ~/.cymatix/mcp_targets.json is Cymatix's own note of what it wrote.
+    return [p for base in ("ws", "home") for p in (tmp_path / base).rglob("*")
+            if p.is_file() and p.parent.name != ".cymatix"]
 
 
 # -- --with-skill checks the skill path before writing anything ---------------
