@@ -346,6 +346,10 @@ def _add_record(state: Path, row: Dict[str, str]) -> None:
     os.replace(tmp, dest)
 
 
+def digest(text: str) -> str:
+    return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
 def text_digest(path: Path) -> str:
     """Hash of a text file, ignoring line-ending style."""
     data = path.read_bytes().replace(b"\r\n", b"\n")

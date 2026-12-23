@@ -102,7 +102,8 @@ def real_roots() -> Roots:
         native_otel=observability_paths._repo_root() / "tools" / "native-otel",
         shortcut_dirs=shortcuts,
         desktop_app_dirs=_desktop_app_dirs(platform, home),
-        prefix=Path(sys.prefix),
+        # A frozen engine's sys.prefix is a folder below its program.
+        prefix=Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(sys.prefix),
         package_root=Path(cymatix_context.__file__).resolve().parent.parent,
         cwd=Path.cwd(),
         platform=platform,

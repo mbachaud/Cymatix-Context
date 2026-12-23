@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from ..sqlite_uri import sqlite_ro_uri
+from ..store_settings import store_companions
 
 log = logging.getLogger("cymatix.launcher.genome_registry")
 
@@ -91,25 +92,7 @@ def _dir_size_bytes(root: Path) -> int:
 def measure_sidecar_bytes(db_path: Path) -> int:
     """Sum disk bytes used by WAL/SHM files and sibling sidecars for *db_path*."""
     total = 0
-    parent = db_path.parent
-    name = db_path.name
-    stem = db_path.stem
-    # Direct SQLite / settings sidecar files.
-    for suffix in ("-wal", "-shm", ".cymatix.json", ".tag_index", ".tag_index.bin"):
-        cand = parent / f"{name}{suffix}"
-        try:
-            if cand.is_file():
-                total += cand.stat().st_size
-            elif cand.is_dir():
-                total += _dir_size_bytes(cand)
-        except OSError:
-            pass
-    # Sibling sidecar directories (e.g. Tantivy BM25 index).
-    for cand in (
-        parent / f"{name}.tantivy",
-        parent / f"{stem}.tantivy",
-        parent / f"{stem}_tantivy",
-    ):
+    for cand in store_companions(db_path):
         try:
             if cand.is_dir():
                 total += _dir_size_bytes(cand)

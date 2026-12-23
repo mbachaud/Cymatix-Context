@@ -52,4 +52,6 @@ def removal_command(kind: InstallKind, python: str) -> str:
         return f"pipx uninstall {_DIST}"
     if kind is InstallKind.UV_TOOL:
         return f"uv tool uninstall {_DIST}"
-    return f'"{python}" -m pip uninstall {_DIST}'
+    # PowerShell reads a leading quoted path as text, so quote only when needed.
+    program = f'"{python}"' if " " in python else python
+    return f"{program} -m pip uninstall {_DIST}"

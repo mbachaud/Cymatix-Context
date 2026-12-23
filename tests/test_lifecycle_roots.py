@@ -35,8 +35,10 @@ def test_malformed_or_plain_direct_url_is_pip(tmp_path, direct_url):
 
 
 def test_removal_commands():
-    assert removal_command(InstallKind.PIP, "/v/python") == '"/v/python" -m pip uninstall cymatix-context'
-    assert removal_command(InstallKind.EDITABLE, "/v/python") == '"/v/python" -m pip uninstall cymatix-context'
+    # PowerShell reads a leading quoted path as text, so quote only when needed.
+    assert removal_command(InstallKind.PIP, "/v/python") == "/v/python -m pip uninstall cymatix-context"
+    assert removal_command(InstallKind.EDITABLE, "/v/python") == "/v/python -m pip uninstall cymatix-context"
+    assert removal_command(InstallKind.PIP, "/a b/python") == '"/a b/python" -m pip uninstall cymatix-context'
     assert removal_command(InstallKind.PIPX, "x") == "pipx uninstall cymatix-context"
     assert removal_command(InstallKind.UV_TOOL, "x") == "uv tool uninstall cymatix-context"
     assert "app settings" in removal_command(InstallKind.DESKTOP, "x")

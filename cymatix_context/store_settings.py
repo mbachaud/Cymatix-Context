@@ -28,6 +28,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,6 +97,28 @@ def sidecar_path(db_path: Union[str, Path]) -> Optional[Path]:
         return None
     p = Path(db_path)
     return p.with_name(p.name + SIDECAR_SUFFIX)
+
+
+# Files and folders Cymatix writes for one store: SQLite's own, the settings
+# sidecar, and the native search indexes (older names included).
+_COMPANION_SUFFIXES = ("-wal", "-shm", "-journal", SIDECAR_SUFFIX,
+                       ".tagidx", ".tantivy", ".tag_index", ".tag_index.bin")
+# An index being swapped in or out when its process died leaves one of these.
+_COMPANION_LEFTOVER = re.compile(r"\.(tagidx|tantivy)\.(tmp|old)-[0-9-]+")
+
+
+def store_companions(db_path: Path) -> List[Path]:
+    """The existing files and folders that belong to the store at *db_path*."""
+    db_path = Path(db_path)
+    exact = {db_path.name + suffix for suffix in _COMPANION_SUFFIXES}
+    exact |= {f"{db_path.stem}.tantivy", f"{db_path.stem}_tantivy"}
+    try:
+        names = sorted(os.listdir(db_path.parent))
+    except OSError:
+        return []
+    return [db_path.parent / name for name in names
+            if name in exact or (name.startswith(db_path.name)
+                                 and _COMPANION_LEFTOVER.fullmatch(name[len(db_path.name):]))]
 
 
 def load_settings(db_path: Union[str, Path]) -> StoreSettings:
