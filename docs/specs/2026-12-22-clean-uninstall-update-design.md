@@ -1,6 +1,6 @@
 # Clean uninstall and update: design
 
-**Status:** proposed, awaiting approval. Nothing here is built.
+**Status:** approved by Max 2026-12-22. Nothing here is built yet.
 **Date:** 2026-12-22. Read against `beta` at `d285c8b5`.
 **Author note:** drafted by Claude from the code and a conversation with Max.
 Items marked **[verify]** are expectations that no one has tested yet.
