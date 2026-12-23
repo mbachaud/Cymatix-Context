@@ -29,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from . import clock
 from .request_scoped import own_last
 from .accel import extract_query_signals, estimate_tokens
 from .codons import CodonChunker, CodonEncoder
@@ -1381,7 +1382,7 @@ class CymatixContextManager:
         self._consolidation_threshold = 10  # auto-consolidate every N learns
 
         # Compaction timer
-        self._last_compact = time.time()
+        self._last_compact = clock.now()
 
     # -- Ingest: add new content to the knowledge store -------------------------
 
@@ -3602,7 +3603,7 @@ class CymatixContextManager:
             and not ignore_delivered
         )
         _prior_deliveries: Dict[str, Tuple[float, Optional[str], Optional[str]]] = {}
-        _now_ts = time.time()
+        _now_ts = clock.now()
         if session_on:
             # Perf slice 1 (W0.2): this lookup is one SQL round trip per
             # candidate on the write connection — a campaign-flagged blind
@@ -4349,7 +4350,7 @@ class CymatixContextManager:
     # -- Internal: compaction ------------------------------------------
 
     def _maybe_compact(self) -> None:
-        now = time.time()
+        now = clock.now()
         if now - self._last_compact > self.config.genome.compact_interval:
             self.genome.refresh()  # See changes from external writers
             self.genome.compact()

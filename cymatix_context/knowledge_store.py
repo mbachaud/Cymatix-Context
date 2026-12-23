@@ -30,6 +30,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from . import clock
 from .request_scoped import LastQueryValue, own_last
 from .serialized_conn import CommitCountingConnection, SerializedConnection
 from .accel import (
@@ -1460,7 +1461,7 @@ class KnowledgeStore:
         2026-10-07 compaction-recall determinism diff). The TTL now only
         bounds how long other processes' writes go unseen.
         """
-        now = time.time()
+        now = clock.now()
         # Check the timestamp, not the value: a legitimately empty knowledge store
         # (count = 0) would otherwise never get cached and every call
         # would re-hit SQLite. _corpus_size_ts is initialized to 0.0 in
@@ -1915,7 +1916,7 @@ class KnowledgeStore:
         last_verified_at = (
             gene.last_verified_at
             if gene.last_verified_at is not None
-            else (observed_at if observed_at is not None else time.time())
+            else (observed_at if observed_at is not None else clock.now())
         )
 
         # Bug bash 2026-07-18: the write connection is shared across threads
@@ -2017,7 +2018,7 @@ class KnowledgeStore:
                         gene.supersedes,
                         json_dumps(gene.key_values) if gene.key_values else None,
                         tier,
-                        time.time(),  # last_seen: always stamp current epoch on every upsert
+                        clock.now(),  # last_seen: always stamp current epoch on every upsert
                     ),
                 )
                 # Invalidate parse cache for this document's promoter/epigenetics
@@ -2289,8 +2290,7 @@ class KnowledgeStore:
         if scope_ids is not None and not scope_ids:
             return None
 
-        import time as _time
-        now = _time.time()
+        now = clock.now()
         recency_window = 48 * 3600  # 48 hours in seconds
 
         gene_ids = list(gene_scores.keys()) if scope_ids is None else list(scope_ids)
@@ -5266,7 +5266,7 @@ class KnowledgeStore:
         # parse/dump inside is pure CPU (mirrors upsert_doc).
         with self._write_lock:
             cur = self.conn.cursor()
-            now = time.time()
+            now = clock.now()
 
             # Batch fetch all signals in one query
             placeholders = ",".join("?" * len(gene_ids))
@@ -5886,7 +5886,7 @@ class KnowledgeStore:
                 "INSERT INTO health_log (timestamp, query, ellipticity, coverage, "
                 "density, freshness, genes_expressed, genes_available, status) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (time.time(), query, ellipticity, coverage, density, freshness,
+                (clock.now(), query, ellipticity, coverage, density, freshness,
                  genes_expressed, genes_available, status),
             )
             self.conn.commit()

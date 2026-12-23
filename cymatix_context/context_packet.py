@@ -14,6 +14,7 @@ from pathlib import PurePath
 from types import SimpleNamespace
 from typing import Optional
 
+from . import clock
 from .request_scoped import own_last
 from .accel import extract_query_signals
 from .exceptions import PromoterMismatch
@@ -586,8 +587,7 @@ def build_context_packet(
 
     now_ts = float(now_ts) if now_ts is not None else 0.0
     if now_ts <= 0.0:
-        import time
-        now_ts = time.time()
+        now_ts = clock.now()
 
     # Issue #350 (W1.6b): _query_genes captures (score_map,
     # tier_contributions) atomically under _last_query_scores_lock right

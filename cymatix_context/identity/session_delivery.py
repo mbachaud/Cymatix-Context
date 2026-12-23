@@ -41,10 +41,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import sqlite3
-import time
 from typing import List, Optional, Tuple
 
-log = logging.getLogger("cymatix.session_delivery")
+from .. import clock
+
+log =logging.getLogger("cymatix.session_delivery")
 
 
 # ── Schema ────────────────────────────────────────────────────────────
@@ -110,7 +111,7 @@ def log_delivery(
     that don't have (e.g.) the cwola retrieval_id can still log.
     """
     if ts is None:
-        ts = time.time()
+        ts = clock.now()
     cur = conn.execute(
         "INSERT INTO session_delivery_log "
         "(session_id, gene_id, retrieval_id, delivered_at, content_hash, mode) "

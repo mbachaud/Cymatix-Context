@@ -27,6 +27,7 @@ from .helpers import (
     _forward_and_replicate,
     run_store_call,
 )
+from .. import clock
 from ..request_scoped import own_last
 from ..schemas import KnowBlock, MissBlock
 from ..telemetry import trace_chunks as _trace_chunks
@@ -221,7 +222,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         ]
 
     def _emit_trace(request: Request, *, packet_id, traceparent, query, session_id,
-                    chunks_fn, kmblock, t0, pipeline_request_id=None,
+                    chunks_fn, kmblock, t0, t_wall, pipeline_request_id=None,
                     window=None) -> None:
         """Record the packet event; never raises into the request."""
         import time as _time
@@ -243,7 +244,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 packet_id=packet_id, pipeline_request_id=pipeline_request_id,
                 session_id=session_id, query=str(query), chunks=chunks_fn(),
                 verdict=_verdict_of(kmblock),
-                timing_ms={"total": round((_time.time() - t0) * 1000, 1)},
+                timing_ms={"total": round((_time.time() - t_wall) * 1000, 1)},
                 traceparent=traceparent, ts=t0,
             )
         except Exception:
@@ -252,8 +253,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
     @app.post("/context")
     async def context_endpoint(request: Request, fastapi_response: Response):
         import time as _time
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
         packet_id, traceparent = _begin_packet(request, fastapi_response)
 
         data = await request.json()
@@ -378,7 +380,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 request, packet_id=packet_id, traceparent=traceparent,
                 query=query, session_id=cwola_session_id,
                 chunks_fn=lambda: _packet_chunks(packet),
-                kmblock=packet.know or packet.miss, t0=t0,
+                kmblock=packet.know or packet.miss, t0=t0, t_wall=t_wall,
             )
             return payload
 
@@ -450,7 +452,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 window.metadata["retrieval_profile"] = profile.name
 
         health = window.context_health
-        latency_ms = round((_time.time() - t0) * 1000, 1)
+        latency_ms = round((_time.time() - t_wall) * 1000, 1)
 
         # Stage 6: machine-tagged know/miss block
         try:
@@ -734,7 +736,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                             top_gene_id=top_gene,
                             ts=t0,
                         )
-                        cwola.sweep_buckets(cymatix.genome.conn, now=_time.time())
+                        cwola.sweep_buckets(cymatix.genome.conn, now=clock.now())
 
                 await run_store_call(_log_label)
         except Exception:
@@ -755,7 +757,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             )
             agent_label = _resolve_caller_agent(request, data)
             context_latency_histogram().record(
-                _time.time() - t0,
+                _time.time() - t_wall,
                 {
                     "health": health.status,
                     "budget_tier": window.metadata.get("budget_tier", "broad"),
@@ -773,7 +775,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         _emit_trace(
             request, packet_id=packet_id, traceparent=traceparent,
             query=query, session_id=cwola_session_id,
-            chunks_fn=lambda: _window_chunks(window), kmblock=kmblock, t0=t0,
+            chunks_fn=lambda: _window_chunks(window), kmblock=kmblock, t0=t0, t_wall=t_wall,
             pipeline_request_id=(window.metadata or {}).get("pipeline_request_id"),
             window=window,
         )
@@ -784,8 +786,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         """Freshness-labeled evidence packet for agent-safe actions."""
         import time as _time
 
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
         packet_id, traceparent = _begin_packet(request, fastapi_response)
 
         data = await request.json()
@@ -878,7 +881,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             request, packet_id=packet_id, traceparent=traceparent,
             query=query, session_id=_pkt_sid,
             chunks_fn=lambda: _packet_chunks(packet),
-            kmblock=packet.know or packet.miss, t0=t0,
+            kmblock=packet.know or packet.miss, t0=t0, t_wall=t_wall,
         )
 
         # PLR query-confidence head
@@ -917,8 +920,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         """Just the refresh-before-action plan for an agent-safe task."""
         import time as _time
 
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
 
         data = await request.json()
         query = data.get("query", "")
@@ -979,8 +983,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         """Navigation-first retrieval payload with tier scores, not content."""
         import time as _time
 
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
 
         data = await request.json()
         query = data.get("query", "")
@@ -1224,7 +1229,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         else:
             response_hint = "No filtering or truncation applied."
 
-        latency_ms = round((_time.time() - t0) * 1000, 1)
+        latency_ms = round((_time.time() - t_wall) * 1000, 1)
         return {
             "mode": "fingerprint",
             "profile": profile,
