@@ -992,6 +992,39 @@ def test_cross_shard_coactivation_surfaces_linked_gold(coactivation_setup):
         router.close()
 
 
+def test_cross_shard_coactivation_follows_party_rule(coactivation_setup):
+    """A linked doc in another shard is returned to its owner, to nobody
+    else, and to everyone while it has no owner."""
+    readme_id = coactivation_setup["readme_id"]
+
+    def _surfaced(party):
+        router = ShardRouter(coactivation_setup["main_path"])
+        try:
+            docs = router.query_genes(
+                domains=["widget"], entities=["render"], max_genes=8, party_id=party)
+            assert coactivation_setup["impl_id"] in {g.gene_id for g in docs}
+            in_docs = readme_id in {g.gene_id for g in docs}
+            assert (readme_id in router.last_query_scores) == in_docs
+            return in_docs
+        finally:
+            router.close()
+
+    assert _surfaced("stranger")  # unowned
+
+    shard = Genome(coactivation_setup["shard_b_path"])
+    shard.conn.execute(
+        "INSERT INTO parties(party_id, display_name, created_at) VALUES ('party-b', 'B', 1)")
+    shard.conn.execute(
+        "INSERT INTO gene_attribution(gene_id, party_id, authored_at) VALUES (?, 'party-b', 1)",
+        (readme_id,))
+    shard.conn.commit()
+    shard.close()
+
+    assert not _surfaced("stranger")
+    assert _surfaced("party-b")
+    assert _surfaced(None)
+
+
 def test_cross_shard_coactivation_scores_linked_doc_at_boost(coactivation_setup):
     """A doc pulled in purely by co-activation is scored at
     COACT_LINK_BOOST × the source doc's corrected score.
