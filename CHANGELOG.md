@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Security fix: linked documents could cross parties.** A search for one
+  party skips documents another party owns, but documents added afterwards
+  because a hit links to them were not checked. A shared or unowned document
+  that linked to another party's document returned that document too. This
+  covered co-activation links, entity-graph and symbol links, links between
+  shards, and two options that are off by default (`[retrieval] sr_enabled` and
+  `CYMATIX_LAYERED_FINGERPRINTS`). Linked documents now come back only if they
+  belong to the asking party or to nobody. Searches without a party are
+  unchanged.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable

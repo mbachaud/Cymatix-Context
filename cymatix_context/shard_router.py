@@ -1288,6 +1288,7 @@ class ShardRouter:
                 merged_tier=merged_tier,
                 limit=limit,
                 query_scope=query_scope,
+                party_id=party_id,
             )
         except Exception:
             log.warning(
@@ -1348,6 +1349,7 @@ class ShardRouter:
         merged_tier: Dict[str, Dict[str, float]],
         limit: int,
         query_scope: Any = None,
+        party_id: Optional[str] = None,
     ) -> List[str]:
         """Pull 1-hop harmonic-link neighbours from across shards.
 
@@ -1483,7 +1485,16 @@ class ShardRouter:
                     shard_name, exc_info=True,
                 )
                 continue
+            # Docs in ``merged`` passed their shard's party filter; the rest
+            # are read by id, so apply the same rule here. An error reaches
+            # the caller, which keeps the un-expanded result.
+            visible = (
+                None if party_id is None
+                else shard._party_visible_ids(shard.read_conn.cursor(), gids, party_id)
+            )
             for gid in gids:
+                if visible is not None and gid not in visible and gid not in merged:
+                    continue
                 if gid in merged:
                     # Already materialised by the main fan-out — still
                     # eligible to be re-ranked in via its linked score.
