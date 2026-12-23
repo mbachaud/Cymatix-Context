@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags};
@@ -97,7 +97,7 @@ pub struct Store {
     cache_size: i64,
     mmap_size: i64,
     idle: Mutex<Vec<Pooled>>,
-    sidecars: SidecarState,
+    sidecars: Arc<SidecarState>,
 }
 
 impl Store {
@@ -114,13 +114,13 @@ impl Store {
             cache_size: config.sqlite_memory.cache_size,
             mmap_size: config.sqlite_memory.mmap_size,
             idle: Mutex::default(),
-            sidecars: SidecarState::default(),
+            sidecars: Arc::default(),
         };
         let reader = store.reader().map_err(|e| failed(e.to_string()))?;
         if !reader.features.has_table("genes") {
             return Err(failed("it has no genes table".into()));
         }
-        sidecars::prepare(&reader, config)?;
+        sidecars::prepare(&reader)?;
         drop(reader);
         Ok(store)
     }
@@ -186,7 +186,7 @@ impl Reader<'_> {
         &self.store.path
     }
 
-    pub(crate) fn sidecar_state(&self) -> &SidecarState {
+    pub(crate) fn sidecar_state(&self) -> &Arc<SidecarState> {
         &self.store.sidecars
     }
 

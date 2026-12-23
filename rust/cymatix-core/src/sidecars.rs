@@ -9,9 +9,10 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::config::Config;
 use crate::kernels::bm25::{self, Boosts, Overlay, OverlayDoc};
@@ -47,6 +48,8 @@ const TAGIDX_TRIGGERS: [&str; 6] = [
 #[derive(Default)]
 pub struct SidecarState {
     tags: Mutex<Option<TagSnapshot>>,
+    /// A new snapshot is being taken.
+    is_looking: AtomicBool,
     text: Mutex<TextState>,
 }
 
@@ -73,10 +76,13 @@ fn beside(store: &Path, suffix: &str) -> String {
     format!("{}{suffix}", store.display())
 }
 
-/// Checks the tag index once when the store opens, so the first request does
-/// not pay for it.
-pub(crate) fn prepare(reader: &Reader<'_>, config: &Config) -> Result<(), StoreError> {
-    tag_index(reader, config).map(|_| ())
+/// Looks at the tags once when the store opens, so no request waits for it.
+pub(crate) fn prepare(reader: &Reader<'_>) -> Result<(), StoreError> {
+    if let Some(key) = tag_key(reader)? {
+        let snapshot = TagSnapshot::take(reader.connection(), key)?;
+        *lock(&reader.sidecar_state().tags) = Some(snapshot);
+    }
+    Ok(())
 }
 
 /// Whether this request would read the tag index and the full-text index.
@@ -94,9 +100,96 @@ pub fn status(reader: &Reader<'_>, config: &Config) -> Result<(bool, bool), Stor
 struct TagSnapshot {
     /// `PRAGMA schema_version`, `tag_clean_gen.n`
     key: (i64, i64),
-    /// Compacted documents, which the index holds and no search may return.
-    /// `None`: the index cannot replace the checks SQL makes.
+    /// Compacted documents, which have tags but which no search may return.
+    /// `None`: every match has to be checked.
     excluded: Option<Arc<Vec<String>>>,
+    /// Changes to tags are noticed, so the index can be trusted.
+    is_tracked: bool,
+}
+
+impl TagSnapshot {
+    fn take(conn: &Connection, key: (i64, i64)) -> rusqlite::Result<Self> {
+        let triggers: HashSet<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let has = |names: &[&str]| names.iter().all(|name| triggers.contains(*name));
+        let excluded = match has(&TAG_COUNTER_TRIGGERS) {
+            true => excluded_documents(conn)?.map(Arc::new),
+            false => None,
+        };
+        Ok(Self {
+            key,
+            excluded,
+            is_tracked: has(&TAGIDX_TRIGGERS),
+        })
+    }
+}
+
+/// Moves with every write that could change a snapshot. `None` for a store
+/// that does not count them.
+fn tag_key(reader: &Reader<'_>) -> Result<Option<(i64, i64)>, StoreError> {
+    if !reader.features().has_table("tag_clean_gen") {
+        return Ok(None);
+    }
+    Ok(read_tag_key(reader.connection())?)
+}
+
+fn read_tag_key(conn: &Connection) -> rusqlite::Result<Option<(i64, i64)>> {
+    let counter = conn
+        .prepare_cached("SELECT n FROM tag_clean_gen WHERE id = 0")?
+        .query_row([], |r| r.get(0))
+        .optional()?;
+    let schema = conn
+        .prepare_cached("PRAGMA schema_version")?
+        .query_row([], |r| r.get(0))?;
+    Ok(counter.map(|counter| (schema, counter)))
+}
+
+/// The snapshot, if it describes the state this request sees. If not, a new
+/// one is taken in the background: that can take seconds.
+fn tag_snapshot(reader: &Reader<'_>) -> Result<Option<TagSnapshot>, StoreError> {
+    let Some(key) = tag_key(reader)? else {
+        return Ok(None);
+    };
+    let state = reader.sidecar_state();
+    let known = lock(&state.tags).clone();
+    if let Some(snapshot) = known.filter(|snapshot| snapshot.key == key) {
+        return Ok(Some(snapshot));
+    }
+    if !state.is_looking.swap(true, Ordering::AcqRel) {
+        let (path, shared) = (reader.store_path().to_path_buf(), state.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = look_again(&path, &shared) {
+                log::warn!("could not look at the tags again: {e}");
+            }
+            shared.is_looking.store(false, Ordering::Release);
+        });
+    }
+    Ok(None)
+}
+
+fn look_again(path: &Path, state: &SidecarState) -> rusqlite::Result<()> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    conn.execute_batch("BEGIN")?;
+    if let Some(key) = read_tag_key(&conn)? {
+        let snapshot = TagSnapshot::take(&conn, key)?;
+        *lock(&state.tags) = Some(snapshot);
+    }
+    Ok(())
+}
+
+/// The compacted documents, when leaving them out is the only check a tag
+/// match needs.
+pub(crate) fn unchecked(reader: &Reader<'_>) -> Result<Option<Arc<Vec<String>>>, StoreError> {
+    Ok(tag_snapshot(reader)?.and_then(|snapshot| snapshot.excluded))
+}
+
+/// Whether tag matches need no check right now.
+pub fn is_unchanged(reader: &Reader<'_>) -> Result<bool, StoreError> {
+    Ok(unchecked(reader)?.is_some())
 }
 
 pub struct TagIndex {
@@ -110,38 +203,12 @@ pub fn tag_index(reader: &Reader<'_>, config: &Config) -> Result<Option<TagIndex
     if !config.sidecars.tagidx || !Path::new(&path).is_file() {
         return Ok(None);
     }
-    let conn = reader.connection();
     let (gen, dirty) = tagidx_state(reader)?;
-    let counter: Option<i64> = if reader.features().has_table("tag_clean_gen") {
-        conn.prepare_cached("SELECT n FROM tag_clean_gen WHERE id = 0")?
-            .query_row([], |r| r.get(0))
-            .optional()?
-    } else {
-        None
-    };
-    let Some(counter) = counter.filter(|_| gen > 0 && !dirty) else {
+    if gen <= 0 || dirty {
         return Ok(None);
-    };
-    let schema = conn
-        .prepare_cached("PRAGMA schema_version")?
-        .query_row([], |r| r.get(0))?;
-    let key = (schema, counter);
-
-    let state = &reader.sidecar_state().tags;
-    let known = lock(state).clone().filter(|snapshot| snapshot.key == key);
-    let snapshot = match known {
-        Some(snapshot) => snapshot,
-        None => {
-            // Two requests may both do this; they get the same result.
-            let snapshot = TagSnapshot {
-                key,
-                excluded: excluded_documents(conn)?.map(Arc::new),
-            };
-            *lock(state) = Some(snapshot.clone());
-            snapshot
-        }
-    };
-    let Some(excluded) = snapshot.excluded else {
+    }
+    let snapshot = tag_snapshot(reader)?.filter(|snapshot| snapshot.is_tracked);
+    let Some(excluded) = snapshot.and_then(|snapshot| snapshot.excluded) else {
         return Ok(None);
     };
     match tagidx::get(&path, gen) {
@@ -153,18 +220,9 @@ pub fn tag_index(reader: &Reader<'_>, config: &Config) -> Result<Option<TagIndex
     }
 }
 
-/// The compacted documents, or `None` when the index and SQL could disagree:
-/// a trigger is missing, there are too many of them, or a tag belongs to a
-/// document that is not there.
+/// The compacted documents, or `None` when there are too many, or a tag
+/// belongs to a document that is not there.
 fn excluded_documents(conn: &Connection) -> rusqlite::Result<Option<Vec<String>>> {
-    let triggers: HashSet<String> = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut needed = TAG_COUNTER_TRIGGERS.iter().chain(&TAGIDX_TRIGGERS);
-    if !needed.all(|name| triggers.contains(*name)) {
-        return Ok(None);
-    }
     let excluded: Vec<String> = conn
         .prepare(
             "SELECT gene_id FROM genes WHERE chromatin IS NULL OR chromatin >= 2 \

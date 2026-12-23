@@ -307,3 +307,86 @@ fn a_large_pool_is_not_copied_and_answers_the_same() {
     }
     assert!(linked >= 2, "{linked}");
 }
+
+/// A store that nobody changed needs no check of every match, and one scan
+/// serves both tag searches. The result has to be that of the checked search.
+#[test]
+fn an_unchanged_store_is_searched_the_same_without_checks() {
+    let config = config();
+    let dir = TempDir::new("clean");
+    let clean = dir.copy_fixture("store");
+    Connection::open(&clean)
+        .unwrap()
+        .execute_batch(
+            "UPDATE genes SET chromatin = 2 WHERE rowid % 9 = 0;
+             INSERT INTO promoter_index SELECT gene_id, 'x', 'cach' FROM genes WHERE rowid % 5 = 0;
+             INSERT INTO promoter_index SELECT gene_id, 'x', 'cache' FROM genes WHERE rowid % 4 = 0;
+             INSERT INTO promoter_index SELECT gene_id, 'x', 'caches' FROM genes WHERE rowid % 3 = 0;",
+        )
+        .unwrap();
+    let checked = dir.path("checked.db");
+    std::fs::copy(&clean, &checked).unwrap();
+    // Without this counter nobody knows whether the store changed.
+    Connection::open(&checked)
+        .unwrap()
+        .execute_batch("DROP TRIGGER trg_tag_gen_genes_ins")
+        .unwrap();
+    let open = |path| Store::open(path, &config).unwrap();
+    let (clean, checked) = (open(&clean), open(&checked));
+    let is_clean =
+        |store: &Store| cymatix_core::sidecars::is_unchanged(&store.reader().unwrap()).unwrap();
+    assert!(is_clean(&clean) && !is_clean(&checked));
+    for query in [
+        "cache eviction policy",
+        "caching caches and the cach",
+        "retry_after token session login",
+        "zzzz",
+        "port 8080 of the gateway",
+    ] {
+        let (_, want) = search(&checked, &config, query);
+        let (_, got) = search(&clean, &config, query);
+        assert_eq!(want, got, "{query}");
+    }
+}
+
+#[test]
+fn a_changed_store_is_checked_until_it_was_looked_at_again() {
+    let config = config();
+    let dir = TempDir::new("moved");
+    let path = dir.copy_fixture("store");
+    let store = Store::open(&path, &config).unwrap();
+    let query = "cache eviction policy";
+    let (_, before) = search(&store, &config, query);
+    let gone = ids(&before, "tier.tag_exact")[0].clone();
+    // A tag without its document, which only the check can see.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(&format!(
+            "DELETE FROM genes WHERE gene_id = '{gone}';
+             UPDATE genes SET chromatin = 2 WHERE gene_id = '{}';",
+            ids(&before, "tier.tag_exact")[1]
+        ))
+        .unwrap();
+    for _ in 0..50 {
+        let (_, after) = search(&store, &config, query);
+        let found = ids(&after, "tier.tag_exact");
+        assert!(!found.contains(&gone));
+        assert_eq!(found.len() + 2, ids(&before, "tier.tag_exact").len());
+    }
+
+    // Repaired: after a while the check is skipped again.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(&format!(
+            "DELETE FROM promoter_index WHERE gene_id = '{gone}'"
+        ))
+        .unwrap();
+    let is_clean = || cymatix_core::sidecars::is_unchanged(&store.reader().unwrap()).unwrap();
+    let wait = std::time::Instant::now();
+    while !is_clean() {
+        assert!(wait.elapsed().as_secs() < 20, "never looked at again");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (_, after) = search(&store, &config, query);
+    assert!(!ids(&after, "tier.tag_exact").contains(&gone));
+}

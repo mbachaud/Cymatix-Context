@@ -9,8 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
-use rusqlite::types::Value as Sql;
+use rusqlite::types::{Value as Sql, ValueRef};
 use rusqlite::{params_from_iter, OptionalExtension};
+use rustc_hash::FxBuildHasher;
 
 use crate::config::Config;
 use crate::dump::StageDump;
@@ -145,6 +146,20 @@ struct TagTiers {
     prefix: Tier,
     /// Rare tags.
     rare: Tier,
+    /// How many documents the first two found together.
+    count: usize,
+}
+
+impl TagTiers {
+    fn new((exact, rare): (Tier, Tier), prefix: Tier) -> Self {
+        let count = union_len_tiers(&[exact.clone(), prefix.clone()]);
+        Self {
+            exact,
+            prefix,
+            rare,
+            count,
+        }
+    }
 }
 
 impl Pool {
@@ -283,8 +298,7 @@ fn worth_copying(
     let hits = text?.hits.iter().chain(&pool.shortlist).flatten();
     let ids: IndexSet<&String> = pool.scores.keys().chain(hits.map(|(id, _)| id)).collect();
     // The links of a small pool are looked up, and that needs all of it.
-    let found = union_len_tiers(&[tags.exact.clone(), tags.prefix.clone()]);
-    let is_large = 2 * found > SQLITE_VARIABLE_LIMIT && found + ids.len() <= corpus;
+    let is_large = 2 * tags.count > SQLITE_VARIABLE_LIMIT && tags.count + ids.len() <= corpus;
     is_large.then(|| ids.into_iter().cloned().collect())
 }
 
@@ -314,20 +328,8 @@ pub fn run_tiers(
         pool.fuse("filename_anchor", pairs, weight, dump.as_deref_mut())?;
     }
 
-    // The index holds no parties, so with a party filter SQL has to answer.
-    let index = if party.filters {
-        None
-    } else {
-        sidecars::tag_index(reader, config)?
-    };
     let corpus = reader.corpus_size()?.max(100) as usize;
-    let (exact, rare) = exact_tags(reader, terms, config, party, index.as_ref(), corpus)?;
-    let prefix = prefix_tags(reader, terms, config, party, index.as_ref())?;
-    let tags = TagTiers {
-        exact,
-        prefix,
-        rare,
-    };
+    let tags = tag_tiers(reader, terms, config, party, corpus)?;
     let mut text = None;
     if reader.features().has_table("genes_fts") && !terms.text.is_empty() {
         // Text that is not a valid full-text query leaves this tier out.
@@ -451,6 +453,143 @@ fn filename_hits(
 }
 
 // -- Tags -------------------------------------------------------------------
+
+/// Searches the tags the fastest way the store allows; all give the same.
+fn tag_tiers(
+    reader: &Reader<'_>,
+    terms: &QueryTerms,
+    config: &Config,
+    party: &PartyScope,
+    corpus: usize,
+) -> Result<TagTiers, StoreError> {
+    // Neither shortcut knows about parties.
+    if !party.filters {
+        let index = sidecars::tag_index(reader, config)?;
+        if index.is_none() && terms.tags.iter().all(|t| *t == pytext::lower(t)) {
+            if let Some(excluded) = sidecars::unchecked(reader)? {
+                return scan_tags(reader, terms, config, &excluded, corpus);
+            }
+        }
+        if let Some(index) = &index {
+            return Ok(TagTiers::new(
+                exact_tags(reader, terms, config, party, Some(index), corpus)?,
+                prefix_tags(reader, terms, config, party, Some(index))?,
+            ));
+        }
+    }
+    Ok(TagTiers::new(
+        exact_tags(reader, terms, config, party, None, corpus)?,
+        prefix_tags(reader, terms, config, party, None)?,
+    ))
+}
+
+/// Both tag searches in one pass over the tags that start with a term: the
+/// term itself is the first of them. Only for a store whose tags all belong
+/// to documents that may be found, but for the `excluded`.
+fn scan_tags(
+    reader: &Reader<'_>,
+    terms: &QueryTerms,
+    config: &Config,
+    excluded: &[String],
+    corpus: usize,
+) -> Result<TagTiers, StoreError> {
+    let r = &config.retrieval;
+    let mut unique: Vec<&str> = terms.tags.iter().map(String::as_str).collect();
+    unique.sort_unstable();
+    unique.dedup();
+    let asked: Vec<usize> = terms
+        .tags
+        .iter()
+        .map(|t| unique.binary_search(&t.as_str()).expect("made from these"))
+        .collect();
+    // A term asked for twice counts twice, as in SQL.
+    let mut times = vec![0u32; unique.len()];
+    asked.iter().for_each(|term| times[*term] += 1);
+
+    // Documents get numbers as they are met, and then by the order of their ids.
+    let mut met: IndexSet<String, FxBuildHasher> = IndexSet::default();
+    let mut matches: Vec<u32> = Vec::new();
+    let mut postings: Vec<Vec<u32>> = vec![Vec::new(); unique.len()];
+    let mut statement = reader.connection().prepare_cached(
+        "SELECT tag_value, gene_id FROM promoter_index WHERE tag_value >= ? AND tag_value < ?",
+    )?;
+    for (term, tag) in unique.iter().enumerate() {
+        let (low, high) = prefix_range(tag);
+        let mut rows = statement.query([low, high])?;
+        while let Some(row) = rows.next()? {
+            let ValueRef::Text(id) = row.get_ref(1)? else {
+                continue;
+            };
+            let id = std::str::from_utf8(id).map_err(rusqlite::Error::Utf8Error)?;
+            let number = met.get_index_of(id).unwrap_or_else(|| {
+                matches.push(0);
+                met.insert_full(id.to_string()).0
+            });
+            matches[number] += times[term];
+            if row.get_ref(0)? == ValueRef::Text(tag.as_bytes()) {
+                postings[term].push(number as u32);
+            }
+        }
+    }
+
+    let mut ids: Vec<(String, u32)> = met.into_iter().zip(0..).collect();
+    ids.sort_unstable();
+    let mut place = vec![0u32; ids.len()];
+    let mut in_order = Vec::with_capacity(ids.len());
+    for (at, (_, number)) in ids.iter().enumerate() {
+        place[*number as usize] = at as u32;
+        in_order.push(matches[*number as usize]);
+    }
+    let ids: Vec<String> = ids.into_iter().map(|(id, _)| id).collect();
+    let mut valid = vec![true; ids.len()];
+    for id in excluded {
+        if let Ok(at) = ids.binary_search(id) {
+            valid[at] = false;
+        }
+    }
+    let mut common = Vec::with_capacity(unique.len());
+    for documents in &mut postings {
+        documents.iter_mut().for_each(|d| *d = place[*d as usize]);
+        documents.sort_unstable();
+        common.push(documents.chunk_by(|a, b| a == b).count());
+    }
+    let numbers: Vec<u32> = (0..ids.len() as u32).collect();
+    let (exact, rare) = tags::score_exact_and_lex(
+        &valid,
+        &numbers,
+        &postings,
+        &common,
+        &asked,
+        unique.len(),
+        ids.len(),
+        0,
+        r.tag_exact_weight,
+        r.lex_anchor_weight,
+        corpus,
+        false,
+        0.0,
+    );
+    let prefix = numbers
+        .iter()
+        .zip(in_order)
+        .filter(|(n, _)| valid[**n as usize]);
+    let prefix: Vec<(u32, f64)> = prefix
+        .map(|(n, count)| (*n, f64::from(count) * r.tag_prefix_weight))
+        .collect();
+
+    let ids = Arc::new(ids);
+    let tier = |pairs| Tier::Pos {
+        ids: ids.clone(),
+        pairs: Arc::new(pairs),
+    };
+    Ok(TagTiers {
+        // Whatever has the term itself also has a tag that starts with it.
+        count: prefix.len(),
+        exact: tier(exact),
+        prefix: tier(prefix),
+        rare: tier(rare),
+    })
+}
 
 /// The exact-tag tier, and the rare-tag boosts that come from the same rows.
 fn exact_tags(
