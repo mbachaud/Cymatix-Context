@@ -33,6 +33,9 @@ from scripts.parity.client import request
 FIELDS = ("status", "final_rank_of_first_gold", "delivered_gene_ids", "delivered_chars",
           "delivered_gold", "text_sha256")
 STAGES = ["ranked"]
+#: The beds a release is checked on (docs/benchmarks/BASELINES.md).
+RELEASE_BEDS = ("coderag_docs", "coderag_solutions", "cosqa", "enronqa_padded", "enronqa_v2",
+                "erb947k_lean", "financebench", "locomo", "muloc", "swebench")
 EDGE_BYTES = 64 * 1024 * 1024
 RETRIES = 3
 RETRY_WAIT_S = 2.0
@@ -120,6 +123,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         "bed": args.bed, "engine": dump["engine"], "config_sha256": _sha256(
             json.dumps(dump["config"], sort_keys=True, default=str).encode("utf-8")),
         "store_path": dump["genome"]["path"], "total_genes": dump["genome"].get("total_genes"),
+        "test_settings": dump.get("test_settings"),
         "questions_sha256": _sha256(questions_raw), "gold_sha256": _sha256(gold_raw), "questions": len(needles),
     }
     meta_path = args.out.with_name(args.out.stem + ".meta.json")
@@ -169,52 +173,94 @@ def cmd_import(args: argparse.Namespace) -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     keep = ("needle", *(f for f in FIELDS if f in per_query[0]))
     args.out.write_text("".join(json.dumps({k: q[k] for k in keep}) + "\n" for q in per_query), encoding="utf-8")
+    args.out.with_name(args.out.stem + ".meta.json").write_text(json.dumps(
+        {"imported_from": str(args.receipt), "questions": len(per_query)}, indent=1), encoding="utf-8")
     return 0
+
+
+def _read_meta(rows_path: Path) -> dict:
+    path = rows_path.with_name(rows_path.stem + ".meta.json")
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _different_inputs(a: dict, b: dict) -> List[str]:
+    """What makes two runs incomparable. An imported receipt does not record it."""
+    if "imported_from" in a or "imported_from" in b:
+        return []
+
+    def settings(meta: dict) -> Any:
+        s = meta.get("test_settings")
+        # Not the hash seed: only the Python engine has one.
+        return {k: s.get(k) for k in ("test_now", "math")} if isinstance(s, dict) else s
+
+    out = [k for k in ("questions_sha256", "gold_sha256", "total_genes") if a.get(k) != b.get(k)]
+    return out + (["test_settings"] if settings(a) != settings(b) else [])
 
 
 def compare_bed(a_path: Path, b_path: Path) -> dict:
     a = {r["needle"]: r for r in _read_rows(a_path)}
     b = {r["needle"]: r for r in _read_rows(b_path)}
+    metas = (_read_meta(a_path), _read_meta(b_path))
     shared = [n for n in a if n in b]
-    fields = [f for f in FIELDS if all(f in side[n] for side in (a, b) for n in shared)]
+    # Only a release receipt may lack fields, and only these two.
+    absent = [f for f in ("status", "text_sha256") if any(
+        "imported_from" in meta and side and not any(f in r for r in side.values())
+        for side, meta in zip((a, b), metas))]
+    fields = [f for f in FIELDS if f not in absent]
+    rows_missing_fields = sum(any(f not in r for f in fields) for side in (a, b) for r in side.values())
+    failed = sum(r.get("status", 200) != 200 for side in (a, b) for r in side.values())
     different: Counter = Counter()
     examples = []
+    questions_different = 0
     for n in shared:
-        diff = [f for f in fields if a[n][f] != b[n][f]]
+        diff = [f for f in fields if a[n].get(f) != b[n].get(f)]
         different.update(diff)
+        questions_different += bool(diff)
         if diff and len(examples) < 20:
             examples.append({"needle": n, "fields": diff})
-    # A run that stopped early is short on that side: its meta file knows the full count.
-    want = [json.loads(m.read_text(encoding="utf-8"))["questions"]
-            for m in (p.with_name(p.stem + ".meta.json") for p in (a_path, b_path)) if m.exists()]
-    complete = bool(shared) and len(a) == len(b) == len(shared) and all(w == len(shared) for w in want)
+    # The meta file knows the full count, so a run that stopped early is noticed.
+    complete = bool(shared) and len(a) == len(b) == len(shared) and all(
+        m.get("questions") == len(shared) for m in metas) and not rows_missing_fields
+    inputs = _different_inputs(*metas)
     return {
         "questions": len(shared), "only_in_a": len(a) - len(shared), "only_in_b": len(b) - len(shared),
-        "complete": complete, "different": dict(different), "questions_different": sum(
-            any(a[n][f] != b[n][f] for f in fields) for n in shared),
-        "not_compared": [f for f in FIELDS if f not in fields],
-        "delivered_gold": [sum(r["delivered_gold"] for r in side.values()) for side in (a, b)],
-        "examples": examples, "exact": complete and not different,
+        "complete": complete, "failed_answers": failed, "rows_missing_fields": rows_missing_fields,
+        "different_inputs": inputs, "different": dict(different), "questions_different": questions_different,
+        "not_compared": absent,
+        # Reported only. The Python engine writes to its copy, so the file changes after its run,
+        # and two engines may describe the same settings differently.
+        "same_store_file": metas[0].get("store") == metas[1].get("store"),
+        "same_config": metas[0].get("config_sha256") == metas[1].get("config_sha256"),
+        "delivered_gold": [sum(r.get("delivered_gold", 0) for r in side.values()) for side in (a, b)],
+        "examples": examples, "exact": complete and not (different or failed or inputs),
     }
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
-    beds = sorted({p.stem for d in (args.a, args.b) for p in d.glob("*.jsonl")})
+    beds = {p.stem for d in (args.a, args.b) for p in d.glob("*.jsonl")}
+    beds |= set(RELEASE_BEDS if args.beds == "release" else filter(None, args.beds.split(",")))
     report = {"a": str(args.a), "b": str(args.b), "beds": {
-        bed: compare_bed(args.a / f"{bed}.jsonl", args.b / f"{bed}.jsonl") for bed in beds}}
+        bed: compare_bed(args.a / f"{bed}.jsonl", args.b / f"{bed}.jsonl") for bed in sorted(beds)}}
     report["questions"] = sum(r["questions"] for r in report["beds"].values())
     report["exact"] = bool(beds) and all(r["exact"] for r in report["beds"].values())
+    text_compared = all("text_sha256" not in r["not_compared"] for r in report["beds"].values())
+    report["verdict"] = "NOT EXACT" if not report["exact"] else "EXACT" if text_compared else "EXACT EXCEPT TEXT"
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(f"{'bed':20} {'questions':>9} {'different':>9}  detail")
     for bed, r in report["beds"].items():
         detail = " ".join(f"{k}={v}" for k, v in r["different"].items())
         if not r["complete"]:
-            detail += f" INCOMPLETE (only a: {r['only_in_a']}, only b: {r['only_in_b']})"
+            detail += (f" INCOMPLETE (only a: {r['only_in_a']}, only b: {r['only_in_b']}, "
+                       f"rows missing fields: {r['rows_missing_fields']})")
+        if r["failed_answers"]:
+            detail += f" FAILED ANSWERS: {r['failed_answers']}"
+        if r["different_inputs"]:
+            detail += f" DIFFERENT INPUTS: {', '.join(r['different_inputs'])}"
         if r["not_compared"]:
             detail += f" not compared: {', '.join(r['not_compared'])}"
         print(f"{bed:20} {r['questions']:>9} {r['questions_different']:>9}  {detail}")
-    print("EXACT" if report["exact"] else "NOT EXACT", f"on {report['questions']} questions")
+    print(f"{report['verdict']} on {report['questions']} questions, {len(beds)} beds")
     return 0 if report["exact"] else 1
 
 
@@ -236,6 +282,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     cmp_.add_argument("--a", type=Path, required=True)
     cmp_.add_argument("--b", type=Path, required=True)
     cmp_.add_argument("--out", type=Path, required=True)
+    cmp_.add_argument("--beds", default="", help="beds that must be there: a comma list, or 'release' for all ten")
     args = parser.parse_args(argv)
     return {"run": cmd_run, "import-receipt": cmd_import, "compare": cmd_compare}[args.action](args)
 

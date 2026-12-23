@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -95,6 +96,8 @@ def answers(tmp_path_factory):
             copy = work / f"{store}-{config.stem}.db"
             shutil.copy2(PARITY / f"{store}.db", copy)
             mp.setenv("CYMATIX_GENOME_PATH", str(copy))
+            # /context/packet reads [know] through this, not from the app's config.
+            mp.setenv("CYMATIX_CONFIG", str(config))
             app = create_app(load_config(str(config)), plugins=[])
             with TestClient(app) as client:
                 for q in load_queries():
@@ -131,6 +134,30 @@ def test_every_stage_and_outcome_occurs(answers):
         "shortlist", "fused", "combined", "ranked", "retrieved", "refined", "budget", "spliced", "packet",
         "know", "items",
     } <= stages
+
+
+def test_know_and_miss_both_occur_often_enough(answers):
+    """A wrong confidence formula must not be able to hide behind "stale"."""
+    seen = Counter()
+    for (_, config), (_, body, q) in answers.items():
+        verdict = body.get("stage_dump", {}).get("stages", {}).get("know")
+        if verdict:
+            seen[q["endpoint"], verdict.get("reason", "know")] += 1
+    for endpoint in ("/context", "/context/packet"):
+        assert seen[endpoint, "know"] >= 8, seen
+        assert seen[endpoint, "sparse"] >= 3, seen
+    assert {"stale", "superseded", "denatured", "abstain", "no_promoter_match"} <= {reason for _, reason in seen}
+
+
+def test_packet_titles_do_not_depend_on_the_system(answers):
+    """Titles use ``PurePath(source).name``, which splits ``C:\\x\\y`` only on Windows."""
+    packets = [b for _, b, q in answers.values()
+               if q["endpoint"] == "/context/packet" or q["body"].get("response_mode") == "packet"]
+    titles = [i["title"] for b in packets for part in ("verified", "stale_risk", "companions") for i in b.get(part, [])]
+    sources = [i["source_id"] or "" for b in packets
+               for part in ("verified", "stale_risk", "companions") for i in b.get(part, [])]
+    assert len(titles) > 50
+    assert not [s for s in sources if "\\" in s]
 
 
 def test_token_budget_trims_some_answers(answers):

@@ -110,7 +110,9 @@ def _general(rng: random.Random) -> List[Doc]:
                 decay=round(rng.uniform(0.2, 1.0), 3),
                 sequence_index=n if n % 2 else None,
                 created_at=NOW - rng.uniform(3, 900) * DAY,
-                verified_at=NOW - rng.uniform(0.01, 60) * DAY,
+                # Every other note was verified within two hours, so packets have
+                # fresh items and the confidence formula decides, not staleness.
+                verified_at=NOW - (rng.uniform(60, 7200) if n % 2 else rng.uniform(0.1, 60) * DAY),
             ))
     return docs
 
@@ -185,8 +187,10 @@ def main_documents() -> List[Doc]:
         Doc("lifecycle", "lifecycle note without a source", None, ["lifecycle"], ["note"]),
         Doc("lifecycle", "lifecycle note never verified", f"{SRC}/life/unverified.md",
             ["lifecycle"], ["never"], verified_at=None, created_at=NOW - 2000 * DAY),
-        Doc("lifecycle", "lifecycle note with a windows path", "C:\\parity-fixture\\life\\win_note.md",
-            ["lifecycle"], ["windows"]),
+        # Asked for on /context only. A packet's title is PurePath(source).name, which
+        # splits this path on Windows but not on Linux or macOS.
+        Doc("windows-path", "backslashes separate these folders", "C:\\parity-fixture\\drive\\winonly.md",
+            ["winpath"], ["backslashes"]),
     ]
 
     # A chain for the random walk, with a dead end, a dangling id and a loop.
@@ -356,7 +360,7 @@ def queries() -> List[dict]:
         "日本語 キャッシュ", "e\u0301 family emoji", "oddjson record", "oddjson quoting escaped", "oddjson corrupt metadata",
         "tiegroup0", "tiegroup1 identical", "tiegroup2 twin statement", "tiegroup3", "tiegroup4 variant",
         "lifecycle retention period", "lifecycle archive cold", "lifecycle ninety days", "lifecycle page web",
-        "lifecycle note windows", "walkchain resonance", "walkchain link0", "walkchain path step 2", "link4 resonance",
+        "winpath backslashes", "winonly.md", "walkchain resonance", "walkchain link0", "walkchain path step 2", "link4 resonance",
         "beacon summary", "BEACON_NOTES", "beacon_notes.md", "beacon", "longform answer", "longform chapter",
         "longform single line", "longform", "longform empty", "forgery sample", "forgery header", "evict_oldest limit",
         "evict_oldest.py", "src/evict_oldest.rs", "how does evict_oldest work in typescript", "cache/eviction_3.md",
@@ -394,7 +398,7 @@ def queries() -> List[dict]:
     ask("cache policy", include_cold=True, query_type="semantic")
 
     for q in ("cache eviction policy", "oddjson record", "lifecycle retention period", "lifecycle note",
-              "zzzz-no-match", "at", "longform answer", "tiegroup0", "straße", "beacon summary"):
+              "zzzz-no-match", "at", "longform answer", "tiegroup0", "straße", "beacon"):
         ask(q, endpoint="/context/packet")
     for n in (1, 8, 32, 0, 99, "4", "many", None):
         ask("token session login", endpoint="/context/packet", max_genes=n)

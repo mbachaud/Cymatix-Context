@@ -11,6 +11,11 @@ ribosome_tokens = 200
 min_delivered_docs = 4
 max_genes_per_turn = 10
 
+# No source file exists on disk, so with the default basis /context answers
+# "stale" before it looks at the confidence formula.
+[context]
+freshness_basis = "source"
+
 [abstain]
 mode = "global"
 ratio_threshold_rrf_norm = 1.95

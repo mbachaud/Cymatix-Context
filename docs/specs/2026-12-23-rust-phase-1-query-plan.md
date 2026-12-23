@@ -27,9 +27,20 @@
 - `cargo clippy --locked -- -D warnings` and `cargo fmt --check` pass at every commit.
 - Branch from `origin/beta`; PR to `beta`. No `Co-Authored-By: Claude` lines.
 
-**Goldens.** Phase 0 recorded three variants, not two: `fts`, `tantivy`, and `tight`, which is `fts` under
-`tests/parity/config-tight.toml`. At shipped settings the abstain, tight and focused tiers and the token-budget loop
-never run, so only `tight` covers them. Where a task below says "both modes", check all three.
+**Goldens.** Phase 0 recorded five variants (`scripts/parity/goldens.py --variant`), not two. Where a task below says
+"both modes", check `fts`, `tantivy` and `tight`; Tasks 10, 12 and 13 also check the other two.
+
+| Variant | Config | Covers |
+|---|---|---|
+| `fts`, `tantivy` | shipped `cymatix.toml` | the two search paths |
+| `tight` | `tests/parity/config-tight.toml` | the abstain, tight and focused tiers, token-budget trimming, and almost all "know" answers; shipped settings reach none of these on the fixture |
+| `canonical`, `fulltext` | `tests/parity/config-<variant>.toml` | the other two text formats, on every fourth question |
+
+**Titles.** A packet item's title is `PurePath(source_id).name`, so Python splits `C:\a\b.md` on Windows only. The
+goldens avoid that case. In Rust, split on `\` on Windows and not elsewhere, to match.
+
+**`[know]` in packets.** Python's `/context/packet` reads the calibration from the config file named by
+`CYMATIX_CONFIG`, not from the running server's settings. Rust has one loaded config, which gives the same result.
 
 ## Review Focus
 
@@ -405,7 +416,7 @@ Covers `compress_text`, the `<GENE …>` wrapper and `canonical` wire format, ta
 
 The token-budget loop recomputes the estimate after each cut and truncates the **first** largest part (Python's `max` keeps the first). The lowest-scored document is likewise the first minimum.
 
-- [ ] **Step 1: Write the failing tests:** `spliced` and `packet` match every golden, and the full `content` string is equal (on failure print the first differing character with 40 characters of context); `emoji_at_the_cut`; `forged_tag_is_escaped`; `prompts_match_python`; and one golden set each for `wire_format = "canonical"` and `full_text_delivery = true` (record them with `goldens.py --config`, about 20 questions each).
+- [ ] **Step 1: Write the failing tests:** `spliced` and `packet` match every golden, and the full `content` string is equal (on failure print the first differing character with 40 characters of context); `emoji_at_the_cut`; `forged_tag_is_escaped`; `prompts_match_python`; and the same two stages for the `canonical` and `fulltext` goldens.
 - [ ] **Step 2: Run.** Expected: FAIL to compile.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run again.** Expected: PASS.
@@ -493,11 +504,12 @@ This phase has no sign-in, so the server refuses to start on a non-loopback host
 
 ```
 cymatix-rs serve --config cymatix.toml --store <copy of tests/parity/store.db> --port 11442
-python scripts/parity/goldens.py check --url http://127.0.0.1:11442 --store store --mode fts
-python scripts/parity/goldens.py check --url http://127.0.0.1:11442 --store store --mode tantivy
+python scripts/parity/goldens.py check --url http://127.0.0.1:11442 --store store --variant fts
 ```
 
-Repeat both for `store-parties`. Expected: all four print 0 differences and exit 0.
+Repeat for `store-parties` and for every variant, starting the server with that variant's config and, for `tantivy`,
+with sidecars built on the copy (`goldens.prepare`). Set the environment in `build_fixture.ENV`. Expected: every run
+prints 0 differences and exits 0. A `--engine rust` option that does all this is worth adding here.
 - [ ] **Step 5: Add this check to the `rust` CI job** on Linux, Windows and macOS.
 - [ ] **Step 6: Commit** `feat(rust): serve read-only queries over HTTP`
 

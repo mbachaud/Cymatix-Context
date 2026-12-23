@@ -1,0 +1,13 @@
+# Engine comparison: the canonical wire format (off by default).
+
+[budget]
+wire_format = "canonical"
+
+[context]
+freshness_basis = "source"
+
+[retrieval]
+filename_anchor_enabled = true
+bm25_shortlist_enabled = true
+rerank_enabled = true
+rerank_model = "coverage"

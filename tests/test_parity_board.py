@@ -25,6 +25,7 @@ class Stub(ThreadingHTTPServer):
         self.fail_on: set[str] = set()
         self.commit = "aaaa"
         self.text = "delivered text"
+        self.settings = {"test_now": 1798000000.0, "math": "loops", "hash_seed": "0"}
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -45,6 +46,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.reply(200, {"engine": {"version": "1", "commit": self.server.commit}, "config": {},
+                         "test_settings": self.server.settings,
                          "genome": {"path": "stub.db", "total_genes": 2}})
 
     def do_POST(self):
@@ -222,3 +224,71 @@ def test_release_receipt_compares_without_text(stub, inputs):
     assert compare(inputs) == 0
     report = json.loads((inputs / "report.json").read_text(encoding="utf-8"))
     assert report["beds"]["locomo"]["not_compared"] == ["status", "text_sha256"]
+    assert report["verdict"] == "EXACT EXCEPT TEXT"
+
+
+def edit_rows(path, edit):
+    changed = rows(path)
+    for i, row in enumerate(changed):
+        edit(i, row)
+    path.write_text("".join(json.dumps(r) + "\n" for r in changed), encoding="utf-8")
+
+
+def edit_meta(path, **changes):
+    meta_path = path.with_name(path.stem + ".meta.json")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta.update(changes)
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+
+@pytest.fixture
+def two_runs(stub, inputs):
+    _, a = run(stub, inputs)
+    _, b = run(stub, inputs, out="b/locomo.jsonl")
+    return a, b
+
+
+def test_two_runs_that_failed_the_same_way_do_not_pass(stub, inputs):
+    stub.fail_on = {q["query"] for q in QUESTIONS}
+    run(stub, inputs)
+    run(stub, inputs, out="b/locomo.jsonl")
+    assert compare(inputs) == 1
+
+
+def test_one_row_without_a_field_does_not_hide_the_others(two_runs, inputs):
+    def edit(i, row):
+        row.pop("text_sha256") if i == 0 else row.update(text_sha256="changed")
+    edit_rows(two_runs[1], edit)
+    assert compare(inputs) == 1
+
+
+def test_a_real_run_may_not_lack_a_field(two_runs, inputs):
+    edit_rows(two_runs[1], lambda i, row: row.pop("text_sha256"))
+    assert compare(inputs) == 1
+
+
+def test_a_run_without_its_meta_file_fails(two_runs, inputs):
+    two_runs[1].with_name("locomo.meta.json").unlink()
+    assert compare(inputs) == 1
+
+
+@pytest.mark.parametrize("field", ["questions_sha256", "gold_sha256", "total_genes", "test_settings"])
+def test_runs_over_different_inputs_fail(two_runs, inputs, field):
+    edit_meta(two_runs[1], **{field: "other"})
+    assert compare(inputs) == 1
+    report = json.loads((inputs / "report.json").read_text(encoding="utf-8"))
+    assert report["beds"]["locomo"]["different_inputs"] == [field]
+
+
+def test_beds_that_were_expected_must_be_there(two_runs, inputs):
+    argv = ["compare", "--a", str(inputs / "a"), "--b", str(inputs / "b"), "--out", str(inputs / "report.json")]
+    assert board.main([*argv, "--beds", "locomo"]) == 0
+    assert board.main([*argv, "--beds", "locomo,cosqa"]) == 1
+    assert board.main([*argv, "--beds", "release"]) == 1
+
+
+def test_resume_refuses_another_clock(stub, inputs):
+    run(stub, inputs)
+    stub.settings = {**stub.settings, "test_now": None}
+    with pytest.raises(SystemExit, match="test_settings"):
+        run(stub, inputs)

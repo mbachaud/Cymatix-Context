@@ -78,6 +78,37 @@ def test_packet_response_mode_returns_dump(client, monkeypatch):
     assert "items" in body["stage_dump"]["stages"]
 
 
+@pytest.mark.parametrize("value", ["yes", {"a": 1}, 1, [], False])
+def test_only_true_or_a_list_of_names_counts(client, monkeypatch, value):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    assert "stage_dump" not in ask(client, "/context", stage_dump=value)
+
+
+def test_a_broken_body_still_counts_as_activity(monkeypatch):
+    """Idle detection saw the request before the body was read; keep it so."""
+    from fastapi.testclient import TestClient
+
+    from cymatix_context.server import create_app
+
+    monkeypatch.delenv("CYMATIX_STAGE_DUMP", raising=False)
+    app = create_app(make_cymatix_config(), plugins=[])
+    app.state.cymatix._last_activity_ts = 0.0
+    TestClient(app, raise_server_exceptions=False).post("/context", content=b"{bad")
+    assert app.state.cymatix._last_activity_ts > 0
+
+
+def test_config_dump_reports_the_test_settings(client, monkeypatch):
+    for name in ("CYMATIX_TEST_NOW", "CYMATIX_MATH", "CYMATIX_STAGE_DUMP"):
+        monkeypatch.delenv(name, raising=False)
+    normal = client.get("/admin/config-dump").json()["test_settings"]
+    assert normal["test_now"] is None and normal["math"] in ("numpy", "python")
+    monkeypatch.setenv("CYMATIX_TEST_NOW", "1798000000")
+    monkeypatch.setenv("CYMATIX_MATH", "loops")
+    monkeypatch.setenv("PYTHONHASHSEED", "0")
+    assert client.get("/admin/config-dump").json()["test_settings"] == {
+        "test_now": 1798000000.0, "math": "loops", "hash_seed": "0"}
+
+
 def test_error_answers_are_unchanged(client, monkeypatch):
     monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
     response = client.post("/context", json={"query": "", "stage_dump": True})

@@ -263,15 +263,16 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         ``stage_dump`` field (``true`` or a list of stage names), and a server
         that controls access in any way never returns one.
         """
-        data = await request.json()
-        asked = data.get("stage_dump") if isinstance(data, dict) else None
         if (
-            not asked
-            or os.environ.get("CYMATIX_STAGE_DUMP", "").strip() != "1"
+            os.environ.get("CYMATIX_STAGE_DUMP", "").strip() != "1"
             or app.state.security.controls_access
             or getattr(request.state, "principal", None) is not None
             or getattr(request.state, "query_scope", None) is not None
         ):
+            return await answer()  # before the body is read: the normal path is untouched
+        data = await request.json()
+        asked = data.get("stage_dump") if isinstance(data, dict) else None
+        if asked is not True and not (isinstance(asked, list) and asked):
             return await answer()
         only = [str(s) for s in asked] if isinstance(asked, list) else None
         with dump_stages(only) as dump:

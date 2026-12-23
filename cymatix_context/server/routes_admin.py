@@ -665,9 +665,10 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         `cymatix compare` receipt cites. Secrets are redacted."""
         import dataclasses
         from .. import __version__
-        from .. import native
+        from .. import clock, native
         from ..config import config_source, deprecated_knobs_set
         from ..lanes import current_lane
+        from ..scoring.cymatics import math_backend
 
         dumped = dataclasses.asdict(config)
         if dumped.get("server", {}).get("admin_token"):
@@ -689,6 +690,9 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
             "config_source": config_source(),
             # Issue #593: retired knobs this process has turned on.
             "deprecated_knobs_set": deprecated_knobs_set(config),
+            # Test-only settings that are not in the config but change answers.
+            "test_settings": {"test_now": clock.frozen_at(), "math": math_backend(),
+                              "hash_seed": os.environ.get("PYTHONHASHSEED")},
         }
 
     @app.post("/admin/vacuum", dependencies=_admin_auth)

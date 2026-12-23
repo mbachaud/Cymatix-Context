@@ -5,9 +5,11 @@
     python scripts/parity/goldens.py check --url http://127.0.0.1:11442 --store store --variant fts
 
 Variants: ``fts`` has no sidecars and searches with SQLite; ``tantivy`` builds
-the BM25 and tag sidecars first; ``tight`` is ``fts`` under
-``tests/parity/config-tight.toml``. With ``--url`` the engine is already
-running on a copy of that store, with the environment in
+the BM25 and tag sidecars first. The others are ``fts`` under
+``tests/parity/config-<variant>.toml``: ``tight`` reaches the budget tiers,
+trimming and "know"; ``canonical`` and ``fulltext`` are the other text formats
+and ask every fourth question. With ``--url`` the engine is already running on
+a copy of that store, with that config and the environment in
 ``build_fixture.ENV``.
 
 Same answer means: status, ids, order, counts and text identical, and scores
@@ -34,7 +36,9 @@ from scripts.parity.build_fixture import ENV, OUT, REPO
 from scripts.parity.client import ask, start_python_server
 
 STORES = ("store", "store-parties")
-VARIANTS = ("fts", "tantivy", "tight")
+VARIANTS = ("fts", "tantivy", "tight", "canonical", "fulltext")
+#: Ask only every n-th question.
+EVERY = {"canonical": 4, "fulltext": 4}
 REL_TOL = 1e-9
 #: Different on every request, or gone in the Rust engine (the PLR head).
 IGNORED = ("packet_id", "latency_ms", "plr_confidence")
@@ -57,16 +61,16 @@ class Difference:
 
 
 def config_for(variant: str) -> Path:
-    return OUT / "config-tight.toml" if variant == "tight" else REPO / "cymatix.toml"
+    return REPO / "cymatix.toml" if variant in ("fts", "tantivy") else OUT / f"config-{variant}.toml"
 
 
 def golden_path(variant: str) -> Path:
     return OUT / f"goldens-{variant}.jsonl.gz"
 
 
-def load_queries(store: Optional[str] = None) -> List[dict]:
+def load_queries(store: Optional[str] = None, variant: str = "fts") -> List[dict]:
     rows = [json.loads(line) for line in (OUT / "queries.jsonl").read_text(encoding="utf-8").splitlines()]
-    return [q for q in rows if store is None or q["store"] == store]
+    return [q for q in rows[::EVERY.get(variant, 1)] if store is None or q["store"] == store]
 
 
 # ── comparing ─────────────────────────────────────────────────────────
@@ -135,6 +139,9 @@ def compare(expected: Iterable[dict], actual: Iterable[dict]) -> List[Difference
         if e["status"] != a["status"]:
             out.append(Difference(qid, "-", "status", e["status"], a["status"]))
             continue
+        if e["status"] >= 500:  # both crashed: that is not an agreement
+            out.append(Difference(qid, "-", "status", "an answer", e["status"]))
+            continue
         for stage in [*e["stages"], *(s for s in a["stages"] if s not in e["stages"])]:
             found = _first_difference(e["stages"].get(stage, _MISSING), a["stages"].get(stage, _MISSING))
             if found:
@@ -164,8 +171,8 @@ def prepare(store: str, variant: str, workdir: Path) -> Path:
     return copy
 
 
-def answers_from_url(url: str, store: str) -> List[dict]:
-    return [ask(url, q) for q in load_queries(store)]
+def answers_from_url(url: str, store: str, variant: str) -> List[dict]:
+    return [ask(url, q) for q in load_queries(store, variant)]
 
 
 def answers_from_python(variant: str, workdir: Path, extra_env: Optional[dict] = None) -> List[dict]:
@@ -174,21 +181,24 @@ def answers_from_python(variant: str, workdir: Path, extra_env: Optional[dict] =
         copy = prepare(store, variant, workdir)
         with start_python_server(copy, config_for(variant), {**ENV, **(extra_env or {})},
                                  log=workdir / f"{store}-{variant}.log") as server:
-            return answers_from_url(server.url, store)
+            return answers_from_url(server.url, store, variant)
 
     with ThreadPoolExecutor(len(STORES)) as pool:
         found = {a["id"]: a for answers in pool.map(run, STORES) for a in answers}
-    return [found[q["id"]] for q in load_queries()]
+    return [found[q["id"]] for q in load_queries(variant=variant)]
 
 
 def load_goldens(variant: str, store: Optional[str] = None) -> List[dict]:
     with gzip.open(golden_path(variant), "rt", encoding="utf-8") as fh:
         rows = [json.loads(line) for line in fh]
-    ids = {q["id"] for q in load_queries(store)}
+    ids = {q["id"] for q in load_queries(store, variant)}
     return [r for r in rows if r["id"] in ids]
 
 
 def save_goldens(variant: str, answers: List[dict]) -> None:
+    crashed = [a["id"] for a in answers if a["status"] >= 500]
+    if crashed:
+        raise RuntimeError(f"the engine failed on {', '.join(crashed)}; nothing recorded")
     lines = "".join(json.dumps(_stored(a), ensure_ascii=False, separators=(",", ":")) + "\n" for a in answers)
     # mtime=0 and no name: recording the same answers gives the same bytes.
     with open(golden_path(variant), "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as fh:
@@ -206,7 +216,7 @@ def _stored(answer: dict) -> dict:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("record", "check"))
-    parser.add_argument("--variant", choices=VARIANTS, action="append", help="default: all three")
+    parser.add_argument("--variant", choices=VARIANTS, action="append", help="default: all")
     parser.add_argument("--url", help="check an engine that is already running")
     parser.add_argument("--store", choices=STORES, help="the store the engine at --url has open")
     parser.add_argument("--show", type=int, default=20, help="differences to print")
@@ -218,7 +228,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     with tempfile.TemporaryDirectory(prefix="cymatix-parity-", ignore_cleanup_errors=True) as tmp:
         for variant in args.variant or VARIANTS:
             if args.url:
-                answers = answers_from_url(args.url, args.store)
+                answers = answers_from_url(args.url, args.store, variant)
             else:
                 answers = answers_from_python(variant, Path(tmp))
             if args.action == "record":

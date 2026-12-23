@@ -107,12 +107,37 @@ def test_error_status_must_match():
     assert goldens.compare([refused], [other])[0].path == ".error"
 
 
-def test_goldens_cover_every_question():
-    ids = [q["id"] for q in goldens.load_queries()]
-    for variant in goldens.VARIANTS:
-        rows = goldens.load_goldens(variant)
-        assert [r["id"] for r in rows] == ids
-        assert sum(r["status"] == 200 for r in rows) > 120
+def test_two_engines_that_crash_alike_do_not_match():
+    crash = {"id": "q1", "status": 500, "body": "Internal Server Error"}
+    assert goldens.compare([crash], [crash])[0].path == "status"
+
+
+def test_a_crash_is_never_recorded(monkeypatch, tmp_path):
+    monkeypatch.setattr(goldens, "golden_path", lambda variant: tmp_path / "g.jsonl.gz")
+    with pytest.raises(RuntimeError, match="q1"):
+        goldens.save_goldens("fts", [{"id": "q1", "status": 500, "body": "boom"}])
+    assert not (tmp_path / "g.jsonl.gz").exists()
+
+
+@pytest.mark.parametrize("variant", goldens.VARIANTS)
+def test_goldens_cover_every_question(variant):
+    ids = [q["id"] for q in goldens.load_queries(variant=variant)]
+    rows = goldens.load_goldens(variant)
+    assert [r["id"] for r in rows] == ids
+    assert len(ids) >= (150 if variant in ("fts", "tantivy", "tight") else 35)
+    assert sum(r["status"] == 200 for r in rows) > 0.9 * len(ids)
+
+
+def texts(variant):
+    return {a["id"]: str(goldens.normalise(a)["body"].get("content", "")) for a in goldens.load_goldens(variant)}
+
+
+def test_the_other_text_formats_are_really_on():
+    normal, canonical, fulltext = texts("fts"), texts("canonical"), texts("fulltext")
+    assert not any("<DOCUMENT" in t for t in normal.values())
+    assert sum("<DOCUMENT" in t for t in canonical.values()) > 20
+    # Whole bodies and companion chunks: longer than the trimmed answer, where one was trimmed.
+    assert sum(len(t) > len(normal[qid]) for qid, t in fulltext.items()) >= 5
 
 
 def _needs_native(variant):

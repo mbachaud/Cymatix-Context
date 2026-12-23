@@ -354,7 +354,7 @@ def compare(expected: list[dict], actual: list[dict]) -> list[Difference]
 class Difference: id: str; stage: str; path: str; expected: Any; actual: Any
 ```
 
-Command line: `python scripts/parity/goldens.py record|check --url URL --store store|store-parties --mode fts|tantivy [--config FILE]`. `check` exits 0 only when there are no differences **and** every golden question was answered. It prints the first differing stage per question.
+Command line: `python scripts/parity/goldens.py record|check --url URL --store store|store-parties --variant NAME`. `check` exits 0 only when there are no differences **and** every golden question was answered. It prints the first differing stage per question.
 
 `normalise` removes only: `packet_id`, `latency_ms`, `calibration_age_days`, `plr_confidence`, `pipeline_request_id`. `calibration_age_days` stays if the frozen clock makes it stable; check that first.
 
