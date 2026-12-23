@@ -3,6 +3,10 @@
 //! Lengths and positions are characters, as in Python, never bytes. Expected
 //! results are recorded from Python by `scripts/parity/text_vectors.py`.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 /// `str.lower()`. Both languages follow Unicode, final sigma included.
 pub fn lower(s: &str) -> String {
     s.to_lowercase()
@@ -204,4 +208,15 @@ pub fn parse_int(s: &str) -> Option<i64> {
 /// `float(s)`, or `None` where Python raises.
 pub fn parse_float(s: &str) -> Option<f64> {
     without_underscores(s)?.parse().ok()
+}
+
+/// Whether `\w` matches: a letter, a number or an underscore. Rust's own `\w`
+/// also counts combining marks.
+pub fn is_word(c: char) -> bool {
+    static LETTER_OR_NUMBER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}]$").expect("a valid pattern"));
+    if c.is_ascii() {
+        return c.is_ascii_alphanumeric() || c == '_';
+    }
+    LETTER_OR_NUMBER.is_match(c.encode_utf8(&mut [0; 4]))
 }

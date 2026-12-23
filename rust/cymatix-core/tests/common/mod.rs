@@ -1,14 +1,20 @@
-//! What the tests share: the fixture stores and scratch folders.
+//! What the tests share: the fixture stores, the recorded Python answers and
+//! scratch folders.
 #![allow(dead_code)] // each test file uses a part of this
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cymatix_core::config::Config;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 /// The frozen clock of every recorded answer (`build_fixture.NOW`).
 pub const NOW: f64 = 1_798_000_000.0;
+
+/// Every recorded variant (`scripts/parity/goldens.py`).
+pub const VARIANTS: [&str; 5] = ["fts", "tantivy", "tight", "canonical", "fulltext"];
 
 pub fn parity_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/parity")
@@ -21,8 +27,17 @@ pub fn fixture(name: &str) -> PathBuf {
 
 /// The shipped settings.
 pub fn config() -> Config {
-    let shipped = include_str!("../../../../cymatix.toml");
-    Config::parse(Some(shipped), &|_| None).unwrap().0
+    config_for("fts")
+}
+
+/// The settings a variant was recorded with.
+pub fn config_for(variant: &str) -> Config {
+    let path = match variant {
+        "fts" | "tantivy" => parity_dir().join("../../cymatix.toml"),
+        other => parity_dir().join(format!("config-{other}.toml")),
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    Config::parse(Some(&text), &|_| None).unwrap().0
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -31,6 +46,157 @@ pub fn sha256(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+
+// -- Recorded answers -------------------------------------------------------
+
+/// One question and what Python answered.
+pub struct Golden {
+    pub id: String,
+    pub store: String,
+    pub endpoint: String,
+    pub request: Map<String, Value>,
+    pub status: i64,
+    pub stages: Map<String, Value>,
+    /// Without per-request values and without the dump.
+    pub body: Value,
+}
+
+impl Golden {
+    pub fn query(&self) -> &str {
+        self.request["query"].as_str().unwrap()
+    }
+
+    /// `/context` answered as itself, not as a packet and not with an error.
+    pub fn is_context(&self) -> bool {
+        self.stages.contains_key("classify")
+    }
+}
+
+pub fn goldens(variant: &str) -> Vec<Golden> {
+    let questions = std::fs::read_to_string(parity_dir().join("queries.jsonl")).unwrap();
+    let questions: Map<String, Value> = questions
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|q| (q["id"].as_str().unwrap().to_string(), q))
+        .collect();
+
+    let packed = std::fs::File::open(parity_dir().join(format!("goldens-{variant}.jsonl.gz")));
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(packed.unwrap())
+        .read_to_string(&mut text)
+        .unwrap();
+    text.lines()
+        .map(|line| {
+            let answer: Value = serde_json::from_str(line).unwrap();
+            let id = answer["id"].as_str().unwrap().to_string();
+            let question = &questions[&id];
+            let (stages, body) = normalise(answer["body"].clone());
+            Golden {
+                store: question["store"].as_str().unwrap().into(),
+                endpoint: question["endpoint"].as_str().unwrap().into(),
+                request: question["body"].as_object().unwrap().clone(),
+                status: answer["status"].as_i64().unwrap(),
+                id,
+                stages,
+                body,
+            }
+        })
+        .collect()
+}
+
+/// `goldens.normalise`: the stages, and the body without what differs on
+/// every request.
+pub fn normalise(mut body: Value) -> (Map<String, Value>, Value) {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields
+                    .retain(|k, _| !["packet_id", "latency_ms", "plr_confidence"].contains(&&**k));
+                fields.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut body);
+    if let Value::Array(items) = &mut body {
+        if items.len() == 1 {
+            body = items.remove(0);
+        }
+    }
+    let dump = body
+        .as_object_mut()
+        .and_then(|fields| fields.shift_remove("stage_dump"));
+    let stages = match dump {
+        Some(Value::Object(mut dump)) => match dump.shift_remove("stages") {
+            Some(Value::Object(stages)) => stages,
+            _ => Map::new(),
+        },
+        _ => Map::new(),
+    };
+    (stages, body)
+}
+
+/// `goldens._first_difference`: scores may differ by one part in 10^9,
+/// nothing else may.
+pub fn first_difference(want: &Value, got: &Value, path: &str) -> Option<String> {
+    let differs = || Some(format!("{path}\n    expected {want}\n    actual   {got}"));
+    match (want, got) {
+        (Value::Number(w), Value::Number(g)) => {
+            let same = if w.is_f64() || g.is_f64() {
+                let (w, g) = (w.as_f64().unwrap(), g.as_f64().unwrap());
+                (w - g).abs() <= (1e-9 * w.abs().max(g.abs())).max(1e-15)
+            } else {
+                w == g
+            };
+            if same {
+                None
+            } else {
+                differs()
+            }
+        }
+        (Value::Object(w), Value::Object(g)) => {
+            let extra = g.keys().filter(|k| !w.contains_key(*k));
+            w.keys().chain(extra).find_map(|key| {
+                let path = format!("{path}.{key}");
+                match (w.get(key), g.get(key)) {
+                    (Some(w), Some(g)) => first_difference(w, g, &path),
+                    (w, g) => Some(format!("{path}\n    expected {w:?}\n    actual   {g:?}")),
+                }
+            })
+        }
+        (Value::Array(w), Value::Array(g)) => {
+            let mut pairs = w.iter().zip(g).enumerate();
+            pairs
+                .find_map(|(i, (w, g))| first_difference(w, g, &format!("{path}[{i}]")))
+                .or_else(|| {
+                    (w.len() != g.len())
+                        .then(|| format!("{path}.length: expected {}, got {}", w.len(), g.len()))
+                })
+        }
+        _ if want == got => None,
+        _ => differs(),
+    }
+}
+
+/// `actual` is what the engine recorded; `None` means the stage did not run.
+#[track_caller]
+pub fn assert_stage(golden: &Golden, stage: &str, actual: Option<&Value>) {
+    let found = match (golden.stages.get(stage), actual) {
+        (None, None) => None,
+        (Some(want), Some(got)) => first_difference(want, got, ""),
+        (want, got) => Some(format!("\n    expected {want:?}\n    actual   {got:?}")),
+    };
+    if let Some(difference) = found {
+        panic!(
+            "{} [{stage}] {:?}{difference}",
+            golden.id,
+            golden.query().chars().take(120).collect::<String>()
+        );
+    }
+}
+
+// -- Scratch folders --------------------------------------------------------
 
 /// A folder of its own for one test, removed when the test ends.
 pub struct TempDir(PathBuf);

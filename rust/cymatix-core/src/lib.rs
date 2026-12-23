@@ -7,8 +7,10 @@
 pub mod config;
 pub mod document;
 pub mod dump;
+pub mod paths;
 pub mod pyrandom;
 pub mod pytext;
+pub mod signals;
 pub mod store;
 
 /// The search kernels, shared with the Python engine until the cutover.
