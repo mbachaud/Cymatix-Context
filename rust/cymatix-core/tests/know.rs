@@ -159,6 +159,24 @@ fn what_is_not_a_file_is_unknown() {
     assert_eq!(revalidate(&nowhere, NOW, &cache), Freshness::Unknown);
 }
 
+/// Windows would offer its login to a host named in a path.
+#[cfg(windows)]
+#[test]
+fn a_network_source_is_never_contacted() {
+    let cache = MtimeCache::default();
+    for source in [
+        r"\\127.0.0.1\no-such-share\a.md",
+        "//127.0.0.1/no-such-share/a.md",
+        r"\/127.0.0.1/no-such-share/a.md",
+        r"\\?\UNC\127.0.0.1\no-such-share\a.md",
+        r"\??\UNC\127.0.0.1\no-such-share\a.md",
+    ] {
+        let document = document(Path::new(source), Some(NOW));
+        let found = revalidate(&document, NOW, &cache);
+        assert_eq!(found, Freshness::Unknown, "{source}");
+    }
+}
+
 #[test]
 fn the_disk_is_asked_once_a_minute() {
     let dir = TempDir::new("mtime-cache");

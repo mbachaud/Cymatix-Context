@@ -28,6 +28,7 @@ is wired.
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,6 +65,27 @@ from cymatix_context.schemas import (
     PromoterTags,
     RefreshTarget,
 )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows logs in to a host named in a path")
+@pytest.mark.parametrize("source", [
+    "\\\\host\\share\\a.md", "//host/share/a.md", "\\/host/share/a.md", "\\\\?\\UNC\\host\\share\\a.md",
+    "\\??\\UNC\\host\\share\\a.md",
+])
+def test_a_network_source_is_never_contacted(monkeypatch, source):
+    """A stored path must not make the server offer its Windows login to a host."""
+    from cymatix_context.retrieval import freshness
+
+    asked = []
+
+    def stat(path):
+        asked.append(path)
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(freshness.os, "stat", stat)
+    gene = SimpleNamespace(source_id=source, last_verified_at=1.0)
+    assert revalidate_source(gene, mtime_cache={}, now_ts=2.0) == "unknown"
+    assert asked == []
 
 
 @pytest.mark.parametrize("missing", [False, True])

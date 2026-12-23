@@ -362,10 +362,18 @@ fn seconds(at: std::time::SystemTime) -> f64 {
     }
 }
 
+/// Whether Windows would connect to another host for this path, and offer it
+/// the user's login. Whoever wrote the document chose the path.
+fn is_network_path(path: &str) -> bool {
+    let start = pytext::char_prefix(path, 4).replace('/', "\\");
+    cfg!(windows) && (start.starts_with(r"\\") || start == r"\??\")
+}
+
 /// `revalidate_source`
 pub fn revalidate(document: &Document, now: f64, cache: &MtimeCache) -> Freshness {
     let source = document.source_id.as_deref().unwrap_or_default();
-    if source.is_empty() || pytext::char_prefix(source, 32).contains("://") {
+    let is_url = pytext::char_prefix(source, 32).contains("://");
+    if source.is_empty() || is_url || is_network_path(source) {
         return Freshness::Unknown;
     }
     match (cache.modified(source, now), document.last_verified_at) {

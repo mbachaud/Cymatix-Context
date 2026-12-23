@@ -26,6 +26,10 @@
 - **Fixed: a `/context` question that matched nothing reported the scores of the
   question before it.** Only `top_score` and `ratio` in the `miss` block were
   wrong; the answer was a miss either way.
+- **Security: checking whether a source changed no longer contacts other hosts
+  on Windows.** A stored source such as `\\host\share\file` made the server
+  connect to that host, which offers it the Windows login. Such a source now
+  has unknown freshness. Mapped drive letters work as before.
 
 - **Added: desktop plugins, and one-command setup for more AI apps.** The repo
   now carries plugin manifests for Claude Code, Codex / ChatGPT Desktop, Gemini
