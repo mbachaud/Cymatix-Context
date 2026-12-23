@@ -13,6 +13,7 @@ pub mod config;
 pub mod document;
 pub mod dump;
 pub mod health;
+pub mod know;
 pub mod paths;
 pub mod pyrandom;
 pub mod pytext;

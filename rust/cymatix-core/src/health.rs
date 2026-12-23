@@ -152,7 +152,7 @@ fn term_coverage(terms: &[String], documents: &[&Document]) -> f64 {
 }
 
 /// The share of documents with a term in their path, and in their file name.
-fn source_coverage(terms: &[String], documents: &[&Document]) -> (f64, f64) {
+pub(crate) fn source_coverage(terms: &[String], documents: &[&Document]) -> (f64, f64) {
     if documents.is_empty() || terms.is_empty() {
         return (0.0, 0.0);
     }
