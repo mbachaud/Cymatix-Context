@@ -12,10 +12,10 @@ desktop and terminal AI coding hosts out of the box.
 | --- | --- | --- | --- | --- |
 | **T3 Code** | `t3-code` | `~/.t3/userdata/settings.json` | JSON (`mcpServers`) | `~/.agents/skills/cymatix-context/SKILL.md` |
 | **Grok Build** | `grok-build` | `~/.grok/config.toml` / `.grok/config.toml` | TOML (`mcp_servers`) | `~/.grok/skills/cymatix-context/SKILL.md` |
-| **Pi Coding Agent** | `pi` | `~/.pi/agent/mcp.json` / `.pi/mcp.json` | JSON (`mcpServers`) | `~/.pi/skills/cymatix-context/SKILL.md` |
+| **Pi Coding Agent** | `pi` | `~/.pi/agent/mcp.json` / `.pi/mcp.json` | JSON (`mcpServers`) | `~/.agents/skills/cymatix-context/SKILL.md` |
 | **OpenCode** | `opencode` | `~/.config/opencode/opencode.json` / `opencode.json` | JSON (`mcp.servers`) | `~/.agents/skills/cymatix-context/SKILL.md` |
 | **Roo Code** | `roo-code` | `.roo/mcp.json` | JSON (`mcpServers`) | `.roo/skills/cymatix-context/SKILL.md` |
-| **Cline** | `cline` | `~/.cline/data/settings/cline_mcp_settings.json` | JSON (`mcpServers`) | `~/.agents/skills/cymatix-context/SKILL.md` |
+| **Cline** | `cline` | `~/.cline/data/settings/cline_mcp_settings.json` | JSON (`mcpServers`) | `~/.cline/skills/cymatix-context/SKILL.md` |
 | **Perplexity Desktop** | UI Connector | UI Advanced JSON (`deploy/perplexity/connector.json`) or Streamable HTTP | JSON / HTTP | N/A (UI connector) |
 
 ---
@@ -56,7 +56,7 @@ grok mcp doctor
 ## Pi Coding Agent (`pi-mono`)
 
 Write `~/.pi/agent/mcp.json` (or trusted workspace `.pi/mcp.json` with
-`--scope workspace`) and install `SKILL.md` to `~/.pi/skills/cymatix-context/SKILL.md`:
+`--scope workspace`) and install `SKILL.md` to `~/.agents/skills/cymatix-context/SKILL.md`:
 
 ```bash
 cymatix mcp install --host pi --with-skill
@@ -107,6 +107,10 @@ cymatix mcp install --host opencode --with-skill
 # Roo Code (workspace .roo/mcp.json + .roo/skills/cymatix-context/SKILL.md)
 cymatix mcp install --host roo-code --with-skill
 
-# Cline (user ~/.cline/data/settings/cline_mcp_settings.json + ~/.agents/skills/)
+# Cline CLI (user ~/.cline/data/settings/cline_mcp_settings.json + ~/.cline/skills/)
 cymatix mcp install --host cline --with-skill
 ```
+
+This writes the Cline CLI's config. The Cline VS Code extension keeps its own
+`cline_mcp_settings.json` under VS Code's `globalStorage`; add the same entry
+there from the extension's MCP settings.

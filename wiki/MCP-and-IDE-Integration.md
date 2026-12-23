@@ -41,7 +41,8 @@ Roo Code, and Cline, the CLI can write the MCP entry (and optionally install
 the canonical `SKILL.md`) for you:
 
 ```bash
-cymatix mcp install --host claude-code --with-skill       # or claude-desktop, codex, gemini-cli, antigravity, cursor, vscode, windsurf, qwen-code, kimi-code, t3-code, grok-build, pi, opencode, roo-code, cline
+cymatix mcp install --host claude-code --with-skill       # or claude-desktop, codex, gemini-cli, antigravity, cursor, t3-code, grok-build, pi, opencode, roo-code, cline
+cymatix mcp install --host vscode                         # or windsurf, qwen-code, kimi-code (MCP entry only, no skill path)
 cymatix mcp install --host grok-build --dry-run           # print the TOML/JSON entry, write nothing
 cymatix mcp install-skill --host antigravity              # install SKILL.md only
 cymatix mcp install-plugin --host antigravity             # install self-contained Antigravity plugin bundle

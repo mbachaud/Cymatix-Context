@@ -122,8 +122,8 @@ _SKILL_TARGETS: Dict[str, Dict[str, str]] = {
         "user": ".grok/skills/cymatix-context/SKILL.md",
     },
     "pi": {
-        "workspace": ".pi/skills/cymatix-context/SKILL.md",
-        "user": ".pi/skills/cymatix-context/SKILL.md",
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md",
     },
     "opencode": {
         "workspace": ".agents/skills/cymatix-context/SKILL.md",
@@ -134,8 +134,8 @@ _SKILL_TARGETS: Dict[str, Dict[str, str]] = {
         "user": ".roo/skills/cymatix-context/SKILL.md",
     },
     "cline": {
-        "workspace": ".agents/skills/cymatix-context/SKILL.md",
-        "user": ".agents/skills/cymatix-context/SKILL.md",
+        "workspace": ".cline/skills/cymatix-context/SKILL.md",
+        "user": ".cline/skills/cymatix-context/SKILL.md",
     },
 }
 
@@ -667,6 +667,14 @@ def _cmd_install(args: argparse.Namespace) -> int:
             workspace=Path(args.workspace or os.getcwd()),
             home=Path(args.home) if args.home else Path.home(),
         )
+        if args.with_skill:
+            # Resolve the skill path before the config is written, so a host
+            # or scope without one fails with nothing half-installed.
+            skill_target_path(
+                args.host, scope,
+                workspace=Path(args.workspace or os.getcwd()),
+                home=Path(args.home) if args.home else Path.home(),
+            )
     except ValueError as exc:
         output.eprint(str(exc))
         return output.EXIT_BAD_ARGS

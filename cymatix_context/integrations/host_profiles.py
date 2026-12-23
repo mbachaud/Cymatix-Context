@@ -37,6 +37,10 @@ _COMMAND = "python"
 _ARGS = ["-m", "cymatix_context.mcp_server"]
 _LOCAL_URL = "http://127.0.0.1:11437"
 _SKILL_FILE = "SKILL.md"
+# Auto-detection picks these only when no other host in the scope matches:
+# Claude Desktop often sits beside Claude Code, and must not turn a
+# detection that worked into "ambiguous".
+_FALLBACK_PROFILES: frozenset[HostId] = frozenset({"claude-desktop"})
 
 
 def _claude_desktop_relative_path(platform: str = sys.platform) -> str:
@@ -474,6 +478,13 @@ def discover_profile(*, workspace: Path, home: Path) -> HostDiscovery:
                 )
                 if parsed.configuration in {"canonical", "noncanonical"}:
                     matches.append(parsed)
+        # One host can match twice (Antigravity's own config plus its plugin
+        # bundle). Candidates are in preference order, so the first one counts.
+        by_profile: dict[HostId, ParsedHostConfig] = {}
+        for match in matches:
+            by_profile.setdefault(match.profile_id, match)
+        primary = [m for pid, m in by_profile.items() if pid not in _FALLBACK_PROFILES]
+        matches = primary or list(by_profile.values())
         if len(matches) == 1:
             profile = get_profile(matches[0].profile_id)
             return HostDiscovery(

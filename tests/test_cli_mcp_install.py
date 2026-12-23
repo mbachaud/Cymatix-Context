@@ -388,11 +388,11 @@ def test_install_t3_code_grok_build_pi_roo_cline_with_skill(tmp_path):
     assert grok_entry["env"]["CYMATIX_AGENT_KIND"] == "grok"
     assert (tmp_path / "home" / ".grok" / "skills" / "cymatix-context" / "SKILL.md").is_file()
 
-    # Pi Coding Agent (JSON ~/.pi/agent/mcp.json + ~/.pi/skills)
+    # Pi Coding Agent (JSON ~/.pi/agent/mcp.json + ~/.agents/skills)
     assert _run(tmp_path, "--host", "pi", "--with-skill") == output.EXIT_OK
     pi_entry = _servers(tmp_path / "home" / ".pi" / "agent" / "mcp.json")["cymatix-context"]
     assert pi_entry["env"]["CYMATIX_MCP_HOST"] == "pi"
-    assert (tmp_path / "home" / ".pi" / "skills" / "cymatix-context" / "SKILL.md").is_file()
+    assert (tmp_path / "home" / ".agents" / "skills" / "cymatix-context" / "SKILL.md").is_file()
 
     # Roo Code (workspace .roo/mcp.json + .roo/skills)
     assert _run(tmp_path, "--host", "roo-code", "--with-skill") == output.EXIT_OK

@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "cymatix-context",
-  "version": "0.14.0",
+  "version": "0.14.2",
   "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
   "author": {
     "name": "Michael Bachaud",

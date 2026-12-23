@@ -28,6 +28,10 @@ command:
 cymatix mcp install --host claude-desktop --with-skill
 ```
 
+The skill goes to `~/.claude/skills/`, which Claude Desktop's local Code
+sessions read. Chat and Cowork take skills from your claude.ai account, so add
+it there separately if you want it in them.
+
 Or install the shared skill on its own:
 
 ```bash

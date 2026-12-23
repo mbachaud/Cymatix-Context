@@ -1,6 +1,6 @@
 {
   "name": "cymatix-context",
-  "version": "0.14.0",
+  "version": "0.14.2",
   "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
   "contextFileName": "skills/cymatix-context/SKILL.md",
   "mcpServers": {
@@ -11,9 +11,9 @@
         "cymatix_context.mcp_server"
       ],
       "env": {
-        "CYMATIX_MCP_URL": "${CYMATIX_MCP_URL}",
-        "CYMATIX_USER": "${CYMATIX_USER}",
-        "CYMATIX_ADMIN_TOKEN": "${CYMATIX_ADMIN_TOKEN}",
+        "CYMATIX_MCP_URL": "${CYMATIX_MCP_URL:-http://127.0.0.1:11437}",
+        "CYMATIX_USER": "${CYMATIX_USER:-}",
+        "CYMATIX_ADMIN_TOKEN": "${CYMATIX_ADMIN_TOKEN:-}",
         "CYMATIX_AGENT_KIND": "gemini",
         "CYMATIX_MCP_HOST": "gemini-cli"
       }

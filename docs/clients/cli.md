@@ -231,20 +231,38 @@ lines with json-encoded values.
 
 Exit codes: `0` success.
 
-### `cymatix mcp lanes` / `cymatix mcp install --host HOST [--lane NAME] [--scope workspace|user] [--dry-run]`
+### `cymatix mcp lanes` / `cymatix mcp install --host HOST [--lane NAME] [--scope workspace|user] [--with-skill] [--dry-run]`
 
 `lanes` lists every lane the launcher would run (primary `stable`, `bench`
 when enabled, and each `[[lanes]]` entry) with its port, the MCP entry
 name, and its knowledge store.
 
 `install` points a chat host's MCP config at one lane. Hosts:
-`claude-code`, `claude-desktop`, `cursor`, `gemini-cli`. The primary lane
+`claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `antigravity`, `cursor`,
+`vscode`, `windsurf`, `qwen-code`, `kimi-code`, `t3-code`, `grok-build`, `pi`,
+`opencode`, `roo-code`, `cline`. The primary lane
 is written as the canonical `cymatix-context` entry that `cymatix-status`
 validates; other lanes go beside it as `cymatix-context-<lane>`. An existing
 entry keeps its command, args and any env you added (identity fields such
 as `CYMATIX_USER`); only `CYMATIX_MCP_URL` and the host tags change. The
 file is backed up (`<file>.bak-<timestamp>`) and replaced atomically; a
-file that is not valid JSON is left untouched. Restart the host afterwards.
+file that is not valid JSON (TOML for Codex and Grok Build) is left untouched.
+Restart the host afterwards.
+
+`--with-skill` also installs the shared `SKILL.md`. `vscode`, `windsurf`,
+`qwen-code` and `kimi-code` have no skill path here, so with them the flag is
+refused and nothing is written.
+
+### `cymatix mcp install-skill --host HOST [--scope workspace|user] [--dry-run]`
+
+Write only the shared `SKILL.md` to the host's skill folder. An unchanged file
+is left alone; a different one is backed up first.
+
+### `cymatix mcp install-plugin --host antigravity [--lane NAME] [--scope workspace|user] [--dry-run]`
+
+Write a self-contained Antigravity plugin folder: manifest, MCP entry and skill.
+Use this or `install --host antigravity --with-skill`, not both, or Antigravity
+loads the server twice.
 
 Exit codes: `0` success, `1` target unreadable or unwritable, `2` unknown
 lane or unsupported scope.

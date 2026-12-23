@@ -32,7 +32,9 @@
 | `cymatix diag bed [--db PATH] [--identity]` | Bed provenance: what built this store, on what code, and how it has aged. `--identity` adds the live document-id digest (a full scan) |
 | `cymatix config show [--text] [--config PATH]` | The effective configuration — TOML merged with env overrides. JSON by default; `--text` prints flat `key=value` lines |
 | `cymatix mcp lanes` | List the configured lanes: name, role, URL, MCP entry name, store path (0.11.0) |
-| `cymatix mcp install --host H [--lane L]` | Point a chat host's MCP config at a lane (0.11.0) |
+| `cymatix mcp install --host H [--lane L] [--with-skill]` | Point a chat host's MCP config at a lane (0.11.0), optionally with the shared skill |
+| `cymatix mcp install-skill --host H` | Install only the shared `SKILL.md` for a host |
+| `cymatix mcp install-plugin --host antigravity` | Install a self-contained Antigravity plugin (MCP entry and skill) |
 | `cymatix compare --lanes A,B --queries FILE` | Run the same queries against two lanes and write a diff receipt (0.11.0) |
 | `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
@@ -115,16 +117,20 @@ machine-readable summary.
 
 ## Lanes, MCP over HTTP, compare, trace export, and plugins
 
-**`cymatix mcp install --host H [--lane L] [--scope workspace|user] [--dry-run]`**
+**`cymatix mcp install --host H [--lane L] [--scope workspace|user] [--with-skill] [--dry-run]`**
 
-- `--host` ∈ `{claude-code, claude-desktop, cursor, gemini-cli}`. The primary
+- `--host` ∈ `{claude-code, claude-desktop, codex, gemini-cli, antigravity,
+  cursor, vscode, windsurf, qwen-code, kimi-code, t3-code, grok-build, pi,
+  opencode, roo-code, cline}`. The primary
   lane is written as the canonical `cymatix-context` entry; any other lane as
   `cymatix-context-<lane>` beside it, so one host can reach several lanes.
 - Only the entry's `CYMATIX_MCP_URL` and host tags are rewritten; its command,
   args and any env keys you added are kept. The file is backed up and
-  replaced atomically. Only JSON `mcpServers` hosts are written; Codex (TOML)
-  keeps using `cymatix-status` snippets. `--dry-run` prints the entry
-  without writing.
+  replaced atomically. Codex and Grok Build get TOML, the rest JSON.
+  `--dry-run` prints the entry without writing.
+- `--with-skill` also installs the shared `SKILL.md`. It is refused, with
+  nothing written, for `vscode`, `windsurf`, `qwen-code` and `kimi-code`,
+  which have no skill path here.
 - `--server-command` / `--server-arg` (repeatable) override the launch
   command; the desktop app passes its bundled engine here.
 
