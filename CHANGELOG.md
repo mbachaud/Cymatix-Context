@@ -50,6 +50,31 @@
   `config_source` (`path`, `via`, `status`: `file`, `missing` or
   `malformed`), `config.config_source()` returns the same, and a missing file
   logs one WARNING per path. Settings are unchanged.
+- **Fixed: SWE-bench and MULoc found fewer answers since 0.13.2 (#620).**
+  0.13.2 stopped counting a query's lead words twice in text search, so a bug
+  report's long body drowned out its title. `[retrieval] query_title_weight`
+  (new, default 3.0; 0 turns it off) adds the first line's own BM25 score
+  back. It applies only to multi-line queries with at least
+  `query_title_min_terms` (24) distinct search terms; every other query runs
+  the same search as before.
+  **Receipt (BASELINES row `2026-12-11-query-title-weight`, 10 lean beds,
+  7,039 questions):** SWE-bench 290 → 345 of 489 (0.13.1: 312) and MULoc
+  277 → 340 of 680 (0.13.1: 329); the other eight beds deliver the same gold.
+  The weight was chosen on these same questions, so expect a smaller gain on
+  new ones.
+  Sharded stores rank the title the same way (new here; the receipt covers
+  single-file stores only).
+- **Fixed: bench beds built from the same corpus differed between Windows
+  and Linux.** `scripts/build_fixture_matrix.py` walked corpus folders in
+  filesystem order (alphabetical on NTFS, hash order on ext4). Identical
+  files collapse to one document that keeps the path of the file ingested
+  last, and its domain tags come from that path, so a Linux build kept
+  different paths and tags for duplicated files. The builder now sorts each
+  folder's subfolders and files in NTFS order, so Linux builds match
+  Windows ones. Windows builds should not change, since NTFS already lists
+  ASCII names in this order; no Windows rebuild was run to confirm it.
+  **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
+  different tags from the Windows bed went from 2,236 to 8.
 
 ## 0.14.1 (2026-12-22)
 
@@ -222,18 +247,6 @@
   and no longer accepts a missing `Host` or `Host: testserver`. The Benchmark
   tab therefore works only from the machine the launcher runs on. The default
   `127.0.0.1` bind was not reachable this way.
-- **Fixed: SWE-bench and MULoc found fewer answers since 0.13.2 (#620).**
-  0.13.2 stopped counting a query's lead words twice in text search, so a bug
-  report's long body drowned out its title. `[retrieval] query_title_weight`
-  (new, default 3.0; 0 turns it off) adds the first line's own BM25 score
-  back. It applies only to multi-line queries with at least
-  `query_title_min_terms` (24) distinct search terms; every other query runs
-  the same search as before.
-  **Receipt (BASELINES row `2026-12-11-query-title-weight`, 10 lean beds,
-  7,039 questions):** SWE-bench 290 → 345 of 489 (0.13.1: 312) and MULoc
-  277 → 340 of 680 (0.13.1: 329); the other eight beds deliver the same gold.
-  The weight was chosen on these same questions, so expect a smaller gain on
-  new ones.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and
@@ -242,17 +255,6 @@
   /stats` to the upstream first and refuses to start unless it gets 401 or
   403; an unreachable upstream also refuses. Loopback binds, and listeners
   that set a local token, are unchanged and send no probe.
-- **Fixed: bench beds built from the same corpus differed between Windows
-  and Linux.** `scripts/build_fixture_matrix.py` walked corpus folders in
-  filesystem order (alphabetical on NTFS, hash order on ext4). Identical
-  files collapse to one document that keeps the path of the file ingested
-  last, and its domain tags come from that path, so a Linux build kept
-  different paths and tags for duplicated files. The builder now sorts each
-  folder's subfolders and files in NTFS order, so Linux builds match
-  Windows ones. Windows builds should not change, since NTFS already lists
-  ASCII names in this order; no Windows rebuild was run to confirm it.
-  **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
-  different tags from the Windows bed went from 2,236 to 8.
 - **Fixed: long queries could return different results from one process to
   the next.** The filename anchor uses at most 64 distinct query terms and
   picked them in set order, which follows Python's per-process hash seed. It

@@ -48,7 +48,7 @@ from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
 from .sqlite_uri import sqlite_ro_uri
-from .retrieval.query_title import TITLE_FETCH_DEPTH, fuse_title_hits, query_title_terms
+from .retrieval.query_title import TITLE_FETCH_DEPTH, fuse_title_hits, query_title_terms, search_terms
 from .retrieval.profiles import (
     RetrievalOverride,
     active_profile,
@@ -3808,22 +3808,7 @@ class KnowledgeStore:
         # Build BM25/FTS terms cleanly from raw query_text when available so
         # tagger plural expansions ("handlings", "includings", "specifys") and
         # duplicate tag terms do not distort BM25 IDF weights or drop raw tokens.
-        _fts_terms: List[str] = []
-        if query_text:
-            _fts_stop = frozenset({
-                "the", "and", "for", "that", "this", "with", "from", "have", "are", "was",
-                "were", "not", "but", "can", "all", "one", "has", "had", "you", "your",
-                "they", "their", "will", "would", "could", "should", "about", "into",
-                "than", "then", "them", "these", "those", "which", "when", "where", "what",
-                "who", "how", "why", "also", "been", "being", "some", "such", "only", "more",
-                "does", "did", "any", "its", "out", "our", "his", "her", "she", "him",
-            })
-            _seen_ft: set = set()
-            for _raw_tok in re.findall(r"[A-Za-z0-9_]{3,}", query_text):
-                _tl = _raw_tok.lower()
-                if _tl not in _fts_stop and _tl not in _seen_ft:
-                    _fts_terms.append(_tl)
-                    _seen_ft.add(_tl)
+        _fts_terms: List[str] = search_terms(query_text)
         if not _fts_terms:
             _fts_terms = list(dict.fromkeys(t for t in query_terms if len(t) > 2))
         _fts_df_cap_env = os.environ.get("CYMATIX_FTS_DF_CAP", "").strip()

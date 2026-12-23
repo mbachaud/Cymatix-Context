@@ -11,7 +11,7 @@ Model-free. One-line and short queries never pass the gate.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 # Both searches read this deep before their scores are added, so a document
 # found by only one of them is not cut before it can be ranked.
@@ -20,6 +20,21 @@ MIN_TITLE_TERMS = 3
 MAX_TITLE_TERMS = 16
 
 Hits = List[Tuple[str, float]]
+
+_STOP = frozenset({
+    "the", "and", "for", "that", "this", "with", "from", "have", "are", "was",
+    "were", "not", "but", "can", "all", "one", "has", "had", "you", "your",
+    "they", "their", "will", "would", "could", "should", "about", "into",
+    "than", "then", "them", "these", "those", "which", "when", "where", "what",
+    "who", "how", "why", "also", "been", "being", "some", "such", "only", "more",
+    "does", "did", "any", "its", "out", "our", "his", "her", "she", "him",
+})
+
+
+def search_terms(query_text: Optional[str]) -> List[str]:
+    """The distinct lower-case text-search terms of a raw query, in order."""
+    words = (w.lower() for w in re.findall(r"[A-Za-z0-9_]{3,}", query_text or ""))
+    return list(dict.fromkeys(w for w in words if w not in _STOP))
 
 
 def query_title_terms(query_text: str, terms: Sequence[str], min_terms: int) -> List[str]:
