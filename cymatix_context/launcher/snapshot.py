@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Dict, Union
 
+from ..sqlite_uri import sqlite_ro_uri
+
 PathLike = Union[str, Path]
 
 
@@ -37,7 +39,7 @@ def snapshot_store(source: PathLike, dest: PathLike) -> Dict[str, object]:
     tmp.unlink(missing_ok=True)
 
     t0 = time.monotonic()
-    src_conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True, timeout=30)
+    src_conn = sqlite3.connect(sqlite_ro_uri(src.as_posix()), uri=True, timeout=30)
     try:
         dst_conn = sqlite3.connect(tmp)
         try:

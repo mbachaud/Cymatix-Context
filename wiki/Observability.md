@@ -191,7 +191,7 @@ Names below are **verbatim** — they are the query contract.
 | `cymatix_cwola_bucket_total` | counter | `bucket` ∈ {A, B, pending} — A/B partition fill |
 | `cymatix_cwola_f_gap_sq` | gauge | none — partition divergence gate (≥ 0.16 passes) |
 | `cymatix_ingest_vram_bytes` | gauge | none — CUDA memory per dense ingest batch |
-| `cymatix_sync_events_total` | counter | `event` ∈ {ingested, unchanged, tombstoned, deleted, skipped, errors, guard_tripped} — delta-sync file outcomes per pass (`[sync]`, 0.11.0) |
+| `cymatix_sync_events_total` | counter | `event` ∈ {ingested, unchanged, tombstoned, deleted, restored, skipped, errors, guard_tripped} — delta-sync file outcomes per pass (`[sync]`, 0.11.0) |
 | `cymatix_hitl_events_total` | counter | `pause_type`, `party` — human-in-the-loop pause events |
 | `cymatix_vault_export_seconds`, `cymatix_vault_pruner_seconds` | histogram | none — vault export and pruner-cycle latency |
 | `cymatix_vault_force_prune_total` | counter | none — pinned traces force-deleted past the hard retention cap |

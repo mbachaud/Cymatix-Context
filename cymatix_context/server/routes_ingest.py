@@ -12,10 +12,12 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .helpers import (
+    _anonymous_party_id,
     _local_attribution_defaults,
     _local_timezone,
     _normalize_identity_token,
     build_admin_auth,
+    run_store_call,
 )
 from .security import _PayloadTooLarge
 
@@ -64,7 +66,11 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
         content_type = data.get("content_type", "text")
         metadata = data.get("metadata")
         participant_id = data.get("participant_id")
-        party_id = data.get("party_id")
+        # Normalised once here so the gene's attribution, the registered
+        # party and the /context filter all use the same token (before
+        # 2026-12-21 the attribution kept the caller's case while the party
+        # registry got the lowercased form).
+        party_id = _normalize_identity_token(data.get("party_id"))
         org_id = data.get("org_id")
         agent_id = data.get("agent_id")
         participant_handle = _normalize_identity_token(data.get("participant_handle"))
@@ -118,9 +124,11 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                     # org. An unknown or org-less party would otherwise be claimed into
                     # this org by local_participant (only the global admin may do that).
                     conn = getattr(cymatix.genome, "conn", None)
-                    row = conn.execute(
-                        "SELECT org_id FROM parties WHERE party_id = ?", (body_party,),
-                    ).fetchone() if conn is not None else None
+                    row = await run_store_call(
+                        lambda: conn.execute(
+                            "SELECT org_id FROM parties WHERE party_id = ?", (body_party,),
+                        ).fetchone()
+                    ) if conn is not None else None
                     if row is None or not row[0] or row[0] != p_org:
                         return JSONResponse(
                             {"error": "party_id is not a party of the caller's org"}, status_code=403,
@@ -177,35 +185,47 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 _local_attribution_defaults()
             )
             effective_user = participant_handle or user_handle
-            effective_party = _normalize_identity_token(party_id) or default_device
+            # Anonymous callers act as the same party /context filters on
+            # (_anonymous_party_id); verified principals keep the device party.
+            effective_party = _normalize_identity_token(party_id) or (
+                default_device if is_authed else _anonymous_party_id(config)
+            )
             effective_org = _normalize_identity_token(org_id) or default_org
             effective_agent = agent_handle_override or agent_handle
-            try:
-                # 4-layer find-or-create chain.
-                if effective_org:
-                    org_id = registry.local_org(effective_org)
-                if effective_user and effective_party:
-                    participant_id = registry.local_participant(
-                        handle=effective_user,
-                        party_id=effective_party,
-                        org_id=org_id,
-                        timezone=authored_tz,
+
+            def _federate(org_id, party_id, participant_id, agent_id):
+                """Find or create the 4-layer identity; returns the four ids."""
+                try:
+                    # 4-layer find-or-create chain.
+                    if effective_org:
+                        org_id = registry.local_org(effective_org)
+                    if effective_user and effective_party:
+                        participant_id = registry.local_participant(
+                            handle=effective_user,
+                            party_id=effective_party,
+                            org_id=org_id,
+                            timezone=authored_tz,
+                        )
+                        if not party_id:
+                            party_id = effective_party
+                    # Agent layer is optional
+                    if effective_agent and participant_id and not agent_id:
+                        agent_id = registry.local_agent(
+                            handle=effective_agent,
+                            participant_id=participant_id,
+                            kind=agent_kind,
+                        )
+                except Exception:
+                    log.warning(
+                        "OS-level federation failed (user=%s device=%s org=%s agent=%s)",
+                        effective_user, effective_party, effective_org, effective_agent,
+                        exc_info=True,
                     )
-                    if not party_id:
-                        party_id = effective_party
-                # Agent layer is optional
-                if effective_agent and participant_id and not agent_id:
-                    agent_id = registry.local_agent(
-                        handle=effective_agent,
-                        participant_id=participant_id,
-                        kind=agent_kind,
-                    )
-            except Exception:
-                log.warning(
-                    "OS-level federation failed (user=%s device=%s org=%s agent=%s)",
-                    effective_user, effective_party, effective_org, effective_agent,
-                    exc_info=True,
-                )
+                return org_id, party_id, participant_id, agent_id
+
+            org_id, party_id, participant_id, agent_id = await run_store_call(
+                _federate, org_id, party_id, participant_id, agent_id,
+            )
 
         try:
             gene_ids = await cymatix.ingest_async(content, content_type, metadata)
@@ -222,23 +242,29 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
         attributed = 0
         if participant_id or party_id or org_id:
             attr_party = party_id or (f"org:{org_id}" if org_id and not participant_id else None)
-            for gid in gene_ids:
-                try:
-                    result = registry.attribute_gene(
-                        gene_id=gid,
-                        participant_id=participant_id,
-                        party_id=attr_party,
-                        org_id=org_id,
-                        agent_id=agent_id,
-                        authored_tz=authored_tz,
-                    )
-                    if result is not None:
-                        attributed += 1
-                except Exception:
-                    log.warning(
-                        "Attribution write failed for gene %s",
-                        gid, exc_info=True,
-                    )
+
+            def _attribute_all() -> int:
+                written = 0
+                for gid in gene_ids:
+                    try:
+                        result = registry.attribute_gene(
+                            gene_id=gid,
+                            participant_id=participant_id,
+                            party_id=attr_party,
+                            org_id=org_id,
+                            agent_id=agent_id,
+                            authored_tz=authored_tz,
+                        )
+                        if result is not None:
+                            written += 1
+                    except Exception:
+                        log.warning(
+                            "Attribution write failed for gene %s",
+                            gid, exc_info=True,
+                        )
+                return written
+
+            attributed = await run_store_call(_attribute_all)
 
         response = {"gene_ids": gene_ids, "count": len(gene_ids)}
         if participant_id or party_id or org_id:

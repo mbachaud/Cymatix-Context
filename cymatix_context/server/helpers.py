@@ -8,13 +8,16 @@ monolithic ``server.py`` -- NO logic changes, pure code motion.
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import getpass
 import hmac
 import logging
 import os
 import socket
 import time
-from typing import Dict, Optional
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -24,6 +27,7 @@ from pydantic import BaseModel
 from ..accel import json_loads
 from ..config import CymatixConfig
 from ..context_manager import CymatixContextManager
+from ..identity.party import env_party_id
 from ..scoring.know_calibration import (
     calibration_from_config,
     load_calibration_and_inputs,
@@ -77,6 +81,38 @@ _KNOWN_AGENTS_DEFAULT = frozenset({
 
 
 # ── Admin-surface auth (opt-in, 2026-08-08 audit) ────────────────────
+
+
+# Store work for the routes. Bounded and persistent, because each thread that
+# reads a store keeps its own reader connection open. Separate from asyncio's
+# default pool, which /health uses: requests waiting for the store's write lock
+# can fill this pool, and /health must still get a thread.
+_STORE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="cymatix-route")
+
+
+async def run_store_call(fn, /, *args, **kwargs):
+    """Run blocking store work for a route without blocking the event loop.
+
+    Anything that can wait on the store's write lock, or scan a table, belongs
+    here: one such call made directly in an ``async def`` route stops every
+    other request, /health included, until it returns. Context variables carry
+    over, as with ``asyncio.to_thread``.
+    """
+    call = functools.partial(contextvars.copy_context().run, fn, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(_STORE_POOL, call)
+
+
+def store_route(fn):
+    """Make a plain ``def`` route handler run through :func:`run_store_call`.
+
+    Not left to FastAPI's own handling of ``def`` routes: those threads exit
+    when idle, and each would leave its reader connection behind.
+    """
+    @functools.wraps(fn)
+    async def endpoint(*args, **kwargs):
+        return await run_store_call(fn, *args, **kwargs)
+
+    return endpoint
 
 
 def build_admin_auth(config: CymatixConfig, *, org_scoped: bool = False):
@@ -180,8 +216,13 @@ def _local_attribution_defaults() -> tuple[Optional[str], Optional[str], Optiona
     Returns (user_handle, device, org, agent_handle):
 
         org           CYMATIX_ORG env       || 'local'
-        device        CYMATIX_DEVICE env    || CYMATIX_PARTY env (legacy)
+        device        CYMATIX_PARTY_ID env  || CYMATIX_DEVICE env (unless it
+                                             holds a hardware device name
+                                             such as ``cpu``: that is a
+                                             hardware pin, not a party)
+                                          || CYMATIX_PARTY env (legacy)
                                           || socket.gethostname()
+                      (``identity.party.env_party_id``)
         user_handle   CYMATIX_USER env      || CYMATIX_AGENT env (legacy fallback
                                              -- when only CYMATIX_AGENT is set,
                                              treat it as the human handle so
@@ -204,14 +245,9 @@ def _local_attribution_defaults() -> tuple[Optional[str], Optional[str], Optiona
     # Org (top layer)
     org = os.environ.get("CYMATIX_ORG") or "local"
 
-    # Device (PC) -- accept CYMATIX_DEVICE preferentially, fall back to
-    # legacy CYMATIX_PARTY, then hostname.
+    # Device (PC) -- the party name from the environment, then hostname.
     try:
-        device = (
-            os.environ.get("CYMATIX_DEVICE")
-            or os.environ.get("CYMATIX_PARTY")
-            or socket.gethostname()
-        )
+        device = env_party_id() or socket.gethostname()
     except Exception:
         device = None
 
@@ -244,6 +280,30 @@ def _normalize_identity_token(value: Optional[str]) -> Optional[str]:
         return None
     normalized = str(value).strip().lower()[:64]
     return normalized or None
+
+
+# ``[session] default_party_id`` value that means "not configured": the
+# anonymous party is then the local device, as /ingest has always attributed it.
+_UNSET_DEFAULT_PARTY = frozenset({"", "default"})
+
+
+def _anonymous_party_id(config: Any) -> Optional[str]:
+    """The party an anonymous request that names none acts as.
+
+    One answer for /ingest (attribution) and /context, /fingerprint
+    (retrieval filter), so a caller that never passes ``party_id`` finds the
+    documents it ingested. ``[session] default_party_id`` wins when set to
+    anything but ``"default"``; otherwise the local device party from
+    ``_local_attribution_defaults`` (CYMATIX_DEVICE / CYMATIX_PARTY /
+    hostname). Before 2026-12-21 /context used the literal ``"default"``
+    while /ingest used the device, so anonymous documents were invisible to
+    anonymous queries.
+    """
+    session = getattr(config, "session", None)
+    configured = _normalize_identity_token(getattr(session, "default_party_id", None))
+    if configured and configured not in _UNSET_DEFAULT_PARTY:
+        return configured
+    return _local_attribution_defaults()[1]
 
 
 def _agent_allowlist() -> frozenset[str]:

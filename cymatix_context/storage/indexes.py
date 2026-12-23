@@ -148,6 +148,44 @@ def fts_insert_from_source(cur: sqlite3.Cursor, gene_id: str) -> None:
     )
 
 
+def _legacy_fts_rowids(cur: sqlite3.Cursor, gene_id: str) -> List[int]:
+    """Rowids of *gene_id*'s rows in a legacy contentful ``genes_fts``.
+
+    ``WHERE gene_id = ?`` scans the whole table, but ``gene_id`` is itself an
+    indexed FTS column, so a phrase match on it finds the rows through the
+    index. The phrase also matches longer ids and other letter case, hence the
+    exact comparison. Returns [] when the index cannot answer: an id with no
+    token in it ("---"), a ``gene_id UNINDEXED`` table, or a missing row.
+    """
+    if "\x00" in gene_id:  # would cut the query string short
+        return []
+    phrase = gene_id.replace('"', '""')
+    try:
+        rows = cur.execute(
+            "SELECT rowid, gene_id FROM genes_fts WHERE genes_fts MATCH ?",
+            (f'gene_id : "{phrase}"',),
+        ).fetchall()
+    except sqlite3.Error:
+        log.debug("FTS5 gene_id lookup failed for %s", gene_id, exc_info=True)
+        return []
+    return [r[0] for r in rows if r[1] == gene_id]
+
+
+def fts_delete_gene_legacy(cur: sqlite3.Cursor, gene_id: str) -> None:
+    """Delete every row of *gene_id* from a legacy contentful ``genes_fts``.
+
+    By rowid when the index finds the rows; otherwise the full scan this
+    replaces (0.3 s per gene on a 54k-chunk store, under the write lock).
+    """
+    rowids = _legacy_fts_rowids(cur, gene_id)
+    if rowids:
+        cur.executemany(
+            "DELETE FROM genes_fts WHERE rowid = ?", [(r,) for r in rowids],
+        )
+    else:
+        cur.execute("DELETE FROM genes_fts WHERE gene_id = ?", (gene_id,))
+
+
 def sync_fts5(
     cur: sqlite3.Cursor,
     gene_id: str,
@@ -165,8 +203,8 @@ def sync_fts5(
     BM25 doc counts inflate (bug bash 2026-07-18). Delete any prior row(s)
     for this gene_id first; both statements run inside the caller's upsert
     transaction so the swap stays atomic. ``delete_first=False`` lets the
-    caller skip the delete (an unindexed full scan on FTS5) when it knows
-    the gene is new — the bulk-ingest fast path.
+    caller skip the delete when it knows the gene is new — the bulk-ingest
+    fast path.
 
     External-content form (issue #338, ``fts_external=True``): the index
     stores no text, so the delete must re-supply the PRIOR row's indexed
@@ -193,9 +231,7 @@ def sync_fts5(
         )
         fts_content = f"{gene.source_id or ''} {tag_text} {gene.content}"
         if delete_first:
-            cur.execute(
-                "DELETE FROM genes_fts WHERE gene_id = ?", (gene_id,)
-            )
+            fts_delete_gene_legacy(cur, gene_id)
         cur.execute(
             "INSERT INTO genes_fts(gene_id, content, complement) "
             "VALUES (?, ?, ?)",

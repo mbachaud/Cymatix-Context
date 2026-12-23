@@ -1,0 +1,439 @@
+{
+ "row": "2026-12-22-v0141-merged-stack-witness",
+ "head": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae",
+ "head_label": "v0.14.1 candidate: #651 head holding #645-#651; tree identical to beta after its merge",
+ "comparator": {
+  "row": "2026-12-10-remove-kompress",
+  "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988"
+ },
+ "env": {
+  "PYTHONHASHSEED": "0",
+  "CYMATIX_DISABLE_LEARN": "1",
+  "CYMATIX_TANTIVY": "1",
+  "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+  "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+  "encoder_daemon": "off",
+  "workers": 1,
+  "native_site": "built from this head's native/ (Bm25Overlay and bm25_search_shards present)",
+  "beds": "F:/tmp/v014-board-2026-12-09/beds (same copies and v2 sidecars as the comparator)"
+ },
+ "config": "shipped cymatix.toml, sha256 eec8cd8a8de25805471ce799a849943c1c37dea4f68bdcea7e68e72637378bf5",
+ "runner": "F:/tmp/v0141-witness-2026-12-22/{run_witness.ps1, head/sweep.py, compare.py, make_receipt.py}",
+ "latency": "no claim: three streams in parallel on a shared host",
+ "criterion": "v0.14.1 merged-stack witness against the last beta receipt (2026-12-10-remove-kompress head-s0, e6fe789f).\n\nPass criterion, fixed before the run: on every one of the 10 beds, per question,\n  final_rank_of_first_gold, delivered_gene_ids, delivered_chars and delivered_gold are identical.\nSame bed copies and v2 sidecars, PYTHONHASHSEED=0, shipped defaults.\n\nThe v0.14.0 release board (phase 2 baseline) is compared too, for information only: #631 changed\nwhich terms of long queries the filename anchor uses, so differences on long queries are expected.",
+ "pass": true,
+ "questions": 7039,
+ "beds": {
+  "locomo": {
+   "n": 2378,
+   "delivered_rate": 0.5630782169890665,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\locomo\\sweep_locomo_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "9948dc7b5e10cc3037394148f6e4133dee17dfbdd19caa631ab2e734902c481b",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\locomo\\sweep_locomo_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "6439cea1bc3cd4b709f9f096ca90df85a14502f02c2e8b22578750581d134b7b",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.5630782169890665,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\locomo\\sweep_locomo_baseline_2026-12-09-p2.json",
+    "sha256": "b36aab3efe3191119459062561deb49efd75c6fc5995ce36133c45daec8eca74",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.5630782169890665,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "coderag_solutions": {
+   "n": 663,
+   "delivered_rate": 1.0,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "0611c5f5f2298f82c41891a6277bd4eb0f45650a3833c6e0300c99f7e03b1382",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "caecab53bf131d352f340c053a326b75d44e32d0c445e8c3c694d4ae3e4790b8",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 1.0,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_solutions\\sweep_coderag_solutions_baseline_2026-12-09-p2.json",
+    "sha256": "0d9f33691752f6ca136f10becb321b4810f18cc0b763ba9dc3cff31241d65d70",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 1.0,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "cosqa": {
+   "n": 500,
+   "delivered_rate": 0.496,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "b71a0ff382f8b3451aa35bb91de217686b529abafa9c4bd61b19bcad15dd8db8",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "5bd83fa532b0ace1a19e36353d04eac1cc958e7b6aecc68cb4cdb12834c68639",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.496,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\cosqa\\sweep_cosqa_baseline_2026-12-09-p2.json",
+    "sha256": "9328dd7581be262e92ae395e7efb451a56be5389151ebdde2423aadc4986329b",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.496,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "coderag_docs": {
+   "n": 709,
+   "delivered_rate": 0.31029619181946405,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "7c36c8453d8c411d2c7b6fdddcaa75704a9611d332d435cacc94dfeda4405789",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "d5051ab5b97fa400ac4cd57b67a41355e9f3d8b4b4f10dcfa250366f4fbafbbc",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.31029619181946405,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\coderag_docs\\sweep_coderag_docs_baseline_2026-12-09-p2.json",
+    "sha256": "5dfe1ad26657855df425d0c81e1b8fcd108f5be0d1ad66c353084c1905c2eeea",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.30888575458392104,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 9,
+     "delivered_gene_ids": 69,
+     "delivered_chars": 85,
+     "delivered_gold": 1
+    },
+    "exact": false,
+    "gain": 1,
+    "loss": 0
+   }
+  },
+  "financebench": {
+   "n": 150,
+   "delivered_rate": 0.16,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\financebench\\sweep_financebench_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "7afddc9dbf3a55f01dae9fbb702929d1af564c1954a84026b6d81db775d596ae",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\financebench\\sweep_financebench_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "adbe5d9aca422967fde4877bec07375fc3b6859549914930284acf27f3d93c57",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.16,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\financebench\\sweep_financebench_baseline_2026-12-09-p2.json",
+    "sha256": "7a5b60dcb1e949bffd9c5c114e6be25fc35234086926c61e1204de43b9bbf001",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.16,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "enronqa_v2": {
+   "n": 500,
+   "delivered_rate": 0.948,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "86cd578e60bce8a07ee4c7ea4089c846a7cded7cba411f02ff2bd6ec55662d7d",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "7b504def10a646c55c437e55089c95492794a80984010acac7b119c43ced09a4",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.948,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_v2\\sweep_enronqa_v2_baseline_2026-12-09-p2.json",
+    "sha256": "df8ddf797f126404d6011eb0d5a44e6e620f73d71a0c1ae1c9b7ca38077a8477",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.948,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "swebench": {
+   "n": 489,
+   "delivered_rate": 0.5930470347648262,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\swebench\\sweep_swebench_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "95c98518aad92517f8e6fea2a5c94d9d881b37c80159cae57fd3284a9928ce53",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\swebench\\sweep_swebench_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "d8f4dc940c8cb1a38048b65b089a1bd972cbad9a976ba67dc15bdd76a02aa990",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.5930470347648262,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\swebench\\sweep_swebench_baseline_2026-12-09-p2.json",
+    "sha256": "c6e2457df98ad758c67d928deccf1243e24f1ae5861b6dcd60fca8c19b1f1963",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.5848670756646217,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 88,
+     "delivered_gene_ids": 189,
+     "delivered_chars": 203,
+     "delivered_gold": 12
+    },
+    "exact": false,
+    "gain": 8,
+    "loss": 4
+   }
+  },
+  "muloc": {
+   "n": 680,
+   "delivered_rate": 0.4073529411764706,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\muloc\\sweep_muloc_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "1e6dad419a616b8696c166e5292827d40ebff19db375d86f3dc4054feeb4ec3f",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\muloc\\sweep_muloc_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "4d6c0c5fdc924727f84bb11cd96645ee4de72f7de7ffc0e873c93f66633ad902",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.4073529411764706,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\muloc\\sweep_muloc_baseline_2026-12-09-p2.json",
+    "sha256": "1430ecc147e3e6f038caeeebcce1839e86b7f86a09913b8a0cba85a7ce25b448",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.4088235294117647,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 49,
+     "delivered_gene_ids": 154,
+     "delivered_chars": 158,
+     "delivered_gold": 3
+    },
+    "exact": false,
+    "gain": 1,
+    "loss": 2
+   }
+  },
+  "enronqa_padded": {
+   "n": 500,
+   "delivered_rate": 0.886,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "3b206b8299593ed68cb28a8fb8daf3c64e2b98c490ccc57201a2eb71bf2f0e7f",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "78b996052993168637d43a7e89a20ed6fd0ab6c6f038e7fb153d478f11802e75",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.886,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\enronqa_padded\\sweep_enronqa_padded_baseline_2026-12-09-p2.json",
+    "sha256": "a2a96e619bba3dbaf5a5dffef2c53254b766a64aa0c48f4549cbd33e77c5f83f",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.886,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  },
+  "erb947k_lean": {
+   "n": 470,
+   "delivered_rate": 0.7702127659574468,
+   "new": {
+    "receipt": "F:\\tmp\\v0141-witness-2026-12-22\\head\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-22-v0141-witness.json",
+    "sha256": "51d005d12a0b4722a49d9645287f802195416f3a2858f0b18dd1e9e14a417190",
+    "git_sha": "590ce676310fd4bb2c50e5c1a5b1769ebc4302ae"
+   },
+   "vs_beta_1210": {
+    "receipt": "F:\\tmp\\rm-kompress-2026-12-10\\head-s0\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-10-rm-kompress-head-s0.json",
+    "sha256": "50829ee3d767e9f88097d36a1c1313bd2a74484f8ea32098c3fb4dfb6b8b02f5",
+    "git_sha": "e6fe789f4b58b482fa11bdf2287a9e0036e93988",
+    "delivered_rate": 0.7702127659574468,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   },
+   "vs_v0140": {
+    "receipt": "F:\\tmp\\v014-board-2026-12-09\\p2\\receipts\\erb947k_lean\\sweep_erb947k_lean_baseline_2026-12-09-p2.json",
+    "sha256": "973398d43b3fbda7323435216660e894cbff6c283f224b1a69379f61146bfe2f",
+    "git_sha": "cd58be34093e757b3752fab6e7e5aba07fa25ee9",
+    "delivered_rate": 0.7702127659574468,
+    "same_needles": true,
+    "diffs": {
+     "final_rank_of_first_gold": 0,
+     "delivered_gene_ids": 0,
+     "delivered_chars": 0,
+     "delivered_gold": 0
+    },
+    "exact": true,
+    "gain": 0,
+    "loss": 0
+   }
+  }
+ },
+ "full_receipts": "untracked, pending the private receipts archive: F:/tmp/v0141-witness-2026-12-22/head/receipts/"
+}

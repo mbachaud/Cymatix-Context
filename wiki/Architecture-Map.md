@@ -19,7 +19,7 @@
 | `adapters/` | Cache, data-access layer, external retriever protocol |
 | `backends/` | Compressor (legacy: ribosome), cross-encoder rerank, DeBERTa, NLI |
 | `cli/` | The `cymatix` CLI: query, packet, refresh-targets, ingest, document, neighbors, diag, config, status, mcp, compare, trace, serve |
-| `encoding/` | Chunking, fragment encoding, legibility headers, Headroom bridge |
+| `encoding/` | Chunking, fragment encoding, legibility headers, splice trim |
 | `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
 | `okf/` | Open Knowledge Format (OKF v0.1) bundle reader, canonical digest, ingest adapter |
 | `pipeline/` | Tier logic and pipeline-stage helpers |
@@ -80,7 +80,7 @@ which keep their legacy spellings; the software meaning is on the left.
 | What each session has already been delivered | `session_delivery_log` |
 | Human-in-the-loop pause events | `hitl_events` |
 | Store health snapshots, calibration rows, CWoLa traces | `health_log`, `genome_calibration`, `cwola_log` |
-| Delta-sync tracking (created on first use when `[sync]` is on) | `sync_tracked`, `sync_lock` |
+| Delta-sync tracking (created on first use when `[sync]` is on) | `sync_tracked`, `sync_gene_owner`, `sync_lock` |
 
 ### A document row
 
@@ -230,16 +230,17 @@ Lane keys: [Configuration](Configuration); `cymatix compare` and
   tombstoning), its sync is off, and `/ingest` and `/consolidate` answer 409.
   Session, delivery-log and query-log tables still write, so the file is not
   byte-identical after use. With no sidecar nothing changes.
-- **Sharded scale gap.** Everything above describes the *unsharded* engine,
+- **Sharded stores.** Everything above describes the *unsharded* engine,
   which is where the published 829,131-fragment operating point was measured.
-  The **sharded** path — a corpus split across shard databases — currently
-  trails unsharded by **~31pp recall@10 and ~30pp MRR** on the xl bed, because
-  dense recall and co-activation are not yet at parity across shards
-  ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275), closed as
-  deferred to the
-  [#377](https://github.com/mbachaud/Cymatix-Context/issues/377) ledger, gap
-  not fixed). Prefer the unsharded engine for accuracy-sensitive corpora until
-  that closes.
+  From 0.14.1 a sharded store delivers about as much as a single store on the
+  three beds compared (gold document delivered, sharded against single:
+  CodeRAG docs 221 / 212 of 709, SWE-bench 296 / 286 of 489, CodeRAG
+  solutions 663 / 663; [#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
+  Queries are several times slower: median 433 ms against 69 ms on SWE-bench.
+  It needs the native extension and a current text index on every shard;
+  without them the older, weaker merge runs. The ~31pp recall@10 gap measured
+  earlier on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) has
+  not been re-run. Prefer a single store when query speed matters.
 - **Ports.** `11437` server, `11438` launcher, `11440` optional rerank server
   (`[encoder_daemon] url`, empty by default = rerank scores in-process;
   `native/rerank-daemon` binds it by default; from 0.14.0 the Python encoder

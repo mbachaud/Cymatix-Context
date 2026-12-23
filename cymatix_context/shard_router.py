@@ -3,8 +3,8 @@
 Task 2 of phase-2 sharding (docs/specs/2026-04-17-knowledge store-sharding-plan.md).
 
 Owns main.db (routing + fingerprint_index) and a lazy cache of KnowledgeStore
-instances for each category shard. On query, picks candidate shards from
-fingerprint_index, fans out the query to each, merges results by score,
+instances for each category shard. On query, picks the shards that hold a
+query term, fans out the query to each, merges results by score,
 returns the top-K.
 
 V1 design decisions:
@@ -14,10 +14,9 @@ V1 design decisions:
   calibrated — accepted for V1, revisit if round-trip validation
   shows regression. (See spec §"Open decisions".)
 - **FTS5 placement**: unchanged. Each shard keeps its own FTS; main.db
-  has only the fingerprint_index for shard selection.
-- **Shard selection**: LIKE scan over JSON-encoded domains/entities in
-  fingerprint_index. V2 can replace with a bloom prefilter or inverted
-  index once shard count justifies it.
+  has only the fingerprint_index, which locates a document's shard by id.
+- **Shard selection**: each shard's own text and tag indexes say whether it
+  holds a query term (see ``ShardRouter.route``).
 
 Not in this task:
 - Ingest-time routing (Task 6)
@@ -27,7 +26,7 @@ Not in this task:
 
 from __future__ import annotations
 
-import contextlib
+import contextvars
 import logging
 import math
 import os
@@ -39,31 +38,28 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .genome import Genome
 from .hardware import sqlite_memory_budget
+from .open_files import ensure_for_shards
 from .retrieval.profiles import bind_active_profile
 from .schemas import Gene
 from .shard_schema import list_shards, open_main_db
 
 log = logging.getLogger(__name__)
 
-try:  # optional dependency — pins BLAS threads so N shard workers x M BLAS
-    # threads don't oversubscribe cores during the parallel dense matmul.
-    from threadpoolctl import threadpool_limits as _threadpool_limits
-except Exception:  # pragma: no cover - threadpoolctl absent
-    _threadpool_limits = None
 
-
-def _blas_limit(n: int = 1):
-    """Context manager pinning BLAS thread count during the parallel fan-out.
-
-    Each shard's dense recall runs ``matrix @ query_vec`` which dispatches to
-    BLAS; with W worker threads each spawning BLAS's default (= core count)
-    threads, the machine thrashes. Pin BLAS to ``n`` inside the pool so the
-    parallelism comes from the W shards, not nested BLAS pools. No-op if
-    threadpoolctl is unavailable (worker count is still capped).
-    """
-    if _threadpool_limits is None:
-        return contextlib.nullcontext()
-    return _threadpool_limits(limits=n, user_api="blas")
+def _shard_has_tag(shard: Genome, terms: List[str]) -> bool:
+    """True if any document in ``shard`` has a tag equal to or starting with a term."""
+    try:
+        conn = shard.read_conn
+        return any(
+            conn.execute(
+                "SELECT 1 FROM promoter_index WHERE tag_value >= ? AND tag_value < ? LIMIT 1",
+                (t, t + "\U0010ffff"),
+            ).fetchone() is not None
+            for t in terms
+        )
+    except Exception:
+        log.warning("tag probe failed; searching the shard anyway", exc_info=True)
+        return True
 
 
 def shard_fanout_workers(n_shards: Optional[int] = None) -> int:
@@ -653,6 +649,7 @@ class ShardRouter:
         except Exception:
             _n = 1
         self._mem_plan = sqlite_memory_budget(max(1, int(_n or 1)))
+        ensure_for_shards(max(1, int(_n or 1)))
 
         # Retrieval introspection — mirrors KnowledgeStore's interface so
         # callers can use either interchangeably.
@@ -679,6 +676,11 @@ class ShardRouter:
         # mutates the dict). Held only around the cache check + Genome
         # construction, never around the heavy query_docs call.
         self._shards_lock = threading.Lock()
+        # Long-lived fan-out threads (see _map_shards).
+        self._lanes: List[ThreadPoolExecutor] = []
+        self._lanes_lock = threading.Lock()
+        self._shard_ordinal: Dict[str, int] = {}
+        self._closed = False
 
     # ── Knob resolution (env > toml > default) ──────────────────────
 
@@ -744,47 +746,79 @@ class ShardRouter:
         entities: List[str],
         query_type: Optional[str] = None,
     ) -> List[str]:
-        """Return shard names likely to contain matches for the query.
+        """Shards that hold at least one query term, most matches first.
 
-        V1: LIKE scan against fingerprint_index.domains/entities.
-        Match is loose — if any query term appears in any shard's
-        fingerprint domains or entities, that shard is in. Ordered
-        by match count (most matches first).
+        Each shard is asked through its own indexes: document text (FTS5),
+        then tags (exact or prefix) when no text matches. Terms go through the
+        shard's synonym map first, as its own query does. Routing on the
+        fingerprint tags in main.db missed every shard whose text, but not
+        tags, held a term, and scanned that table on each query.
 
-        Empty query → return every healthy shard (preserves the
-        fallback path callers rely on for "return something").
-
-        ``query_type`` is accepted and ignored: the semantic-arm routing
-        broaden it drove was removed with BGE-M3 dense retrieval (#593).
+        Ties are in shard_name order. An empty query returns every healthy
+        shard. ``query_type`` is accepted and ignored (#593).
         """
-        terms = [t.lower() for t in (domains + entities) if t]
+        return [name for name, _dfs in self._route_probe(domains, entities)]
+
+    def _route_probe(
+        self, domains: List[str], entities: List[str],
+    ) -> List[Tuple[str, Dict[str, int]]]:
+        """``route`` plus each shard's per-term document frequencies."""
+        names = self.known_shards()
+        terms = list(dict.fromkeys(t.lower() for t in (domains or []) + (entities or []) if t))
         if not terms:
-            return self.known_shards()
+            return [(name, {}) for name in names]
 
-        # Match either domains or entities JSON containing the term
-        # quoted exactly: ["auth"] or ["JWT"]. Simple substring match
-        # on JSON-encoded lists.
-        like_clauses = []
-        params: list = []
-        for t in terms:
-            like_clauses.append("(LOWER(domains) LIKE ? OR LOWER(entities) LIKE ?)")
-            needle = f'%"{t}"%'
-            params.extend([needle, needle])
+        def _probe(name: str) -> Optional[Tuple[int, Dict[str, int]]]:
+            try:
+                shard = self._open_shard(name)
+            except Exception:
+                log.warning("shard %s failed to open; skipping", name, exc_info=True)
+                return None
+            expanded = shard._expand_terms(terms)
+            dfs = shard.term_doc_frequencies(sorted(set(terms) | set(expanded)))
+            hits = sum(dfs.values())
+            if not hits and _shard_has_tag(shard, expanded):
+                hits = 1
+            return hits, dfs
 
-        sql = (
-            "SELECT shard_name, COUNT(*) AS hits "
-            "FROM fingerprint_index "
-            f"WHERE {' OR '.join(like_clauses)} "
-            "GROUP BY shard_name "
-            # shard_name ASC tiebreak: without it, two shards with equal
-            # hit counts come back in whatever insertion/index order
-            # SQLite happens to pick, which differs across rebuilds and
-            # WAL checkpoints. Deterministic fan-out order matters because
-            # the merge in query_genes is "first-shard-wins on ties".
-            "ORDER BY hits DESC, shard_name ASC"
-        )
-        rows = self.main_conn.execute(sql, params).fetchall()
-        return [r["shard_name"] for r in rows]
+        probed = self._map_shards(_probe, names, shard_fanout_workers(len(names)))
+        matched = [(name, p[0], p[1]) for name, p in zip(names, probed) if p and p[0]]
+        matched.sort(key=lambda m: (-m[1], m[0]))
+        return [(name, dfs) for name, _hits, dfs in matched]
+
+    def _map_shards(self, fn, names: List[str], workers: int) -> List[Any]:
+        """``[fn(name) for name in names]``, on up to ``workers`` threads.
+
+        The threads live as long as the router and each shard always runs on
+        the same one, so a shard needs one reader connection however many
+        queries run. Results are in ``names`` order.
+        """
+        if workers <= 1 or len(names) <= 1:
+            return [fn(name) for name in names]
+        with self._lanes_lock:
+            if self._closed:
+                raise RuntimeError("shard router is closed")
+            while len(self._lanes) < workers:
+                self._lanes.append(ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix=f"cymatix-shard-{len(self._lanes)}"))
+            for name in sorted(names):
+                self._shard_ordinal.setdefault(name, len(self._shard_ordinal))
+            groups: Dict[int, List[str]] = {}
+            for name in names:
+                groups.setdefault(self._shard_ordinal[name] % workers, []).append(name)
+            lanes = {i: self._lanes[i] for i in groups}
+        # Carry a per-request retrieval profile into the workers (identity
+        # when none is active), in a fresh context as a new thread would have.
+        bound = bind_active_profile(fn)
+
+        def _run(group: List[str]) -> Dict[str, Any]:
+            return {name: contextvars.Context().run(bound, name) for name in group}
+
+        futures = [lanes[i].submit(_run, group) for i, group in groups.items()]
+        out: Dict[str, Any] = {}
+        for f in futures:
+            out.update(f.result())
+        return [out[name] for name in names]
 
     # ── Query fan-out ───────────────────────────────────────────────
 
@@ -835,7 +869,9 @@ class ShardRouter:
                 self.last_query_scores = {}
                 self.last_tier_contributions = {}
             return []
-        shard_names = self.route(domains, entities, query_type)
+        routed = self._route_probe(domains, entities)
+        shard_names = [name for name, _dfs in routed]
+        routed_dfs = dict(routed)
         # #209 phase 1: shard-router fan-out + discrimination telemetry.
         # fanout = shards consulted for this query; discrimination =
         # routed / known healthy shards in [0, 1] (1.0 = router consulted
@@ -978,13 +1014,12 @@ class ShardRouter:
                 log.warning("shard %s query failed; skipping", shard_name, exc_info=True)
                 return None
 
-            # IDF probe: cheap COUNT-over-MATCH queries against this
-            # shard's FTS5. Soft-fails to empty dict — that shard then
-            # gets m_shard = 1.0 (identity) so its scores pass through
+            # Soft-fails to empty dict — that shard then gets m_shard = 1.0 (identity) so its scores pass through
             # uncorrected.
             try:
                 s_n = int(shard.fts_doc_count())
-                s_dfs = dict(shard.term_doc_frequencies(idf_terms))
+                # Counted while routing.
+                s_dfs = {t: routed_dfs[shard_name].get(t, 0) for t in idf_terms}
             except Exception:
                 log.warning(
                     "shard %s IDF probe failed; falling back to identity correction",
@@ -1009,26 +1044,11 @@ class ShardRouter:
                 "shard_dfs": s_dfs,
             }
 
-        # Fetch every routed shard. The serial path (workers<=1) is the
-        # reference oracle. The parallel path runs the independent per-shard
-        # fetches concurrently but PRESERVES shard_names order in the result
-        # list (``ThreadPoolExecutor.map`` is order-preserving), so the
-        # deterministic accumulation below is byte-identical either way — only
-        # *when* each fetch runs changes, not the merge order. BLAS is pinned
-        # to 1 thread inside the pool so W shard workers don't oversubscribe
-        # cores via nested BLAS pools on the per-shard dense matmul.
-        _workers = shard_fanout_workers(len(shard_names))
-        if _workers > 1 and len(shard_names) > 1:
-            with _blas_limit(1):
-                with ThreadPoolExecutor(
-                    max_workers=min(_workers, len(shard_names)),
-                    thread_name_prefix="cymatix-shard",
-                ) as _ex:
-                    # Carry a per-request retrieval profile into the shard
-                    # workers (identity when none is active).
-                    fetched = list(_ex.map(bind_active_profile(_fetch), shard_names))
-        else:
-            fetched = [_fetch(sn) for sn in shard_names]
+        # The serial path (workers <= 1) is the reference oracle; the parallel
+        # path returns payloads in the same shard_names order, so only *when*
+        # each fetch runs changes, not the merge.
+        fetched = self._map_shards(
+            _fetch, shard_names, shard_fanout_workers(len(shard_names)))
 
         # Accumulate in deterministic shard_names order (identical semantics
         # to the original serial loop body).
@@ -1239,6 +1259,19 @@ class ShardRouter:
         limit = max(1, int(max_genes) * 2)
         ranked_ids = ranked_ids_full[:limit]
 
+        # Prefer one ranking over all candidates to the per-shard scores and
+        # multipliers above, which only approximate it. Needs every healthy
+        # shard's text index to be current.
+        if len(shard_ranked) > 1 and self._doc_type_boost_mode != "rank":
+            try:
+                ranked = self._rank_as_one_store(
+                    domains, entities, merged, merged_tier, limit, kwargs)
+            except Exception:
+                log.warning("store-wide ranking failed; using the per-shard merge", exc_info=True)
+                ranked = None
+            if ranked is not None:
+                corrected, ranked_ids = ranked
+
         # ── Cross-shard co-activation expansion (#120) ──────────────
         # Pull docs reachable via 1-hop harmonic links from the top-K
         # candidates but living in a DIFFERENT shard. Mutates ``merged``
@@ -1273,6 +1306,34 @@ class ShardRouter:
                 gid: merged_tier.get(gid, {}) for gid in ranked_ids
             }
         return [merged[gid] for gid in ranked_ids if gid in merged]
+
+    def _rank_as_one_store(
+        self,
+        domains: List[str],
+        entities: List[str],
+        docs: Dict[str, Gene],
+        tiers: Dict[str, Dict[str, float]],
+        limit: int,
+        query_kwargs: Dict[str, Any],
+    ) -> Optional[Tuple[Dict[str, float], List[str]]]:
+        """``(scores, ranked_ids)`` over all shards' candidates, or ``None``
+        when a shard has no current text index (see ``retrieval/cross_shard.py``).
+
+        Every healthy shard counts towards the word statistics, searched or not.
+        """
+        from .retrieval.cross_shard import rank_candidates, text_scores
+
+        stores = [self._open_shard(name) for name in self.known_shards()]
+        terms = stores[0]._expand_terms([t for t in (domains or []) + (entities or []) if t])
+        text = text_scores(stores, terms, query_kwargs.get("query_text"))
+        if text is None:
+            return None
+        return rank_candidates(
+            stores[0], docs, tiers, text, limit,
+            query_text=query_kwargs.get("query_text"),
+            rerank_combinator=query_kwargs.get("rerank_combinator"),
+            rerank_override=query_kwargs.get("rerank_override"),
+        )
 
     # ── Cross-shard co-activation expansion (#120) ──────────────────
 
@@ -1482,6 +1543,11 @@ class ShardRouter:
 
     def close(self) -> None:
         """Close all lazy-opened shard knowledge stores + main.db."""
+        with self._lanes_lock:
+            self._closed = True
+            lanes, self._lanes = self._lanes, []
+        for lane in lanes:
+            lane.shutdown(wait=True, cancel_futures=True)
         for shard_name, genome in self._shards.items():
             # A5 (RAM): call genome.close() — it runs checkpoint(TRUNCATE) to
             # flush + truncate the WAL before closing both connections. The

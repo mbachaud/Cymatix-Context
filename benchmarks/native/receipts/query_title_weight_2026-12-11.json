@@ -1,0 +1,415 @@
+{
+ "what": "#620: [retrieval] query_title_weight off (0) vs on (3.0, the shipped default), paired per question",
+ "date": "2026-12-11",
+ "base_beta": "5ef27f10e1a4db9591652867fc42eecb5f22cf36",
+ "engine": {
+  "on": "dbf98b27da09f03773d6b3fe59955011563d63fe",
+  "off": "547a5e07011715af466aae50295e4c0fc35e92a7"
+ },
+ "config": {
+  "file": "shipped cymatix.toml with only query_title_weight changed",
+  "readback_on": {
+   "query_title_weight": 3.0,
+   "query_title_min_terms": 24
+  },
+  "readback_off": {
+   "query_title_weight": 0.0,
+   "query_title_min_terms": 24
+  },
+  "toml_sha256": {
+   "off": "f235945953f53c99d6510e8ec7259cc69a9e5628e8f265fe4842f8a90b616703",
+   "on": "486c1c483679caa36b7d5dace74cd0f71f4d8d0980d6ebef9c7cc811547961d1"
+  }
+ },
+ "beds": "bed copies, v2 sidecars and 7,039 questions of BASELINES row 2026-12-09-v0140-release-board",
+ "command": "ablation_ladder.py --arms baseline --limit 0 --k 12 --per-query --cover-index prebuild; PYTHONHASHSEED=0, 1 worker, learn and headroom off, native ABI 10",
+ "caveat": "The weight was chosen on these same SWE-bench and MULoc questions, so expect a smaller gain on new ones. Shared host: no latency claim.",
+ "board_tantivy_v2": [
+  {
+   "bed": "swebench",
+   "n": 489,
+   "off": {
+    "delivered": 290,
+    "r1": 105
+   },
+   "on": {
+    "delivered": 345,
+    "r1": 128
+   },
+   "gain": 73,
+   "loss": 18,
+   "p": 0.0,
+   "delivered_id_diffs": 436,
+   "first_gold_rank_diffs": 254,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "f69e46c4b7045775de5b89642c8b1e4f22bc6f00ec7543ee28a4694d5416ef99",
+    "on": "ca77540bf4603a472fa79476fca3eb78088c9febf0514bb709c61e5457197b64"
+   }
+  },
+  {
+   "bed": "muloc",
+   "n": 680,
+   "off": {
+    "delivered": 277,
+    "r1": 105
+   },
+   "on": {
+    "delivered": 340,
+    "r1": 122
+   },
+   "gain": 79,
+   "loss": 16,
+   "p": 0.0,
+   "delivered_id_diffs": 533,
+   "first_gold_rank_diffs": 262,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "4c55eb02c97dc7a522890c390693856c7d3f7bf27eae2a222765e379139c2705",
+    "on": "d6c5b77e1ab1b9630e88c617e648349037177da269d94c11b608151a2478fa93"
+   }
+  },
+  {
+   "bed": "coderag_docs",
+   "n": 709,
+   "off": {
+    "delivered": 220,
+    "r1": 69
+   },
+   "on": {
+    "delivered": 220,
+    "r1": 67
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 10,
+   "first_gold_rank_diffs": 6,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "7c87f3489f9bd00bee53bf606cd873f058fd3cf3e5e2399928b5549f67c30d18",
+    "on": "511975fad601fd971fe94ed3519ddea22d3b79f320b6197cd8f288e889e286b0"
+   }
+  },
+  {
+   "bed": "cosqa",
+   "n": 500,
+   "off": {
+    "delivered": 248,
+    "r1": 90
+   },
+   "on": {
+    "delivered": 248,
+    "r1": 90
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 0,
+   "first_gold_rank_diffs": 0,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "372a164f3235d095ef4ad9bd8f71c6818522319869ee75e637027d6b2b21579e",
+    "on": "d549ad27bbdbe63cfcd036f2b16a1543ceee900200fb11d9792acb9675c899e2"
+   }
+  },
+  {
+   "bed": "financebench",
+   "n": 150,
+   "off": {
+    "delivered": 24,
+    "r1": 9
+   },
+   "on": {
+    "delivered": 24,
+    "r1": 9
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 0,
+   "first_gold_rank_diffs": 0,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "2a1161d2bac591db30cd36e9bb4dd904478c0ed625af1f5a24ecf11236b0be83",
+    "on": "68a6f60631fd2e05f8b213be766f9bc339d02be6ff90be8183b896e03aaee403"
+   }
+  },
+  {
+   "bed": "coderag_solutions",
+   "n": 663,
+   "off": {
+    "delivered": 663,
+    "r1": 647
+   },
+   "on": {
+    "delivered": 663,
+    "r1": 647
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 41,
+   "first_gold_rank_diffs": 0,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "d9a80d144e64d42c31cf23e13aa548da1527cb2b518ce054d00c2ba674ae138c",
+    "on": "68b39f4ef7ed4b23d99ff04e144bb483c9ab3532859f91f6c6f7eaee02d86576"
+   }
+  },
+  {
+   "bed": "locomo",
+   "n": 2378,
+   "off": {
+    "delivered": 1339,
+    "r1": 746
+   },
+   "on": {
+    "delivered": 1339,
+    "r1": 746
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 0,
+   "first_gold_rank_diffs": 0,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "5ce05dde72e797f59d14a1aa4c2d95b7d3753aa0fa60fb3c24e44ada75645986",
+    "on": "8bae1b410005f956ec5404a4dd63c87b692e3fc39c71d5305d5ed1beda7bacbd"
+   }
+  },
+  {
+   "bed": "enronqa_v2",
+   "n": 500,
+   "off": {
+    "delivered": 474,
+    "r1": 331
+   },
+   "on": {
+    "delivered": 474,
+    "r1": 331
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 0,
+   "first_gold_rank_diffs": 0,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "737c5d483e81de599713e5ce1ee60a7db7105ce1de875492da1ca70c040a9007",
+    "on": "acc52c7aab3094481db8796188e0354a9e8703868c4c192132b18a0e53afe9b1"
+   }
+  },
+  {
+   "bed": "enronqa_padded",
+   "n": 500,
+   "off": {
+    "delivered": 443,
+    "r1": 255
+   },
+   "on": {
+    "delivered": 443,
+    "r1": 255
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 0,
+   "first_gold_rank_diffs": 0,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "413decbb04b381185182c65d52fe9f2a94bf6f38fa6f4d9aeb6130843c373728",
+    "on": "cc0c7aafb40541354b9d6a73f3e3018368acb1c3cb8aeedc35cdad400208c864"
+   }
+  },
+  {
+   "bed": "erb947k_lean",
+   "n": 470,
+   "off": {
+    "delivered": 362,
+    "r1": 247
+   },
+   "on": {
+    "delivered": 362,
+    "r1": 247
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 0,
+   "first_gold_rank_diffs": 0,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "7879788caa48b3a65da0deebcfb3842ca84ef061498c6873e1a6aa1634bc4daa",
+    "on": "d841d705c1c3a91cea972b9e5a39474b7f457fbf0e56a9f849853e3365db7ce6"
+   }
+  }
+ ],
+ "fts5_path": [
+  {
+   "bed": "swebench",
+   "n": 489,
+   "off": {
+    "delivered": 305,
+    "r1": 113
+   },
+   "on": {
+    "delivered": 350,
+    "r1": 136
+   },
+   "gain": 61,
+   "loss": 16,
+   "p": 0.0,
+   "delivered_id_diffs": 435,
+   "first_gold_rank_diffs": 234,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "affa6079d4d69be4ca562541e1d7cebff3bcf46ccdbbab6a950fc87094284ed0",
+    "on": "2767f741a33fb4dce49818e0f367e1ffbc874f214a91763b9f9df75e28bde2a7"
+   }
+  },
+  {
+   "bed": "muloc",
+   "n": 680,
+   "off": {
+    "delivered": 282,
+    "r1": 116
+   },
+   "on": {
+    "delivered": 334,
+    "r1": 132
+   },
+   "gain": 71,
+   "loss": 19,
+   "p": 0.0,
+   "delivered_id_diffs": 532,
+   "first_gold_rank_diffs": 257,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "dbf98b27da09f03773d6b3fe59955011563d63fe"
+   },
+   "receipt_sha256": {
+    "off": "6907d5143675a1622b456f8060e887496d733e4b1135ccf08fedf8dbb16f78ad",
+    "on": "37ab92c1d65aff190b5a73244c10622529b27b535a88318110ee1cec987e8481"
+   }
+  }
+ ],
+ "weight_2_for_comparison": [
+  {
+   "bed": "swebench",
+   "n": 489,
+   "off": {
+    "delivered": 290,
+    "r1": 105
+   },
+   "on": {
+    "delivered": 344,
+    "r1": 127
+   },
+   "gain": 69,
+   "loss": 15,
+   "p": 0.0,
+   "delivered_id_diffs": 435,
+   "first_gold_rank_diffs": 237,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "547a5e07011715af466aae50295e4c0fc35e92a7"
+   },
+   "receipt_sha256": {
+    "off": "f69e46c4b7045775de5b89642c8b1e4f22bc6f00ec7543ee28a4694d5416ef99",
+    "on": "0a992b0c3181cccc58d727aee26e327c246e6e62ff89e112494e28a5e3f05bef"
+   }
+  },
+  {
+   "bed": "muloc",
+   "n": 680,
+   "off": {
+    "delivered": 277,
+    "r1": 105
+   },
+   "on": {
+    "delivered": 325,
+    "r1": 119
+   },
+   "gain": 59,
+   "loss": 11,
+   "p": 0.0,
+   "delivered_id_diffs": 526,
+   "first_gold_rank_diffs": 245,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "547a5e07011715af466aae50295e4c0fc35e92a7"
+   },
+   "receipt_sha256": {
+    "off": "4c55eb02c97dc7a522890c390693856c7d3f7bf27eae2a222765e379139c2705",
+    "on": "6ee1f1cd93a82c3aeb38d7c4e507c9c7a282995411f3586f2b19af40921aef37"
+   }
+  },
+  {
+   "bed": "coderag_docs",
+   "n": 709,
+   "off": {
+    "delivered": 220,
+    "r1": 69
+   },
+   "on": {
+    "delivered": 220,
+    "r1": 66
+   },
+   "gain": 0,
+   "loss": 0,
+   "p": 1.0,
+   "delivered_id_diffs": 10,
+   "first_gold_rank_diffs": 6,
+   "git_sha": {
+    "off": "547a5e07011715af466aae50295e4c0fc35e92a7",
+    "on": "547a5e07011715af466aae50295e4c0fc35e92a7"
+   },
+   "receipt_sha256": {
+    "off": "7c87f3489f9bd00bee53bf606cd873f058fd3cf3e5e2399928b5549f67c30d18",
+    "on": "8084b617cbd339c2b8174c150eae6464cb704e87601b27e3807bdc9eb6ba1c0a"
+   }
+  }
+ ],
+ "total": {
+  "n": 7039,
+  "gain": 152,
+  "loss": 34,
+  "off": 4340,
+  "on": 4458
+ }
+}

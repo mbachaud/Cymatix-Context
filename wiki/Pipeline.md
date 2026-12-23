@@ -139,10 +139,13 @@
 
 ## Stage 4 — Splice
 
-- **Optional compression, and off at shipped defaults.** Each surviving
-  candidate is compressed so more documents fit the same token budget —
-  Headroom Kompress (CPU, ModernBERT-class) for prose and code, or an LLM
-  compressor when one is configured.
+- **A model-free trim, with model compression off at shipped defaults.**
+  Each surviving candidate is cut to the splice target by a query-aware
+  trim (`encoding/splice_trim.py`): a prefix cut that rescues lines holding
+  query terms instead of losing them past the cut. An LLM compressor runs
+  instead only when one is configured. The Headroom Kompress compressors,
+  which used to run here whenever `headroom-ai` was installed, were removed;
+  every published board ran the trim.
 - `[compressor] enabled` (legacy: `[ribosome]`) defaults `false`, and the
   backend string is ignored entirely while it is false. When enabled, only
   `"litellm"` and `"deberta"` are honored; any other value — including the
@@ -252,7 +255,7 @@
 | 1 Extract | yes | query expansion only, flag-gated | on (expansion opt-in) |
 | 2 Retrieve | yes | — | on |
 | 3 Re-rank | post-fusion classes | cross-encoder | **off** |
-| 4 Splice | Headroom Kompress (CPU) | LLM compressor | **off** |
+| 4 Splice | query-aware trim | LLM compressor | trim on, compressor **off** |
 | 5 Assemble + 7 Freshness | yes | — | on |
 | 6 Persist | yes | — | on (background) |
 

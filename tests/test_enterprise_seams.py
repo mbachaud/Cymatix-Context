@@ -364,6 +364,36 @@ class TestPluginSecurityHooksAndIsolation:
         assert ("ingest.write", "allow") in outcomes
         assert ("context.query", "allow") in outcomes
 
+    def test_two_orgs_cannot_race_to_register_one_new_party(self, monkeypatch):
+        """Registration runs in worker threads, so the org check and the
+        insert must be one step."""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        cfg = make_cymatix_config(server=ServerConfig(upstream="http://localhost:11434"))
+        client = _make_plugin_client(cfg, plugins=[_MockSecurityPlugin()])
+        registry = client.app.state.registry
+        register, both_in, entered = registry.register_participant, threading.Event(), []
+
+        def slow_register(**kw):
+            entered.append(1)
+            if len(entered) == 2:
+                both_in.set()
+            both_in.wait(1.0)  # hold the first caller where the race is
+            return register(**kw)
+
+        monkeypatch.setattr(registry, "register_participant", slow_register)
+
+        def post(token):
+            return client.post("/sessions/register", headers={"Authorization": f"Bearer {token}"},
+                               json={"party_id": "fresh-party", "handle": "agent"}).status_code
+
+        with ThreadPoolExecutor(2) as pool:
+            codes = sorted(pool.map(post, ["alice-orgA", "bob-orgB"]))
+        assert codes == [200, 403]
+        assert registry.genome.conn.execute(
+            "SELECT COUNT(*) FROM participants WHERE party_id = 'fresh-party'").fetchone()[0] == 1
+
     def test_sharded_adapter_enforces_query_scope(self, tmp_path: Path):
         import time as _time
         from cymatix_context.knowledge_store import KnowledgeStore

@@ -2,6 +2,260 @@
 
 ## Unreleased
 
+## 0.14.2 (2026-12-22)
+
+- **Release check: only the title fix below changes what is found.** On 10
+  lean beds (7,039 questions, BASELINES row
+  `2026-12-22-v0142-merged-stack-witness`) every question matches the title fix's
+  own receipt exactly. Against 0.14.1 that is +152/−34 delivered
+  questions, all on SWE-bench (0.593 → 0.706) and MULoc (0.407 → 0.500).
+- **Fixed: the server could freeze for good when `/stats` met an ingest.** The
+  commit counter was a SQLite trace callback on the write connection. SQLite
+  ran it with the connection locked while it waited for Python's GIL, and any
+  other thread entering that connection held the GIL while it waited for the
+  lock. Seen live with folder sync (`[sync]`) running; #563 was the same
+  deadlock from the cover-index build. Commits are now counted by the
+  connection class, with no callback, and `/stats` and `/health/history` read
+  the health log through a reader connection.
+- **Fixed: folder sync could freeze the server for minutes.** Three causes.
+  (1) On a store with the older contentful `genes_fts` (created before the
+  external-content form, #338), updating or deleting a chunk scanned the whole
+  full-text table. The rows are now found through the index and deleted by
+  rowid. No migration is needed and search results do not change. The same
+  fix stops `GenomeWriter` adding a second full-text row on each update.
+  (2) `stats()`, `refresh()` and queries waited for the store's write lock,
+  which a file's transaction holds for all of its chunks. On a file-backed
+  store they no longer wait; they read the last committed state.
+  (3) `/health`, `/context/packet`, `/fingerprint` and most other routes did
+  store work on the event loop, so one waiting call stopped every request.
+  That work now runs in a pool of 8 threads, and `/health` uses a different
+  pool. Requests that write still wait for the file being synced.
+- **Fixed: folder sync hid a file's chunks when a copy of it was deleted or
+  edited.** Gene ids are content hashes and `genes.source_id` holds one
+  path, so when a tracked folder held `original.md` and a copy with the same
+  text, ingesting the copy moved the shared chunks' `source_id` to the copy.
+  Deleting or editing the copy then tombstoned those chunks, and the
+  unchanged original was never re-read, so its text stayed hidden until it
+  was edited. The sync worker now records every (file, gene) pair it ingests
+  in a new `sync_gene_owner` table. A chunk a deleted or edited file no
+  longer holds is tombstoned only if no other tracked file holds it;
+  otherwise that file is re-ingested, which restores the chunk's
+  `source_id`. A chunk held only by files that all vanished in the same pass
+  is still hidden, and the mass-delete guard is unchanged. Stores synced
+  before this change: `sync_tracked` gains an `owned` column, and each
+  tracked file is re-ingested once (throttled by `[sync]
+  max_files_per_pass`) to record its owner rows; until then a chunk shared
+  with that file is not known to be shared. Pass reports gain a `restored`
+  count. Restoring re-ingests one remaining file per chunk, counts towards
+  `max_files_per_pass`, and never reads a file that the current `roots`,
+  `include`, `exclude` or `max_file_bytes` leave out.
+- **Added: `/admin/config-dump` says which `cymatix.toml` was loaded.** The
+  server reads `cymatix.toml` from the folder it starts in (or
+  `CYMATIX_CONFIG`). With no file there it ran on the built-in defaults and
+  logged that at INFO only. The defaults differ from the shipped file: on the
+  AssetOpsBench sample bed, every answer packet said `know` (confidence 0.70 to
+  0.94 against `emit_floor` 0.55) when started outside the repo, and `miss`
+  (0.06 to 0.10 against 0.45) when started inside it. `config-dump` now has
+  `config_source` (`path`, `via`, `status`: `file`, `missing` or
+  `malformed`), `config.config_source()` returns the same, and a missing file
+  logs one WARNING per path. Settings are unchanged.
+- **Fixed: SWE-bench and MULoc found fewer answers since 0.13.2 (#620).**
+  0.13.2 stopped counting a query's lead words twice in text search, so a bug
+  report's long body drowned out its title. `[retrieval] query_title_weight`
+  (new, default 3.0; 0 turns it off) adds the first line's own BM25 score
+  back. It applies only to multi-line queries with at least
+  `query_title_min_terms` (24) distinct search terms; every other query runs
+  the same search as before.
+  **Receipt (BASELINES row `2026-12-11-query-title-weight`, 10 lean beds,
+  7,039 questions):** SWE-bench 290 → 345 of 489 (0.13.1: 312) and MULoc
+  277 → 340 of 680 (0.13.1: 329); the other eight beds deliver the same gold.
+  The weight was chosen on these same questions, so expect a smaller gain on
+  new ones.
+  Sharded stores rank the title the same way (new here; the receipt covers
+  single-file stores only).
+- **Fixed: bench beds built from the same corpus differed between Windows
+  and Linux.** `scripts/build_fixture_matrix.py` walked corpus folders in
+  filesystem order (alphabetical on NTFS, hash order on ext4). Identical
+  files collapse to one document that keeps the path of the file ingested
+  last, and its domain tags come from that path, so a Linux build kept
+  different paths and tags for duplicated files. The builder now sorts each
+  folder's subfolders and files in NTFS order, so Linux builds match
+  Windows ones. Windows builds should not change, since NTFS already lists
+  ASCII names in this order; no Windows rebuild was run to confirm it.
+  **Receipt (cosqa, 6,271 documents, built on Linux):** documents with
+  different tags from the Windows bed went from 2,236 to 8.
+
+## 0.14.1 (2026-12-22)
+
+- **Release check: retrieval at shipped defaults is unchanged from the last
+  beta receipt.** On 10 lean beds (7,039 questions, BASELINES row
+  `2026-12-22-v0141-merged-stack-witness`) there are 0 differences in first-gold
+  rank, delivered ids, delivered characters and delivered gold. Against
+  0.14.0, seven beds are exact; CodeRAG docs, SWE-bench and MULoc differ by
+  +10/−6 delivered questions, from the long-query fix below (#631).
+- **Upgrade note: rebuild `cymatix_native` if you use it.** The live-write
+  fix and the sharded ranking need the new build; an older one keeps the old
+  fallbacks.
+- **Fixed: large sharded stores failed on Linux with "Too many open files".**
+  An open shard holds about 17 file handles and Linux starts a process with a
+  limit of 1,024, so a store with 101 shards failed every query. Opening a
+  sharded store now raises the process's own limit to 65,536, or to the
+  system's hard limit if that is lower, and logs a warning when that is still
+  too low for the number of shards. Single-file stores are not affected.
+- **Fixed: sharded stores (`CYMATIX_USE_SHARDS=1`) refused most queries,
+  skipped shards that held the answer, and were slow.**
+  - The adapter still labelled its scores "additive", which #593 removed, so
+    the abstain gate held RRF scores (about 1) to a floor of 2.5.
+  - Shards were picked by matching query terms to the tags in `main.db`. A
+    shard whose text, but not tags, held a term was never searched. Each shard
+    is now asked through its own text and tag indexes, synonyms included.
+  - That tag match was an unindexed text scan of the whole table on every
+    query. It is gone, and each shard's document count is cached until the
+    store changes.
+  - With `CYMATIX_SHARD_WORKERS` above 1, every query opened new threads and
+    new connections that were never closed. The router now keeps its threads
+    and always uses the same one for a shard, and a store closes the reader of
+    any thread that has ended.
+- **Improved: a sharded store ranks like a single store.** Each shard ranked
+  its own documents, so the best match of an off-topic shard competed with
+  real ones. The text tier is now scored with word statistics from every shard
+  (new native function `bm25_search_shards`), and the store's fusion and
+  rerank run once over all candidates. It needs the native extension and a
+  current text index on every shard; otherwise the previous merge is used.
+- **Fixed: a store whose path contains `#`, `?` or `%xx` could not be read.**
+  Read-only connections are opened as `file:<path>?mode=ro` without escaping
+  the path, so SQLite cut it at `#` or `?` and decoded `%20`, then opened a
+  different file. The store, replicas, launcher snapshots, the launcher's
+  store list, `cymatix diag bed` and the fixture builder now share one
+  escaping helper. Ordinary paths give the same URI as before.
+- **Fixed: a server's memory grew with every question.** Each read
+  connection kept its last 128 distinct queries with their document ids, and
+  retrieval's id lists change length every time, so almost none were reused.
+  On the 947k ERB store that added about 40 MB per question on 101 shards and
+  about 5 MB on a single file. Read connections now keep 8.
+- **Fixed: an anonymous `/context` call never returned documents from an
+  anonymous `/ingest`.** `/ingest` without a `party_id` attributes the
+  document to the local device party (`CYMATIX_PARTY_ID`, `CYMATIX_DEVICE`,
+  `CYMATIX_PARTY`, else the hostname), but `/context` and `/fingerprint` without one
+  filtered on `[session] default_party_id`, whose shipped value is the
+  literal `"default"`. The party filter then dropped the caller's own
+  documents. Both sides now resolve the same party: `default_party_id`
+  when it is set to anything but `"default"`, else the device party. MCP
+  clients were not affected (they always send the device party).
+  Authenticated callers and explicit `party_id` values are unchanged.
+- **Faster: a party filter that can exclude nothing no longer turns off the
+  tag fast path.** `query_docs` keeps documents attributed to the caller's
+  party or to nobody. When no document belongs to another party, it now
+  skips the filter clause, so the tag clean fast path, the `.tagidx`
+  sidecar and (with no attribution at all) compact tiers still run. Before
+  this, every anonymous HTTP `/context` call passed a party and took none
+  of them. The output is identical, and the own-party +0.5 bonus is kept.
+  Probe on a copy of the v0.14 SWE-bench bed (33,309 genes, 0 attribution
+  rows, 60 needles, one run per arm): the tag fast path ran on 0 of 60 HTTP
+  queries before and 60 of 60 after, with the same delivered ids in every
+  arm. The latency change on that bed is within noise (in-process p50
+  201.3 → 192.3 ms). Larger beds were not measured.
+- **Fixed: `CYMATIX_PARTY_ID` now sets `[session] default_party_id`.** It
+  was documented as the preferred way to set it, but the config loader never
+  read it. Env wins over toml, as for the other `CYMATIX_*` overrides. It is
+  also now the first source of the party name for attribution on the server
+  and in the memory syncer, as it already was for MCP presence.
+- **Changed: `CYMATIX_DEVICE` is no longer both the hardware pin and the
+  party name.** New `CYMATIX_HARDWARE_DEVICE` is the hardware pin
+  (`auto`/`cuda`/`rocm`/`mps`/`cpu`) and `CYMATIX_PARTY_ID` is the party
+  name. `CYMATIX_DEVICE` is still read, by value: a hardware device name
+  still pins the device, any other value is still the party name. What
+  changed for it: a device name such as `cpu` is no longer also used as the
+  party (attribution falls through to `CYMATIX_PARTY` or the hostname), and
+  a party name no longer logs "Invalid CYMATIX_DEVICE" at startup (the MCP
+  install snippets set `CYMATIX_DEVICE=<party-id>`). MCP ingest now resolves
+  `CYMATIX_PARTY_ID` before `CYMATIX_DEVICE`, the same order as presence
+  (one resolver, `identity/party.py`).
+- **Fixed: a `party_id` is normalised the same way on every route.**
+  `/context`, `/fingerprint` and the chat proxy now trim and lowercase a
+  given `party_id` (and an authenticated principal's), as `/ingest` does.
+  `/ingest` itself registered the lowercased party but attributed the
+  document under the caller's original case, so `party_id="Alice"` could not
+  find what `party_id="Alice"` ingested; it now attributes the normalised
+  value. The MCP server also lowercases the party it sends, so a host whose
+  name has capitals (Windows) finds what it ingested. Existing rows stored
+  with capitals are not rewritten.
+- **Fixed: one document write no longer turns off the native search path.**
+  Any write marked `<db>.tagidx` and `<db>.tantivy` stale, and only
+  `cymatix ingest` rebuilt them, so after a server `/ingest`, MCP ingest,
+  folder sync or saved chat turn every query read SQLite and FTS5. On ERB
+  947k one new document took p50 from 61 to 1,814 ms and delivered recall
+  from .770 to .732. Now SQLite triggers log changed documents
+  (`sidecar_delta`), queries keep using the existing BM25 index with those
+  documents searched from memory (up to 5,000), and the server rebuilds stale
+  sidecars in the background. It never creates a sidecar a store lacks. New
+  key `[ingestion] sidecar_refresh_quiet_s = 30.0` (0 = never;
+  `build_sidecars_on_ingest = false` also turns it off). With the fix, ERB
+  after one write: .770 delivered, p50 387 ms, and 70 ms once refreshed.
+  Clean stores return identical results. Needs a rebuilt `cymatix_native`;
+  an older build keeps the old fallback. Receipt:
+  `docs/benchmarks/2026-12-20-sidecar-live-writes.md`.
+- **Fixed: text edited in place was served stale from the BM25 sidecar.** An
+  `UPDATE` of a document's content (compaction does this) did not mark the
+  sidecar stale.
+- **Fixed: rebuilding a sidecar while this process is searching it** could
+  fail on Windows with "Access is denied".
+
+- **Removed: the Headroom Kompress splice compressors.** The splice stage
+  sent any over-budget document to Headroom's Kompress model (or its log,
+  diff and code compressors) whenever `headroom-ai` was importable, which
+  the `codec` and `all` extras install. Every published board ran with them
+  off (`CYMATIX_DISABLE_HEADROOM=1`), so the shipped path and the measured
+  path could differ. The splice stage now always runs the model-free
+  query-aware trim, moved unchanged to `encoding/splice_trim.py`;
+  `encoding/headroom_bridge.py` re-exports it for old imports.
+  `CYMATIX_DISABLE_HEADROOM` is no longer read, and `/admin/components` no
+  longer lists a `headroom` decoder. The launcher's optional Headroom proxy
+  (`[headroom]`) is unchanged, and the `codec` extra still installs it.
+  **Receipt (BASELINES row `2026-12-10-remove-kompress`):** with
+  `headroom-ai` installed and `CYMATIX_DISABLE_HEADROOM` unset, all 10 board
+  beds (7,039 questions) are EXACT against beta run with Kompress off: 0
+  differences in first-gold rank, delivered ids, delivered characters and
+  delivered gold.
+- **Docs: README refreshed for v0.14.** The tests badge reads 5,900+ and a
+  v0.14 release badge replaces the LLM-free pipeline badge. The proof text
+  and full board cite the v0.14.0 release board. New sections: Dependencies
+  (core, native kernels, and a collapsed table of extras, opt-in retrieval
+  paths and `[ingestion]` settings), a readiness checklist, and License and
+  built on. The gotchas are re-checked, collapsed and extended; the pipeline
+  diagram drops the removed additive fusion and, after #632, Kompress;
+  "How this was built" is removed. No code or default changes.
+- **Added: a Plugins page in the launcher dashboard and desktop app.** A new
+  **Plugins** tab (and a **Plugins…** tray entry in the desktop app) lists
+  installed plugins, enables or disables them (`[plugins] disabled` in
+  `cymatix.toml`), and installs, updates and uninstalls signed directory
+  plugins from a catalog. Every bundle is verified with the loader's own
+  signature and file-hash checks in a staging folder before it is moved into
+  the plugin directory; a refused bundle changes nothing. An optional Cymatix
+  account sign-in (device flow, token kept only in the OS keyring) unlocks
+  plugins that need one, such as Cymatix Pro; core works fully without
+  signing in. Changes apply on restart; the desktop app restarts the engine
+  from the page. New key `[plugins] account_base = "https://cymatix.tech"`,
+  new launcher routes under `/api/plugin-manager/`, and `keyring` joins the
+  `launcher` and `plugins` extras. Note: no plugin publisher key is trusted
+  yet (`plugins/trusted_keys.py` is empty), so installs are refused until
+  one is added.
+- **Security: the launcher's plugin routes now check the client address, not
+  only the `Host` header.** On a launcher started with a non-loopback
+  `--host` and no `CYMATIX_LAUNCHER_TOKEN`, a remote client that sent `Host:
+  localhost` could reach `/api/plugin-manager/*` and `/api/plugins/*` and see
+  plugin panels. These now need a loopback client address as well, with or
+  without a launcher token. The default `127.0.0.1` bind was not reachable
+  this way. The core dashboard still serves a non-loopback `--host`.
+- **Security: the launcher's benchmark routes now check the client address,
+  not only the `Host` header.** `/api/bench/*` had the same gap as the plugin
+  routes: on a launcher started with a non-loopback `--host` and no
+  `CYMATIX_LAUNCHER_TOKEN`, a remote client that sent `Host: localhost` could
+  start runs and change the connector configuration. Every bench route now
+  needs a loopback client address as well, with or without a launcher token,
+  and no longer accepts a missing `Host` or `Host: testserver`. The Benchmark
+  tab therefore works only from the machine the launcher runs on. The default
+  `127.0.0.1` bind was not reachable this way.
 - **Fixed: a non-loopback MCP HTTP forward-auth listener could front an open
   upstream (#618).** With `CYMATIX_MCP_FORWARD_AUTH=1` and no
   `CYMATIX_MCP_HTTP_TOKEN`, the MCP layer accepts any non-empty bearer and

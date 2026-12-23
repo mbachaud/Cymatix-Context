@@ -24,7 +24,7 @@ import pytest
 
 from cymatix_context.config import BudgetConfig, load_config
 from cymatix_context.context_manager import _compute_splice_target
-from cymatix_context.encoding.headroom_bridge import (
+from cymatix_context.encoding.splice_trim import (
     _query_aware_trim,
     compress_text,
 )
@@ -118,16 +118,9 @@ def test_trim_keeps_multiple_matching_lines_in_order():
     assert len(out) <= 1200
 
 
-def test_compress_text_fallback_is_query_aware(monkeypatch):
-    """compress_text (headroom forced off) threads query_terms
-    through to the fallback trim.
-
-    Force the legacy truncation path deterministically rather than relying
-    on Headroom being absent from the environment (it may be installed via
-    the ``codec`` extra); ``CYMATIX_DISABLE_HEADROOM`` is re-checked on every
-    ``is_headroom_available()`` call.
-    """
-    monkeypatch.setenv("CYMATIX_DISABLE_HEADROOM", "1")
+def test_compress_text_fallback_is_query_aware():
+    """compress_text threads query_terms through to the trim (the only
+    splice path since the Headroom/Kompress compressors were removed)."""
     content = _doc_with_deep_answer()
     out = compress_text(content, target_chars=1000, query_terms=["server_port"])
     assert "11437" in out

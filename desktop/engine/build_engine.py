@@ -51,6 +51,14 @@ def main() -> int:
     ]
     for mod in HIDDEN_IMPORTS:
         cmd += ["--hidden-import", mod]
+    if _module_available("keyring"):
+        # keyring finds its OS backends through package metadata (entry
+        # points) and imports them by name: ship both, or the bundled engine
+        # sees no keyring and the Plugins page cannot sign in.
+        cmd += ["--collect-submodules", "keyring", "--copy-metadata", "keyring"]
+    else:
+        print("warning: keyring is not installed; the engine will not support "
+              "Cymatix account sign-in", file=sys.stderr)
     cmd.append(str(HERE / "entry.py"))
     print(" ".join(cmd))
     result = subprocess.run(

@@ -124,6 +124,11 @@ def _build_launcher_test_app(tmp_path: Path, runner: BenchRunner, *, token: Opti
     )
 
 
+def _local_client(app, *, peer: str = "127.0.0.1") -> TestClient:
+    """A client the bench guard sees as *peer*, sending a loopback Host by default."""
+    return TestClient(app, base_url="http://127.0.0.1", client=(peer, 50000))
+
+
 def _wait_until_idle(client: TestClient, headers: Optional[Dict[str, str]] = None, timeout_s: float = 5.0) -> Dict[str, Any]:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -299,7 +304,7 @@ def test_full_bench_harness_workflow_and_gating(tmp_path: Path):
     app = _build_launcher_test_app(tmp_path, runner)
     action = {"X-Cymatix-Action": "1"}
 
-    with TestClient(app) as client:
+    with _local_client(app) as client:
         # Dashboard renders Benchmark tab + locked Configure tooltip.
         html = client.get("/").text
         assert 'data-tab="benchmark"' in html
@@ -437,7 +442,7 @@ def test_reducer_hallucinated_ids_fallback_and_circuit_breaker(tmp_path: Path):
     app = _build_launcher_test_app(tmp_path, runner)
     action = {"X-Cymatix-Action": "1"}
 
-    with TestClient(app) as client:
+    with _local_client(app) as client:
         client.post("/api/bench/run-baseline", headers=action, json={"queries_path": str(queries_file)})
         _wait_until_idle(client)
         slot_p = {
@@ -501,7 +506,7 @@ def test_github_benchmark_suites_catalog_and_suite_id_routing(tmp_path: Path):
     app = _build_launcher_test_app(tmp_path, runner)
     action = {"X-Cymatix-Action": "1"}
 
-    with TestClient(app) as client:
+    with _local_client(app) as client:
         html = client.get("/?embedded=1").text
         assert 'id="bench-suite"' in html
         assert 'data-action="bench-tab-toggle"' in html
@@ -517,3 +522,92 @@ def test_github_benchmark_suites_catalog_and_suite_id_routing(tmp_path: Path):
         done = _wait_until_idle(client)
         assert done["baseline_ready"] is True
         assert done["baseline"]["queries_completed"] == 2
+
+
+# ── Access guard: loopback peer AND loopback Host ────────────────────────
+
+_SLOT = {"provider": "custom", "endpoint_url": "http://127.0.0.1:9999/v1/chat/completions", "model": "m"}
+_BENCH_ROUTES = [
+    ("GET", "status", None),
+    ("GET", "events", None),
+    ("POST", "run-baseline", {}),
+    ("POST", "verify-connector", {"slot": _SLOT}),
+    ("POST", "configure", {"config": {"reducer_slot": _SLOT, "responder_slot": _SLOT}}),
+    ("POST", "run-connected", {}),
+    ("POST", "cancel", {}),
+]
+_ACTION = {"X-Cymatix-Action": "1"}
+
+
+def _stub_runner() -> MagicMock:
+    """Records calls; its event stream ends, so no request can hang."""
+    async def _events():
+        yield "data: {}\n\n"
+
+    runner = MagicMock(spec=BenchRunner)
+    runner.subscribe.side_effect = _events
+    for name in ("status", "start_baseline", "configure", "start_connected", "cancel"):
+        getattr(runner, name).return_value = {"ok": True}
+    runner.verify_connector.return_value = SimpleNamespace(model_dump=lambda: {"ok": True})
+    return runner
+
+
+# The Host header is the caller's claim; the peer address is not. A remote
+# client of a non-loopback --host can send "Host: localhost".
+@pytest.mark.parametrize("peer", ["192.168.1.50", "::ffff:192.168.1.50", "fe80::1", "testclient", ""])
+@pytest.mark.parametrize("method,route,body", _BENCH_ROUTES)
+def test_remote_peer_with_loopback_host_is_refused(tmp_path, peer, method, route, body):
+    runner = _stub_runner()
+    with _local_client(_build_launcher_test_app(tmp_path, runner), peer=peer) as client:
+        runner.reset_mock()
+        r = client.request(method, f"/api/bench/{route}", headers={"Host": "localhost", **_ACTION}, json=body)
+        assert r.status_code == 403
+        assert r.json() == {"error": "non-loopback client"}
+        assert runner.method_calls == []
+
+
+@pytest.mark.parametrize("host", ["", "testserver", "evil.example"])
+@pytest.mark.parametrize("method,route,body", _BENCH_ROUTES)
+def test_local_peer_without_loopback_host_is_refused(tmp_path, host, method, route, body):
+    runner = _stub_runner()
+    with _local_client(_build_launcher_test_app(tmp_path, runner)) as client:
+        runner.reset_mock()
+        r = client.request(method, f"/api/bench/{route}", headers={"Host": host, **_ACTION}, json=body)
+        assert r.status_code == 403
+        assert r.json() == {"error": "non-loopback host"}
+        assert runner.method_calls == []
+
+
+@pytest.mark.parametrize("peer,host", [
+    ("127.0.0.1", "127.0.0.1:8090"),
+    ("127.0.0.1", "localhost"),
+    ("::1", "[::1]:8090"),
+    ("::ffff:127.0.0.1", "localhost"),
+])
+@pytest.mark.parametrize("method,route,body", _BENCH_ROUTES)
+def test_local_requests_are_served(tmp_path, peer, host, method, route, body):
+    with _local_client(_build_launcher_test_app(tmp_path, _stub_runner()), peer=peer) as client:
+        r = client.request(method, f"/api/bench/{route}", headers={"Host": host, **_ACTION}, json=body)
+        assert r.status_code == 200
+
+
+@pytest.mark.parametrize("route,body", [(r, b) for m, r, b in _BENCH_ROUTES if m == "POST"])
+def test_local_post_still_needs_the_action_header(tmp_path, route, body):
+    runner = _stub_runner()
+    with _local_client(_build_launcher_test_app(tmp_path, runner)) as client:
+        runner.reset_mock()
+        r = client.post(f"/api/bench/{route}", json=body)
+        assert r.status_code == 403
+        assert "X-Cymatix-Action" in r.json()["error"]
+        assert runner.method_calls == []
+
+
+def test_launcher_token_does_not_replace_the_peer_check(tmp_path):
+    auth = {"Authorization": "Bearer s3cret"}
+    app = _build_launcher_test_app(tmp_path, _stub_runner(), token="s3cret")
+    with _local_client(app, peer="192.168.1.50") as remote:
+        assert remote.get("/api/bench/status").status_code == 401
+        assert remote.get("/api/bench/status", headers=auth).status_code == 403
+    with _local_client(app) as local:
+        assert local.get("/api/bench/status").status_code == 401
+        assert local.get("/api/bench/status", headers=auth).status_code == 200

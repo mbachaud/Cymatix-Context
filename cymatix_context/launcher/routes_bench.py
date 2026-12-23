@@ -2,7 +2,10 @@
 
 Mounted on ``cymatix_context.launcher.app`` so the Benchmark tab runs natively
 inside both the standalone launcher dashboard and the desktop (Electron / Tauri)
-window, inheriting the launcher's per-launch token cookie and CSRF/loopback guard.
+window, inheriting the launcher's per-launch token cookie. Every route needs a
+loopback client address and a loopback Host header (see ``loopback.py``), with or
+without a launcher token; every state-changing route also needs
+``X-Cymatix-Action: 1`` (CSRF guard).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from ..bench.runner import (
     BenchGateError,
     BenchRunner,
 )
+from .loopback import non_local_reason
 
 
 class BenchRunRequest(BaseModel):
@@ -40,19 +44,6 @@ class ConfigureRequest(BaseModel):
     lane: Optional[str] = None
 
 
-def _is_loopback_host(host_header: Optional[str]) -> bool:
-    """True iff Host header targets loopback (blocks DNS-rebinding attacks)."""
-    raw = (host_header or "").strip().lower()
-    if not raw:
-        return True
-    if raw.startswith("["):
-        end = raw.find("]")
-        host = raw[1:end] if end != -1 else raw
-    else:
-        host = raw.split(":", 1)[0]
-    return host in ("127.0.0.1", "localhost", "::1", "testserver")
-
-
 def install_bench_routes(app: FastAPI, bench_runner: BenchRunner) -> None:
     """Register ``/api/bench/*`` routes and loopback/CSRF middleware on *app*."""
     app.state.bench_runner = bench_runner
@@ -62,11 +53,9 @@ def install_bench_routes(app: FastAPI, bench_runner: BenchRunner) -> None:
         path = request.url.path
         if path != "/api/bench" and not path.startswith("/api/bench/"):
             return await call_next(request)
-        if not _is_loopback_host(request.headers.get("host")):
-            return JSONResponse(
-                {"error": "bench endpoints require a loopback Host header"},
-                status_code=403,
-            )
+        reason = non_local_reason(request)
+        if reason:
+            return JSONResponse({"error": reason}, status_code=403)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get("x-cymatix-action") != "1":
                 return JSONResponse(

@@ -133,8 +133,8 @@ class GenomeWriter:
         conn.execute("PRAGMA busy_timeout=5000")
 
         # Issue #338: external-content genes_fts needs the delete-with-
-        # prior-values discipline; legacy contentful keeps INSERT OR
-        # REPLACE. Detected once — the form cannot change mid-run.
+        # prior-values discipline; legacy contentful deletes by gene_id.
+        # Detected once — the form cannot change mid-run.
         try:
             from .storage.ddl import fts5_is_external_content
             self._fts_external = fts5_is_external_content(conn.cursor())
@@ -241,8 +241,12 @@ class GenomeWriter:
                                     fts_delete_row(cur, prior_fts_row)
                                 fts_insert_from_source(cur, gene_id)
                             else:
+                                # FTS5 has no UNIQUE constraint: OR REPLACE
+                                # would append a second row.
+                                from .storage.indexes import fts_delete_gene_legacy
+                                fts_delete_gene_legacy(cur, gene_id)
                                 cur.execute(
-                                    "INSERT OR REPLACE INTO genes_fts"
+                                    "INSERT INTO genes_fts"
                                     "(gene_id, content, complement) VALUES (?, ?, ?)",
                                     fts_values,
                                 )
