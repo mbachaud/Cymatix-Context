@@ -1,0 +1,267 @@
+//! Fusing, reranking and returning documents: the end of retrieval.
+
+mod common;
+
+use std::collections::HashMap;
+
+use cymatix_core::config::Config;
+use cymatix_core::dump::StageDump;
+use cymatix_core::rank::{combine, Combine};
+use cymatix_core::retrieve::{retrieve, RetrieveRequest, Retrieved};
+use cymatix_core::signals;
+use cymatix_core::store::{Reader, Store};
+use cymatix_core::symbols::centrality;
+use indexmap::IndexMap;
+use rusqlite::Connection;
+use serde_json::{json, Map, Value};
+
+use common::{
+    assert_stage, config, config_for, first_difference, goldens, stages_of, Golden, Stores,
+    TempDir, NOW,
+};
+
+const STAGES: [&str; 14] = [
+    "query_terms",
+    "fts_terms",
+    "title_terms",
+    "tier.tag_exact",
+    "tier.fts5",
+    "tier.lex_anchor",
+    "tier.harmonic",
+    "add.authority",
+    "shortlist",
+    "fused",
+    "combined",
+    "ranked",
+    "retrieved",
+    "add.party_attr",
+];
+
+fn vectors() -> Value {
+    serde_json::from_str(include_str!("data/rank_vectors.json")).unwrap()
+}
+
+/// Retrieval as the request behind a recorded answer runs it.
+fn run(golden: &Golden, reader: &Reader<'_>, config: &Config) -> (Retrieved, Map<String, Value>) {
+    let request = golden.retrieval(config);
+    let mut dump = StageDump::new(None);
+    let found = retrieve(reader, &request.borrow(), config, NOW, Some(&mut dump)).unwrap();
+    (found, stages_of(&dump))
+}
+
+fn ids(found: &Retrieved) -> Vec<String> {
+    found.documents.iter().map(|d| d.gene_id.clone()).collect()
+}
+
+#[test]
+fn every_stage_of_retrieval_matches_the_recorded_answers() {
+    for variant in common::VARIANTS {
+        let config = config_for(variant);
+        let stores = Stores::for_variant(variant, &config);
+        let mut checked = 0;
+        for golden in goldens(variant).iter().filter(|g| g.status == 200) {
+            let reader = stores.get(&golden.store).reader().unwrap();
+            let (found, stages) = run(golden, &reader, &config);
+            for stage in STAGES {
+                assert_stage(golden, stage, stages.get(stage));
+            }
+            let retrieved = golden.stages.get("retrieved").cloned();
+            assert_eq!(
+                json!(ids(&found)),
+                retrieved.unwrap_or(json!([])),
+                "{}",
+                golden.id
+            );
+            checked += 1;
+        }
+        assert!(checked >= 35, "{variant}: {checked}");
+    }
+}
+
+/// The answer's `fired=` list is built from these, so what a document got
+/// must match for every delivered one, also in order.
+#[test]
+fn delivered_documents_carry_every_contribution() {
+    let config = config();
+    let stores = Stores::for_variant("fts", &config);
+    let mut pulled_in = 0;
+    for golden in goldens("fts")
+        .iter()
+        .filter(|g| g.stages.contains_key("retrieved"))
+    {
+        let reader = stores.get(&golden.store).reader().unwrap();
+        let (found, _) = run(golden, &reader, &config);
+        let shortlist: Vec<String> =
+            serde_json::from_value(golden.stages["shortlist"].clone()).unwrap_or_default();
+        for id in ids(&found) {
+            let Some(tiers) = found.contrib.get(&id) else {
+                continue; // only linked to, never found
+            };
+            let order: Vec<&str> = tiers.keys().copied().collect();
+            let place = |tier| order.iter().position(|t| *t == tier);
+            if let (Some(authority), Some(harmonic)) = (place("authority"), place("harmonic")) {
+                assert!(authority < harmonic, "{} {id} {order:?}", golden.id);
+            }
+            pulled_in += (!shortlist.contains(&id)) as i32;
+        }
+    }
+    assert!(pulled_in > 0, "no document came from outside the shortlist");
+}
+
+#[test]
+fn no_terms_returns_empty() {
+    let config = config();
+    let store = Store::open(&common::fixture("store"), &config).unwrap();
+    let reader = store.reader().unwrap();
+    let request = RetrieveRequest {
+        query: Some("?"),
+        domains: &[],
+        entities: &[],
+        max_genes: 12,
+        party: None,
+        combinator: None,
+        rerank: None,
+    };
+    let mut dump = StageDump::new(None);
+    let found = retrieve(&reader, &request, &config, NOW, Some(&mut dump)).unwrap();
+    assert!(found.documents.is_empty() && found.scores.is_empty() && found.ranked.is_empty());
+    assert_eq!(dump.as_json()["order"], json!(["query_terms"]));
+}
+
+#[test]
+fn rerank_keeps_the_count() {
+    let config = config();
+    let store = Store::open(&common::fixture("store"), &config).unwrap();
+    let reader = store.reader().unwrap();
+    let query = "cache eviction policy for the session token";
+    let (domains, entities) = signals::extract(query);
+    let run = |rerank| {
+        let request = RetrieveRequest {
+            query: Some(query),
+            domains: &domains,
+            entities: &entities,
+            max_genes: 12,
+            party: None,
+            combinator: Some("eps_band"),
+            rerank: Some(rerank),
+        };
+        retrieve(&reader, &request, &config, NOW, None).unwrap()
+    };
+    let (on, off) = (run(true), run(false));
+    assert_eq!(on.documents.len(), off.documents.len());
+    assert_ne!(on.ranked, off.ranked, "this query is meant to be reordered");
+    // The rerank moves the scores to other documents and changes none.
+    let values = |r: &Retrieved| {
+        let mut values: Vec<_> = r.scores.values().map(|v| v.to_bits()).collect();
+        values.sort_unstable();
+        values
+    };
+    assert_eq!(values(&on), values(&off));
+}
+
+#[test]
+fn every_combinator_matches_python() {
+    let vectors = vectors();
+    let mut checked = 0;
+    for row in vectors["combine"].as_array().unwrap() {
+        let map =
+            |v: &Value| -> IndexMap<String, f64> { serde_json::from_value(v.clone()).unwrap() };
+        let by_class: IndexMap<String, IndexMap<String, f64>> =
+            serde_json::from_value(row["by_class"].clone()).unwrap();
+        let by_class = by_class
+            .into_iter()
+            .map(|(class, members)| -> (&'static str, _) {
+                let names = ["authority", "party_attr", "access_rate"];
+                (names.into_iter().find(|n| *n == class).unwrap(), members)
+            })
+            .collect();
+        let fused: Vec<(String, f64)> = map(&row["fused"]).into_iter().collect();
+        let total: HashMap<String, f64> = map(&row["total"]).into_iter().collect();
+        let coverage: HashMap<String, f64> = map(&row["coverage"]).into_iter().collect();
+        for (name, want) in row["want"].as_object().unwrap() {
+            let settings = Combine {
+                combinator: name,
+                k: row["k"].as_f64().unwrap(),
+                tier_weight: row["tier_weight"].as_f64().unwrap(),
+                band_delta: row["delta"].as_f64().unwrap(),
+                coverage: (name == "eps_band_coverage").then_some(&coverage),
+            };
+            let (scores, mut ranked) = combine(&fused, &total, &by_class, &settings);
+            let limit = row["limit"].as_u64().unwrap() as usize;
+            if limit > 0 {
+                ranked.truncate(limit);
+            }
+            let mut scores: Vec<_> = scores.into_iter().collect();
+            scores.sort_by(|a, b| a.0.cmp(&b.0));
+            let got = json!({"final": scores, "ranked": ranked});
+            let difference = first_difference(want, &got, "");
+            assert!(
+                difference.is_none(),
+                "case {} {name}: {difference:?}",
+                row["case"]
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 24 * 5);
+}
+
+#[test]
+fn symbol_centrality_matches_python() {
+    let vectors = vectors();
+    for row in vectors["symbols"].as_array().unwrap() {
+        let list = |v: &Value| -> Vec<String> { serde_json::from_value(v.clone()).unwrap() };
+        let edges: Vec<(String, String)> = serde_json::from_value(row["edges"].clone()).unwrap();
+        let got = centrality(&list(&row["wanted"]), &edges, &list(&row["callers"]));
+        let difference = first_difference(&row["rank"], &json!(got), "");
+        assert!(difference.is_none(), "case {}: {difference:?}", row["case"]);
+    }
+}
+
+/// A chunk of code brings the definitions it refers to, the most central ones
+/// first, and never more than the cap.
+#[test]
+fn referenced_definitions_come_along_up_to_the_cap() {
+    let dir = TempDir::new("symbols");
+    let path = dir.copy_fixture("store");
+    let db = Connection::open(&path).unwrap();
+    let mut sql = String::from(
+        "INSERT INTO genes (gene_id, content, chromatin) VALUES ('caller', 'zzgizmo zzgizmo call', 0);
+         INSERT INTO promoter_index (gene_id, tag_type, tag_value) VALUES ('caller', 'domain', 'zzgizmo');",
+    );
+    for i in 0..12 {
+        sql += &format!(
+            "INSERT INTO genes (gene_id, content, chromatin) VALUES ('def{i:02}', 'definition {i}', 0);
+             INSERT INTO gene_relations (gene_id_a, gene_id_b, relation, confidence)
+               VALUES ('caller', 'def{i:02}', 101, 1.0);"
+        );
+    }
+    db.execute_batch(&sql).unwrap();
+    drop(db);
+
+    let definitions = |cap: i64| {
+        let mut config = config();
+        config.retrieval.symbol_expansion_cap = cap;
+        let store = Store::open(&path, &config).unwrap();
+        let reader = store.reader().unwrap();
+        let (domains, entities) = signals::extract("zzgizmo");
+        let request = RetrieveRequest {
+            query: Some("zzgizmo"),
+            domains: &domains,
+            entities: &entities,
+            max_genes: 12,
+            party: None,
+            combinator: None,
+            rerank: None,
+        };
+        let found = retrieve(&reader, &request, &config, NOW, None).unwrap();
+        assert_eq!(ids(&found)[0], "caller");
+        ids(&found)
+            .iter()
+            .filter(|id| id.starts_with("def"))
+            .count()
+    };
+    assert_eq!(definitions(8), 8);
+    assert_eq!(definitions(0), 0);
+    assert_eq!(definitions(-1), 12);
+}

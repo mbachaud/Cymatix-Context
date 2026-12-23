@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use cymatix_core::config::Config;
 use cymatix_core::dump::StageDump;
 use cymatix_core::kernels;
+use cymatix_core::retrieve::RetrieveRequest;
 use cymatix_core::signals;
 use cymatix_core::store::Store;
 use cymatix_core::tiers::QueryTerms;
@@ -79,33 +80,72 @@ impl Golden {
 
     /// What this request searches for, and the party it asks as.
     pub fn search(&self, config: &Config) -> (QueryTerms, Option<String>) {
+        let r = self.retrieval(config);
+        let query = r.query.as_deref();
+        let terms = QueryTerms::new(query, &r.domains, &r.entities, r.max_genes, config);
+        (terms, r.party)
+    }
+
+    /// The retrieval this request leads to.
+    pub fn retrieval(&self, config: &Config) -> Retrieval {
         let query = self.query();
         if self.is_context() {
             let (domains, entities) = signals::extract(query);
             let hint = self.request.get("session_context");
-            let entities = signals::with_session_context(entities, hint);
-            let max = config.budget.max_genes_per_turn as usize;
-            let terms = QueryTerms::new(Some(query), &domains, &entities, max, config);
             let party = self.request.get("party_id").and_then(Value::as_str);
-            // `build_fixture.CALLER` asks when the request names nobody.
-            let party = party.unwrap_or("parity-caller").trim().to_lowercase();
-            (terms, Some(party))
-        } else {
-            let (domains, entities) = signals::extract_for_packet(query);
-            let default = match self.endpoint.as_str() {
-                "/context" => config.budget.max_genes_per_turn,
-                _ => 8,
+            let class = signals::classify(query).cls;
+            let by_class = &config.retrieval.rerank_combinator_by_class;
+            return Retrieval {
+                query: Some(query.to_string()),
+                domains,
+                entities: signals::with_session_context(entities, hint),
+                max_genes: config.budget.max_genes_per_turn as usize,
+                // `build_fixture.CALLER` asks when the request names nobody.
+                party: Some(party.unwrap_or("parity-caller").trim().to_lowercase()),
+                combinator: by_class.get(class).cloned(),
             };
-            let max = match self.request.get("max_genes") {
-                Some(Value::String(s)) => s.parse().unwrap_or(default),
-                Some(n) => n.as_i64().unwrap_or(default),
-                None => default,
-            };
-            let max = max.clamp(1, 32) as usize;
-            (
-                QueryTerms::new(None, &domains, &entities, max, config),
-                None,
-            )
+        }
+        let (domains, entities) = signals::extract_for_packet(query);
+        let default = match self.endpoint.as_str() {
+            "/context" => config.budget.max_genes_per_turn,
+            _ => 8,
+        };
+        let max_genes = match self.request.get("max_genes") {
+            Some(Value::String(s)) => s.parse().unwrap_or(default),
+            Some(n) => n.as_i64().unwrap_or(default),
+            None => default,
+        };
+        Retrieval {
+            query: None,
+            domains,
+            entities,
+            max_genes: max_genes.clamp(1, 32) as usize,
+            party: None,
+            combinator: None,
+        }
+    }
+}
+
+/// An owned [`RetrieveRequest`].
+pub struct Retrieval {
+    pub query: Option<String>,
+    pub domains: Vec<String>,
+    pub entities: Vec<String>,
+    pub max_genes: usize,
+    pub party: Option<String>,
+    pub combinator: Option<String>,
+}
+
+impl Retrieval {
+    pub fn borrow(&self) -> RetrieveRequest<'_> {
+        RetrieveRequest {
+            query: self.query.as_deref(),
+            domains: &self.domains,
+            entities: &self.entities,
+            max_genes: self.max_genes,
+            party: self.party.as_deref(),
+            combinator: self.combinator.as_deref(),
+            rerank: None,
         }
     }
 }

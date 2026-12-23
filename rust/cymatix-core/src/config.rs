@@ -1374,6 +1374,9 @@ impl Config {
             ("CYMATIX_WALKING_TIEBREAK", is_on),
             ("CYMATIX_BUDGET_ZONE", is_on),
             ("CYMATIX_LAYERED_FINGERPRINTS", |v| v == "1"),
+            ("CYMATIX_EXPANSION_RANK", |v| {
+                pytext::lower(pytext::strip(v)) == "indegree"
+            }),
             ("CYMATIX_FTS_DF_CAP", |_| true),
             ("CYMATIX_SHORTLIST_RESCUE_MIN_TERMS", |_| true),
             ("CYMATIX_SHORTLIST_RESCUE_TAG_CAP", |_| true),

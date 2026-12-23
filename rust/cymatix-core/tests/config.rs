@@ -235,6 +235,7 @@ fn unsupported_environment_switch_names_the_variable() {
         ("CYMATIX_WALKING_TIEBREAK", "true"),
         ("CYMATIX_LAYERED_FINGERPRINTS", "1"),
         ("CYMATIX_FTS_DF_CAP", "0.2"),
+        ("CYMATIX_EXPANSION_RANK", "indegree"),
         ("CYMATIX_BUDGET_ZONE", "1"),
         ("CYMATIX_SHORTLIST_RESCUE_MIN_TERMS", "4"),
         ("CYMATIX_SHORTLIST_RESCUE_TAG_CAP", "9"),

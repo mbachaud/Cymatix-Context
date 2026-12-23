@@ -12,9 +12,12 @@ pub mod dump;
 pub mod paths;
 pub mod pyrandom;
 pub mod pytext;
+pub mod rank;
+pub mod retrieve;
 pub mod sidecars;
 pub mod signals;
 pub mod store;
+pub mod symbols;
 pub mod tiers;
 
 /// The search kernels, shared with the Python engine until the cutover.
