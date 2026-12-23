@@ -23,6 +23,23 @@
   store work on the event loop, so one waiting call stopped every request.
   That work now runs in a pool of 8 threads, and `/health` uses a different
   pool. Requests that write still wait for the file being synced.
+- **Fixed: folder sync hid a file's chunks when a copy of it was deleted or
+  edited.** Gene ids are content hashes and `genes.source_id` holds one
+  path, so when a tracked folder held `original.md` and a copy with the same
+  text, ingesting the copy moved the shared chunks' `source_id` to the copy.
+  Deleting or editing the copy then tombstoned those chunks, and the
+  unchanged original was never re-read, so its text stayed hidden until it
+  was edited. The sync worker now records every (file, gene) pair it ingests
+  in a new `sync_gene_owner` table. A chunk a deleted or edited file no
+  longer holds is tombstoned only if no other tracked file holds it;
+  otherwise that file is re-ingested, which restores the chunk's
+  `source_id`. A chunk held only by files that all vanished in the same pass
+  is still hidden, and the mass-delete guard is unchanged. Stores synced
+  before this change: `sync_tracked` gains an `owned` column, and each
+  tracked file is re-ingested once (throttled by `[sync]
+  max_files_per_pass`) to record its owner rows; until then a chunk shared
+  with that file is not known to be shared. Pass reports gain a `restored`
+  count.
 
 ## 0.14.1 (2026-12-22)
 

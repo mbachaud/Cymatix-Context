@@ -392,6 +392,10 @@ autostart = false
   ingested, changed files re-ingested with their stale chunks
   soft-tombstoned, deleted files tombstoned. Before this, every ingest path
   left the old version of a changed file live beside the new one.
+- Identical text in two tracked files is one chunk. The worker records which
+  files hold each chunk, so deleting or editing one copy never hides a chunk
+  the other still holds. A store synced by an older version re-ingests each
+  tracked file once, throttled by `max_files_per_pass`, to record this.
 - Guards: a missing root is skipped, never read as "everything deleted"; if
   more than `max_delete_fraction` of tracked files vanish in one pass, the
   pass tombstones nothing until `POST /sync/rescan {"allow_mass_delete": true}`;
