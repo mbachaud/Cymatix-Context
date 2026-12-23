@@ -16,7 +16,7 @@ import threading
 
 import pytest
 
-from cymatix_context.knowledge_store import KnowledgeStore
+from cymatix_context.knowledge_store import _TIER_POOL_WORKERS, KnowledgeStore
 from tests.test_tier_sql_rank_identical import CONFIGS, GOLDEN, QUERIES, _make
 
 
@@ -57,9 +57,15 @@ def test_prefix_and_fts_fetches_leave_the_callers_connection(tmp_path, monkeypat
     monkeypatch.setattr(native, "_mod", None)  # trace Python sqlite3 readers
     store = _make(tmp_path, tier_sql_overlap=True)
     try:
-        _snap(store, QUERIES["plain"])  # mints the worker readers
+        # Mint every worker's reader first. A warm-up query may run both fetches
+        # on one thread, and a reader opened later would go untraced.
+        gate = threading.Barrier(_TIER_POOL_WORKERS, timeout=10)
+        pool = store._tier_overlap_pool()
+        for f in [pool.submit(lambda: (gate.wait(), store.read_conn))
+                  for _ in range(_TIER_POOL_WORKERS)]:
+            f.result()
         workers = list(store._thread_reader_registry)
-        assert workers, "overlap ran no worker reader"
+        assert len(workers) == _TIER_POOL_WORKERS
         caller, seen_w = [], []
         store.read_conn.set_trace_callback(caller.append)
         for c in workers:
