@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Added: tools for comparing engines, off by default.** Groundwork for the
+  Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
+  environment variables freeze the query clock, swap numpy for portable
+  arithmetic and let a request ask for every retrieval stage. With none of them
+  set, answers are unchanged, with one exception: extra terms taken from
+  `session_context` are now in a fixed order. It used to depend on Python's hash
+  seed.
+
 - **Added: desktop plugins, and one-command setup for more AI apps.** The repo
   now carries plugin manifests for Claude Code, Codex / ChatGPT Desktop, Gemini
   CLI and Antigravity. `cymatix mcp install` also writes T3 Code, Grok Build,

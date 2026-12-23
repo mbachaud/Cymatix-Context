@@ -1,0 +1,95 @@
+"""The server hands out a stage dump only when told to twice: environment and request."""
+from __future__ import annotations
+
+import pytest
+
+from tests.conftest import make_client, make_cymatix_config, make_gene
+
+PATHS = ["/context", "/context/packet"]
+ASK = {"query": "cache eviction", "clean": True, "ignore_delivered": True}
+
+
+@pytest.fixture
+def client():
+    with make_client() as c:
+        for i in range(4):
+            c.app.state.cymatix.genome.upsert_gene(make_gene(
+                f"Cache eviction note {i} explains the policy.", domains=["cache", "eviction"],
+                gene_id=f"cache{i:011d}"))
+        yield c
+
+
+def first(body):
+    return body[0] if isinstance(body, list) else body
+
+
+def ask(client, path, **extra):
+    response = client.post(path, json={**ASK, **extra})
+    assert response.status_code == 200
+    return first(response.json())
+
+
+def stable(body):
+    """The answer without per-request ids and timings."""
+    body = {k: v for k, v in body.items() if k not in ("packet_id", "stage_dump")}
+    if "agent" in body:
+        body["agent"] = {k: v for k, v in body["agent"].items() if k != "latency_ms"}
+    return body
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_flag_alone_returns_no_dump(client, monkeypatch, path):
+    monkeypatch.delenv("CYMATIX_STAGE_DUMP", raising=False)
+    assert "stage_dump" not in ask(client, path, stage_dump=True)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_env_alone_returns_no_dump(client, monkeypatch, path):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    assert "stage_dump" not in ask(client, path)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_env_and_flag_return_dump_and_the_same_answer(client, monkeypatch, path):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    monkeypatch.setenv("CYMATIX_TEST_NOW", "1798000000")
+    plain = ask(client, path)
+    dumped = ask(client, path, stage_dump=True)
+    assert dumped["stage_dump"]["version"] == 1
+    assert {"signals", "ranked", "know"} <= set(dumped["stage_dump"]["stages"])
+    assert stable(dumped) == stable(plain)
+
+
+def test_context_dump_know_matches_the_answer(client, monkeypatch):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    body = ask(client, "/context", stage_dump=True)
+    assert body["stage_dump"]["stages"]["know"] == (body.get("know") or body.get("miss"))
+
+
+def test_named_stages_only(client, monkeypatch):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    body = ask(client, "/context", stage_dump=["ranked", "packet"])
+    assert set(body["stage_dump"]["stages"]) == {"ranked", "packet"}
+
+
+def test_packet_response_mode_returns_dump(client, monkeypatch):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    body = ask(client, "/context", response_mode="packet", stage_dump=True)
+    assert "items" in body["stage_dump"]["stages"]
+
+
+def test_error_answers_are_unchanged(client, monkeypatch):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    response = client.post("/context", json={"query": "", "stage_dump": True})
+    assert response.status_code == 400
+    assert response.json() == {"error": "No query provided"}
+
+
+def test_server_that_requires_sign_in_refuses_dump(monkeypatch):
+    monkeypatch.setenv("CYMATIX_STAGE_DUMP", "1")
+    config = make_cymatix_config()
+    with make_client(config) as c:
+        config.server.require_auth = True
+        response = c.post("/context", json={**ASK, "stage_dump": True})
+    assert response.status_code == 200  # answered, so the guard is what dropped the dump
+    assert "stage_dump" not in response.text

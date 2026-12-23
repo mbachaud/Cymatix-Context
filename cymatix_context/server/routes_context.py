@@ -6,7 +6,9 @@ Extracted from the monolithic server.py -- NO logic changes.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import types
 from typing import Optional
 
@@ -29,6 +31,7 @@ from .helpers import (
 )
 from .. import clock
 from ..request_scoped import own_last
+from ..retrieval.stage_dump import current_dump, dump_stages
 from ..schemas import KnowBlock, MissBlock
 from ..telemetry import trace_chunks as _trace_chunks
 
@@ -250,8 +253,40 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         except Exception:
             log.warning("packet trace emit failed", exc_info=True)
 
+    # -- Stage dump (engine comparison only) ------------------------------
+
+    async def _with_stage_dump(request: Request, answer):
+        """Run ``answer()``, adding ``stage_dump`` when this request may have one.
+
+        A dump holds document ids, scores and text hashes for the whole
+        candidate pool, so it takes both ``CYMATIX_STAGE_DUMP=1`` and a
+        ``stage_dump`` field (``true`` or a list of stage names), and a server
+        that signs callers in or scopes their reads never returns one.
+        """
+        data = await request.json()
+        asked = data.get("stage_dump") if isinstance(data, dict) else None
+        security = getattr(app.state, "security", None)
+        if (
+            not asked
+            or os.environ.get("CYMATIX_STAGE_DUMP", "").strip() != "1"
+            or getattr(config.server, "require_auth", False)
+            or getattr(security, "scope_plugins", None)
+            or getattr(request.state, "query_scope", None) is not None
+        ):
+            return await answer()
+        only = [str(s) for s in asked] if isinstance(asked, list) else None
+        with dump_stages(only) as dump:
+            result = await answer()
+        target = result[0] if isinstance(result, list) and result else result
+        if isinstance(target, dict):
+            target["stage_dump"] = dump.as_dict()
+        return result
+
     @app.post("/context")
     async def context_endpoint(request: Request, fastapi_response: Response):
+        return await _with_stage_dump(request, lambda: _context_answer(request, fastapi_response))
+
+    async def _context_answer(request: Request, fastapi_response: Response):
         import time as _time
         t_wall = _time.time()
         t0 = clock.now()
@@ -466,6 +501,10 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         except Exception:
             log.warning("Stage-6 know/miss decision failed", exc_info=True)
             kmblock = None
+
+        _dump = current_dump()
+        if _dump is not None:
+            _dump.put("know", None if kmblock is None else kmblock.model_dump())
 
         # Build base response (Continue-compatible).
         response = {}
@@ -784,6 +823,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
     @app.post("/context/packet")
     async def context_packet_endpoint(request: Request, fastapi_response: Response):
         """Freshness-labeled evidence packet for agent-safe actions."""
+        return await _with_stage_dump(request, lambda: _packet_answer(request, fastapi_response))
+
+    async def _packet_answer(request: Request, fastapi_response: Response):
         import time as _time
 
         t_wall = _time.time()
