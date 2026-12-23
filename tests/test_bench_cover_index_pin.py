@@ -6,6 +6,9 @@ env var at import time, before its first ``cymatix_context`` import. The check
 is static (AST), so no benchmark runs. ``ablation_ladder.py`` is excluded: it
 takes an explicit ``--cover-index {off,prebuild}`` flag (tests/test_ladder_cover_index.py)
 and the sweep runners pin the env in their child env and pass the flag.
+``parity/build_fixture.py`` is excluded too: it measures nothing, creates its
+own small stores, and sets the variable only while it builds, because tests
+import it and must not inherit the setting.
 """
 
 import ast
@@ -16,7 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 ENV = "CYMATIX_COVER_INDEX_AUTOBUILD"
 MARKER = "# bench-pin: cover-index autobuild"
-EXCLUDED = {"benchmarks/dogfood/erb/ablation_ladder.py"}
+EXCLUDED = {"benchmarks/dogfood/erb/ablation_ladder.py", "scripts/parity/build_fixture.py"}
 
 PINNED = [
     "benchmarks/ab_rerank_combinator.py",
