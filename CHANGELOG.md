@@ -40,6 +40,16 @@
   max_files_per_pass`) to record its owner rows; until then a chunk shared
   with that file is not known to be shared. Pass reports gain a `restored`
   count.
+- **Added: `/admin/config-dump` says which `cymatix.toml` was loaded.** The
+  server reads `cymatix.toml` from the folder it starts in (or
+  `CYMATIX_CONFIG`). With no file there it ran on the built-in defaults and
+  logged that at INFO only. The defaults differ from the shipped file: on the
+  AssetOpsBench sample bed, every answer packet said `know` (confidence 0.70 to
+  0.94 against `emit_floor` 0.55) when started outside the repo, and `miss`
+  (0.06 to 0.10 against 0.45) when started inside it. `config-dump` now has
+  `config_source` (`path`, `via`, `status`: `file`, `missing` or
+  `malformed`), `config.config_source()` returns the same, and a missing file
+  logs one WARNING per path. Settings are unchanged.
 
 ## 0.14.1 (2026-12-22)
 

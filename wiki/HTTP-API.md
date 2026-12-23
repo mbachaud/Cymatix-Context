@@ -70,7 +70,7 @@
 | `POST /admin/swap-db` | Hot-swap the `.db` file without a restart. Constrained by `[server] swap_db_roots` when that list is non-empty |
 | `POST /admin/reload` / `POST /admin/shutdown` | Reload config / stop the process |
 | `GET /admin/components` | Per-component load state — `idle (not loaded)` vs loaded, which is how you confirm `[hardware] lazy_encoders` is doing its job |
-| `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`) and `genome` (`path`, `total_genes`). What a benchmark or `cymatix compare` receipt cites (0.11.0) |
+| `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`), `genome` (`path`, `total_genes`) and `config_source` (`path`, `via`, `status`: `file`, or `missing` / `malformed` when the built-in defaults are in use). What a benchmark or `cymatix compare` receipt cites (0.11.0) |
 | `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, demoted out of default retrieval) |
 | `POST /sync/rescan` | Run one delta-sync pass now and return its report. Body `{"allow_mass_delete": true}` confirms a bulk delete the mass-delete guard held back. `{"enabled": false}` when `[sync]` is off (0.11.0) |
 
