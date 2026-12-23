@@ -13,6 +13,7 @@ pub mod paths;
 pub mod pyrandom;
 pub mod pytext;
 pub mod rank;
+pub mod refine;
 pub mod retrieve;
 pub mod sidecars;
 pub mod signals;

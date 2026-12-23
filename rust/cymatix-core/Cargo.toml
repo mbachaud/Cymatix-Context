@@ -10,6 +10,7 @@ publish.workspace = true
 cymatix-native.workspace = true
 indexmap = { version = "2", features = ["serde"] }
 log = "0.4"
+md-5 = "0.10"
 regex = "1"
 rusqlite.workspace = true
 serde = { version = "1", features = ["derive"] }
