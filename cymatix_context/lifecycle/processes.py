@@ -237,8 +237,22 @@ def find(
             if pid in found:
                 out = [replace(q, port=port) if q.pid == pid else q for q in out]
             else:
-                out.append(CymatixProc(pid, "server", "unknown", port))
+                out.append(_server_on_port(pid, port, roots))
     return out
+
+
+def _server_on_port(pid: int, port: int, roots: Roots) -> CymatixProc:
+    """The server a port reported, if that pid really is one.
+
+    Whatever listens there picks the pid it reports, so a pid whose command
+    line is not a Cymatix server, or can't be read, is never used: it becomes
+    pid 0, which ``stop`` refuses.
+    """
+    cmdline = (command_line(pid) or ()) if pid else ()
+    p = RawProc(pid, None, cmdline[0] if cmdline else "", cmdline)
+    if classify(p, roots.native_otel) != "server":
+        return CymatixProc(0, "server", "unknown", port)
+    return CymatixProc(pid, "server", _owner(p, {pid: p}, roots), port, cmdline)
 
 
 def probe_health(port: int) -> Optional[int]:
@@ -255,17 +269,78 @@ def probe_health(port: int) -> Optional[int]:
     if not isinstance(body, dict) or "status" not in body:
         return None
     pid = body.get("pid")
-    return pid if isinstance(pid, int) and pid > 0 else 0
+    return pid if type(pid) is int and pid > 0 else 0
 
 
 # ── stopping ──────────────────────────────────────────────────────────
 
 
+def system_program(name: str) -> str:
+    """Full path of a Windows system program, so a file of the same name in
+    the current folder is never run instead."""
+    import ctypes
+    buf = ctypes.create_unicode_buffer(260)
+    ctypes.windll.kernel32.GetSystemDirectoryW(buf, 260)
+    return os.path.join(buf.value, name)
+
+
+POWERSHELL = r"WindowsPowerShell\v1.0\powershell.exe"
+
+
+def _split_windows(line: str) -> Tuple[str, ...]:
+    import ctypes
+    from ctypes import wintypes
+    count = ctypes.c_int()
+    split = ctypes.windll.shell32.CommandLineToArgvW
+    split.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    split.restype = ctypes.POINTER(wintypes.LPWSTR)
+    argv = split(line, ctypes.byref(count))
+    if not argv:
+        return ()
+    try:
+        return tuple(argv[i] for i in range(count.value))
+    finally:
+        free = ctypes.windll.kernel32.LocalFree
+        free.argtypes = [ctypes.c_void_p]
+        free(argv)
+
+
+def _command_line_without_psutil(pid: int) -> Optional[Tuple[str, ...]]:
+    try:
+        if sys.platform == "win32":
+            done = subprocess.run(
+                [system_program(POWERSHELL), "-NoProfile", "-NonInteractive", "-Command",
+                 "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+                 f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}'; "
+                 "if ($p) { 'found ' + $p.CommandLine }"],
+                capture_output=True, encoding="utf-8", errors="replace", check=True,
+                timeout=30, creationflags=_NO_WINDOW)
+            line = done.stdout.strip()
+            return _split_windows(line[6:]) if line[6:] else (() if line else None)
+        if sys.platform.startswith("linux"):
+            stat = Path(f"/proc/{int(pid)}/stat").read_text(encoding="utf-8", errors="replace")
+            if stat.rpartition(")")[2].split()[:1] == ["Z"]:
+                return None
+            raw = Path(f"/proc/{int(pid)}/cmdline").read_bytes()
+            return tuple(os.fsdecode(a) for a in raw.rstrip(b"\0").split(b"\0") if a)
+        done = subprocess.run(["/bin/ps", "-ww", "-o", "stat=,command=", "-p", str(int(pid))],
+                              capture_output=True, encoding="utf-8", errors="replace",
+                              check=False, timeout=30)
+        words = done.stdout.split()
+        return tuple(words[1:]) if words and not words[0].startswith("Z") else None
+    except (FileNotFoundError, ProcessLookupError):
+        return None if sys.platform.startswith("linux") else ()
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("could not read the command line of pid %d: %s", pid, exc)
+        return ()
+
+
 def command_line(pid: int) -> Optional[Tuple[str, ...]]:
-    """The live command line of *pid*; None when it is gone or unreadable."""
+    """The live command line of *pid*: None when it is gone, () when it is
+    there but can't be read."""
     psutil = _psutil()
     if psutil is None:
-        return None
+        return _command_line_without_psutil(pid)
     try:
         proc = psutil.Process(pid)
         if proc.status() == psutil.STATUS_ZOMBIE:
@@ -277,80 +352,74 @@ def command_line(pid: int) -> Optional[Tuple[str, ...]]:
         return ()
 
 
-def _children(pid: int) -> List[int]:
-    psutil = _psutil()
-    if psutil is None:
-        return []
-    try:
-        return [c.pid for c in psutil.Process(pid).children(recursive=True)]
-    except (psutil.Error, OSError):
-        return []
-
-
 def kill(pid: int) -> None:
     """Stop *pid* and its children. Never the process group: a server started
     from a shell may share one with the shell."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
-                       check=False, timeout=30, creationflags=_NO_WINDOW)
+        subprocess.run([system_program("taskkill.exe"), "/T", "/F", "/PID", str(pid)],
+                       capture_output=True, check=False, timeout=30, creationflags=_NO_WINDOW)
         return
-    pids = [pid, *_children(pid)]
-    _signal_all(pids, signal.SIGTERM)
-    deadline = time.monotonic() + _TERM_GRACE_S
-    while time.monotonic() < deadline:
-        if not any(_exists(p) for p in pids):
-            return
-        time.sleep(0.1)
-    _signal_all(pids, signal.SIGKILL)
-
-
-def _signal_all(pids: Sequence[int], sig: int) -> None:
-    denied = None
-    for pid in pids:
-        try:
-            os.kill(pid, sig)
-        except ProcessLookupError:
-            continue
-        except PermissionError as exc:
-            denied = exc
-    if denied is not None:
-        raise denied
-
-
-def _exists(pid: int) -> bool:
-    if have_psutil():
-        return command_line(pid) is not None
+    psutil = _psutil()
+    if psutil is None:
+        _kill_one_posix(pid)
+        return
+    # Process objects remember the start time, so a pid that is reused during
+    # the grace period is never signalled.
     try:
-        os.kill(pid, 0)
+        target = psutil.Process(pid)
+        procs = [target, *target.children(recursive=True)]
+        for proc in procs:
+            try:
+                proc.terminate()
+            except psutil.NoSuchProcess:
+                continue
+        _gone, alive = psutil.wait_procs(procs, timeout=_TERM_GRACE_S)
+        for proc in alive:
+            try:
+                proc.kill()
+            except psutil.NoSuchProcess:
+                continue
+    except psutil.NoSuchProcess:
+        return
+    except psutil.Error as exc:
+        raise OSError(str(exc)) from exc
+
+
+def _kill_one_posix(pid: int) -> None:
+    before = command_line(pid)
+    try:
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + _TERM_GRACE_S
+        while time.monotonic() < deadline:
+            if command_line(pid) != before:
+                return
+            time.sleep(0.1)
+        os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _still_there(proc: CymatixProc) -> bool:
-    """Is it the same process we listed? A pid can be reused in between.
-    One that exists but can't be read counts as still there."""
-    if proc.cmdline:
-        return command_line(proc.pid) in (proc.cmdline, ())
-    return proc.port is not None and probe_health(proc.port) == proc.pid
+        return
 
 
 def stop(proc: CymatixProc, *, timeout: float = 10.0) -> Optional[str]:
-    """Stop one process. None on success, otherwise why it failed."""
+    """Stop one process. None on success, otherwise why it failed.
+
+    The command line is compared again right before the kill, because a pid
+    can be reused after it was listed.
+    """
     if proc.pid <= 0:
-        return f"the server on port {proc.port} did not say which process it is"
-    if not _still_there(proc):
-        return None
-    if proc.cmdline and command_line(proc.pid) == ():
+        return f"could not tell which process serves port {proc.port}"
+    if not proc.cmdline:
+        return f"could not check what pid {proc.pid} is, so it was left alone"
+    now = command_line(proc.pid)
+    if now == ():
         return f"pid {proc.pid} can no longer be read, so it was left alone"
+    if now != proc.cmdline:
+        return None
     try:
         kill(proc.pid)
     except (OSError, subprocess.SubprocessError) as exc:
         return f"could not stop pid {proc.pid}: {exc}"
     deadline = time.monotonic() + timeout
-    while _still_there(proc):
+    while command_line(proc.pid) in (proc.cmdline, ()):
         if time.monotonic() >= deadline:
             return f"pid {proc.pid} is still running"
         time.sleep(0.1)

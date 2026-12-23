@@ -13,7 +13,7 @@ from cymatix_context.lifecycle.processes import CymatixProc, RawProc, classify, 
 from tests.lifecycle_helpers import make_roots, no_real_machine  # noqa: F401
 
 SERVER = ("-m", "uvicorn", "cymatix_context._asgi:app", "--port", "11437")
-real_iter = processes.iter_processes
+real_iter, real_kill = processes.iter_processes, processes.kill
 
 
 def no_health(_port):
@@ -94,15 +94,20 @@ def test_never_lists_itself_or_parents(tmp_path):
 
 def test_without_psutil_uses_health(tmp_path, monkeypatch):
     monkeypatch.setattr(processes, "iter_processes", lambda: None)
-    assert find(make_roots(tmp_path), [11437], own_pid=99, health=lambda p: 42) == [
-        CymatixProc(42, "server", "unknown")]
+    monkeypatch.setattr(processes, "command_line", {42: ("python", *SERVER)}.get)
+    [p] = find(make_roots(tmp_path), [11437], own_pid=99, health=lambda p: 42)
+    assert p == CymatixProc(42, "server", "unknown")
+    assert (p.port, p.cmdline) == (11437, ("python", *SERVER))
 
 
-def test_server_hiding_its_command_line_is_found_by_port(tmp_path):
-    procs = [RawProc(42, 1, "", ())]
-    [p] = find(make_roots(tmp_path), [11437, 11439], procs=procs, own_pid=99,
-               health=lambda port: 42 if port == 11437 else None)
-    assert (p.pid, p.owner, p.port) == (42, "unknown", 11437)
+@pytest.mark.parametrize("cmdline", [(), None, ("notepad.exe",)])
+def test_a_pid_from_the_network_must_really_be_a_server(tmp_path, monkeypatch, cmdline):
+    # Whatever answers on the port chooses the pid, so it can name any process.
+    monkeypatch.setattr(processes, "command_line", {42: cmdline}.get)
+    [p] = find(make_roots(tmp_path), [11437, 11439], procs=[RawProc(42, 1, "", cmdline or ())],
+               own_pid=99, health=lambda port: 42 if port == 11437 else None)
+    assert (p.pid, p.owner, p.port) == (0, "unknown", 11437)
+    assert "11437" in stop(p)
 
 
 def test_a_listed_server_is_not_repeated_by_its_port(tmp_path):
@@ -157,15 +162,40 @@ def test_reused_pid_is_not_killed(monkeypatch):
     assert table.killed == []
 
 
-def test_without_a_command_line_the_port_must_still_report_the_pid(monkeypatch):
+def test_without_a_known_command_line_nothing_is_killed(monkeypatch):
     table = Table(monkeypatch, {5: ("anything",)})
-    monkeypatch.setattr(processes, "probe_health", lambda port: 6)
-    assert stop(_proc(cmdline=(), port=11437)) is None
+    assert "5" in stop(_proc(cmdline=(), port=11437), timeout=0.1)
     assert table.killed == []
-    answers = iter([5, None])
-    monkeypatch.setattr(processes, "probe_health", lambda port: next(answers))
-    assert stop(_proc(cmdline=(), port=11437)) is None
-    assert table.killed == [5]
+
+
+@pytest.mark.parametrize("with_psutil", [True, False])
+def test_real_kill_stops_a_child_we_started(monkeypatch, with_psutil):
+    import subprocess
+    import sys
+    if with_psutil:
+        pytest.importorskip("psutil")
+    else:
+        monkeypatch.setattr(processes, "_psutil", lambda: None)
+    monkeypatch.setattr(processes, "kill", real_kill)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    threading.Thread(target=child.wait, daemon=True).start()  # reap it, as a shell would
+    try:
+        cmdline = processes.command_line(child.pid)
+        assert cmdline and "time.sleep(60)" in " ".join(cmdline)
+        assert stop(CymatixProc(child.pid, "server", "this", cmdline=cmdline)) is None
+        child.wait(timeout=5)
+    finally:
+        if child.poll() is None:
+            child.kill()
+
+
+def test_system_programs_are_called_by_full_path():
+    import sys
+    if sys.platform != "win32":
+        pytest.skip("Windows only")
+    path = Path(processes.system_program("taskkill.exe"))
+    assert path.is_absolute() and path.is_file()
 
 
 def test_process_we_can_no_longer_read_is_neither_killed_nor_called_gone(monkeypatch):
@@ -188,6 +218,7 @@ def test_failing_kill_is_reported(monkeypatch):
     ({"status": "ok"}, 0),             # require_auth hides the pid
     ({"hello": "world"}, None),
     ({"status": "ok", "version": "1", "pid": "42"}, 0),
+    ({"status": "ok", "version": "1", "pid": True}, 0),
     ([], None),
 ])
 def test_probe_health(body, pid):
