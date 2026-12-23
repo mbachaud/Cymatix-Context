@@ -38,6 +38,7 @@ const MEDIA_KINDS: [&str; 3] = ["image", "audio", "video"];
 
 pub struct PacketRequest<'a> {
     pub query: &'a str,
+    pub party: Option<&'a str>,
     /// What the caller will do with the answer: `explain`, `edit`, ...
     pub task: &'a str,
     pub max_genes: usize,
@@ -408,7 +409,7 @@ pub fn build_packet(
         domains: &domains,
         entities: &entities,
         max_genes: request.max_genes,
-        party: None,
+        party: request.party,
         combinator: None,
         rerank: None,
     };
@@ -470,7 +471,7 @@ pub fn build_packet(
     sort_targets(&mut packet.refresh_targets);
 
     if full_text && budget.companion_chunks > 0 {
-        let sources = documents_from(reader, &documents, None, now)?;
+        let sources = documents_from(reader, &documents, request.party, now)?;
         let max = budget.companion_chunks as usize;
         rank_companions(request.query, &seeds, sources, max, |document| {
             let item = label(document, 0.0);

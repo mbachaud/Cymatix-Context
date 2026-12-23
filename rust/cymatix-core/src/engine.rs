@@ -119,8 +119,10 @@ impl Engine {
             let (config, profile) = self.profiled(fields)?;
             refuse_session(fields)?;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
+            let party = self.party(fields);
             let request = PacketRequest {
                 query: &query,
+                party: party.as_deref(),
                 task: &task_type(fields),
                 max_genes: max_genes.clamp(1, 32) as usize,
                 raw: flag(fields, "include_raw"),
@@ -191,6 +193,13 @@ impl Engine {
         })
     }
 
+    /// `_request_party_id`: who asks. They find their own documents and those
+    /// nobody owns. Without sign-in the request says who it is.
+    fn party(&self, fields: &Fields) -> Option<String> {
+        let named = fields.get("party_id").and_then(identity);
+        named.or_else(|| self.local_party.clone())
+    }
+
     /// The verdict under its name, the packet's fields, and its id.
     #[allow(clippy::type_complexity)]
     fn packet_body(
@@ -250,8 +259,10 @@ impl Engine {
             refuse_session(fields)?;
             let default = config.budget.max_genes_per_turn;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(default);
+            let party = self.party(fields);
             let request = PacketRequest {
                 query,
+                party: party.as_deref(),
                 task: &task_type(fields),
                 max_genes: max_genes.clamp(1, 32) as usize,
                 raw: false,
@@ -277,10 +288,7 @@ impl Engine {
             true => None,
             false => fields.get("downstream_model"),
         });
-        let party = match fields.get("party_id").and_then(identity) {
-            Some(party) => Some(party),
-            None => self.local_party.clone(),
-        };
+        let party = self.party(fields);
         let request = WindowRequest {
             query,
             session_context: fields.get("session_context"),

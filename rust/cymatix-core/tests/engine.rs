@@ -337,6 +337,54 @@ fn a_named_profile_changes_one_request() {
     assert_eq!(body["delivery"], one["delivery"]);
 }
 
+/// Items, the chunks added from the same files, and the sources to read again.
+#[test]
+fn a_packet_holds_no_documents_of_another_party() {
+    let dir = TempDir::new("packet-party");
+    let path = dir.copy_fixture("store-parties");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    // Each file now has chunks of every party, so companions could mix them.
+    db.execute(
+        "UPDATE genes SET source_id = 'shared/' || rowid % 2 || '.md'",
+        [],
+    )
+    .unwrap();
+    let owner_of = |id: &str| -> Option<String> {
+        let sql = "SELECT party_id FROM gene_attribution WHERE gene_id = ?";
+        db.query_row(sql, [id], |r| r.get(0)).ok()
+    };
+    let mut config = config_for("fulltext");
+    config.budget.context_max_chars = 1_000_000;
+    config.budget.expression_tokens = 1_000_000;
+    config.budget.companion_chunks = 40;
+    let engine = open(&path, config);
+    for (asked, party) in [
+        (None, "parity-caller"),
+        (Some("PARTY-B "), "party-b"),
+        (Some("stranger"), "stranger"),
+    ] {
+        let mut fields = request(json!({"query": "handbook travel policy", "max_genes": 2}));
+        if let Some(asked) = asked {
+            fields.insert("party_id".into(), asked.into());
+        }
+        let direct = engine.packet(&fields, false).unwrap().body;
+        fields.insert("response_mode".into(), "packet".into());
+        let through_context = engine.context(&fields, false).unwrap().body;
+        for body in [direct, through_context] {
+            let companions = body["companions"].as_array().unwrap().len();
+            assert!(companions > 5, "{party}: {companions}");
+            let ids = body["delivery"]["delivered_gene_ids"].as_array().unwrap();
+            for id in ids {
+                let owner = owner_of(id.as_str().unwrap());
+                assert!(
+                    owner.is_none() || owner.as_deref() == Some(party),
+                    "{owner:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn the_authors_of_a_document_are_named() {
     let dir = TempDir::new("authors");

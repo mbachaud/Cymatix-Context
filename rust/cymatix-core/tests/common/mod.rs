@@ -91,10 +91,12 @@ impl Golden {
     /// The retrieval this request leads to.
     pub fn retrieval(&self, config: &Config) -> Retrieval {
         let query = self.query();
+        // `build_fixture.CALLER` asks when the request names nobody.
+        let party = self.request.get("party_id").and_then(Value::as_str);
+        let party = Some(party.unwrap_or("parity-caller").trim().to_lowercase());
         if self.is_context() {
             let (domains, entities) = signals::extract(query);
             let hint = self.request.get("session_context");
-            let party = self.request.get("party_id").and_then(Value::as_str);
             let class = signals::classify(query).cls;
             let by_class = &config.retrieval.rerank_combinator_by_class;
             return Retrieval {
@@ -102,8 +104,7 @@ impl Golden {
                 domains,
                 entities: signals::with_session_context(entities, hint),
                 max_genes: config.budget.max_genes_per_turn as usize,
-                // `build_fixture.CALLER` asks when the request names nobody.
-                party: Some(party.unwrap_or("parity-caller").trim().to_lowercase()),
+                party,
                 combinator: by_class.get(class).cloned(),
             };
         }
@@ -122,7 +123,7 @@ impl Golden {
             domains,
             entities,
             max_genes: max_genes.clamp(1, 32) as usize,
-            party: None,
+            party,
             combinator: None,
         }
     }
