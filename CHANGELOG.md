@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.15.0 (2026-12-24)
+
 - **The Python engine is pending deprecation.** The Rust program `cymatix-rs`
   is to replace it, so that Cymatix can be installed without Python. Nothing
   changes for now: the Python package stays supported and gets fixes, but no

@@ -1,6 +1,6 @@
 {
   "name": "cymatix-context",
-  "version": "0.14.2",
+  "version": "0.15.0",
   "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
   "skills": "./skills/",
   "mcpServers": "./deploy/codex/mcp.json",
