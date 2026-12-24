@@ -3,6 +3,7 @@
 //!
 //! There is no sign-in yet, so it only serves this computer.
 
+mod plugins;
 mod routes;
 
 use std::fmt;
@@ -73,6 +74,7 @@ impl Server {
             return Err(ServerError(format!("no such config file: {path}")));
         }
         refuse_missing_protections(&config)?;
+        plugins::refuse_guards(&config.plugins, env)?;
 
         let store = match &options.store {
             Some(path) => path.clone(),

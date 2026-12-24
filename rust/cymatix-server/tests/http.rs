@@ -128,7 +128,47 @@ fn only_this_computer_is_served() {
         assert!(error.contains(key), "{error}");
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
 
+/// Python runs plugins and this server does not, so one that decides who may
+/// do what must not be passed over in silence.
+#[test]
+fn a_plugin_that_controls_access_stops_the_server() {
+    let dir = scratch();
+    let plugins = dir.join("data").join("plugins");
+    let add = |name: &str, manifest: &str| {
+        std::fs::create_dir_all(plugins.join(name)).unwrap();
+        std::fs::write(plugins.join(name).join("plugin.json"), manifest).unwrap();
+    };
+    add("dashboard", r#"{"capabilities": ["panels", "status"]}"#);
+    add("damaged", "{");
+    let settings = |more: &str| {
+        let folder = plugins.display().to_string().replace('\\', "/");
+        format!("[plugins]\ndir = '{folder}'\n{more}")
+    };
+    assert!(open(&dir, "127.0.0.1", &settings(""), &[]).is_ok());
+
+    for capability in [
+        "auth",
+        "authz",
+        "retrieval_scope",
+        "audit",
+        "ingest_policy",
+        "classify_route",
+    ] {
+        let manifest = json!({"capabilities": ["panels", capability]});
+        add("guard", &manifest.to_string());
+        let error = open(&dir, "127.0.0.1", &settings(""), &[]).err().unwrap();
+        assert!(error.contains("guard"), "{capability}: {error}");
+    }
+    for off in ["enabled = false", "disabled = ['guard']"] {
+        assert!(open(&dir, "127.0.0.1", &settings(off), &[]).is_ok());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_web_page_cannot_use_the_server() {
     // A web page can point its own name at this address.
     let server = start();
     let foreign = server.get("/health", "Host: evil.example\r\n");

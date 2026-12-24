@@ -443,6 +443,13 @@ section!(SystemOne {
     max_item_chars: i64 = 8000,
 });
 
+section!(Plugins {
+    enabled: bool = true,
+    disabled: Vec<String> = Vec::new(),
+    dir: String = String::new(),
+    account_base: String = "https://cymatix.tech".into(),
+});
+
 section!(Classifier {
     enabled: bool = true,
 });
@@ -570,6 +577,7 @@ pub struct Config {
     pub classifier: Classifier,
     pub know: Know,
     pub encoder_daemon: EncoderDaemon,
+    pub plugins: Plugins,
     pub synonym_map: IndexMap<String, Vec<String>>,
     /// Checked at load: name, then the keys it sets.
     #[serde(skip)]
@@ -1129,6 +1137,7 @@ impl Config {
         self.system_one.validate()?;
         self.classifier = Classifier::read("classifier", table("classifier"), warnings)?;
         self.know = Know::read(table("know"), warnings)?;
+        self.plugins = Plugins::read("plugins", table("plugins"), warnings)?;
 
         for (word, related) in table("synonyms") {
             let related = Vec::convert(related)
