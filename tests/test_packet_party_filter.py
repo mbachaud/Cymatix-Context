@@ -1,9 +1,10 @@
-"""Packets and refresh plans follow the party rule.
+"""Packets, refresh plans, the retrieval preview and chat follow the party rule.
 
 A caller gets documents that belong to its party or to nobody. ``/context`` and
 ``/fingerprint`` passed the caller's party to retrieval; ``/context/packet``,
-``/context/refresh-plan`` and ``/context`` with ``response_mode: "packet"`` did
-not, so they returned other parties' documents.
+``/context/refresh-plan``, ``/context`` with ``response_mode: "packet"`` and
+``/debug/preview`` did not, so they returned other parties' documents. The chat
+proxy did so only for a verified caller with a party.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from cymatix_context.config import BudgetConfig, SessionConfig
 from cymatix_context.context_packet import build_context_packet, get_refresh_targets
 from cymatix_context.knowledge_store import KnowledgeStore
 from cymatix_context.plugins.api import Principal
-from cymatix_context.server import create_app, helpers
+from cymatix_context.server import create_app, helpers, routes_context
 
 from tests.conftest import make_client, make_cymatix_config, make_gene
 
@@ -141,7 +142,38 @@ def _refresh_plan(client, **extra):
     return _sources(resp.json()["refresh_targets"])
 
 
-@pytest.fixture(params=[_packet_route, _packet_mode, _refresh_plan], ids=["packet", "packet-mode", "refresh-plan"])
+def _preview(client, **extra):
+    resp = client.get("/debug/preview", params={"query": QUERY, **extra})
+    assert resp.status_code == 200, resp.text
+    return {c["gene_id"] for c in resp.json()["candidates"]}
+
+
+def _forwarded(client, messages, **extra):
+    """The body the chat proxy would send upstream."""
+    sent = []
+
+    async def _capture(body, *_args, **_kwargs):
+        sent.append(body)
+        return {"choices": []}
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(routes_context, "_forward_and_replicate", _capture)
+        mp.setattr(routes_context, "_forward_raw", _capture)
+        resp = client.post("/v1/chat/completions", json={"model": "m", "messages": messages, **extra})
+    assert resp.status_code == 200, resp.text
+    return sent[0]
+
+
+def _chat(client, **extra):
+    body = _forwarded(client, [{"role": "user", "content": QUERY}], **extra)
+    prompt = "\n".join(m["content"] for m in body["messages"])
+    return {gene_id for gene_id in OWNERS if f"notes of {gene_id}" in prompt}
+
+
+@pytest.fixture(
+    params=[_packet_route, _packet_mode, _refresh_plan, _preview, _chat],
+    ids=["packet", "packet-mode", "refresh-plan", "preview", "chat"],
+)
 def ask(request):
     return request.param
 
@@ -163,6 +195,15 @@ def test_route_uses_the_configured_default_party(ask):
     with make_client(make_cymatix_config(session=SessionConfig(default_party_id="bob"))) as client:
         _seed(client.app.state.cymatix.genome)
         assert ask(client) == {"bob-doc", "free-doc"}
+
+
+@pytest.mark.parametrize("role", ["user", "system"])
+def test_chat_does_not_forward_the_party(role):
+    """It names a party of this store, which is no business of the upstream model."""
+    with make_client() as client:
+        body = _forwarded(client, [{"role": role, "content": QUERY}], party_id="alice", temperature=0.5)
+        assert "party_id" not in body
+        assert body["temperature"] == 0.5
 
 
 # ── which party a request acts as ─────────────────────────────────────

@@ -117,6 +117,7 @@ import os
 import re
 import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
@@ -469,16 +470,25 @@ def _explicit_party_id() -> Optional[str]:
     """The party a header or the env names, else None.
 
     Unlike ``_default_party_id`` this never guesses the hostname: with nothing
-    configured the server picks the party, for ingest and packets alike.
+    configured the server picks the party, for ingest and searches alike.
     """
     return _normalize_identity_token(_header_identity("party") or env_party_id())
 
 
 def _apply_party(body: Dict[str, Any]) -> None:
-    """Name the caller's party, so a packet finds what this shim ingested."""
+    """Name the caller's party, so a search finds what this shim ingested."""
     party_id = _explicit_party_id()
     if party_id:
         body["party_id"] = party_id
+
+
+def _preview_path(query: str, max_genes: int) -> str:
+    """The ``/debug/preview`` request both preview tools send."""
+    params: Dict[str, Any] = {"query": query, "max_genes": int(max_genes)}
+    _apply_party(params)
+    return "/debug/preview?" + urllib.parse.urlencode(
+        params, quote_via=urllib.parse.quote,
+    )
 
 
 def _default_ingest_identity() -> Dict[str, Any]:
@@ -602,6 +612,7 @@ def cymatix_context(
     if retrieval_profile:
         body["retrieval_profile"] = retrieval_profile
     _apply_http_session_policy(body, session_id)
+    _apply_party(body)
     agent_handle = _request_identity()["agent"]
     if agent_handle:
         # Plumb agent identity through so cymatix's per-agent telemetry
@@ -1113,11 +1124,7 @@ def cymatix_splice_preview(query: str, max_genes: int = 12) -> Dict[str, Any]:
     at all. Use for "why isn't query X surfacing document Y?" debugging
     without burning model quota on splice.
     """
-    path = (
-        f"/debug/preview?query={urllib.request.quote(query)}"
-        f"&max_genes={int(max_genes)}"
-    )
-    return _http("GET", path)
+    return _http("GET", _preview_path(query, max_genes))
 
 
 @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
@@ -1132,6 +1139,7 @@ def cymatix_fingerprint(
         body["max_results"] = int(max_results)
     if profile:
         body["profile"] = profile
+    _apply_party(body)
     return _http("POST", "/fingerprint", body)
 
 
@@ -1199,6 +1207,7 @@ def cymatix_document_query(
     if retrieval_profile:
         body["retrieval_profile"] = retrieval_profile
     _apply_http_session_policy(body, session_id)
+    _apply_party(body)
     agent_handle = _request_identity()["agent"]
     if agent_handle:
         # Plumb agent identity through so cymatix's per-agent telemetry
@@ -1220,11 +1229,7 @@ def cymatix_document_preview(query: str, max_docs: int = 12) -> Dict[str, Any]:
     max_docs: forwarded to the underlying ``/debug/preview`` endpoint as
         ``max_genes`` -- same cap, canonical parameter name.
     """
-    path = (
-        f"/debug/preview?query={urllib.request.quote(query)}"
-        f"&max_genes={int(max_docs)}"
-    )
-    return _http("GET", path)
+    return _http("GET", _preview_path(query, max_docs))
 
 
 @mcp.tool(annotations=_READ_ONLY_ANNOTATIONS)
@@ -1239,6 +1244,7 @@ def cymatix_document_fingerprint(
         body["max_results"] = int(max_results)
     if profile:
         body["profile"] = profile
+    _apply_party(body)
     return _http("POST", "/fingerprint", body)
 
 
