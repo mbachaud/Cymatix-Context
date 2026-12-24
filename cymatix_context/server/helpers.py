@@ -1029,6 +1029,7 @@ async def _stream_and_tee(
     user_query: str,
     background_tasks,
     allow_learn: bool = True,
+    party_id: Optional[str] = None,
 ):
     """
     Stream chunks from upstream to client while accumulating the
@@ -1111,7 +1112,7 @@ async def _stream_and_tee(
     # Stream is complete -- fire background persistence
     full_response = "".join(accumulated)
     if full_response and allow_learn and not _learn_disabled():
-        background_tasks.add_task(cymatix.learn, user_query, full_response)
+        background_tasks.add_task(cymatix.learn, user_query, full_response, party_id=party_id)
 
     # Token accounting -- prefer authoritative usage if upstream provided it,
     # else estimate from the user query + accumulated response.
@@ -1147,6 +1148,7 @@ async def _forward_and_replicate(
     user_query: str,
     background_tasks,
     allow_learn: bool = True,
+    party_id: Optional[str] = None,
 ):
     """Forward non-streaming request, then persist."""
     _t0 = time.monotonic()
@@ -1177,7 +1179,7 @@ async def _forward_and_replicate(
     if choices:
         content = choices[0].get("message", {}).get("content", "")
         if content and allow_learn and not _learn_disabled():
-            background_tasks.add_task(cymatix.learn, user_query, content)
+            background_tasks.add_task(cymatix.learn, user_query, content, party_id=party_id)
 
     # Token accounting -- exact if usage was provided, else estimated.
     try:
