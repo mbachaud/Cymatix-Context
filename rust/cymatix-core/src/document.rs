@@ -1,0 +1,343 @@
+//! One stored document, read from its row the way `_row_to_gene` reads it.
+
+use rusqlite::types::ValueRef;
+use rusqlite::Row;
+use serde_json::{Map, Value};
+
+use crate::pytext;
+
+/// A link to another document with a natural-logic relation (0 to 6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypedLink {
+    pub gene_id: String,
+    pub relation: i64,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Document {
+    pub gene_id: String,
+    pub content: String,
+    /// The dense summary.
+    pub complement: String,
+    pub codons: Vec<String>,
+    pub key_values: Vec<String>,
+
+    // From the `promoter` column.
+    pub domains: Vec<String>,
+    pub entities: Vec<String>,
+    pub summary: String,
+    pub sequence_index: Option<i64>,
+
+    // From the `epigenetics` column.
+    pub created_at: f64,
+    pub decay_score: f64,
+    pub co_activated_with: Vec<String>,
+    pub typed_co_activated: Vec<TypedLink>,
+    pub recent_accesses: Vec<f64>,
+
+    /// 0 open, 1 normal, 2 compacted.
+    pub chromatin: i64,
+    pub source_id: Option<String>,
+    pub repo_root: Option<String>,
+    pub source_kind: Option<String>,
+    pub observed_at: Option<f64>,
+    pub mtime: Option<f64>,
+    pub volatility_class: Option<String>,
+    pub authority_class: Option<String>,
+    pub support_span: Option<String>,
+    pub last_verified_at: Option<f64>,
+    pub supersedes: Option<String>,
+}
+
+/// The row cannot be read; Python raises and its callers skip the document.
+#[derive(Debug)]
+pub struct Unreadable(pub String);
+
+impl From<rusqlite::Error> for Unreadable {
+    fn from(e: rusqlite::Error) -> Self {
+        Self(e.to_string())
+    }
+}
+
+const INTENT_CLASSES: [&str; 8] = [
+    "unknown",
+    "mechanism",
+    "config_knob",
+    "data_structure",
+    "process_step",
+    "trigger_condition",
+    "fact",
+    "relationship",
+];
+
+impl Document {
+    /// `now` dates a document whose signals do not say when it was created.
+    pub fn from_row(row: &Row<'_>, now: f64) -> Result<Self, Unreadable> {
+        let tags = json_column(row, "promoter")?
+            .and_then(|v| Tags::read(&v))
+            .unwrap_or_default();
+        let signals = json_column(row, "epigenetics")?
+            .and_then(|v| Signals::read(&v, now))
+            .unwrap_or_else(|| Signals::new(now));
+        // These two have no fallback in Python: a broken list costs the row.
+        // A store from before `key_values` existed has none.
+        let codons = string_list(row, "codons")?;
+        let key_values = if has_column(row, "key_values") {
+            string_list(row, "key_values")?
+        } else {
+            Vec::new()
+        };
+        check_embedding(row)?;
+        if let ValueRef::Text(_) = row.get_ref("version")? {
+            return Err(Unreadable("version is not a number".into()));
+        }
+
+        Ok(Self {
+            gene_id: text(row, "gene_id")?.ok_or_else(|| Unreadable("gene_id is NULL".into()))?,
+            content: text(row, "content")?.unwrap_or_default(),
+            complement: text(row, "complement")?.unwrap_or_default(),
+            codons,
+            key_values,
+            domains: tags.domains,
+            entities: tags.entities,
+            summary: tags.summary,
+            sequence_index: tags.sequence_index,
+            created_at: signals.created_at,
+            decay_score: signals.decay_score,
+            co_activated_with: signals.co_activated_with,
+            typed_co_activated: signals.typed_co_activated,
+            recent_accesses: signals.recent_accesses,
+            chromatin: match row.get_ref("chromatin")? {
+                ValueRef::Integer(tier @ 0..=2) => tier,
+                _ => 0,
+            },
+            source_id: text(row, "source_id")?,
+            repo_root: newer(row, "repo_root", text)?,
+            source_kind: newer(row, "source_kind", text)?,
+            observed_at: newer(row, "observed_at", number)?,
+            mtime: newer(row, "mtime", number)?,
+            volatility_class: newer(row, "volatility_class", text)?,
+            authority_class: newer(row, "authority_class", text)?,
+            support_span: newer(row, "support_span", text)?,
+            last_verified_at: newer(row, "last_verified_at", number)?,
+            supersedes: text(row, "supersedes")?,
+        })
+    }
+}
+
+// -- Columns ----------------------------------------------------------------
+
+fn has_column(row: &Row<'_>, name: &str) -> bool {
+    row.as_ref().column_index(name).is_ok()
+}
+
+/// A column that older stores do not have.
+fn newer<T>(
+    row: &Row<'_>,
+    name: &str,
+    read: fn(&Row<'_>, &str) -> Result<Option<T>, Unreadable>,
+) -> Result<Option<T>, Unreadable> {
+    if has_column(row, name) {
+        read(row, name)
+    } else {
+        Ok(None)
+    }
+}
+
+fn text(row: &Row<'_>, name: &str) -> Result<Option<String>, Unreadable> {
+    match row.get_ref(name)? {
+        ValueRef::Null => Ok(None),
+        ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+            Ok(s) => Ok(Some(s.to_string())),
+            Err(_) => Err(Unreadable(format!("{name} is not UTF-8"))),
+        },
+        _ => Err(Unreadable(format!("{name} is not text"))),
+    }
+}
+
+fn number(row: &Row<'_>, name: &str) -> Result<Option<f64>, Unreadable> {
+    match row.get_ref(name)? {
+        ValueRef::Null => Ok(None),
+        ValueRef::Real(x) => Ok(Some(x)),
+        ValueRef::Integer(i) => Ok(Some(i as f64)),
+        _ => Err(Unreadable(format!("{name} is not a number"))),
+    }
+}
+
+/// The parsed column, or `None` when it is empty or not JSON.
+fn json_column(row: &Row<'_>, name: &str) -> Result<Option<Value>, Unreadable> {
+    Ok(match row.get_ref(name)? {
+        ValueRef::Text(bytes) => serde_json::from_slice(bytes).ok(),
+        _ => None,
+    })
+}
+
+fn string_list(row: &Row<'_>, name: &str) -> Result<Vec<String>, Unreadable> {
+    match row.get_ref(name)? {
+        ValueRef::Null => Ok(Vec::new()),
+        ValueRef::Text([]) => Ok(Vec::new()),
+        ValueRef::Text(bytes) => serde_json::from_slice(bytes)
+            .map_err(|_| Unreadable(format!("{name} is not a list of strings"))),
+        _ => Err(Unreadable(format!("{name} is not text"))),
+    }
+}
+
+/// Nothing reads the old embeddings any more, but one that is broken still
+/// makes Python drop the document.
+fn check_embedding(row: &Row<'_>) -> Result<(), Unreadable> {
+    let fine = match row.get_ref("embedding")? {
+        ValueRef::Null => true,
+        ValueRef::Blob(bytes) => bytes.len() % 4 == 0,
+        ValueRef::Text([]) => true,
+        ValueRef::Text(bytes) => match serde_json::from_slice(bytes) {
+            Ok(Value::Null) => true,
+            Ok(Value::Array(items)) => items.iter().all(|x| float(x).is_some()),
+            _ => false,
+        },
+        _ => false,
+    };
+    if fine {
+        Ok(())
+    } else {
+        Err(Unreadable("embedding is malformed".into()))
+    }
+}
+
+// -- JSON values, with the conversions Python's models allow ----------------
+
+fn float(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::Bool(b) => Some(*b as u8 as f64),
+        Value::String(s) => pytext::parse_float(s),
+        _ => None,
+    }
+}
+
+fn whole(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|x| x.fract() == 0.0).map(|x| x as i64)),
+        Value::Bool(b) => Some(*b as i64),
+        Value::String(s) => pytext::parse_int(s),
+        _ => None,
+    }
+}
+
+fn string(value: &Value) -> Option<String> {
+    value.as_str().map(str::to_string)
+}
+
+fn list<T>(value: &Value, item: fn(&Value) -> Option<T>) -> Option<Vec<T>> {
+    value.as_array()?.iter().map(item).collect()
+}
+
+/// A field that may be missing. One that is there and wrong makes the whole
+/// column unreadable, so this is `None` for "wrong", never for "missing".
+fn field<T>(
+    object: &Map<String, Value>,
+    name: &str,
+    default: T,
+    read: impl Fn(&Value) -> Option<T>,
+) -> Option<T> {
+    object.get(name).map_or(Some(default), read)
+}
+
+#[derive(Default)]
+struct Tags {
+    domains: Vec<String>,
+    entities: Vec<String>,
+    summary: String,
+    sequence_index: Option<i64>,
+}
+
+impl Tags {
+    fn read(value: &Value) -> Option<Self> {
+        let o = value.as_object()?;
+        field(o, "intent", String::new(), string)?;
+        field(o, "metadata", (), |v| v.is_object().then_some(()))?;
+        field(o, "intent_class", (), |v| {
+            INTENT_CLASSES.contains(&v.as_str()?).then_some(())
+        })?;
+        Some(Self {
+            domains: field(o, "domains", Vec::new(), |v| list(v, string))?,
+            entities: field(o, "entities", Vec::new(), |v| list(v, string))?,
+            summary: field(o, "summary", String::new(), string)?,
+            sequence_index: field(o, "sequence_index", None, |v| match v {
+                Value::Null => Some(None),
+                v => whole(v).map(Some),
+            })?,
+        })
+    }
+}
+
+struct Signals {
+    created_at: f64,
+    decay_score: f64,
+    co_activated_with: Vec<String>,
+    typed_co_activated: Vec<TypedLink>,
+    recent_accesses: Vec<f64>,
+}
+
+impl Signals {
+    fn new(now: f64) -> Self {
+        Self {
+            created_at: now,
+            decay_score: 1.0,
+            co_activated_with: Vec::new(),
+            typed_co_activated: Vec::new(),
+            recent_accesses: Vec::new(),
+        }
+    }
+
+    fn read(value: &Value, now: f64) -> Option<Self> {
+        let o = value.as_object()?;
+        field(o, "last_accessed", 0.0, float)?;
+        field(o, "access_count", 0, whole)?;
+        Some(Self {
+            created_at: field(o, "created_at", now, float)?,
+            decay_score: field(o, "decay_score", 1.0, float)?,
+            co_activated_with: field(o, "co_activated_with", Vec::new(), |v| list(v, string))?,
+            typed_co_activated: field(o, "typed_co_activated", Vec::new(), |v| {
+                list(v, TypedLink::read)
+            })?,
+            recent_accesses: field(o, "recent_accesses", Vec::new(), |v| list(v, float))?,
+        })
+    }
+}
+
+impl TypedLink {
+    /// Without a relation: 6, "no reliable relation".
+    fn read(value: &Value) -> Option<Self> {
+        let o = value.as_object()?;
+        Some(Self {
+            gene_id: string(o.get("gene_id")?)?,
+            relation: field(o, "relation", 6, |v| {
+                whole(v).filter(|r| (0..=6).contains(r))
+            })?,
+            confidence: field(o, "confidence", 0.0, float)?,
+        })
+    }
+}
+
+// -- Single facts, for the boosts --------------------------------------------
+
+/// The domain tags in a `promoter` column; `None` when it is malformed.
+pub(crate) fn domains(promoter: &str) -> Option<Vec<String>> {
+    let value = serde_json::from_str(promoter).ok()?;
+    Some(Tags::read(&value)?.domains)
+}
+
+/// When the document was made, from its `epigenetics` column.
+pub(crate) fn created_at(signals: &str, now: f64) -> Option<f64> {
+    let value = serde_json::from_str(signals).ok()?;
+    Some(Signals::read(&value, now)?.created_at)
+}
+
+/// When the document was used, from its `epigenetics` column.
+pub(crate) fn recent_accesses(signals: &str, now: f64) -> Option<Vec<f64>> {
+    let value = serde_json::from_str(signals).ok()?;
+    Some(Signals::read(&value, now)?.recent_accesses)
+}

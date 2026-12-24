@@ -411,7 +411,7 @@ pub fn tag_exact_and_lex(
 /// Step 4 of `tag_exact_and_lex`: Tier-1 and lex_anchor scoring over the
 /// validity mask (shared by the validated and `skip_validation` paths).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn score_exact_and_lex<T: Clone>(
+pub fn score_exact_and_lex<T: Clone>(
     valid: &[bool],
     sorted_gids: &[T],
     postings: &[Vec<u32>],
@@ -546,7 +546,7 @@ pub fn tag_prefix(
     with_conn(path, cache_size, |conn| run_prefix(conn, sql, params, weight))
 }
 
-fn run_prefix(
+pub fn run_prefix(
     conn: &Connection,
     sql: &str,
     params: &[Value],

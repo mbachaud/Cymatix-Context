@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 from typing import TYPE_CHECKING, Literal, Optional
 
@@ -95,6 +96,20 @@ def _looks_like_url(source_path: str) -> bool:
     return "://" in source_path[:32]
 
 
+def _is_network_path(source_path: str) -> bool:
+    """True for a Windows path that names another host, or a raw device path.
+
+    Windows connects to ``\\\\host\\share`` with the user's own login, so
+    looking at a path from a stored document could hand that login to whoever
+    wrote the document. Slashes of either kind count, in any mix. A mapped
+    drive letter is unaffected.
+    """
+    if sys.platform != "win32":
+        return False
+    start = source_path[:4].replace("/", "\\")
+    return start.startswith("\\\\") or start == "\\??\\"
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Per-document revalidation
 # ─────────────────────────────────────────────────────────────────────
@@ -111,6 +126,7 @@ def revalidate_source(
     Decision matrix (spec §5):
       source_path is None / empty                  -> "unknown"
       source_path is a URL                         -> "unknown"  (delegated to /consolidate)
+      source_path is on another host (Windows)     -> "unknown"  (never contacted)
       file does not exist                          -> "missing"
       gene.last_verified_at is None                -> "unknown"  (legacy row)
       mtime <= last_verified_at                    -> "fresh"
@@ -141,6 +157,8 @@ def revalidate_source(
         return "unknown"
     if _looks_like_url(source_path):
         # URL flow delegated to /consolidate — out-of-scope per §15.
+        return "unknown"
+    if _is_network_path(source_path):
         return "unknown"
 
     # Cache lookup. We trust the cached mtime within the TTL window;

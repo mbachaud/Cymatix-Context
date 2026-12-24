@@ -183,6 +183,9 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "_shortlist_scope_set", "_backfill_scoped_contribs", "_compact_tiers_possible",
     # query_docs-internal party-filter helpers; read each shard's own gene_attribution.
     "_party_filter_scope", "_party_visible_ids",
+    # query_docs-internal: clears the published scores when nothing matched;
+    # the adapter copies whatever the ShardRouter published.
+    "_publish_no_match",
     "_auto_link_by_entity", "_bm25_candidate_set", "_compact_row_to_gene",
     "_expand_by_entity_graph", "_expand_coactivated", "_expand_terms",
     # Issue #260: per-shard RRF gate resolver. Called on `self` inside each

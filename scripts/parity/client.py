@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 REPO = Path(__file__).resolve().parents[2]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -104,10 +104,22 @@ def start_python_server(store: Path, config: Path, env: Mapping[str, str],
         log = Path(tempfile.gettempdir()) / f"cymatix-parity-{port}.log"
     full = clean_env({**env, "CYMATIX_GENOME_PATH": str(store), "CYMATIX_CONFIG": str(config)})
     full["PYTHONPATH"] = os.pathsep.join(p for p in (str(REPO), full.get("PYTHONPATH", "")) if p)
+    return _start([sys.executable, "-m", "uvicorn", "cymatix_context._asgi:app", "--host", "127.0.0.1",
+                   "--port", str(port), "--log-level", "warning"], full, port, log)
+
+
+def start_rust_server(binary: Path, store: Path, config: Path, env: Mapping[str, str],
+                      port: Optional[int] = None, log: Optional[Path] = None) -> Server:
+    """``cymatix-rs serve``. It only reads ``store``."""
+    port = port or free_port()
+    if log is None:
+        log = Path(tempfile.gettempdir()) / f"cymatix-parity-{port}.log"
+    command = [str(binary), "serve", "--config", str(config), "--store", str(store), "--port", str(port)]
+    return _start(command, clean_env(env), port, log)
+
+
+def _start(command: List[str], env: Mapping[str, str], port: int, log: Path) -> Server:
     with open(log, "wb") as fh:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "cymatix_context._asgi:app", "--host", "127.0.0.1",
-             "--port", str(port), "--log-level", "warning"],
-            cwd=REPO, env=full, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-            creationflags=NO_WINDOW)
+        process = subprocess.Popen(command, cwd=REPO, env=dict(env), stdin=subprocess.DEVNULL, stdout=fh,
+                                   stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
     return wait_ready(Server(f"http://127.0.0.1:{port}", process, log))

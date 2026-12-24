@@ -12,4 +12,9 @@ complete list of exceptions.
 | # | What differs | Example | Board questions affected | Why | Approved |
 |---|---|---|---|---|---|
 
-None so far.
+None. Phase 1 matched all 7,039 board questions (row `2026-12-23-rust-query-path` in
+`docs/benchmarks/BASELINES.md`).
+
+The query path refuses some requests Python takes or crashes on. That is by design, not a difference in answers:
+a `session_id` gets 501 until sessions are built, and a body or query of the wrong type gets 400 where Python
+answers 500.
