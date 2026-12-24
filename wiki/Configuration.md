@@ -527,6 +527,11 @@ the repo yet.
   as a pasted bug report, the first line's BM25 score is added again, times
   `query_title_weight = 3.0`, so the body does not drown it out. The first
   line needs at least three search terms and at most half of the query's.
+  After 0.15.0 it must also read like a title. A first line of more than 20
+  words is a paragraph and gets no extra weight, and neither does a sentence
+  that starts with I, we, you, please, hi or hello and ends in a full stop,
+  such as "I will use the programming language pony."; 0.14.2 to 0.15.0
+  boosted those too (`BASELINES.md` row `2026-12-24-title-lines-only`).
   Other queries are unaffected. Set the weight to 0 to turn it off; see
   `docs/benchmarks/BASELINES.md` row `2026-12-11-query-title-weight`.
 - **New Tantivy sidecars use the v2 schema.** `tantivy_schema = "v2"` builds

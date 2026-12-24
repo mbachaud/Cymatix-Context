@@ -49,6 +49,15 @@ QUERIES: List[str] = [
     "alpha1 beta1 gamma1 not in the body\nalpha1 beta1 gamma1", "ab abc abcd a_b 123 12", "the and for that this with",
 ]
 
+# First lines that are titles, paragraphs, or sentences spoken to the reader.
+FIRST_LINES: List[str] = [
+    "I will use the programming language pony.", "I\u2019m writing a cache eviction parser.", "PLEASE, write cache eviction code. ",
+    "Hello! cache eviction breaks today.", "You are an experienced cache engineer...", "We're seeing cache eviction bugs.",
+    "I keep getting cache eviction errors", "Please support cache eviction rows!", "I/O error in cache eviction.",
+    "Your cache eviction breaks startup.", "\u0130 cache eviction parser breaks.", "cache eviction parser breaks startup.",
+    "cache eviction parser" + " a" * 17, "cache eviction parser" + " a" * 18, "cache eviction parser" + "\u00a0a" * 18,
+]
+
 PATHS: List[Any] = [
     "", "src/billing/ledger.py", "F:/Projects/cymatix-context/cymatix_context/config.py",
     "F:\\SteamLibrary\\steamapps\\common\\Hades II\\content\\maps.lua", "http://host.example/a/b?c=d&e=f#g",
@@ -76,9 +85,10 @@ def with_hint(hint: Any) -> List[str]:
 
 
 def main() -> int:
-    questions = [json.loads(line)["body"].get("query") for line in
+    questions = [(json.loads(line)["body"] or {}).get("query") for line in
                  (REPO / "tests" / "parity" / "queries.jsonl").read_text(encoding="utf-8").splitlines()]
-    queries = list(dict.fromkeys(QUERIES + [q for q in questions if isinstance(q, str)]))
+    titled = [line + "\n" + BODY for line in FIRST_LINES]
+    queries = list(dict.fromkeys(QUERIES + titled + [q for q in questions if isinstance(q, str)]))
     rows: List[Dict[str, Any]] = []
     for q in queries:
         c = classify_query(q)

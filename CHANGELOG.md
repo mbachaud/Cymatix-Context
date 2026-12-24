@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Only a real title counts extra in a long question.** Since 0.14.2 the first
+  line of a long, multi-line question is searched again with extra weight, which
+  helps with pasted bug reports. It also boosted opening paragraphs and stock
+  prompt lines such as "I will use the programming language pony." Now a first
+  line of more than 20 words gets no extra weight, and neither does a sentence
+  that starts with I, we, you, please, hi or hello and ends in a full stop. On
+  the 24 release stores 37 questions gain a right document and 17 lose it;
+  SWE-bench is unchanged and MULoc loses one. On questions from four stores
+  that played no part in choosing the rule, it helped on two (CodeFeedback),
+  made no difference on Stack Overflow and cost a little on APPS. Both engines
+  changed alike (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-24-title-lines-only`).
+
 ## 0.15.0 (2026-12-24)
 
 - **The Python engine is pending deprecation.** The Rust program `cymatix-rs`
