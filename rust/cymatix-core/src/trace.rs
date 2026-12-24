@@ -30,7 +30,7 @@ const KEY_FILE: &str = ".trace_key";
 const QUEUE: usize = 10_000;
 /// Sessions whose last packet is remembered.
 const MAX_SESSIONS: usize = 10_000;
-const CLOSE_WITHIN: Duration = Duration::from_secs(5);
+const CLOSE_WITHIN: Duration = Duration::from_secs(1);
 
 // -- Settings ----------------------------------------------------------------
 

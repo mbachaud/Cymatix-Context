@@ -226,6 +226,42 @@ fn an_upstream_that_dies_midway_saves_nothing() {
     assert!(saved(server).is_empty());
 }
 
+/// Whoever stops the server does not have to wait for the end of a chat.
+#[test]
+fn an_open_stream_does_not_keep_the_server_from_stopping() {
+    let (_open, wait): (Sender<()>, Receiver<()>) = channel();
+    let upstream = model(move |stream, _| {
+        begin(stream);
+        piece(stream, &words("and so on")).unwrap();
+        let _ = wait.recv_timeout(Duration::from_secs(30));
+    });
+    let server = proxy(&upstream);
+    let mut client = listen(&server, "tell me everything");
+    read_until(&mut client, "and so on");
+    let started = Instant::now();
+    assert!(saved(server).is_empty());
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_question_that_waits_for_the_store_does_not_keep_the_server_from_stopping() {
+    let mut server = common::start();
+    let other = Connection::open(&server.store).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let body = json!({"query": "how does the cache expire entries"}).to_string();
+    let mut client = TcpStream::connect(server.address).unwrap();
+    let head = format!(
+        "POST /context HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n",
+        body.len()
+    );
+    client.write_all((head + &body).as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let started = Instant::now();
+    server.stop();
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
 #[test]
 fn an_unreachable_upstream_gives_pythons_status() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap();

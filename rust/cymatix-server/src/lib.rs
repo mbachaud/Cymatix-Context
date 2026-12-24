@@ -14,6 +14,7 @@ use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use cymatix_core::clock;
 use cymatix_core::config::Config;
@@ -25,6 +26,11 @@ use tokens::TokenCounter;
 
 /// How many questions are worked on at once; the rest wait.
 const WORKERS: usize = 8;
+/// How long open requests may go on once the server is asked to stop, and how
+/// long the work of those that did not end may. With the writer's and the
+/// tracer's own limits, stopping takes less than ten seconds.
+const FINISH_WITHIN: Duration = Duration::from_secs(2);
+const ABANDON_WITHIN: Duration = Duration::from_secs(1);
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -135,7 +141,8 @@ impl Server {
         self.address
     }
 
-    /// Serves until `stop` completes and the open requests are answered.
+    /// Serves until `stop` completes and the open requests are answered, or
+    /// have had a moment for it.
     pub fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> Result<(), ServerError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -144,16 +151,36 @@ impl Server {
             .build();
         let shared = self.shared.clone();
         let served = runtime.and_then(|runtime| {
-            runtime.block_on(async {
+            let served = runtime.block_on(async {
                 let listener = tokio::net::TcpListener::from_std(self.listener)?;
                 let app = routes::router(self.shared);
                 let app = app.into_make_service_with_connect_info::<SocketAddr>();
-                axum::serve(listener, app)
-                    .with_graceful_shutdown(stop)
-                    .await
-            })
+                let (asked, is_asked) = tokio::sync::oneshot::channel();
+                let stop = async {
+                    stop.await;
+                    let _ = asked.send(());
+                };
+                let too_long = async {
+                    if is_asked.await.is_err() {
+                        // The server ended by itself.
+                        std::future::pending::<()>().await;
+                    }
+                    tokio::time::sleep(FINISH_WITHIN).await;
+                };
+                tokio::select! {
+                    served = axum::serve(listener, app).with_graceful_shutdown(stop) => served,
+                    () = too_long => {
+                        log::warn!("stopped before every open request was answered");
+                        Ok(())
+                    }
+                }
+            });
+            // Dropping it would wait for a question that waits for the store.
+            runtime.shutdown_timeout(ABANDON_WITHIN);
+            served
         });
         shared.tokens.flush();
+        shared.engine.close();
         served.map_err(|e| ServerError(format!("the server failed: {e}")))
     }
 }

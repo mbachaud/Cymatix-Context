@@ -24,8 +24,10 @@ const LOG_LIMIT: i64 = 67_108_864;
 /// How long starting it over waits for open questions. Those that learn wait
 /// for the writer meanwhile.
 const LOG_WAIT: Duration = Duration::from_secs(2);
-/// Whoever stops the server waits about ten seconds before they kill it.
-const CLOSE_WITHIN: Duration = Duration::from_secs(8);
+/// Part of the ten seconds in which the server stops. The launcher does not
+/// wait that long: it kills after three, on Windows at once. What was
+/// committed survives that.
+const CLOSE_WITHIN: Duration = Duration::from_secs(5);
 
 /// What a store must have before anything is written to it. Python adds all of
 /// it to an older store when it opens one.
@@ -302,6 +304,8 @@ fn checkpoint(conn: &mut Connection, mode: Checkpoint) -> Result<(), StoreError>
             // SQLite starts the log over only while nobody reads it. Under
             // steady questions that never happens by itself, and the log
             // would grow for as long as they last.
+            // A read of more than two seconds, or another program's, still
+            // prevents it; the next minute tries again.
             let usual: i64 = conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
             conn.busy_timeout(LOG_WAIT)?;
             let done = run_checkpoint(conn, "TRUNCATE");
