@@ -239,8 +239,8 @@ fn embedding(row: &Row<'_>) -> Result<Option<Vec<f64>>, Unreadable> {
     match row.get_ref("embedding")? {
         ValueRef::Null | ValueRef::Blob([]) | ValueRef::Text([]) => Ok(None),
         ValueRef::Blob(bytes) if bytes.len() % 4 == 0 => {
-            let number = |b: &[u8]| f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-            Ok(Some(bytes.chunks_exact(4).map(number).collect()))
+            let number = |b: &[u8; 4]| f64::from(f32::from_le_bytes(*b));
+            Ok(Some(bytes.as_chunks().0.iter().map(number).collect()))
         }
         ValueRef::Text(bytes) => match serde_json::from_slice(bytes) {
             Ok(Value::Null) => Ok(None),

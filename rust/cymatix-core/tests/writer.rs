@@ -246,7 +246,7 @@ fn a_routine_checkpoint_empties_a_long_log_between_overlapping_readers() {
             let pair = [(); 2].map(|()| Connection::open(&path).unwrap());
             read(&pair[0]);
             started.send(()).unwrap();
-            for turn in 0.. {
+            for turn in 0..3_000 {
                 let (old, new) = (&pair[turn % 2], &pair[(turn + 1) % 2]);
                 read(new);
                 old.execute_batch("COMMIT").unwrap();

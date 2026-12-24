@@ -125,7 +125,7 @@ fn child_writes_until_killed() {
         return;
     };
     let engine = open(Path::new(&path));
-    for n in 0.. {
+    for n in 0..100_000 {
         engine.learn(
             format!("question {n}"),
             "word ".repeat(400),
