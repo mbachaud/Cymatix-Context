@@ -12,7 +12,8 @@ complete list of exceptions.
 | # | What differs | Example | Board questions affected | Why | Approved |
 |---|---|---|---|---|---|
 
-None. Phase 1 matched all 7,039 board questions (row `2026-12-23-rust-query-path` in
+None. Phases 1 and 2 matched all 7,039 board questions (rows `2026-12-23-rust-query-path` and
+`2026-12-23-rust-daily-use` in
 `docs/benchmarks/BASELINES.md`).
 
 ## By design, not differences in answers

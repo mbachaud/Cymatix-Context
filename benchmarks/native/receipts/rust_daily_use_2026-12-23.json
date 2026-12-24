@@ -1,0 +1,498 @@
+{
+ "row": "2026-12-23-rust-daily-use",
+ "what": "cymatix-rs in daily use: same answers as Python, same rows written, speed while it learns, eight clients.",
+ "comparator": "2026-12-23-rust-answer-key-python",
+ "questions": 7039,
+ "verdict": "EXACT",
+ "beds": {
+  "coderag_docs": {
+   "questions": 709,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    220,
+    220
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\coderag_docs\\coderag_docs.db",
+    "bytes": 743251968,
+    "sha256_edges": "40524a42049420cb3df54dbc836af46ce2ba86304dbba735a82eb3a49522bcb6"
+   },
+   "total_genes": 31201,
+   "store_files_unchanged": true,
+   "questions_sha256": "d9392bc04cd96e8e663614e775dd465a4349ef3c24a14d092b4205b581420ffa",
+   "gold_sha256": "6291c3c10ebe04bb485ac786be94bc2e9a33cfffc352e1a619ffd536d2477b5d",
+   "answers_sha256": "616082d51b8eef8d188ba31eae58be1c536e8fa1626085480ed81f94ebbb8385"
+  },
+  "coderag_solutions": {
+   "questions": 663,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    663,
+    663
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\coderag_solutions\\coderag_solutions.db",
+    "bytes": 24735744,
+    "sha256_edges": "5a4a5f95d7196025a5de213f3cc6cd87be121e85270db978eec239e0ffa52aea"
+   },
+   "total_genes": 1127,
+   "store_files_unchanged": true,
+   "questions_sha256": "201ca21879d073a8ae60cfeb9b7c4b849276e4e848967a5d468e04d60d751bef",
+   "gold_sha256": "ef961291ab2fac7c71e87abead53f6530095359b5a334b5db90876211b2e774f",
+   "answers_sha256": "42195e80d29e66295db81963be85051d38587327fb342369bc9003af65f41ede"
+  },
+  "cosqa": {
+   "questions": 500,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    248,
+    248
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\cosqa\\cosqa.db",
+    "bytes": 111738880,
+    "sha256_edges": "cfdc5306311359b06a034984ca5c8719dc72144ac0779c2528e9541713c9823f"
+   },
+   "total_genes": 6271,
+   "store_files_unchanged": true,
+   "questions_sha256": "9d5e595fdcb35f7f9ef10436c7b27ddff274edac283c5ae50664b14de8e7afe5",
+   "gold_sha256": "01ab8953cfd6c50a51319a02f35f1876b0f42853ea0a6bce97dfcc93cbb399b7",
+   "answers_sha256": "ddcbdb470e9fdf8a21d10297a432f347a6ac7c8f92200365a45a0aa089249044"
+  },
+  "enronqa_padded": {
+   "questions": 500,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    443,
+    443
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\enronqa_padded\\enronqa_padded.db",
+    "bytes": 9730187264,
+    "sha256_edges": "b7ec9dd30dded84d2fd8d1e750b4a7acfac399bb495fe8c46926cc187a08b6fb"
+   },
+   "total_genes": 596707,
+   "store_files_unchanged": true,
+   "questions_sha256": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+   "gold_sha256": "7261442e90bb56ae9a5ce4d490be99e7693e3db8b38df0574efccd864911795d",
+   "answers_sha256": "8200f05eaf8dba934c073323c250e2be6c951a442fac827aa39622f9a804ab01"
+  },
+  "enronqa_v2": {
+   "questions": 500,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    474,
+    474
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\enronqa_v2\\enronqa.db",
+    "bytes": 1217933312,
+    "sha256_edges": "ef2be8d69d7648b1e2d51598e35228e295acf552a228b79bdf050c2f75c41bad"
+   },
+   "total_genes": 84677,
+   "store_files_unchanged": true,
+   "questions_sha256": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+   "gold_sha256": "2b2878e50bd3fa481b8cef6489897cdc0851fa6bf5eadc3f449ff609a70572c6",
+   "answers_sha256": "054641b9cf2c3af818f79f0982dc9cbb97b9af51e010997f693cde114f63da90"
+  },
+  "erb947k_lean": {
+   "questions": 470,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    362,
+    362
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\erb947k_lean\\erb_947k_lean_spacy_oct.db",
+    "bytes": 13572771840,
+    "sha256_edges": "466f211beee4221296839948517eb026d41d8f9d61802f9ec2d7904f529f3940"
+   },
+   "total_genes": 947532,
+   "store_files_unchanged": true,
+   "questions_sha256": "c09b630613cb18d317195148254f3e3cd68980add29e3d79dc09c88a2e850cae",
+   "gold_sha256": "d0d203b88281fecf4b86948b0f86b37c6878f48ce5f7d7506088e4546f2b223a",
+   "answers_sha256": "cae4d6e4718d1f673510ef1b3621290413fec1ed1450e183d692f0dce3282e61"
+  },
+  "financebench": {
+   "questions": 150,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    24,
+    24
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\financebench\\financebench.db",
+    "bytes": 939397120,
+    "sha256_edges": "2d646fd38bca1b8cd4ff14f917187ad17b09e18f2ae62f59c541d990f118de0e"
+   },
+   "total_genes": 73759,
+   "store_files_unchanged": true,
+   "questions_sha256": "458abcff6efe2448798a1bd50c49357d8ffb36b6b0985baa0e7c5a4a4760d138",
+   "gold_sha256": "0c9d626f28621ce34488f341e707b8868562e96d8a4af17761c8e39f5cb72874",
+   "answers_sha256": "3678bfe397e2ba892de80df50c3cf68b971f6d515b2dbd4f3d2724943cdb55be"
+  },
+  "locomo": {
+   "questions": 2378,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    1339,
+    1339
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\locomo\\locomo.db",
+    "bytes": 38973440,
+    "sha256_edges": "15cda3854a0745401c168aeae1bfae7079c59943e12c54d5d15e6dd7e29173b4"
+   },
+   "total_genes": 6276,
+   "store_files_unchanged": true,
+   "questions_sha256": "008aa5d1365d2bb7d1c9aff36bf7b5d014b9f6c7d905fef7940565c1da9aab23",
+   "gold_sha256": "f0670a0762230bc9a266e9da2cb16ee369bfedb214995e8122c59f9bbdc34881",
+   "answers_sha256": "0de96cacd10efb94c83742b8368ae96fb59f116ebc6a3923e0c1222506506720"
+  },
+  "muloc": {
+   "questions": 680,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    340,
+    340
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\muloc\\muloc.db",
+    "bytes": 1832423424,
+    "sha256_edges": "1a495d245a89d8a43123ca44f2ec3c44779b6fab1b1ad6470724cedf7f0b3396"
+   },
+   "total_genes": 108375,
+   "store_files_unchanged": true,
+   "questions_sha256": "f3459e28eb1b30d0aca4d5584ba611629d86576df376898a36d37956497ed26c",
+   "gold_sha256": "0c0c036455814629d91c050b50b2be34c69a17f1674bdc0aedbc4e912d1a0848",
+   "answers_sha256": "dc6c90bbbdaca460554756c4431662b1a792da47efb2d5ef8935a6ccc691199a"
+  },
+  "swebench": {
+   "questions": 489,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    345,
+    345
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+   },
+   "config_sha256": "21abfca261452dc2434eda8b7d9729e7782710fef5278b30e062abd81c730e2a",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\swebench\\swebench.db",
+    "bytes": 1081171968,
+    "sha256_edges": "6262e49e4ca1ac47d8e3f239f75c14742c32d5eb9e2a3ad34d88625d62df15c0"
+   },
+   "total_genes": 33309,
+   "store_files_unchanged": true,
+   "questions_sha256": "b964ddf4d48eb490e9dc54dc2e6faf765de69d30a2f45174bfc63264faf001fb",
+   "gold_sha256": "13760f33520ce2086d6f5336c30aa09a8bacc84ce26abb67386380a60029d9f4",
+   "answers_sha256": "c2dc91a16f4985a5a8c2ef7fc30d818e5a4543b40bb774aac7530d77750b6360"
+  }
+ },
+ "binary": {
+  "sha256": "196c1c54ad30fba6f2a9dc4fab28ed41569756592b9d5ca88ca368956133efba",
+  "build": "cargo build --release --locked -p cymatix"
+ },
+ "write_check": {
+  "how": "scripts/parity/write_check.py: 91 requests in order on a fresh copy, then every table compared; Python against Rust, and Python against Python with another hash seed",
+  "stores": [
+   "store",
+   "store-parties",
+   "financebench"
+  ],
+  "differences": 0,
+  "control_differences": 0
+ },
+ "speed_while_learning": {
+  "store": "F:\\tmp\\rust-parity-2026-12-23\\beds\\erb947k_lean",
+  "env": {
+   "CYMATIX_PARTY_ID": "parity-caller",
+   "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+   "CYMATIX_TANTIVY": "1",
+   "PYTHONHASHSEED": "0",
+   "PYTHONUTF8": "1"
+  },
+  "passes": [
+   {
+    "engine": "python",
+    "identity": {
+     "version": "0.14.2",
+     "commit": "a62194f74611e4aebc720e7004c2950790a38c3e",
+     "native": {
+      "available": true,
+      "reason": "loaded",
+      "abi_version": 10,
+      "extension_version": "0.1.0"
+     }
+    },
+    "questions": 470,
+    "first_ms": 3180.2,
+    "p50_ms": 513.4,
+    "p95_ms": 1387.0,
+    "max_ms": 3180.2,
+    "total_s": 293.5,
+    "private_mb": 1754,
+    "cpu_load_before": 29.5,
+    "rows_written": {
+     "health_log": 470,
+     "cwola_log": 470,
+     "harmonic_links": 30877
+    }
+   },
+   {
+    "engine": "rust",
+    "identity": {
+     "name": "cymatix-rs",
+     "version": "0.0.1",
+     "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+    },
+    "questions": 470,
+    "first_ms": 538.8,
+    "p50_ms": 245.4,
+    "p95_ms": 597.6,
+    "max_ms": 1034.0,
+    "total_s": 132.8,
+    "private_mb": 194,
+    "cpu_load_before": 26.6,
+    "rows_written": {
+     "health_log": 470,
+     "cwola_log": 470,
+     "harmonic_links": 30877
+    }
+   },
+   {
+    "engine": "python",
+    "identity": {
+     "version": "0.14.2",
+     "commit": "7101c079b28915c62c09ad46a78dab4087ec99fa",
+     "native": {
+      "available": true,
+      "reason": "loaded",
+      "abi_version": 10,
+      "extension_version": "0.1.0"
+     }
+    },
+    "questions": 470,
+    "first_ms": 3625.8,
+    "p50_ms": 524.6,
+    "p95_ms": 1347.2,
+    "max_ms": 3625.8,
+    "total_s": 293.2,
+    "private_mb": 1765,
+    "cpu_load_before": 28.8,
+    "rows_written": {
+     "health_log": 470,
+     "cwola_log": 470,
+     "harmonic_links": 30877
+    }
+   },
+   {
+    "engine": "rust",
+    "identity": {
+     "name": "cymatix-rs",
+     "version": "0.0.1",
+     "commit": "9cc1a4f6fbc20fa3fba7238017ae4d3b47817512"
+    },
+    "questions": 470,
+    "first_ms": 487.3,
+    "p50_ms": 219.8,
+    "p95_ms": 520.6,
+    "max_ms": 858.4,
+    "total_s": 116.9,
+    "private_mb": 196,
+    "cpu_load_before": 26.4,
+    "rows_written": {
+     "health_log": 470,
+     "cwola_log": 470,
+     "harmonic_links": 30877
+    }
+   }
+  ],
+  "how": "The 470 questions of the board one at a time, learning on, a fresh process on a fresh copy each pass",
+  "faster_on": [
+   450,
+   462
+  ]
+ },
+ "eight_clients": {
+  "bed": "financebench",
+  "minutes": 10.0,
+  "requests": {
+   "beat": 1721,
+   "health": 2111,
+   "chat": 2752,
+   "context": 6977,
+   "session": 8890,
+   "stream": 2849,
+   "note": 1025,
+   "fingerprint": 1672,
+   "packet": 3473,
+   "read": 2130,
+   "action": 1414
+  },
+  "failed": 0,
+  "p50_p95_ms": {
+   "beat": [
+    1.3,
+    22.2
+   ],
+   "health": [
+    10.2,
+    28.7
+   ],
+   "chat": [
+    140.1,
+    466.5
+   ],
+   "context": [
+    141.2,
+    451.9
+   ],
+   "session": [
+    142.0,
+    457.4
+   ],
+   "stream": [
+    138.8,
+    457.2
+   ],
+   "note": [
+    3.1,
+    23.6
+   ],
+   "fingerprint": [
+    207.1,
+    497.4
+   ],
+   "packet": [
+    138.5,
+    488.4
+   ],
+   "read": [
+    10.3,
+    30.0
+   ],
+   "action": [
+    1.1,
+    18.5
+   ]
+  },
+  "integrity": "ok",
+  "chats": 5601,
+  "exchanges_saved": 5601,
+  "commit": "0f916012 (later commits change how the server stops, tests and documents)",
+  "log_mb_highest_sampled": 433,
+  "log_mb_at_the_end": 0.0,
+  "memory_mb_highest_sampled": 286,
+  "handles_highest_sampled": 211,
+  "before_the_fixes": "bb105401: log 2,694 MB and 333 handles after the same ten minutes"
+ },
+ "run_folder": "F:\\tmp\\rust-parity-2026-12-23"
+}
