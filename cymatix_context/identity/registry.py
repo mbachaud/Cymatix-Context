@@ -188,6 +188,15 @@ class Registry:
             model_id=model_id,
         )
 
+    def party_of_participant(self, participant_id: str) -> Optional[str]:
+        """The party a registered participant belongs to; None if unknown."""
+        row = self.genome.conn.execute(
+            "SELECT party_id FROM participants WHERE participant_id = ?", (participant_id,)).fetchone()
+        if row is None:
+            log.warning("unknown participant_id=%s: its documents are stored unowned", participant_id)
+            return None
+        return row["party_id"]
+
     def ensure_party(self, party_id: str) -> None:
         """Create the party row on first use (trust-on-first-use). Idempotent."""
         with self._wlock():

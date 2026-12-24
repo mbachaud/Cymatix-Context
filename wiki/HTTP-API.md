@@ -71,7 +71,7 @@
 
 | Endpoint | What it does |
 |---|---|
-| `POST /ingest` | Add content. Body: `content` (required, non-empty string), `content_type` (default `"text"`; `"code"` for source), `metadata` (its `path` or `source_id` sets the provenance the freshness gate checks), plus optional attribution fields (`party_id`, `participant_id`, `participant_handle`, `agent_handle`, `agent_kind`, …). Returns `{ gene_ids, count }`, plus `attributed` when attribution ran; **422** if the ingest itself fails |
+| `POST /ingest` | Add content. Body: `content` (required, non-empty string), `content_type` (default `"text"`; `"code"` for source), `metadata` (its `path` or `source_id` sets the provenance the freshness gate checks), plus optional attribution fields (`party_id`, `participant_id`, `participant_handle`, `agent_handle`, `agent_kind`, …). Returns `{ gene_ids, count }`, plus `attributed` when attribution ran; **422** if the ingest itself fails. A text another party already owns is stored again for the caller, under its own id. A text nobody owns stays unowned, and is not counted in `attributed` |
 | `POST /consolidate` | Distills the active session buffer into consolidated documents, each party's exchanges separately and filed under that party. **No request body** — any body is ignored by design; it is an aggregate-over-the-buffer operation, not a per-document rewrite. Returns `{ facts_extracted, gene_ids }` |
 | `POST /admin/refresh` | Reopen the store connection so external changes become visible, and invalidate the retrieval-layer caches. Returns `{"refreshed": true, "genes": <count>}` |
 | `POST /admin/vacuum` | SQLite `VACUUM`. Blocks all writers — maintenance windows only |
