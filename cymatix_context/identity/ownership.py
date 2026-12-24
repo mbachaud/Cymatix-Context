@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from .. import clock
 from ..schemas import ChromatinState, Gene, StructuralRelation
 
 #: What ``place`` decided.
@@ -93,9 +94,13 @@ def place(
             if readable and (
                 not parent or (shared_chunks and json.loads(codons or "[]") == list(gene.codons))
             ):
-                # Rewriting it refreshes it, but would show everyone the
-                # caller's path if that is a different one.
-                return SHARED if source == gene.source_id else KEEP
+                # Its path, tags and tier are what every party searches, so
+                # the caller only confirms that the text is current.
+                if source == gene.source_id:
+                    conn.execute(
+                        "UPDATE genes SET last_verified_at = ?, mtime = COALESCE(?, mtime) WHERE gene_id = ?",
+                        (clock.now(), gene.mtime, gene.gene_id))
+                return KEEP
             gene.gene_id = mine
 
     if owner is None:

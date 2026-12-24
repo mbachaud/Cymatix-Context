@@ -1651,11 +1651,13 @@ class CymatixContextManager:
         )
         apply_provenance(parent, source_path, content_type="text")
         if check_owners:
-            ownership.place(
+            placed = ownership.place(
                 self.genome.conn, parent, ownership.parent_text(source_path), owner,
                 parent=True, shared_chunks=children_shared,
             )
             parent_gid = parent.gene_id
+            if placed == ownership.KEEP:
+                return parent_gid
         # apply_gate=False: parents are metadata aggregators, not content —
         # they should not be density-gated into heterochromatin.
         self.genome.upsert_doc(parent, apply_gate=False)

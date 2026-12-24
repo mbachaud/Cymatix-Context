@@ -143,6 +143,19 @@ def test_ingesting_an_unowned_file_again_refreshes_it(client, manager):
     assert _rows(manager) == {_PLAIN: (None, "/shared/ledger.md")}
 
 
+def test_a_party_cannot_change_the_tags_of_an_unowned_document(client, manager):
+    _ingest(client, "/shared/ledger.md", local_federation=False)
+    read = "SELECT promoter, key_values, chromatin, source_kind FROM genes"
+    before = tuple(manager.genome.conn.execute(read).fetchone())
+
+    resp = client.post("/ingest", json={
+        "content": _DOC, "content_type": "text", "party_id": "bob",
+        "metadata": {"path": "/shared/ledger.md", "domains": ["planted"], "source_kind": "log"}})
+
+    assert resp.json()["gene_ids"] == [_PLAIN]
+    assert tuple(manager.genome.conn.execute(read).fetchone()) == before
+
+
 def test_a_deleted_unowned_document_can_be_ingested_privately(client, manager):
     _ingest(client, "/shared/ledger.md", local_federation=False)
     manager.genome.tombstone_genes([_PLAIN])
