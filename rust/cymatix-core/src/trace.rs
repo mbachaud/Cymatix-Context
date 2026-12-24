@@ -551,6 +551,14 @@ fn owner_only() -> OpenOptions {
     options
 }
 
+/// Whether this account may write to a trace file of `file_owner`. An
+/// administrator may run the server on somebody's folder, but in a shared one a
+/// file may be anybody's.
+#[cfg(unix)]
+fn is_ours(account: u32, file_owner: u32, folder_owner: u32) -> bool {
+    file_owner == account || (account == 0 && file_owner == folder_owner)
+}
+
 /// Opens a file only its owner may read. On Unix it takes other accounts'
 /// access away, and refuses what somebody who may write to the folder could
 /// have planted there: a link, or a file of their own.
@@ -567,9 +575,13 @@ fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     if !found.is_file() {
         return Err(io::Error::other("it is not a regular file"));
     }
-    // An administrator may well run the server on somebody's folder.
-    let account = rustix::process::geteuid();
-    if !account.is_root() && account.as_raw() != found.uid() {
+    if found.nlink() != 1 {
+        return Err(io::Error::other("it has another name as well"));
+    }
+    let folder = path.parent().filter(|folder| *folder != Path::new(""));
+    let folder = fs::metadata(folder.unwrap_or(Path::new(".")))?;
+    let account = rustix::process::geteuid().as_raw();
+    if !is_ours(account, found.uid(), folder.uid()) {
         return Err(io::Error::other("it belongs to another account"));
     }
     if found.mode() & 0o077 != 0 {
@@ -867,18 +879,35 @@ mod tests {
         /// Others may be able to write to the folder `[trace] path` names.
         #[test]
         fn a_planted_link_is_not_followed() {
-            let folder = open_folder("link");
-            let mine = folder.join("mine.txt");
-            fs::write(&mine, "keep\n").unwrap();
-            fs::set_permissions(&mine, fs::Permissions::from_mode(0o644)).unwrap();
-            for name in ["packets.jsonl", "packets-20261001T000000.jsonl"] {
-                std::os::unix::fs::symlink(&mine, folder.join(name)).unwrap();
+            for is_hard in [false, true] {
+                let folder = open_folder("link");
+                let mine = folder.join("mine.txt");
+                fs::write(&mine, "keep\n").unwrap();
+                fs::set_permissions(&mine, fs::Permissions::from_mode(0o644)).unwrap();
+                for name in ["packets.jsonl", "packets-20261001T000000.jsonl"] {
+                    let at = folder.join(name);
+                    match is_hard {
+                        true => fs::hard_link(&mine, at).unwrap(),
+                        false => std::os::unix::fs::symlink(&mine, at).unwrap(),
+                    }
+                }
+                let mut journal = journal(&folder, 1 << 20);
+                assert!(journal.write(object(json!({}))).is_err());
+                assert_eq!(fs::read_to_string(&mine).unwrap(), "keep\n");
+                assert_eq!(mode(&mine), 0o644);
+                fs::remove_dir_all(folder).unwrap();
             }
-            let mut journal = journal(&folder, 1 << 20);
-            assert!(journal.write(object(json!({}))).is_err());
-            assert_eq!(fs::read_to_string(&mine).unwrap(), "keep\n");
-            assert_eq!(mode(&mine), 0o644);
-            fs::remove_dir_all(folder).unwrap();
+        }
+
+        #[test]
+        fn whose_trace_files_are_written() {
+            assert!(is_ours(7, 7, 0));
+            assert!(!is_ours(7, 8, 7));
+            assert!(!is_ours(7, 8, 8));
+            assert!(is_ours(0, 0, 8));
+            assert!(is_ours(0, 8, 8));
+            assert!(!is_ours(0, 8, 0));
+            assert!(!is_ours(0, 8, 9));
         }
     }
 

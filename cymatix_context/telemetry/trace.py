@@ -168,6 +168,13 @@ def _make_folder(folder: Path) -> None:
     folder.mkdir(mode=0o700 if os.name == "posix" else 0o777, exist_ok=True)
 
 
+def _is_ours(account: int, file_owner: int, folder_owner: int) -> bool:
+    """Whether ``account`` may write to a trace file of ``file_owner``. An
+    administrator may run the server on somebody's folder, but in a shared one
+    a file may be anybody's."""
+    return file_owner == account or (account == 0 and file_owner == folder_owner)
+
+
 def _open_private(path: str, flags: int) -> int:
     """An ``opener`` for a file only its owner may read. On POSIX it takes
     other accounts' access away, and refuses what somebody who may write to the
@@ -180,8 +187,9 @@ def _open_private(path: str, flags: int) -> int:
         found = os.fstat(fd)
         if not stat.S_ISREG(found.st_mode):
             raise OSError(f"{path} is not a regular file")
-        # An administrator may well run the server on somebody's folder.
-        if os.geteuid() not in (0, found.st_uid):
+        if found.st_nlink != 1:
+            raise OSError(f"{path} has another name as well")
+        if not _is_ours(os.geteuid(), found.st_uid, os.stat(os.path.dirname(path) or ".").st_uid):
             raise PermissionError(f"{path} belongs to another account")
         if found.st_mode & 0o077:
             os.fchmod(fd, 0o600)

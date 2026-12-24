@@ -282,13 +282,14 @@ def test_traces_of_earlier_versions_become_private(tmp_path, open_umask):
 
 
 @posix_only
-def test_a_planted_link_is_not_followed(tmp_path, open_umask):
+@pytest.mark.parametrize("kind", ["symlink_to", "hardlink_to"])
+def test_a_planted_link_is_not_followed(tmp_path, open_umask, kind):
     """Others may be able to write to the folder ``[trace] path`` names."""
     folder, mine = tmp_path / "shared", tmp_path / "mine.txt"
     folder.mkdir()
     mine.write_text("keep\n", encoding="utf-8")
     for name in ("packets.jsonl", "packets-20261001T000000.jsonl"):
-        (folder / name).symlink_to(mine)
+        getattr(folder / name, kind)(mine)
     w = tr.TraceWriter(folder, hash_chain=False, rotate_bytes=10_000_000)
     w.submit({"packet_id": "p"})
     w.close()
@@ -305,6 +306,16 @@ def test_another_accounts_journal_is_not_written(tmp_path, monkeypatch):
     w.submit({"packet_id": "p"})
     w.close()
     assert journal.read_text(encoding="utf-8") == "{}\n"
+
+
+@pytest.mark.parametrize("account,file_owner,folder_owner,ours", [
+    (7, 7, 0, True), (7, 8, 7, False), (7, 8, 8, False),
+    # An administrator may run the server on somebody's folder, but in a
+    # shared one a file may be anybody's.
+    (0, 0, 8, True), (0, 8, 8, True), (0, 8, 0, False), (0, 8, 9, False),
+])
+def test_whose_trace_files_are_written(account, file_owner, folder_owner, ours):
+    assert tr._is_ours(account, file_owner, folder_owner) is ours
 
 
 def test_writer_failure_never_raises(tmp_path, caplog):
