@@ -470,6 +470,9 @@ def test_the_token_is_asked_for(engine, tmp_path):
     (["--http", "--host", "0.0.0.0"], {}, "loopback"),
     (["--http"], {"CYMATIX_MCP_FORWARD_AUTH": "1"}, "CYMATIX_MCP_FORWARD_AUTH"),
     (["--http"], {"CYMATIX_MCP_ALLOWED_HOSTS": "a.example"}, "CYMATIX_MCP_ALLOWED_HOSTS"),
+    # Callers without a token would act with this program's own.
+    (["--http"], {"CYMATIX_API_TOKEN": "t"}, "CYMATIX_MCP_HTTP_TOKEN"),
+    (["--http"], {"CYMATIX_ADMIN_TOKEN": "t"}, "CYMATIX_MCP_HTTP_TOKEN"),
     ([], {"CYMATIX_CALLER_MODEL_CLASS": "huge"}, "CYMATIX_CALLER_MODEL_CLASS"),
     ([], {"CYMATIX_MCP_TIMEOUT": "soon"}, "CYMATIX_MCP_TIMEOUT"),
 ])

@@ -17,6 +17,8 @@ from ..config import CymatixConfig, LaneConfig
 from ..lanes import (
     BENCH_LANE,
     PRIMARY_LANE,
+    LaneConfigError,
+    lane_command,
     lane_cwd,
     lane_env,
     resolve_lanes,
@@ -58,6 +60,32 @@ def lane_state_paths(name: str, state_dir: Path) -> "tuple[Path, Path]":
     return state_dir / f"{name}-state.json", state_dir / f"cymatix-{name}.log"
 
 
+#: What a plugin offers when it decides who may do what, or records it.
+_GUARD_HOOKS = ("authenticate", "authorize", "retrieval_scope", "ingest_policy", "on_audit_event", "classify_route")
+
+
+def _refuse_unguarded_programs(lanes: List[LaneConfig]) -> None:
+    """A lane with its own program runs no plugins, so one that guards the
+    Python server would be left out of it unnoticed. The program can see
+    plugins in the plugin folder itself, but not those installed as packages."""
+    with_program = [lane.name for lane in lanes if lane.program]
+    if not with_program:
+        return
+    from .. import plugins
+
+    guards = sorted(
+        lp.name for lp in plugins.get_plugins()
+        if lp.status == "loaded" and lp.obj is not None
+        and getattr(lp.obj, "security_enabled", True)
+        and any(callable(getattr(lp.obj, hook, None)) for hook in _GUARD_HOOKS)
+    )
+    if guards:
+        raise LaneConfigError(
+            f"lane {', '.join(with_program)}: its program runs no plugins, and "
+            f"{', '.join(guards)} control access; remove the lane or name them in [plugins] disabled"
+        )
+
+
 def build_lane_runtimes(
     cfg: CymatixConfig,
     *,
@@ -71,6 +99,7 @@ def build_lane_runtimes(
     the primary. Raises ``lanes.LaneConfigError`` if the set is unsafe."""
     lanes = resolve_lanes(cfg, bench=bench, primary_port=primary_port)
     validate_lanes(lanes, base_dir=base_dir)
+    _refuse_unguarded_programs(lanes)
     state_dir = state_dir or DEFAULT_STATE_PATH.parent
 
     runtimes: List[LaneRuntime] = []
@@ -90,6 +119,7 @@ def build_lane_runtimes(
                 cymatix_host=host,
                 cymatix_port=lane.port,
                 python_executable=lane.python_executable or None,
+                command=lane_command(lane, host, base_dir=base_dir),
                 cymatix_log_path=log_path,
                 extra_env=lane_env(lane, base_dir=base_dir),
                 cwd=lane_cwd(lane, base_dir=base_dir),

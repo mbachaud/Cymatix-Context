@@ -114,7 +114,23 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
+/// Ctrl+C, and on Unix also being told to end, as the launcher does.
 async fn interrupted() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut ended) => tokio::select! {
+                _ = ended.recv() => return,
+                () = ctrl_c() => return,
+            },
+            Err(e) => log::warn!("SIGTERM will not stop this server cleanly: {e}"),
+        }
+    }
+    ctrl_c().await;
+}
+
+async fn ctrl_c() {
     if let Err(e) = tokio::signal::ctrl_c().await {
         log::warn!("Ctrl+C will not stop this server: {e}");
         std::future::pending::<()>().await;

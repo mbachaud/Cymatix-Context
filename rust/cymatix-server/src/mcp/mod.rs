@@ -55,6 +55,7 @@ pub fn serve(
         true => Profile::Full,
         false => Profile::Lean,
     });
+    let lends_a_token = settings.api_token.is_some();
     let registry = CymatixClient::new(&settings, None, REGISTRY_TIMEOUT).map_err(|e| failed(&e))?;
     let server = Cymatix(Arc::new(Shared {
         client: CymatixClient::new(&settings, settings.api_token.clone(), settings.timeout)
@@ -65,7 +66,7 @@ pub fn serve(
         settings,
     }));
     let http = match &options.http {
-        Some((host, port)) => Some(http::Listener::open(host, *port, env)?),
+        Some((host, port)) => Some(http::Listener::open(host, *port, lends_a_token, env)?),
         None => None,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()

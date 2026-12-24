@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A lane can run another server program (experimental).** `[[lanes]] program =
+  "path/to/cymatix-rs"` starts that program on the lane's port and store instead
+  of the Python server, to try the Rust version next to the stable lane.
+  `cymatix uninstall` finds and stops it like any other server.
 - **Packet traces no longer mix up two questions.** The trace of a question
   that matched nothing carried the pool size and search timings of the question
   before it. A `[trace]` section in `cymatix.toml` no longer logs a warning that

@@ -26,7 +26,13 @@ pub struct Listener {
 }
 
 impl Listener {
-    pub fn open(host: &str, port: u16, env: Env<'_>) -> Result<Self, ServerError> {
+    /// `lends_a_token`: calls to Cymatix carry a token of this program.
+    pub fn open(
+        host: &str,
+        port: u16,
+        lends_a_token: bool,
+        env: Env<'_>,
+    ) -> Result<Self, ServerError> {
         // Protections and permissions that cannot be honoured must not look
         // as if they were.
         for name in ["CYMATIX_MCP_FORWARD_AUTH", "CYMATIX_MCP_ALLOW_NON_LOOPBACK"] {
@@ -42,15 +48,22 @@ impl Listener {
                 "{name} is not supported by this version yet"
             )));
         }
+        let token = env("CYMATIX_MCP_HTTP_TOKEN").map(|t| t.trim().to_string());
+        let token = token.filter(|t| !t.is_empty());
+        if lends_a_token && token.is_none() {
+            let problem = "CYMATIX_API_TOKEN or CYMATIX_ADMIN_TOKEN is set, and any program on \
+                           this computer could use it through this server. Set \
+                           CYMATIX_MCP_HTTP_TOKEN too";
+            return Err(ServerError(problem.into()));
+        }
         let address = SocketAddr::new(loopback(host)?, port);
         let taken = |e| ServerError(format!("cannot listen on {address}: {e}"));
         let listener = TcpListener::bind(address).map_err(taken)?;
         listener.set_nonblocking(true).map_err(taken)?;
-        let token = env("CYMATIX_MCP_HTTP_TOKEN").map(|t| t.trim().to_string());
         Ok(Self {
             address: listener.local_addr().map_err(taken)?,
             listener,
-            token: token.filter(|t| !t.is_empty()),
+            token,
         })
     }
 
