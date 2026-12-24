@@ -5,7 +5,6 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "decoder_mode": {
@@ -17,8 +16,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Decoder Mode"
+     "default": null
     },
     "model": {
      "anyOf": [
@@ -29,8 +27,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Model"
+     "default": null
     },
     "caller_model_class": {
      "anyOf": [
@@ -41,8 +38,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Caller Model Class"
+     "default": null
     },
     "session_id": {
      "anyOf": [
@@ -53,8 +49,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Session Id"
+     "default": null
     },
     "retrieval_profile": {
      "anyOf": [
@@ -65,28 +60,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Retrieval Profile"
+     "default": null
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_contextArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_contextOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -106,17 +89,14 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "task_type": {
      "default": "explain",
-     "title": "Task Type",
      "type": "string"
     },
     "max_genes": {
      "default": 8,
-     "title": "Max Genes",
      "type": "integer"
     },
     "retrieval_profile": {
@@ -128,28 +108,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Retrieval Profile"
+     "default": null
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_context_packetArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_context_packetOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -169,38 +137,24 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "task_type": {
      "default": "edit",
-     "title": "Task Type",
      "type": "string"
     },
     "max_genes": {
      "default": 8,
-     "title": "Max Genes",
      "type": "integer"
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_refresh_targetsArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_refresh_targetsOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -216,21 +170,10 @@
   "description": "Return knowledge store health + size stats.\n\nGives document counts, lifecycle tier distribution, session info, current\ncompressor model. Useful as a readiness probe or to confirm the\nknowledge store looks healthy before heavy retrieval work.\n",
   "inputSchema": {
    "properties": {},
-   "title": "cymatix_statsArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_statsOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -247,12 +190,10 @@
   "inputSchema": {
    "properties": {
     "content": {
-     "title": "Content",
      "type": "string"
     },
     "content_type": {
      "default": "text",
-     "title": "Content Type",
      "type": "string"
     },
     "metadata": {
@@ -265,28 +206,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Metadata"
+     "default": null
     }
    },
    "required": [
     "content"
    ],
-   "title": "cymatix_ingestArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_ingestOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -305,38 +234,24 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "k": {
      "default": 10,
-     "title": "K",
      "type": "integer"
     },
     "downsample": {
      "default": 64,
-     "title": "Downsample",
      "type": "integer"
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_resonanceArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_resonanceOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -353,7 +268,6 @@
   "inputSchema": {
    "properties": {
     "pause_type": {
-     "title": "Pause Type",
      "type": "string"
     },
     "task_context": {
@@ -365,12 +279,10 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Task Context"
+     "default": null
     },
     "resolved_without_operator": {
      "default": false,
-     "title": "Resolved Without Operator",
      "type": "boolean"
     },
     "tone_uncertainty": {
@@ -382,8 +294,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Tone Uncertainty"
+     "default": null
     },
     "risk_keywords": {
      "anyOf": [
@@ -397,8 +308,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Risk Keywords"
+     "default": null
     },
     "recoverability": {
      "anyOf": [
@@ -409,8 +319,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Recoverability"
+     "default": null
     },
     "participant_id": {
      "anyOf": [
@@ -421,8 +330,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Participant Id"
+     "default": null
     },
     "party_id": {
      "anyOf": [
@@ -433,28 +341,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Party Id"
+     "default": null
     }
    },
    "required": [
     "pause_type"
    ],
-   "title": "cymatix_hitl_emitArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_hitl_emitOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -479,8 +375,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Party Id"
+     "default": null
     },
     "pause_type": {
      "anyOf": [
@@ -491,8 +386,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Pause Type"
+     "default": null
     },
     "since_ts": {
      "anyOf": [
@@ -503,30 +397,17 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Since Ts"
+     "default": null
     },
     "limit": {
      "default": 20,
-     "title": "Limit",
      "type": "integer"
     }
    },
-   "title": "cymatix_hitl_recentArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_hitl_recentOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -551,12 +432,10 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Party Id"
+     "default": null
     },
     "status": {
      "default": "active",
-     "title": "Status",
      "type": "string"
     },
     "workspace": {
@@ -568,25 +447,13 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Workspace"
+     "default": null
     }
    },
-   "title": "cymatix_sessions_listArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_sessions_listOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -605,12 +472,10 @@
   "inputSchema": {
    "properties": {
     "handle": {
-     "title": "Handle",
      "type": "string"
     },
     "limit": {
      "default": 10,
-     "title": "Limit",
      "type": "integer"
     },
     "party_id": {
@@ -622,8 +487,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Party Id"
+     "default": null
     },
     "since_ts": {
      "anyOf": [
@@ -634,28 +498,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Since Ts"
+     "default": null
     }
    },
    "required": [
     "handle"
    ],
-   "title": "cymatix_session_recentArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_session_recentOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -671,21 +523,10 @@
   "description": "Compressor model, document count, upstream URL, and overall status.\n\nCheaper than cymatix_stats -- returns just the readiness signals\n(status, compressor backend, total documents, upstream). Use this for\nconnectivity probes; use cymatix_stats for detailed knowledge store health.\n",
   "inputSchema": {
    "properties": {},
-   "title": "cymatix_healthArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_healthOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -705,33 +546,20 @@
   "inputSchema": {
    "properties": {
     "path": {
-     "title": "Path",
      "type": "string"
     },
     "read_only": {
      "default": false,
-     "title": "Read Only",
      "type": "boolean"
     }
    },
    "required": [
     "path"
    ],
-   "title": "cymatix_swap_dbArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_swap_dbOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -748,7 +576,6 @@
   "inputSchema": {
    "properties": {
     "model_id": {
-     "title": "Model Id",
      "type": "string"
     },
     "ide_override": {
@@ -760,28 +587,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Ide Override"
+     "default": null
     }
    },
    "required": [
     "model_id"
    ],
-   "title": "cymatix_announceArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_announceOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -799,21 +614,10 @@
   "description": "Token counters for the current session and lifetime.\n\nReturns exact counts from upstream `usage` fields when available\nand char-count estimates otherwise, split into exact vs estimated\nbuckets. Useful for answering \"how much budget am I burning\nthrough /v1/chat/completions right now?\".\n",
   "inputSchema": {
    "properties": {},
-   "title": "cymatix_metrics_tokensArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_metrics_tokensOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -830,28 +634,16 @@
   "inputSchema": {
    "properties": {
     "gene_id": {
-     "title": "Gene Id",
      "type": "string"
     }
    },
    "required": [
     "gene_id"
    ],
-   "title": "cymatix_gene_getArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_gene_getOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -868,33 +660,20 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "max_genes": {
      "default": 12,
-     "title": "Max Genes",
      "type": "integer"
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_splice_previewArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_splice_previewOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -911,7 +690,6 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "max_results": {
@@ -923,8 +701,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Max Results"
+     "default": null
     },
     "profile": {
      "anyOf": [
@@ -935,28 +712,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Profile"
+     "default": null
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_fingerprintArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_fingerprintOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -973,28 +738,16 @@
   "inputSchema": {
    "properties": {
     "document_id": {
-     "title": "Document Id",
      "type": "string"
     }
    },
    "required": [
     "document_id"
    ],
-   "title": "cymatix_document_getArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_document_getOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -1014,7 +767,6 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "decoder_mode": {
@@ -1026,8 +778,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Decoder Mode"
+     "default": null
     },
     "model": {
      "anyOf": [
@@ -1038,8 +789,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Model"
+     "default": null
     },
     "caller_model_class": {
      "anyOf": [
@@ -1050,8 +800,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Caller Model Class"
+     "default": null
     },
     "session_id": {
      "anyOf": [
@@ -1062,8 +811,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Session Id"
+     "default": null
     },
     "retrieval_profile": {
      "anyOf": [
@@ -1074,28 +822,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Retrieval Profile"
+     "default": null
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_document_queryArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_document_queryOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -1115,33 +851,20 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "max_docs": {
      "default": 12,
-     "title": "Max Docs",
      "type": "integer"
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_document_previewArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_document_previewOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {
@@ -1161,7 +884,6 @@
   "inputSchema": {
    "properties": {
     "query": {
-     "title": "Query",
      "type": "string"
     },
     "max_results": {
@@ -1173,8 +895,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Max Results"
+     "default": null
     },
     "profile": {
      "anyOf": [
@@ -1185,28 +906,16 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Profile"
+     "default": null
     }
    },
    "required": [
     "query"
    ],
-   "title": "cymatix_document_fingerprintArguments",
    "type": "object"
   },
   "outputSchema": {
-   "properties": {
-    "result": {
-     "additionalProperties": true,
-     "title": "Result",
-     "type": "object"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "title": "cymatix_document_fingerprintOutput",
+   "additionalProperties": true,
    "type": "object"
   },
   "annotations": {

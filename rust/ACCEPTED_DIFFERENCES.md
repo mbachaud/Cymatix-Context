@@ -15,6 +15,27 @@ complete list of exceptions.
 None. Phase 1 matched all 7,039 board questions (row `2026-12-23-rust-query-path` in
 `docs/benchmarks/BASELINES.md`).
 
-The query path refuses some requests Python takes or crashes on. That is by design, not a difference in answers:
-a `session_id` gets 501 until sessions are built, and a body or query of the wrong type gets 400 where Python
-answers 500.
+## By design, not differences in answers
+
+Refused where Python answers 500 or lets it pass:
+
+- A body, query, message or number of the wrong type gets 400. A reply of the model server that is no JSON gets 502.
+- A request from a web page that is not on this computer gets 403, as it could write to the store.
+- `serve` does not start with a setting it cannot honour: sign-in, rate limits, allowed hosts and origins, or a plugin
+  in the plugin folder that controls access. The launcher looks for such plugins among installed packages.
+- `serve --read-only` writes nothing, no traces and no token counts either.
+- `mcp serve --http` accepts this computer only, and does not start with an API token of its own unless
+  `CYMATIX_MCP_HTTP_TOKEN` is set too.
+
+Not there:
+
+- Ingest, `/admin/*` other than `config-dump`, and everything in the plan's phases 3 and 4. The MCP tools
+  `cymatix_ingest` and `cymatix_swap_db` answer with an error. `cymatix_neighbors`, `cymatix_document_neighbors`,
+  `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
+- Timings per stage in packet traces. `replay.config_hash` compares records of one engine only.
+
+Copied from Python although it looks wrong, until Max decides:
+
+- With the shipped settings a saved chat is stored cold, and no search finds it again.
+- `/context/refresh-plan` does not follow `[context] freshness_basis` and `[budget] full_text_delivery`, so it can ask
+  for a source that `/context/packet` calls verified.

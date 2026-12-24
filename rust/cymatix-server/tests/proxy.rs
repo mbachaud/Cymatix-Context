@@ -105,7 +105,7 @@ fn listen(server: &Running, question: &str) -> BufReader<TcpStream> {
     client.set_read_timeout(Some(SOON)).unwrap();
     let head = format!(
         "POST {CHAT} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\n\r\n",
+         Connection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
     client.write_all((head + &body).as_bytes()).unwrap();
@@ -135,7 +135,8 @@ fn the_first_chunk_arrives_before_the_last_is_sent() {
     read_until(&mut client, "first");
     go.send(()).unwrap();
     read_until(&mut client, "last");
-    drop(client);
+    // Leaving before the end would be another case.
+    client.read_to_end(&mut Vec::new()).unwrap();
     assert_eq!(
         saved(server),
         ["User query: stream this\n\nAssistant response: firstlast"]

@@ -152,9 +152,13 @@ impl ServerHandler for Cymatix {
         let done = self.0.call(&call.name, &given, &who).await;
         Ok(match done {
             Ok(value) => {
-                let text = format!("{value:#}");
+                let text = value.to_string();
                 let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
-                result.structured_content = Some(json!({ "result": value }));
+                // This has to be an object.
+                result.structured_content = Some(match value.is_object() {
+                    true => value,
+                    false => json!({ "result": value }),
+                });
                 result
             }
             Err(problem) => CallToolResult::error(vec![ContentBlock::text(problem)]),

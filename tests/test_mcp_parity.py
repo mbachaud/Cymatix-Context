@@ -23,9 +23,9 @@ import pytest
 
 pytest.importorskip("mcp.server.mcpserver", reason="mcp SDK extra not installed")
 
+from scripts.parity.mcp_tools import GONE, plain_result, plain_tool  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
-#: The server has nothing behind these, or nothing that is left in Rust.
-GONE = {"cymatix_neighbors", "cymatix_document_neighbors", "cymatix_bridge_status", "cymatix_consolidate"}
 #: Listed, and answered with an error until the Rust server can do it.
 LATER = {"cymatix_ingest", "cymatix_swap_db"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -156,7 +156,7 @@ class Stdio:
         return reply.get("result", reply)
 
     def call(self, name: str, **arguments) -> dict:
-        return self.ask("tools/call", {"name": name, "arguments": arguments})
+        return plain_result(self.ask("tools/call", {"name": name, "arguments": arguments}))
 
     def __exit__(self, *exc):
         self.process.stdin.close()
@@ -181,7 +181,7 @@ def test_the_tools_are_the_same(full):
             return mcp.ask("tools/list")["tools"]
 
     python, rust = both(listed)
-    python = [t for t in python if t["name"] not in GONE]
+    python = [plain_tool(t) for t in python if t["name"] not in GONE]
     assert [t["name"] for t in rust] == [t["name"] for t in python]
     for ours, theirs in zip(rust, python):
         assert ours == theirs
@@ -315,12 +315,12 @@ def test_nothing_but_protocol_on_stdout(engine):
 def test_works_again_after_the_server_restarts():
     port = free_port()
     with Stdio("rust", f"http://127.0.0.1:{port}") as mcp:
-        result = mcp.call("cymatix_health")["structuredContent"]["result"]
+        result = mcp.call("cymatix_health")["structuredContent"]
         assert result["availability"] == "unavailable"
         assert result["server"]["_error"] == "cymatix unreachable"
         for _ in range(2):
             with recording(port):
-                result = mcp.call("cymatix_health")["structuredContent"]["result"]
+                result = mcp.call("cymatix_health")["structuredContent"]
                 assert result["availability"] == "available"
 
 
@@ -398,7 +398,7 @@ class Http:
     def call(self, name: str, arguments: dict, **headers: str) -> dict:
         status, body = self.post("tools/call", {"name": name, "arguments": arguments}, **headers)
         assert status == 200, body
-        return body["result"]
+        return plain_result(body["result"])
 
 
 @pytest.mark.parametrize("profile", ["lean", "full", "remote-read"])
@@ -411,7 +411,7 @@ def test_http_offers_the_tools_of_its_profile(profile, tmp_path):
             return mcp.post("tools/list")[1]["result"]["tools"], refused
 
     (python, no_python), (rust, no_rust) = both(listed)
-    assert rust == [t for t in python if t["name"] not in GONE]
+    assert rust == [plain_tool(t) for t in python if t["name"] not in GONE]
     assert no_rust == no_python
 
 
@@ -496,7 +496,7 @@ def test_the_official_client_works_with_it(tmp_path):
             await session.initialize()
             tools = (await session.list_tools()).tools
             result = await session.call_tool("cymatix_health", {})
-            return len(tools), result.structured_content["result"]["availability"]
+            return len(tools), result.structured_content["availability"]
 
     with recording() as server, Http("rust", server, tmp_path) as http:
         async def over_stdio():

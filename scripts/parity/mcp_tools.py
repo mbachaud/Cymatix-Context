@@ -3,7 +3,10 @@
     python scripts/parity/mcp_tools.py    # writes rust/cymatix-server/src/mcp/tools.json
 
 The Rust server shows the same names, texts and schemas, without the four
-tools that have nothing behind them any more.
+tools that have nothing behind them any more. Version 2.4 of the ``mcp``
+library writes the schemas without titles and the results compact and without
+a wrapper;
+the export has that form whatever version is installed.
 """
 from __future__ import annotations
 
@@ -17,15 +20,39 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-os.environ["CYMATIX_MCP_FULL"] = "1"  # read when the module is imported
-
-from cymatix_context.mcp import mcp_server  # noqa: E402
-
 OUT = REPO / "rust" / "cymatix-server" / "src" / "mcp" / "tools.json"
 GONE = {"cymatix_neighbors", "cymatix_document_neighbors", "cymatix_bridge_status", "cymatix_consolidate"}
 
 
+def untitled(schema):
+    if isinstance(schema, dict):
+        return {k: untitled(v) for k, v in schema.items() if not (k == "title" and isinstance(v, str))}
+    return [untitled(v) for v in schema] if isinstance(schema, list) else schema
+
+
+def plain_tool(tool: dict) -> dict:
+    """A listed tool in the form of ``mcp`` 2.4."""
+    output = untitled(tool["outputSchema"])
+    if list(output.get("properties", ())) == ["result"]:
+        output = output["properties"]["result"]
+    return {**tool, "inputSchema": untitled(tool["inputSchema"]), "outputSchema": output}
+
+
+def plain_result(result: dict) -> dict:
+    """The result of a tool in the form of ``mcp`` 2.4."""
+    inner = result.get("structuredContent")
+    if inner is None:
+        return result
+    if list(inner) == ["result"]:
+        inner = inner["result"]
+    text = json.dumps(json.loads(result["content"][0]["text"]), ensure_ascii=False, separators=(",", ":"))
+    return {**result, "structuredContent": inner, "content": [{"type": "text", "text": text}]}
+
+
 def main() -> int:
+    os.environ["CYMATIX_MCP_FULL"] = "1"  # read when the module is imported
+    from cymatix_context.mcp import mcp_server
+
     listed = asyncio.run(mcp_server.mcp.list_tools())
     tools = []
     for tool in listed:
@@ -36,7 +63,7 @@ def main() -> int:
         shown["inputSchema"] = tool.input_schema
         shown["outputSchema"] = tool.output_schema
         tools.append({
-            **shown,
+            **plain_tool(shown),
             "profiles": [name for name, members in (
                 ("lean", mcp_server._MCP_CORE_TOOLS), ("remote-read", mcp_server._REMOTE_READ_TOOLS),
             ) if tool.name in members],
