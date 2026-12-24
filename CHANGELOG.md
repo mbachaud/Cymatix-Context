@@ -60,6 +60,13 @@
   and the HTTP routes never set the field behind this (`supersedes`), so only
   stores filled through the Python API (`upsert_doc`, `import_genome`) could be
   affected.
+- **Security fix: a "superseded" miss could name a file outside the request's
+  scope.** A security plugin can limit a request to some documents. The same
+  lookup ignored that limit, so `POST /context` could put the source path of a
+  document outside it in `refresh_targets`. It now names only a newer document
+  inside the scope, and one outside it no longer masks one inside. Requests
+  without a scope are unchanged. The Rust engine has no scopes. As above, only
+  stores filled through the Python API could be affected.
 - **Security fix: linked documents could cross parties.** A search for one
   party skips documents another party owns, but documents added afterwards
   because a hit links to them were not checked. A shared or unowned document
