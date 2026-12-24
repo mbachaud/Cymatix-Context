@@ -48,6 +48,14 @@
   client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
   verified caller without a party that sends none now sees only unowned
   documents and those of `[session] default_party_id`.
+- **Added, in development: `cymatix-rs serve`, the Rust query server.** It
+  answers `POST /context` and `POST /context/packet` from an existing store and
+  never writes to it. Its answers match the Python server's on all 7,039 board
+  questions, text included (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-23-rust-query-path`). It has no sign-in, so it only serves the local
+  machine; sessions get a 501, and it refuses to start on settings it does not
+  support yet. It is built from source and is not in the package; keep using
+  the Python `cymatix`.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable
