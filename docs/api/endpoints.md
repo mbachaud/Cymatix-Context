@@ -128,6 +128,10 @@ Ingest a document or conversation exchange into the knowledge store.
 }
 ```
 
+The documents belong to the caller's party. If another party already owns the
+same text, the caller gets its own copy under its own id. If nobody owns it, it
+stays unowned and every party can still find it.
+
 ### POST /consolidate
 
 Persist the session buffer back into the knowledge store as new,

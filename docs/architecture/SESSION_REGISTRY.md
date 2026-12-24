@@ -607,7 +607,7 @@ identity, the participant is the ephemeral actor.
 | Sweep task dies | No correctness impact — `GET /sessions` computes status on the fly from `last_heartbeat`. The persisted `status` column is a cache, not the source of truth. |
 | Party row deleted while participants reference it | FK constraint blocks the delete. To remove a party, participants must be removed first, or the delete must cascade explicitly. |
 | Document deleted (vacuum/consolidate) | `ON DELETE CASCADE` on `gene_attribution.gene_id` cleans up automatically. No orphaned attribution rows. |
-| Legacy document re-ingested after registry shipped | A new `gene_attribution` row is written for the re-ingest. If the same `gene_id` already had an attribution row, the PK collision is resolved by updating `party_id` / `participant_id` / `authored_at` to the newer ingest (most recent author wins). |
+| Text already stored is ingested again | By the party that owns it: `participant_id` / `authored_at` move to the newer ingest. By another party: it gets its own copy, under an id made from the party and the text; the first party's document does not change. A text nobody owns stays unowned. See `cymatix_context/identity/ownership.py`. |
 
 ## What this spec does NOT do
 

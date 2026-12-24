@@ -11,6 +11,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from ..identity.ownership import Owner
 from .helpers import (
     _anonymous_party_id,
     _local_attribution_defaults,
@@ -227,8 +228,19 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 _federate, org_id, party_id, participant_id, agent_id,
             )
 
+        attr_party = party_id or (f"org:{org_id}" if org_id and not participant_id else None)
+        if participant_id and not attr_party:
+            attr_party = await run_store_call(registry.party_of_participant, participant_id)
+        owner = None
+        if attr_party:
+            owner = Owner(
+                attr_party, org_id,
+                # A scope plugin may hide unowned documents from this caller.
+                reads_unowned=not getattr(sec_runtime, "scope_plugins", None),
+            )
+
         try:
-            gene_ids = await cymatix.ingest_async(content, content_type, metadata)
+            gene_ids = await cymatix.ingest_async(content, content_type, metadata, owner=owner)
         except Exception as exc:
             log.warning("Ingest failed: %s", exc, exc_info=True)
             return JSONResponse(
@@ -238,15 +250,17 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
 
         request.state.audit_resource_ids = tuple(gene_ids)
 
-        # Attribution -- additive, never fails the ingest.
+        # The ingest recorded the owning party; add who, for whom and when.
+        # Never fails the ingest. A text nobody owned stays that way.
         attributed = 0
-        if participant_id or party_id or org_id:
-            attr_party = party_id or (f"org:{org_id}" if org_id and not participant_id else None)
-
+        if attr_party:
             def _attribute_all() -> int:
                 written = 0
                 for gid in gene_ids:
                     try:
+                        held = registry.get_attribution(gid)
+                        if held is None or held.party_id != attr_party:
+                            continue
                         result = registry.attribute_gene(
                             gene_id=gid,
                             participant_id=participant_id,

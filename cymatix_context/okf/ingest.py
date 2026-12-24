@@ -76,7 +76,7 @@ def _resolve_concept_gene_id(manager, concept, gene_ids: List[str]) -> Optional[
         return None
     if len(gene_ids) == 1:
         return gene_ids[0]
-    parent_id = manager._make_parent_doc_id(concept.source_path)
+    parent_id = manager._unowned_parent_doc_id(concept.source_path)
     row = manager.genome.conn.execute(
         "SELECT 1 FROM genes WHERE gene_id = ?", (parent_id,)
     ).fetchone()
