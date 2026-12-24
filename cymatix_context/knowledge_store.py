@@ -1981,8 +1981,9 @@ class KnowledgeStore:
                 # indexed.
                 prior_fts_row = None
                 if self._fts_available and self._fts_external and prior is not None:
-                    from .storage.indexes import fetch_fts_source_row
-                    prior_fts_row = fetch_fts_source_row(cur, gene_id)
+                    from .storage.indexes import fetch_indexed_fts_row
+                    prior_fts_row = fetch_indexed_fts_row(
+                        cur, gene_id, incoming=gene.content)
 
                 # Bulk mode (storage.bulk.deferred_secondary_indexes): the
                 # gene_id-keyed secondary indexes on entity_graph and
@@ -6059,7 +6060,8 @@ class KnowledgeStore:
                 # Issue #338: external-content form — the special 'rebuild'
                 # command repopulates the index from the backing view in one
                 # pass (plain DELETE is not legal on this form).
-                cur.execute("INSERT INTO genes_fts(genes_fts) VALUES ('rebuild')")
+                from .storage.indexes import rebuild_external_fts
+                rebuild_external_fts(cur)
             else:
                 # Clear and repopulate with enriched content
                 cur.execute("DELETE FROM genes_fts")
@@ -6366,7 +6368,11 @@ class KnowledgeStore:
 
         Keeps: complement, fragments, tags, signals, embedding, key_values
         Drops: content (replaced with pointer to source_id for unwinding)
+
+        The FTS5 index keeps the full text, so the document stays findable by
+        it; ``storage.indexes.fetch_indexed_fts_row`` is what removes it later.
         """
+        from .storage.indexes import COMPRESSED_PREFIX
         # W2.3 Phase A: check-then-write + commit on the shared writer —
         # hold the write lock for the whole section (see log_health).
         with self._write_lock:
@@ -6384,7 +6390,7 @@ class KnowledgeStore:
             with self._write_unit():
                 cur.execute(
                     "UPDATE genes SET content = ?, compression_tier = 1 WHERE gene_id = ?",
-                    (f"[COMPRESSED:euchromatin] source={row['source_id'] or 'unknown'}", gene_id),
+                    (f"{COMPRESSED_PREFIX}{row['source_id'] or 'unknown'}", gene_id),
                 )
         log.debug("Compressed gene %s to EUCHROMATIN", gene_id)
         return True
@@ -6506,10 +6512,10 @@ class KnowledgeStore:
                         # view BEFORE the genes/promoter rows go away
                         # (afterwards the token stream is unrecoverable).
                         from .storage.indexes import (
-                            fetch_fts_source_row,
+                            fetch_indexed_fts_row,
                             fts_delete_row,
                         )
-                        prior_fts_row = fetch_fts_source_row(cur, gene_id)
+                        prior_fts_row = fetch_indexed_fts_row(cur, gene_id)
                         if prior_fts_row is not None:
                             fts_delete_row(cur, prior_fts_row)
                     else:

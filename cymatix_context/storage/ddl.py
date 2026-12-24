@@ -1076,7 +1076,8 @@ def _sync_fts5_external(cur: sqlite3.Cursor, conn: sqlite3.Connection) -> None:
                 -delta, orphan_ratio * 100, gene_count,
             )
         else:
-            cur.execute("INSERT INTO genes_fts(genes_fts) VALUES ('rebuild')")
+            from .indexes import rebuild_external_fts
+            rebuild_external_fts(cur)
             conn.commit()
             log.info("FTS5 (external) rebuild: removed %d orphan entries", -delta)
 
