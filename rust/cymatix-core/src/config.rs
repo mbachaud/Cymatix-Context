@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::path::Path;
+use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -514,13 +515,16 @@ pub struct Source {
     pub error: Option<String>,
 }
 
-/// Memory for each connection. It changes speed, never answers.
+/// How connections are set up. It changes speed, never answers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqliteMemory {
     /// As `PRAGMA cache_size`: pages, or KiB when negative.
     pub cache_size: i64,
     /// Bytes of the file to map.
     pub mmap_size: i64,
+    /// How long a write waits while another program is writing
+    /// (`knowledge_store.WRITER_BUSY_MS`).
+    pub writer_wait: Duration,
 }
 
 impl Default for SqliteMemory {
@@ -528,6 +532,7 @@ impl Default for SqliteMemory {
         Self {
             cache_size: -65_536,
             mmap_size: 2 << 30,
+            writer_wait: Duration::from_secs(30),
         }
     }
 }

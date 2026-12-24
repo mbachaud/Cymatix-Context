@@ -25,6 +25,7 @@ use crate::signals::{is_true, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
 use crate::window::{build_window, Window, WindowRequest};
 use crate::wire::to_canonical;
+use crate::writer::Writer;
 
 #[derive(Debug)]
 pub enum EngineError {
@@ -66,11 +67,20 @@ pub struct Answer {
 
 type Fields = Map<String, Value>;
 
-/// One store and its settings. Shared by all requests; keeps nothing about
-/// any of them, except when source files were last seen to change.
+/// Whether an engine may write to its store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Writes nothing at all, and also opens stores of an older version.
+    ReadOnly,
+    ReadWrite,
+}
+
+/// One store and its settings, shared by all requests.
 pub struct Engine {
     config: Config,
     store: Store,
+    /// `None` when the store was opened read-only.
+    writer: Option<Writer>,
     clock: Arc<dyn Clock>,
     /// Who an anonymous caller is.
     local_party: Option<String>,
@@ -81,11 +91,17 @@ impl Engine {
     pub fn open(
         store: &Path,
         config: Config,
+        access: Access,
         clock: Arc<dyn Clock>,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, StoreError> {
+        let writer = match access {
+            Access::ReadOnly => None,
+            Access::ReadWrite => Some(Writer::open(store, &config)?),
+        };
         Ok(Self {
             store: Store::open(store, &config)?,
+            writer,
             local_party: local_party(&config, env),
             config,
             clock,
@@ -99,6 +115,14 @@ impl Engine {
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// Whether this engine writes to its store.
+    pub fn access(&self) -> Access {
+        match self.writer {
+            Some(_) => Access::ReadWrite,
+            None => Access::ReadOnly,
+        }
     }
 
     /// `POST /context`. `may_dump` allows a request to ask for the stages.

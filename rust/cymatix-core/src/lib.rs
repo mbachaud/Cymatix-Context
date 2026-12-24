@@ -29,6 +29,7 @@ pub mod symbols;
 pub mod tiers;
 pub mod window;
 pub mod wire;
+pub mod writer;
 
 /// The search kernels, shared with the Python engine until the cutover.
 pub use cymatix_native as kernels;

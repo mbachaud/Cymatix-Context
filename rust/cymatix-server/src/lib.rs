@@ -19,7 +19,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use cymatix_core::clock;
 use cymatix_core::config::Config;
-use cymatix_core::engine::{Answer, Engine, EngineError};
+use cymatix_core::engine::{Access, Answer, Engine, EngineError};
 use serde_json::{json, Map, Value};
 
 /// How many questions are worked on at once; the rest wait.
@@ -34,6 +34,8 @@ pub struct Options {
     pub store: Option<PathBuf>,
     pub host: String,
     pub port: u16,
+    /// Write nothing at all to the store.
+    pub read_only: bool,
 }
 
 /// Why the server did not start, or stopped.
@@ -88,7 +90,11 @@ impl Server {
             .then(|| (clock.now(), clock.now()))
             .filter(|(a, b)| a == b)
             .map(|(at, _)| at);
-        let engine = Engine::open(&store, config, clock, env).map_err(|e| failed(&e))?;
+        let access = match options.read_only {
+            true => Access::ReadOnly,
+            false => Access::ReadWrite,
+        };
+        let engine = Engine::open(&store, config, access, clock, env).map_err(|e| failed(&e))?;
 
         let address = SocketAddr::new(host, options.port);
         let listener = TcpListener::bind(address)
@@ -376,6 +382,7 @@ async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> R
             "path": path.to_string_lossy(),
             "total_genes": corpus_size(shared.clone()).await,
             "bytes": std::fs::metadata(path).map(|m| m.len()).ok(),
+            "read_only": shared.engine.access() == Access::ReadOnly,
         },
         "config": shown,
         "config_source": config.source,

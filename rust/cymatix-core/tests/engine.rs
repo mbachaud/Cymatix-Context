@@ -8,7 +8,7 @@ use std::sync::Arc;
 use cymatix_core::clock::FixedClock;
 use cymatix_core::config::Config;
 use cymatix_core::document::Document;
-use cymatix_core::engine::{Answer, Engine};
+use cymatix_core::engine::{Access, Answer, Engine};
 use cymatix_core::know::MtimeCache;
 use cymatix_core::packet::{Judging, Labels};
 use serde_json::{json, Map, Value};
@@ -19,7 +19,8 @@ use common::{
 
 fn open(path: &Path, config: Config) -> Engine {
     let env = |name: &str| (name == "CYMATIX_PARTY_ID").then(|| "Parity-Caller ".to_string());
-    Engine::open(path, config, Arc::new(FixedClock(NOW)), &env).unwrap()
+    let clock = Arc::new(FixedClock(NOW));
+    Engine::open(path, config, Access::ReadOnly, clock, &env).unwrap()
 }
 
 /// An engine per fixture store, as a variant was recorded.

@@ -16,7 +16,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Answer questions over HTTP from an existing store. Never writes to it.
+    /// Answer questions over HTTP from an existing store.
     Serve {
         /// The settings [default: CYMATIX_CONFIG, else ./cymatix.toml]
         #[arg(long, value_name = "FILE")]
@@ -29,6 +29,9 @@ enum Command {
         host: String,
         #[arg(long, default_value_t = 11442)]
         port: u16,
+        /// Write nothing at all to the store
+        #[arg(long)]
+        read_only: bool,
     },
 }
 
@@ -41,11 +44,13 @@ fn main() -> ExitCode {
             store,
             host,
             port,
+            read_only,
         } => serve(&Options {
             config,
             store,
             host,
             port,
+            read_only,
         }),
     };
     match done {

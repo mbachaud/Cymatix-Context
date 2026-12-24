@@ -48,6 +48,7 @@ fn open(dir: &Path, host: &str, settings: &str, env: &[(&str, &str)]) -> Result<
         store: Some(store),
         host: host.into(),
         port: 0,
+        read_only: false,
     };
     let env = |name: &str| {
         let found = env.iter().find(|(n, _)| *n == name);
@@ -297,6 +298,7 @@ fn a_missing_config_or_store_is_an_error() {
         store: Some(dir.join(store)),
         host: "127.0.0.1".into(),
         port: 0,
+        read_only: false,
     };
     let error = Server::open(&options("no.toml", "no.db"), &|_| None)
         .err()
@@ -340,6 +342,7 @@ fn health_and_config_name_this_engine() {
     assert_eq!(dump["genome"]["total_genes"], 282);
     let bytes = std::fs::metadata(&server.store).unwrap().len();
     assert_eq!(dump["genome"]["bytes"], bytes);
+    assert_eq!(dump["genome"]["read_only"], false);
     assert_eq!(dump["config"]["retrieval"]["rrf_k"], 20);
     assert_eq!(dump["config_source"]["via"], "argument");
     assert_eq!(dump["test_settings"]["test_now"], 1_798_000_000.0);

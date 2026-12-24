@@ -27,6 +27,8 @@ pub enum StoreError {
     Sqlite(rusqlite::Error),
     /// A search kernel or a sidecar failed.
     Kernel(String),
+    /// Nothing was stored.
+    Write(String),
 }
 
 impl fmt::Display for StoreError {
@@ -37,6 +39,7 @@ impl fmt::Display for StoreError {
             }
             Self::Sqlite(e) => write!(f, "store query failed: {e}"),
             Self::Kernel(e) => write!(f, "search failed: {e}"),
+            Self::Write(e) => write!(f, "the write failed: {e}"),
         }
     }
 }
