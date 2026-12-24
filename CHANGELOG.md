@@ -28,6 +28,15 @@
   server's own party is a different one, these tools now find that client's
   documents and no longer find the server party's. With no party set, only the
   preview changes.
+- **Security fix: a "superseded" miss could name another party's file.** When
+  a newer document says it replaces the best match, `POST /context` answers with
+  a `miss` whose `refresh_targets` holds the newer document's source path. That
+  lookup did not check who owns the newer document. It now names only one that
+  belongs to the asking party or to nobody, and one that is hidden no longer
+  masks one that is not. Both the Python and the Rust engine are fixed. Ingest
+  and the HTTP routes never set the field behind this (`supersedes`), so only
+  stores filled through the Python API (`upsert_doc`, `import_genome`) could be
+  affected.
 - **Security fix: linked documents could cross parties.** A search for one
   party skips documents another party owns, but documents added afterwards
   because a hit links to them were not checked. A shared or unowned document

@@ -8,6 +8,8 @@ use std::time::UNIX_EPOCH;
 
 use indexmap::IndexMap;
 use regex::Regex;
+use rusqlite::types::Value as Sql;
+use rusqlite::{params_from_iter, OptionalExtension};
 use serde::Serialize;
 use toml::value::Datetime;
 
@@ -17,7 +19,8 @@ use crate::health::source_coverage;
 use crate::paths::{file_tokens, path_tokens};
 use crate::pytext;
 use crate::signals;
-use crate::store::Reader;
+use crate::store::{Reader, StoreError};
+use crate::tiers::party_scope;
 use crate::window::Window;
 
 // -- Verdicts ---------------------------------------------------------------
@@ -266,11 +269,12 @@ pub fn coordinate_confidence((folder, file): (f64, f64)) -> f64 {
     0.4 * folder + 0.6 * file
 }
 
-/// The verdict for a `/context` answer.
+/// The verdict for a `/context` answer to this party.
 pub fn decide_for_window(
     reader: &Reader<'_>,
     window: &Window,
     query: &str,
+    party: Option<&str>,
     config: &Config,
     now: f64,
     cache: &MtimeCache,
@@ -294,7 +298,7 @@ pub fn decide_for_window(
             Freshness::Missing if elsewhere => Freshness::Unknown,
             freshness => freshness,
         },
-        successor: first.and_then(|d| successor(reader, &d.gene_id)),
+        successor: first.and_then(|d| successor(reader, &d.gene_id, party)),
     };
     decide(&input, &config.know)
 }
@@ -398,24 +402,31 @@ pub fn revalidate_source(
     }
 }
 
-/// The source of a document that says it replaces this one.
-fn successor(reader: &Reader<'_>, id: &str) -> Option<String> {
+/// The source of a document that says it replaces this one, if this party may
+/// find that document.
+fn successor(reader: &Reader<'_>, id: &str, party: Option<&str>) -> Option<String> {
     if !reader.features().has_gene_column("supersedes") {
         return None;
     }
-    let sql = "SELECT gene_id, source_id FROM genes WHERE supersedes = ? LIMIT 1";
-    let found = reader
-        .connection()
-        .prepare_cached(sql)
-        .and_then(|mut s| s.query_row([id], |row| row.get::<_, Option<String>>(1)));
-    match found {
-        Ok(source) => source,
-        Err(rusqlite::Error::QueryReturnedNoRows) => None,
-        Err(e) => {
-            log::warn!("could not look for a newer document: {e}");
-            None
-        }
-    }
+    let find = || -> Result<Option<String>, StoreError> {
+        let party = party_scope(reader, party)?;
+        // The filter is in the query, so a hidden one does not mask another.
+        let sql = format!(
+            "SELECT g.source_id FROM genes g WHERE g.supersedes = ?{} LIMIT 1",
+            party.clause()
+        );
+        let params = std::iter::once(Sql::Text(id.to_string())).chain(party.params());
+        let source = reader
+            .connection()
+            .prepare_cached(&sql)?
+            .query_row(params_from_iter(params), |row| row.get(0))
+            .optional()?;
+        Ok(source.flatten())
+    };
+    find().unwrap_or_else(|e| {
+        log::warn!("could not look for a newer document: {e}");
+        None
+    })
 }
 
 // -- Calibration ------------------------------------------------------------

@@ -303,7 +303,15 @@ impl Engine {
         let mut dump = dump;
         let window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
             .map_err(EngineError::from)?;
-        let verdict = decide_for_window(&reader, &window, query, &config, now, &self.modified);
+        let verdict = decide_for_window(
+            &reader,
+            &window,
+            query,
+            party.as_deref(),
+            &config,
+            now,
+            &self.modified,
+        );
         if let Some(dump) = dump {
             dump.put("know", json!(verdict));
         }
