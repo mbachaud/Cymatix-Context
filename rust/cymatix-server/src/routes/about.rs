@@ -94,6 +94,6 @@ pub fn refuse_stranger(shared: &Shared, headers: &HeaderMap) -> Option<Response>
 
 /// Takes the same time wherever the two differ, so a token cannot be guessed
 /// one character at a time.
-fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |all, (x, y)| all | (x ^ y)) == 0
 }

@@ -1,0 +1,509 @@
+"""The Rust MCP server against the Python one: same tools, requests and results.
+
+Both programs talk to a recording server that plays Cymatix. Needs a built
+``cymatix-rs``: ``CYMATIX_RS`` names it, else the newest one in ``rust/target``.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("mcp.server.mcpserver", reason="mcp SDK extra not installed")
+
+REPO = Path(__file__).resolve().parents[1]
+#: The server has nothing behind these, or nothing that is left in Rust.
+GONE = {"cymatix_neighbors", "cymatix_document_neighbors", "cymatix_bridge_status", "cymatix_consolidate"}
+#: Listed, and answered with an error until the Rust server can do it.
+LATER = {"cymatix_ingest", "cymatix_swap_db"}
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _binary() -> Path | None:
+    named = os.environ.get("CYMATIX_RS")
+    if named:
+        return Path(named)
+    name = "cymatix-rs.exe" if sys.platform == "win32" else "cymatix-rs"
+    built = [p for p in (REPO / "rust" / "target" / kind / name for kind in ("debug", "release")) if p.exists()]
+    return max(built, key=lambda p: p.stat().st_mtime, default=None)
+
+
+BINARY = _binary()
+pytestmark = pytest.mark.skipif(BINARY is None, reason="cymatix-rs is not built")
+ENGINES = ("python", "rust")
+
+
+# ── the server both programs talk to ──────────────────────────────────
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _answer(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length)
+        body = json.loads(raw) if raw else None
+        self.server.seen.append((self.command, self.path, body, self.headers.get("Authorization")))
+        status, reply = self.server.reply(self.command, self.path, body)
+        data = reply if isinstance(reply, bytes) else json.dumps(reply).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = _answer
+
+
+def _reply(method, path, body):
+    """Answers that exercise every way a reply is turned into a result."""
+    if path == "/sessions/register":
+        return 200, {"participant_id": "p-1", "heartbeat_interval_s": 0.2}
+    query = (body or {}).get("query")
+    if query == "refuse":
+        return 400, {"error": "no" * 400, "allowed": ["a" * 200, 5, *"bcdefghijklmnopqrstuv"], "detail": "secret"}
+    if query == "crash":
+        return 500, b"<html>" + b"x" * 900
+    if query == "flood":
+        return 502, b"y" * 9000
+    if query == "nonsense":
+        return 200, b"not json \xc3\xbc"
+    if query == "two":
+        return 200, [{"a": 1}, {"b": 2}]
+    if path == "/context":
+        return 200, [{"content": "straße 🚀 \u2028", "n": 1.5, "empty": {}, "none": None, "list": []}]
+    if path == "/health":
+        return 200, {"status": "ok", "genes": 3}
+    return 200, {"path": path, "ok": True}
+
+
+@contextmanager
+def recording(port: int = 0, reply=_reply):
+    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    server.daemon_threads = True
+    server.seen, server.reply = [], reply
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    server.url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# ── the two programs ──────────────────────────────────────────────────
+
+
+def _env(url: str, **more: str) -> dict:
+    keep = {k: v for k, v in os.environ.items()
+            if not k.startswith("CYMATIX_") and k not in ("VSCODE_PID", "CURSOR_TRACE_ID")}
+    return {**keep, "PYTHONPATH": str(REPO), "PYTHONUTF8": "1", "CYMATIX_MCP_URL": url,
+            "CYMATIX_MCP_HANDLE": "tester", **more}
+
+
+class Stdio:
+    """One MCP server, spoken to in raw JSON-RPC lines."""
+
+    def __init__(self, engine: str, url: str, **env: str) -> None:
+        command = ([sys.executable, "-m", "cymatix_context.mcp_server"] if engine == "python"
+                   else [str(BINARY), "mcp", "serve"])
+        self.process = subprocess.Popen(
+            command, cwd=REPO, env=_env(url, **env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        self.ids = 0
+        self.lines: list[bytes] = []
+
+    def __enter__(self):
+        hello = self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                        "clientInfo": {"name": "test", "version": "0"}})
+        assert hello["protocolVersion"] == "2025-06-18"
+        assert hello["serverInfo"]["name"] == "cymatix"
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return self
+
+    def _send(self, message: dict) -> None:
+        self.process.stdin.write(json.dumps(message).encode("utf-8") + b"\n")
+        self.process.stdin.flush()
+
+    def ask(self, method: str, params: dict | None = None) -> dict:
+        self.ids += 1
+        self._send({"jsonrpc": "2.0", "id": self.ids, "method": method, "params": params or {}})
+        line = self.process.stdout.readline()
+        assert line, "the server went away"
+        self.lines.append(line)
+        reply = json.loads(line)
+        assert reply["id"] == self.ids
+        return reply.get("result", reply)
+
+    def call(self, name: str, **arguments) -> dict:
+        return self.ask("tools/call", {"name": name, "arguments": arguments})
+
+    def __exit__(self, *exc):
+        self.process.stdin.close()
+        rest = self.process.stdout.read()
+        self.code = self.process.wait(20)
+        self.lines += rest.splitlines()
+        self.process.stdout.close()
+
+
+def both(work) -> tuple:
+    with ThreadPoolExecutor(2) as pool:
+        return tuple(pool.map(work, ENGINES))
+
+
+# ── stdio ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("full", ["", "1"])
+def test_the_tools_are_the_same(full):
+    def listed(engine):
+        with recording() as server, Stdio(engine, server.url, CYMATIX_MCP_FULL=full) as mcp:
+            return mcp.ask("tools/list")["tools"]
+
+    python, rust = both(listed)
+    python = [t for t in python if t["name"] not in GONE]
+    assert [t["name"] for t in rust] == [t["name"] for t in python]
+    for ours, theirs in zip(rust, python):
+        assert ours == theirs
+    assert len(rust) == (21 if full else 10)
+
+
+CALLS = [
+    ("cymatix_context", {"query": "straße"}),
+    ("cymatix_context", {"query": "q", "decoder_mode": "minimal", "model": "m", "caller_model_class": "frontier",
+                         "session_id": "mine", "retrieval_profile": "default"}),
+    ("cymatix_context", {"query": "q", "decoder_mode": "", "model": "", "session_id": "", "retrieval_profile": None}),
+    ("cymatix_context", {"query": "two"}),
+    ("cymatix_context", {"query": "refuse"}),
+    ("cymatix_context", {"query": "crash"}),
+    ("cymatix_context", {"query": "flood"}),
+    ("cymatix_context", {"query": "nonsense"}),
+    ("cymatix_document_query", {"query": "q", "model": "m"}),
+    ("cymatix_context_packet", {"query": "q"}),
+    ("cymatix_context_packet", {"query": "q", "task_type": "edit", "max_genes": "4", "retrieval_profile": "x"}),
+    ("cymatix_refresh_targets", {"query": "q", "max_genes": 3.0}),
+    ("cymatix_stats", {}),
+    ("cymatix_stats", {"unknown": 1}),
+    ("cymatix_resonance", {"query": "a b/c&d=é", "k": 3}),
+    ("cymatix_hitl_emit", {"pause_type": "other"}),
+    ("cymatix_hitl_emit", {"pause_type": "other", "task_context": "t", "resolved_without_operator": True,
+                           "tone_uncertainty": 1, "risk_keywords": ["a", "b"], "recoverability": "lost",
+                           "participant_id": "p", "party_id": "q"}),
+    ("cymatix_hitl_emit", {"pause_type": "other", "risk_keywords": '["a"]', "resolved_without_operator": "yes"}),
+    ("cymatix_hitl_recent", {}),
+    ("cymatix_hitl_recent", {"party_id": "a/b c", "pause_type": "x y", "since_ts": 5, "limit": 2}),
+    ("cymatix_sessions_list", {}),
+    ("cymatix_sessions_list", {"party_id": "p", "status": "", "workspace": "F:/a b"}),
+    ("cymatix_session_recent", {"handle": "ada l"}),
+    ("cymatix_session_recent", {"handle": "ada", "limit": 3, "party_id": "p", "since_ts": 1798000000.25}),
+    ("cymatix_health", {}),
+    ("cymatix_announce", {"model_id": "m"}),
+    ("cymatix_announce", {"model_id": "m", "ide_override": "vim"}),
+    ("cymatix_metrics_tokens", {}),
+    ("cymatix_gene_get", {"gene_id": "presence:é"}),
+    ("cymatix_document_get", {"document_id": "0123"}),
+    ("cymatix_splice_preview", {"query": "a/b c", "max_genes": 5}),
+    ("cymatix_document_preview", {"query": "a"}),
+    ("cymatix_fingerprint", {"query": "q"}),
+    ("cymatix_document_fingerprint", {"query": "q", "max_results": 4, "profile": "fast"}),
+    ("nope", {}),
+]
+
+
+@pytest.mark.parametrize("env", [
+    {},
+    {"CYMATIX_PARTY_ID": " Lab-1 ", "CYMATIX_AGENT": "codex", "CYMATIX_API_TOKEN": "t0ken",
+     "CYMATIX_CALLER_MODEL_CLASS": "small_moe"},
+    {"CYMATIX_DEVICE": "cpu", "CYMATIX_PARTY": "third"},
+], ids=["plain", "named", "hardware"])
+def test_every_tool_sends_and_returns_the_same(env):
+    def run(engine):
+        with recording() as server, Stdio(engine, server.url, CYMATIX_MCP_FULL="1", **env) as mcp:
+            results = []
+            for name, arguments in CALLS:
+                before = len(server.seen)
+                result = mcp.call(name, **arguments)
+                sent = [s for s in server.seen[before:] if "heartbeat" not in s[1] and "register" not in s[1]]
+                results.append((name, arguments, sent, result))
+            return results
+
+    python, rust = both(run)
+    assert len({name for name, *_ in CALLS}) == 21 - len(LATER) + 1
+    for ours, theirs in zip(rust, python):
+        assert ours == theirs
+
+
+@pytest.mark.parametrize("name,arguments,problem", [
+    ("cymatix_context", {}, "query\n  Field required"),
+    ("cymatix_context", {"query": 5}, "query\n  Input should be a valid string"),
+    ("cymatix_context_packet", {"query": "q", "max_genes": "many"}, "max_genes\n  Input should be a valid integer"),
+    ("cymatix_context_packet", {"query": "q", "max_genes": 1.5}, "max_genes\n  Input should be a valid integer"),
+    ("cymatix_hitl_recent", {"since_ts": "soon"}, "since_ts\n  Input should be a valid number"),
+    ("cymatix_hitl_emit", {"pause_type": "x", "resolved_without_operator": "perhaps"},
+     "resolved_without_operator\n  Input should be a valid boolean"),
+    ("cymatix_hitl_emit", {"pause_type": "x", "risk_keywords": 3}, "risk_keywords\n  Input should be a valid list"),
+])
+def test_wrong_arguments_are_explained_alike(name, arguments, problem):
+    def run(engine):
+        with recording() as server, Stdio(engine, server.url, CYMATIX_MCP_FULL="1") as mcp:
+            return mcp.call(name, **arguments)
+
+    for result in both(run):
+        text = result["content"][0]["text"]
+        assert result["isError"] is True
+        assert text.startswith(f"Error executing tool {name}: 1 validation error for {name}Arguments\n")
+        assert problem in text
+
+
+def test_what_rust_cannot_do_yet_says_so():
+    with recording() as server, Stdio("rust", server.url, CYMATIX_MCP_FULL="1") as mcp:
+        for name, arguments in (("cymatix_ingest", {"content": "x"}), ("cymatix_swap_db", {"path": "x"})):
+            result = mcp.call(name, **arguments)
+            assert result["isError"] is True
+            assert "Use the stable lane." in result["content"][0]["text"]
+        assert not [s for s in server.seen if s[1] in ("/ingest", "/admin/swap-db")]
+
+
+def test_the_program_registers_and_stays_registered():
+    def run(engine):
+        with recording() as server, Stdio(engine, server.url, CYMATIX_MCP_HOST="cursor", CYMATIX_AGENT_KIND="k"):
+            deadline = time.monotonic() + 20
+            while sum("heartbeat" in s[1] for s in server.seen) < 2 and time.monotonic() < deadline:
+                time.sleep(0.02)
+        paths = [s[1] for s in server.seen]
+        assert paths.count("/sessions/register") == 1
+        assert paths.count("/sessions/p-1/heartbeat") >= 2
+        body = next(s[2] for s in server.seen if s[1] == "/sessions/register")
+        assert body.pop("pid") > 0
+        return body
+
+    python, rust = both(run)
+    assert rust == python
+    assert rust["ide_detection_via"] == "explicit:CYMATIX_MCP_HOST"
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_nothing_but_protocol_on_stdout(engine):
+    with recording() as server, Stdio(engine, server.url, CYMATIX_MCP_LOG_LEVEL="DEBUG", RUST_LOG="debug") as mcp:
+        mcp.call("cymatix_context", query="crash")
+        mcp.ask("no/such/method")
+    assert mcp.code == 0
+    assert len(mcp.lines) >= 3
+    assert all(json.loads(line)["jsonrpc"] == "2.0" for line in mcp.lines)
+
+
+def test_works_again_after_the_server_restarts():
+    port = free_port()
+    with Stdio("rust", f"http://127.0.0.1:{port}") as mcp:
+        result = mcp.call("cymatix_health")["structuredContent"]["result"]
+        assert result["availability"] == "unavailable"
+        assert result["server"]["_error"] == "cymatix unreachable"
+        for _ in range(2):
+            with recording(port):
+                result = mcp.call("cymatix_health")["structuredContent"]["result"]
+                assert result["availability"] == "available"
+
+
+def test_a_slow_server_is_an_error_not_a_hang():
+    release = threading.Event()
+
+    def reply(method, path, body):
+        if path == "/context":
+            release.wait(30)
+        return _reply(method, path, body)
+
+    def run(engine):
+        with recording(reply=reply) as server, Stdio(engine, server.url, CYMATIX_MCP_TIMEOUT="0.5") as mcp:
+            started = time.monotonic()
+            result = mcp.call("cymatix_context", query="q")
+            assert time.monotonic() - started < 15
+            return result
+
+    try:
+        python, rust = both(run)
+    finally:
+        release.set()
+    assert python["isError"] and rust == python
+
+
+# ── HTTP ──────────────────────────────────────────────────────────────
+
+
+class Http:
+    def __init__(self, engine: str, server, tmp_path: Path, profile: str = "lean", **env: str) -> None:
+        self.port = free_port()
+        options = ["mcp", "serve", "--http", "--port", str(self.port), "--profile", profile]
+        if engine == "python":
+            # This program finds the server in the settings, by its lane.
+            config = tmp_path / f"{engine}-{self.port}.toml"
+            config.write_text(f"[server]\nport = {server.server_address[1]}\n", encoding="utf-8")
+            env["CYMATIX_CONFIG"] = str(config)
+            command = [sys.executable, "-m", "cymatix_context.cli", *options]
+        else:
+            command = [str(BINARY), *options]
+        self.process = subprocess.Popen(command, cwd=REPO, env=_env(server.url, **env), stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+
+    def __enter__(self):
+        deadline = time.monotonic() + 40
+        while True:
+            assert self.process.poll() is None, "the server went away"
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
+                return self
+            except OSError:
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        self.process.terminate()
+        self.process.wait(20)
+
+    def post(self, method: str, params: dict | None = None, **headers: str):
+        """Status and body."""
+        message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/mcp", data=json.dumps(message).encode("utf-8"),
+            headers={"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+                     **{k.replace("_", "-"): v for k, v in headers.items()}})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=30) as reply:
+                assert reply.headers["Content-Type"].startswith("application/json")
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return exc.code, exc.read()
+
+    def call(self, name: str, arguments: dict, **headers: str) -> dict:
+        status, body = self.post("tools/call", {"name": name, "arguments": arguments}, **headers)
+        assert status == 200, body
+        return body["result"]
+
+
+@pytest.mark.parametrize("profile", ["lean", "full", "remote-read"])
+def test_http_offers_the_tools_of_its_profile(profile, tmp_path):
+    def listed(engine):
+        # What the profile says goes before the environment.
+        with recording() as server, Http(engine, server, tmp_path, profile, CYMATIX_MCP_FULL="1") as mcp:
+            refused = mcp.call("cymatix_swap_db", {"path": "x"}) if profile != "full" else None
+            assert "/admin/swap-db" not in [s[1] for s in server.seen]
+            return mcp.post("tools/list")[1]["result"]["tools"], refused
+
+    (python, no_python), (rust, no_rust) = both(listed)
+    assert rust == [t for t in python if t["name"] not in GONE]
+    assert no_rust == no_python
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_http_identity_and_sessions(engine, tmp_path):
+    with recording() as server, Http(engine, server, tmp_path, CYMATIX_AGENT="env-agent") as mcp:
+        def sent(arguments=None, tool="cymatix_context", **headers):
+            before = len(server.seen)
+            mcp.call(tool, {"query": "q", **(arguments or {})}, **headers)
+            return next(s[2] for s in server.seen[before:] if s[1] == "/context")
+
+        plain = sent()
+        assert plain["agent"] == "env-agent"
+        for body in (plain, sent({"session_id": "conv-1"}), sent({"session_id": "x"}, "cymatix_document_query")):
+            assert body["ignore_delivered"] is True and "session_id" not in body
+        named = sent(X_Cymatix_Agent="  agent-x  ", X_Cymatix_Party="Lab@Home")
+        assert (named["agent"], named["party_id"]) == ("agent-x", "lab@home")
+        odd = sent(X_Cymatix_Agent="a b", X_Cymatix_Party="p" * 65)
+        assert odd["agent"] == "env-agent" and "party_id" not in odd
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_two_callers_do_not_mix_identity(engine, tmp_path):
+    with recording() as server, Http(engine, server, tmp_path) as mcp, ThreadPoolExecutor(16) as pool:
+        def one(n):
+            mcp.call("cymatix_context", {"query": f"q{n}"}, X_Cymatix_Party=f"party-{n % 2}", X_Cymatix_Agent=f"a{n}")
+
+        list(pool.map(one, range(100)))
+        bodies = [s[2] for s in server.seen if s[1] == "/context"]
+    assert len(bodies) == 100
+    for body in bodies:
+        n = int(body["query"][1:])
+        assert (body["party_id"], body["agent"]) == (f"party-{n % 2}", f"a{n}")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_foreign_page_is_refused(engine, tmp_path):
+    with recording() as server, Http(engine, server, tmp_path) as mcp:
+        call = {"name": "cymatix_health", "arguments": {}}
+        assert mcp.post("tools/call", call, Host="evil.example:11441")[0] == 421
+        assert mcp.post("tools/call", call, Origin="http://evil.example")[0] == 403
+        assert "/health" not in [s[1] for s in server.seen]
+        assert mcp.post("tools/call", call, Origin="http://localhost:3000", Host="localhost:1")[0] == 200
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_the_token_is_asked_for(engine, tmp_path):
+    with recording() as server, Http(engine, server, tmp_path, CYMATIX_MCP_HTTP_TOKEN=" s3cret ") as mcp:
+        statuses = [mcp.post("tools/list", **headers)[0] for headers in (
+            {}, {"Authorization": "Bearer wrong"}, {"Authorization": "Basic s3cret"},
+            {"Authorization": "bearer s3cret"})]
+    assert statuses == [401, 401, 401, 200]
+
+
+@pytest.mark.parametrize("options,env,problem", [
+    (["--http", "--host", "0.0.0.0"], {}, "loopback"),
+    (["--http"], {"CYMATIX_MCP_FORWARD_AUTH": "1"}, "CYMATIX_MCP_FORWARD_AUTH"),
+    (["--http"], {"CYMATIX_MCP_ALLOWED_HOSTS": "a.example"}, "CYMATIX_MCP_ALLOWED_HOSTS"),
+    ([], {"CYMATIX_CALLER_MODEL_CLASS": "huge"}, "CYMATIX_CALLER_MODEL_CLASS"),
+    ([], {"CYMATIX_MCP_TIMEOUT": "soon"}, "CYMATIX_MCP_TIMEOUT"),
+])
+def test_what_is_not_supported_stops_the_start(options, env, problem):
+    done = subprocess.run([str(BINARY), "mcp", "serve", *options], env=_env("http://127.0.0.1:9", **env),
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                          creationflags=NO_WINDOW)
+    assert done.returncode != 0
+    assert problem in done.stderr
+    assert done.stdout == ""
+
+
+def test_the_official_client_works_with_it(tmp_path):
+    import anyio
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from mcp.client.streamable_http import streamable_http_client
+
+    async def use(streams):
+        async with ClientSession(streams[0], streams[1]) as session:
+            await session.initialize()
+            tools = (await session.list_tools()).tools
+            result = await session.call_tool("cymatix_health", {})
+            return len(tools), result.structured_content["result"]["availability"]
+
+    with recording() as server, Http("rust", server, tmp_path) as http:
+        async def over_stdio():
+            command = StdioServerParameters(command=str(BINARY), args=["mcp", "serve"], env=_env(server.url))
+            async with stdio_client(command) as streams:
+                return await use(streams)
+
+        async def over_http():
+            async with streamable_http_client(f"http://127.0.0.1:{http.port}/mcp") as streams:
+                return await use(streams)
+
+        assert anyio.run(over_stdio) == (10, "available")
+        assert anyio.run(over_http) == (10, "available")

@@ -25,7 +25,8 @@ use crate::know::{
 };
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
 use crate::packet::{build_packet, PacketRequest};
-use crate::pytext::{self, char_prefix, fmt_fixed, round_to};
+use crate::party;
+use crate::pytext::{self, fmt_fixed, round_to};
 use crate::registry;
 use crate::signals::{is_true, py_int as whole, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
@@ -590,7 +591,7 @@ impl Engine {
 
     /// The same for a name from an address.
     fn party_named(&self, name: Option<&str>) -> Option<String> {
-        let named = name.and_then(|name| identity(&name.into()));
+        let named = name.and_then(party::name);
         named.or_else(|| self.local_party.clone())
     }
 
@@ -1046,9 +1047,7 @@ fn task_type(fields: &Fields) -> String {
 
 /// `_normalize_identity_token`
 fn identity(value: &Value) -> Option<String> {
-    let name = is_true(value).then(|| py_str(value))?;
-    let name = pytext::lower(pytext::strip(&name));
-    Some(char_prefix(&name, 64).to_string()).filter(|n| !n.is_empty())
+    party::name(&is_true(value).then(|| py_str(value))?)
 }
 
 /// The session a request names. Anything but a text that says something is
@@ -1073,22 +1072,10 @@ fn asked_dump(fields: &Fields) -> Option<StageDump> {
 /// which is also what documents added without a party get.
 fn local_party(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let configured = &config.session.default_party_id;
-    let named = identity(&json!(configured)).filter(|p| p != "default");
-    let from_env = || {
-        // CYMATIX_DEVICE can also pick the hardware; that is no party.
-        const HARDWARE: [&str; 5] = ["auto", "cuda", "rocm", "mps", "cpu"];
-        ["CYMATIX_PARTY_ID", "CYMATIX_DEVICE", "CYMATIX_PARTY"]
-            .into_iter()
-            .find_map(|name| {
-                let party = identity(&env(name)?.into())?;
-                let is_pin = name == "CYMATIX_DEVICE" && HARDWARE.contains(&party.as_str());
-                (!is_pin).then_some(party)
-            })
-    };
-    let host = || identity(&gethostname::gethostname().to_string_lossy().into());
+    let named = party::name(configured).filter(|p| p != "default");
     named
-        .or_else(from_env)
-        .or_else(host)
+        .or_else(|| party::from_env(env))
+        .or_else(party::host)
         .or_else(|| Some(configured.clone()).filter(|p| !p.is_empty()))
 }
 

@@ -3,6 +3,7 @@
 //!
 //! There is no sign-in yet, so it only serves this computer.
 
+pub mod mcp;
 mod plugins;
 mod proxy;
 mod routes;

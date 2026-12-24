@@ -1,6 +1,6 @@
 //! What each address answers: one file per group, and here what they share.
 
-mod about;
+pub(crate) mod about;
 mod context;
 mod inspect;
 mod params;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, Request};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -77,31 +77,39 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
 /// page may post without reading the reply, which is enough to write to the
 /// store; the browser then says which page it was.
 async fn only_this_computer(request: Request, next: Next) -> Response {
-    let is_local = |value: &HeaderValue| {
-        let host = value.to_str().unwrap_or_default();
-        let name = match host.rsplit_once(':') {
-            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
-            _ => host,
-        };
-        let name = name.trim_start_matches('[').trim_end_matches(']');
-        loopback(&name.to_ascii_lowercase()).is_ok()
-    };
-    let headers = request.headers();
-    if !headers.get(header::HOST).is_none_or(is_local) {
+    if !names_this_computer(request.headers()) {
         return error(StatusCode::BAD_REQUEST, "Invalid host header");
     }
+    if !is_from_a_local_page(request.headers()) {
+        return error(StatusCode::FORBIDDEN, "Invalid origin");
+    }
+    next.run(request).await
+}
+
+fn is_local(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    loopback(&name.to_ascii_lowercase()).is_ok()
+}
+
+pub(crate) fn names_this_computer(headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST);
+    host.is_none_or(|host| host.to_str().is_ok_and(is_local))
+}
+
+/// Or from no page at all.
+pub(crate) fn is_from_a_local_page(headers: &HeaderMap) -> bool {
     let is_local_page = |origin: &HeaderValue| {
         let origin = origin.to_str().unwrap_or_default();
         let host = origin
             .strip_prefix("http://")
             .or_else(|| origin.strip_prefix("https://"));
-        host.and_then(|host| HeaderValue::from_str(host).ok())
-            .is_some_and(|host| is_local(&host))
+        host.is_some_and(is_local)
     };
-    if !headers.get(header::ORIGIN).is_none_or(is_local_page) {
-        return error(StatusCode::FORBIDDEN, "Invalid origin");
-    }
-    next.run(request).await
+    headers.get(header::ORIGIN).is_none_or(is_local_page)
 }
 
 // -- Answers -----------------------------------------------------------------

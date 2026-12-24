@@ -21,6 +21,7 @@ pub mod inspect;
 pub mod know;
 pub mod learning;
 pub mod packet;
+pub mod party;
 pub mod paths;
 pub mod pyrandom;
 pub mod pytext;

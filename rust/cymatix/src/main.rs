@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use cymatix_server::{Options, Server, ServerError};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use cymatix_server::{mcp, Options, Server, ServerError};
 
 /// The Rust version of Cymatix (in development; use the Python `cymatix`).
 #[derive(Parser)]
@@ -33,11 +33,47 @@ enum Command {
         #[arg(long)]
         read_only: bool,
     },
+    /// Offer Cymatix to chat programs as tools.
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCommand {
+    /// Speak the Model Context Protocol over stdin and stdout, or over HTTP.
+    Serve(McpServe),
+}
+
+#[derive(Args)]
+struct McpServe {
+    /// The Cymatix server [default: CYMATIX_MCP_URL, else http://127.0.0.1:11437]
+    #[arg(long)]
+    url: Option<String>,
+    /// Listen on HTTP instead of stdin
+    #[arg(long)]
+    http: bool,
+    /// A loopback address
+    #[arg(long, default_value = "127.0.0.1", requires = "http")]
+    host: String,
+    #[arg(long, default_value_t = 11441, requires = "http")]
+    port: u16,
+    /// The tools to offer [default: lean, or full if CYMATIX_MCP_FULL is set]
+    #[arg(long, value_enum)]
+    profile: Option<Profile>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Profile {
+    /// What an agent needs in every session
+    Lean,
+    Full,
+    /// Only reading
+    RemoteRead,
 }
 
 fn main() -> ExitCode {
-    let filter = env_logger::Env::default().default_filter_or("warn");
-    env_logger::Builder::from_env(filter).init();
     let done = match Cli::parse().command {
         Command::Serve {
             config,
@@ -45,13 +81,19 @@ fn main() -> ExitCode {
             host,
             port,
             read_only,
-        } => serve(&Options {
-            config,
-            store,
-            host,
-            port,
-            read_only,
-        }),
+        } => {
+            log_from("warn");
+            serve(&Options {
+                config,
+                store,
+                host,
+                port,
+                read_only,
+            })
+        }
+        Command::Mcp {
+            command: McpCommand::Serve(options),
+        } => serve_mcp(options),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -62,13 +104,46 @@ fn main() -> ExitCode {
     }
 }
 
+/// Logs go to stderr, from this level on unless `RUST_LOG` says otherwise.
+fn log_from(level: &str) {
+    let filter = env_logger::Env::default().default_filter_or(level);
+    env_logger::Builder::from_env(filter).init();
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+async fn interrupted() {
+    if let Err(e) = tokio::signal::ctrl_c().await {
+        log::warn!("Ctrl+C will not stop this server: {e}");
+        std::future::pending::<()>().await;
+    }
+}
+
 fn serve(options: &Options) -> Result<(), ServerError> {
-    let server = Server::open(options, &|name| std::env::var(name).ok())?;
+    let server = Server::open(options, &env)?;
     eprintln!("cymatix-rs listens on http://{}", server.address());
-    server.run(async {
-        if let Err(e) = tokio::signal::ctrl_c().await {
-            log::warn!("Ctrl+C will not stop this server: {e}");
-            std::future::pending::<()>().await;
-        }
-    })
+    server.run(interrupted())
+}
+
+fn serve_mcp(options: McpServe) -> Result<(), ServerError> {
+    let level = env("CYMATIX_MCP_LOG_LEVEL").unwrap_or_default();
+    // Python's names for the levels.
+    log_from(match level.trim().to_ascii_uppercase().as_str() {
+        "DEBUG" => "debug",
+        "WARNING" | "WARN" => "warn",
+        "ERROR" | "CRITICAL" => "error",
+        _ => "info",
+    });
+    let options = mcp::Options {
+        url: options.url,
+        http: options.http.then_some((options.host, options.port)),
+        profile: options.profile.map(|profile| match profile {
+            Profile::Lean => mcp::Profile::Lean,
+            Profile::Full => mcp::Profile::Full,
+            Profile::RemoteRead => mcp::Profile::RemoteRead,
+        }),
+    };
+    mcp::serve(&options, &env, interrupted())
 }
