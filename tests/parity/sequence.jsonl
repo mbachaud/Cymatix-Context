@@ -63,6 +63,10 @@
 {"at": 9204, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "party_id": "party-a", "messages": [{"role": "user", "content": "refuse this [status 429]"}]}}
 {"at": 9205, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "messages": [{"role": "system", "content": "nobody asks"}]}}
 {"at": 9206, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "messages": []}}
+{"at": 9207, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "stream": true, "messages": [{"role": "user", "content": "refuse the stream [status 404]"}]}}
+{"at": 9208, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "QWEN3:4b-instruct", "temperature": 0.7, "messages": [{"role": "user", "content": "/no_think which port does the server use?"}], "caller_model_class": "frontier"}}
+{"at": 9208.5, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "stub-large", "messages": [{"role": "user", "content": "first"}, {"role": "system", "content": "  "}, {"role": "system", "content": "Second prompt."}, {"role": "user", "content": "walkchain resonance path"}, {"role": "assistant", "content": "calling a tool"}], "caller_model_class": "small_moe", "tools": [{"type": "function"}]}}
+{"at": 9209, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "stub-large", "caller_model_class": "huge", "messages": [{"role": "user", "content": "zzzz-no-match"}]}}
 {"at": 9210, "method": "POST", "path": "/context", "body": {"query": "zebrafish budget", "party_id": "party-a", "session_id": "chat-a"}}
 {"at": 9211, "method": "POST", "path": "/context", "body": {"query": "zebrafish budget", "party_id": "party-b", "session_id": "chat-b"}}
 {"at": 9212, "method": "POST", "path": "/context", "body": {"query": "compiler inline loop", "session_id": "chat-3"}}

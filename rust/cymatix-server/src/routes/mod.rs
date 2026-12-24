@@ -23,10 +23,10 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 use tokio::task::JoinError;
 
-use crate::{loopback, Shared};
+use crate::{loopback, proxy, Shared};
 
-type Fields = Map<String, Value>;
-type Body = Result<Bytes, BytesRejection>;
+pub(crate) type Fields = Map<String, Value>;
+pub(crate) type Body = Result<Bytes, BytesRejection>;
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
     let limit = match shared.engine.config().server.max_request_bytes {
@@ -47,6 +47,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/stats", get(inspect::stats))
         .route("/health/history", get(inspect::health_history))
         .route("/metrics/tokens", get(inspect::tokens))
+        .route("/v1/chat/completions", post(proxy::chat))
         .route("/session/{id}/manifest", get(sessions::manifest))
         .route("/sessions", get(sessions::list))
         .route("/sessions/register", post(sessions::register))
@@ -101,18 +102,18 @@ async fn only_this_computer(request: Request, next: Next) -> Response {
 
 // -- Answers -----------------------------------------------------------------
 
-fn detail(status: StatusCode, text: &str) -> Response {
+pub(crate) fn detail(status: StatusCode, text: &str) -> Response {
     (status, Json(json!({ "detail": text }))).into_response()
 }
 
-fn error(status: StatusCode, text: &str) -> Response {
+pub(crate) fn error(status: StatusCode, text: &str) -> Response {
     (status, Json(json!({ "error": text }))).into_response()
 }
 
 /// How many requests of each kind are worked on at once; the rest wait. A
 /// health check never waits for questions or for a long count.
 pub(crate) struct Seats {
-    questions: Arc<Semaphore>,
+    pub questions: Arc<Semaphore>,
     stats: Arc<Semaphore>,
     health: Arc<Semaphore>,
 }
@@ -132,7 +133,7 @@ impl Seats {
 
 /// Runs `work` on a thread of its own once there is a seat. Work that has
 /// begun is finished, and keeps its seat, even when nobody waits any more.
-async fn seated<T: Send + 'static>(
+pub(crate) async fn seated<T: Send + 'static>(
     seat: &Arc<Semaphore>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, JoinError> {
@@ -183,7 +184,7 @@ async fn answer_from(
 
 /// The fields of a JSON body, or the answer that refuses it.
 #[allow(clippy::result_large_err)]
-fn fields_of(body: Body) -> Result<Fields, Response> {
+pub(crate) fn fields_of(body: Body) -> Result<Fields, Response> {
     let body = match body {
         Ok(body) => body,
         Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {

@@ -4,6 +4,7 @@
 //! There is no sign-in yet, so it only serves this computer.
 
 mod plugins;
+mod proxy;
 mod routes;
 pub mod tokens;
 
@@ -17,6 +18,7 @@ use cymatix_core::clock;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
 
+use proxy::Upstream;
 use routes::Seats;
 use tokens::TokenCounter;
 
@@ -52,6 +54,9 @@ impl std::error::Error for ServerError {}
 pub(crate) struct Shared {
     pub engine: Engine,
     pub tokens: TokenCounter,
+    pub upstream: Upstream,
+    /// Chats are saved.
+    pub learns: bool,
     pub seats: Seats,
     /// `CYMATIX_STAGE_DUMP=1`: requests may ask for the retrieval stages.
     pub may_dump: bool,
@@ -96,6 +101,7 @@ impl Server {
             true => Access::ReadOnly,
             false => Access::ReadWrite,
         };
+        let upstream = Upstream::new(&config).map_err(|e| failed(&e))?;
         let engine = Engine::open(&store, config, access, clock, env).map_err(|e| failed(&e))?;
 
         let address = SocketAddr::new(host, options.port);
@@ -107,6 +113,11 @@ impl Server {
             listener,
             shared: Arc::new(Shared {
                 engine,
+                upstream,
+                learns: !env("CYMATIX_DISABLE_LEARN").is_some_and(|v| {
+                    let v = v.trim().to_lowercase();
+                    ["1", "true", "yes", "on"].contains(&v.as_str())
+                }),
                 tokens: TokenCounter::open(
                     &store.with_file_name("metrics.json"),
                     !options.read_only,

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cymatix_core::signals::py_int;
 use serde_json::{json, Value};
 
 /// The file is written at most this often, and at the end.
@@ -110,6 +111,20 @@ impl TokenCounter {
         state.lifetime.add(prompt, completion, estimated);
         if now() - state.persisted_at >= PERSIST_INTERVAL_S {
             self.persist(&mut state);
+        }
+    }
+
+    /// Adds the counts a model server sent. `false` when there are none in it.
+    pub fn add_usage(&self, usage: &Value) -> bool {
+        let count = |name: &str| usage.get(name).map_or(Some(0), py_int);
+        let counts = (count("prompt_tokens"), count("completion_tokens"));
+        match counts {
+            _ if !usage.is_object() => false,
+            (None, _) | (_, None) | (Some(0), Some(0)) => false,
+            (Some(prompt), Some(completion)) => {
+                self.add(prompt, completion, false);
+                true
+            }
         }
     }
 

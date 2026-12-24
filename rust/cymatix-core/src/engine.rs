@@ -27,7 +27,7 @@ use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWri
 use crate::packet::{build_packet, PacketRequest};
 use crate::pytext::{self, char_prefix, fmt_fixed, round_to};
 use crate::registry;
-use crate::signals::{is_true, py_str};
+use crate::signals::{is_true, py_int as whole, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
 use crate::tcm::Sessions;
 use crate::upsert::{upsert, Gate, GateRules, NewDocument};
@@ -74,6 +74,21 @@ pub struct Answer {
 }
 
 type Fields = Map<String, Value>;
+
+/// Context for a chat.
+pub struct ChatContext {
+    pub text: String,
+    /// How the model should read it.
+    pub prompt: String,
+    /// It is arranged for a small model.
+    pub has_slate: bool,
+    /// Too few documents to stand in for what was said before.
+    pub is_new_store: bool,
+    /// Whose chat it is.
+    pub party: Option<String>,
+}
+
+const CALLER_CLASSES: [&str; 3] = ["generic", "small_moe", "frontier"];
 
 /// Whether an engine may write to its store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -589,6 +604,52 @@ impl Engine {
         }
     }
 
+    /// Context for a chat that goes on to the model `model`. An unknown
+    /// `class` of model counts as none.
+    pub fn context_window(
+        &self,
+        query: &str,
+        model: &str,
+        class: Option<&Value>,
+        party: Option<&Value>,
+    ) -> Result<ChatContext, EngineError> {
+        let class = class.map(py_str).unwrap_or_default();
+        let class = CALLER_CLASSES.into_iter().find(|c| *c == class);
+        let party = party.and_then(identity);
+        let party = party.or_else(|| self.local_party.clone());
+        let request = WindowRequest {
+            query,
+            party: party.as_deref(),
+            caller_class: class.unwrap_or("generic"),
+            model: Some(model).filter(|m| !m.is_empty()),
+            learns: self.writer.is_some(),
+            ..WindowRequest::default()
+        };
+        let reader = self.store.reader()?;
+        let now = self.clock.now();
+        let mut window = build_window(&reader, &request, &self.config, now, None)?;
+        let (used, weights) = match window.lesson.take() {
+            Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
+            None => (None, Vec::new()),
+        };
+        self.record(TailWrites {
+            deliveries: None,
+            now,
+            query: query.to_string(),
+            used,
+            weights,
+            health: window.delivery.is_some().then_some(window.health),
+            label: None,
+        });
+        Ok(ChatContext {
+            text: window.text,
+            prompt: window.decoder_prompt,
+            has_slate: window.has_slate,
+            is_new_store: reader.corpus_size()? < self.config.genome.cold_start_threshold,
+            party,
+        })
+    }
+
     fn context_body(
         &self,
         fields: &Fields,
@@ -633,14 +694,13 @@ impl Engine {
             return Ok((packet.into(), packet_id));
         }
 
-        let classes = ["generic", "small_moe", "frontier"];
         let caller_class = match fields.get("caller_model_class") {
             None | Some(Value::Null) => "generic",
             Some(asked) => {
                 let asked = py_str(asked);
-                let known = classes.into_iter().find(|c| *c == asked);
-                known
-                    .ok_or_else(|| Refusal::with_allowed("Invalid caller_model_class", &classes))?
+                let known = CALLER_CLASSES.into_iter().find(|c| *c == asked);
+                let problem = "Invalid caller_model_class";
+                known.ok_or_else(|| Refusal::with_allowed(problem, &CALLER_CLASSES))?
             }
         };
         let session = session(fields);
@@ -826,17 +886,6 @@ fn is_read_only(fields: &Fields) -> bool {
     match fields.get("read_only") {
         None | Some(Value::Null) => flag(fields, "clean"),
         Some(asked) => is_true(asked),
-    }
-}
-
-/// `int(value)`; `None` where Python raises. Beyond 64 bits it stays at the
-/// end of the range, and every caller has a smaller limit.
-fn whole(value: &Value) -> Option<i64> {
-    match value {
-        Value::Bool(b) => Some(i64::from(*b)),
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|x| x as i64)),
-        Value::String(s) => pytext::parse_int(s),
-        _ => None,
     }
 }
 
