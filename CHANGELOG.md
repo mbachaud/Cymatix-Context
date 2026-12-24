@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A chat client sees why its stream failed.** When the model server refused a
+  streaming chat or could not be reached, `/v1/chat/completions` answered
+  `200 OK` with an empty stream that broke off. It now passes on the model
+  server's status, and answers 502 when the server is missing, too slow or
+  hangs up. Chats without streaming also get 502 there instead of 500. A
+  character such as U+2028 inside a streamed reply no longer splits its line.
 - **One damaged document no longer fails the whole answer.** When a stored
   document's metadata could not be read, `/context` and proxied chats that
   retrieved it answered with a server error and left the store's write

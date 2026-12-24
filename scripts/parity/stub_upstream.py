@@ -21,7 +21,7 @@ WORDS = ["The ", "answer ", "for ", "“", "”", " is ", "forty-two", " – na�
 
 
 def reply_words(question: str) -> List[str]:
-    short = " ".join(question.split())[:80]
+    short = re.sub(r"[ \t\r\n]+", " ", question).strip(" ")[:80]
     return [*WORDS[:4], short, *WORDS[4:]]
 
 
