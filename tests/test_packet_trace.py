@@ -282,6 +282,18 @@ def test_traces_of_earlier_versions_become_private(tmp_path, open_umask):
 
 
 @posix_only
+def test_a_full_journal_of_an_earlier_version_becomes_private(tmp_path, open_umask):
+    """It is renamed before anything is written to it."""
+    (tmp_path / "packets.jsonl").write_text("{}\n" * 100, encoding="utf-8")
+    w = tr.TraceWriter(tmp_path, hash_chain=False, rotate_bytes=100)
+    w.submit({"packet_id": "p"})
+    w.close()
+    files = sorted(tmp_path.glob("packets*.jsonl"))
+    assert len(files) == 2
+    assert [_mode(p) for p in files] == [0o600, 0o600]
+
+
+@posix_only
 @pytest.mark.parametrize("kind", ["symlink_to", "hardlink_to"])
 def test_a_planted_link_is_not_followed(tmp_path, open_umask, kind):
     """Others may be able to write to the folder ``[trace] path`` names."""

@@ -598,12 +598,8 @@ fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
 /// Takes other accounts' access to files that earlier versions wrote.
 #[cfg(unix)]
 fn close_old_files(folder: &Path) {
-    let live = folder.join(FILE);
+    // The current one too: if it is full, it is renamed before it is written to.
     for path in files_newest_first(folder) {
-        // The one that is written to is checked at every write.
-        if path == live {
-            continue;
-        }
         if let Err(e) = open_private(&path, owner_only().read(true)) {
             log::warn!("other accounts may be able to read {}: {e}", path.display());
         }
@@ -873,6 +869,21 @@ mod tests {
             // folder that was there.
             assert_eq!(files.map(|file| mode(&file)), [0o600, 0o600, 0o644]);
             assert_eq!(mode(&folder), 0o755);
+            fs::remove_dir_all(folder).unwrap();
+        }
+
+        /// It is renamed before anything is written to it.
+        #[test]
+        fn a_full_journal_of_an_earlier_version_becomes_private() {
+            let folder = open_folder("full");
+            let live = folder.join(FILE);
+            fs::write(&live, "{}\n".repeat(100)).unwrap();
+            fs::set_permissions(&live, fs::Permissions::from_mode(0o644)).unwrap();
+            let mut journal = journal(&folder, 100);
+            journal.write(object(json!({}))).unwrap();
+            let files = files_newest_first(&folder);
+            assert_eq!(files.len(), 2);
+            assert!(files.iter().all(|file| mode(file) == 0o600));
             fs::remove_dir_all(folder).unwrap();
         }
 
