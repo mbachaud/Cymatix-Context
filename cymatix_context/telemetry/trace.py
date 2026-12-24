@@ -153,6 +153,37 @@ def resolve_trace_settings(config: Any = None) -> Dict[str, Any]:
     }
 
 
+# -- files --------------------------------------------------------------
+#
+# Traces tell who asked for what, and at level ``full`` hold questions and
+# texts, so on POSIX only their owner may read them. On Windows they inherit
+# the permissions of the folder they are in.
+
+
+def _make_folder(folder: Path) -> None:
+    """Make the trace folder. One that exists keeps its permissions: it may be
+    shared with other programs."""
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700 if os.name == "posix" else 0o777, exist_ok=True)
+
+
+def _owner_only(path: str, flags: int) -> int:
+    """An ``opener`` that makes a new file readable by its owner alone."""
+    return os.open(path, flags, 0o600)
+
+
+def _close_old_files(folder: Path) -> None:
+    """Take other accounts' access to files that earlier versions wrote."""
+    if os.name != "posix":
+        return
+    for path in [folder / PACKETS_FILE, *folder.glob("packets-*.jsonl")]:
+        try:
+            if path.is_file() and path.stat().st_mode & 0o077:
+                path.chmod(0o600)
+        except OSError:
+            log.warning("other accounts may be able to read %s", path, exc_info=True)
+
+
 # -- keyed hashing ------------------------------------------------------
 
 
@@ -169,7 +200,7 @@ class KeyedHasher:
             if self._key is not None:
                 return self._key
             path = self._dir / KEY_FILE
-            self._dir.mkdir(parents=True, exist_ok=True)
+            _make_folder(self._dir)
             try:
                 fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "wb") as fh:
@@ -334,6 +365,7 @@ class TraceWriter:
         self._chain = hash_chain
         self._rotate = max(1, int(rotate_bytes))
         self._prev: Optional[str] = None
+        self._closed_old_files = False
         self._q: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue(maxsize=_QUEUE_MAX)
         self._thread = threading.Thread(target=self._run, name="cymatix-trace-writer", daemon=True)
         self._thread.start()
@@ -374,7 +406,10 @@ class TraceWriter:
                 log.warning("trace write failed", exc_info=True)
 
     def _write(self, rec: Dict[str, Any]) -> None:
-        self._dir.mkdir(parents=True, exist_ok=True)
+        _make_folder(self._dir)
+        if not self._closed_old_files:
+            _close_old_files(self._dir)
+            self._closed_old_files = True
         path = self._dir / PACKETS_FILE
         if self._chain:
             self._resume_chain(path)
@@ -389,7 +424,7 @@ class TraceWriter:
                     break
                 n += 1
             os.replace(path, dest)
-        with open(path, "a", encoding="utf-8") as fh:
+        with open(path, "a", encoding="utf-8", opener=_owner_only) as fh:
             fh.write(line + "\n")
         if self._chain:
             self._prev = _line_hash(line)
