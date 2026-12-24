@@ -7,7 +7,7 @@ use cymatix_core::config::{Config, ConfigError};
 use serde_json::{Map, Value};
 
 /// Sections Rust reads. Python has more; they belong to later phases.
-const SECTIONS: [&str; 15] = [
+const SECTIONS: [&str; 17] = [
     "ribosome",
     "budget",
     "genome",
@@ -22,6 +22,8 @@ const SECTIONS: [&str; 15] = [
     "classifier",
     "know",
     "encoder_daemon",
+    "plugins",
+    "trace",
     "synonym_map",
 ];
 

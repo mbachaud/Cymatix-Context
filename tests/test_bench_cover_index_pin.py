@@ -8,7 +8,9 @@ takes an explicit ``--cover-index {off,prebuild}`` flag (tests/test_ladder_cover
 and the sweep runners pin the env in their child env and pass the flag.
 ``parity/build_fixture.py`` is excluded too: it measures nothing, creates its
 own small stores, and sets the variable only while it builds, because tests
-import it and must not inherit the setting.
+import it and must not inherit the setting. ``parity/write_check.py`` is
+excluded for the same reason; it turns the build off for the one store it opens
+itself and in the environment of the servers it starts.
 """
 
 import ast
@@ -19,7 +21,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 ENV = "CYMATIX_COVER_INDEX_AUTOBUILD"
 MARKER = "# bench-pin: cover-index autobuild"
-EXCLUDED = {"benchmarks/dogfood/erb/ablation_ladder.py", "scripts/parity/build_fixture.py"}
+EXCLUDED = {"benchmarks/dogfood/erb/ablation_ladder.py", "scripts/parity/build_fixture.py",
+            "scripts/parity/write_check.py"}
 
 PINNED = [
     "benchmarks/ab_rerank_combinator.py",
@@ -66,6 +69,8 @@ PINNED = [
     "scripts/cross_compare_genomes.py",
     "scripts/fresh_genome_build.py",
     "scripts/bench_trace_e2e.py",
+    "scripts/parity/learning_vectors.py",
+    "scripts/parity/upsert_vectors.py",
 ]
 
 

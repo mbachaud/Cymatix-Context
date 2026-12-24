@@ -8,7 +8,7 @@ use std::sync::Arc;
 use cymatix_core::clock::FixedClock;
 use cymatix_core::config::Config;
 use cymatix_core::document::Document;
-use cymatix_core::engine::{Answer, Engine};
+use cymatix_core::engine::{Access, Answer, Engine};
 use cymatix_core::know::MtimeCache;
 use cymatix_core::packet::{Judging, Labels};
 use serde_json::{json, Map, Value};
@@ -19,7 +19,8 @@ use common::{
 
 fn open(path: &Path, config: Config) -> Engine {
     let env = |name: &str| (name == "CYMATIX_PARTY_ID").then(|| "Parity-Caller ".to_string());
-    Engine::open(path, config, Arc::new(FixedClock(NOW)), &env).unwrap()
+    let clock = Arc::new(FixedClock(NOW));
+    Engine::open(path, config, Access::ReadOnly, clock, &env).unwrap()
 }
 
 /// An engine per fixture store, as a variant was recorded.
@@ -215,20 +216,6 @@ fn answer(endpoint: &str, fields: Value) -> (u16, Value) {
     let engine = open(&dir.copy_fixture("store"), config());
     let answer = ask(&engine, endpoint, &request(fields));
     (answer.status, answer.body)
-}
-
-#[test]
-fn a_session_is_refused() {
-    for endpoint in ["/context", "/context/packet"] {
-        let (status, body) = answer(endpoint, json!({"query": "cache", "session_id": "s1"}));
-        assert_eq!(status, 501);
-        assert_eq!(body, json!({"error": "sessions are not supported yet"}));
-        // Python takes these for no session.
-        for none in [json!(null), json!(""), json!("  "), json!(7)] {
-            let fields = json!({"query": "cache", "session_id": none});
-            assert_eq!(answer(endpoint, fields).0, 200);
-        }
-    }
 }
 
 #[test]

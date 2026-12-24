@@ -1,0 +1,266 @@
+//! What each address answers: one file per group, and here what they share.
+
+pub(crate) mod about;
+mod context;
+mod inspect;
+mod params;
+mod sessions;
+mod trace;
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use cymatix_core::engine::Engine;
+use cymatix_core::store::StoreError;
+use cymatix_core::wire::to_canonical;
+use serde_json::{json, Map, Value};
+use tokio::sync::Semaphore;
+use tokio::task::JoinError;
+
+use crate::{loopback, proxy, Shared};
+
+pub(crate) type Fields = Map<String, Value>;
+pub(crate) type Body = Result<Bytes, BytesRejection>;
+
+pub(crate) fn router(shared: Arc<Shared>) -> Router {
+    let limit = match shared.engine.config().server.max_request_bytes {
+        bytes if bytes > 0 => DefaultBodyLimit::max(bytes as usize),
+        _ => DefaultBodyLimit::disable(),
+    };
+    Router::new()
+        .route("/context", post(context::context))
+        .route("/context/packet", post(context::packet))
+        .route("/context/refresh-plan", post(context::refresh_plan))
+        .route("/context/expand", get(inspect::expand))
+        .route("/fingerprint", post(context::fingerprint))
+        .route("/genes/{id}", get(inspect::document))
+        .route("/documents/{id}", get(inspect::document))
+        .route("/debug/preview", get(inspect::preview))
+        .route("/debug/resonance", get(inspect::spectrum))
+        .route("/debug/neighbors", get(inspect::neighbors))
+        .route("/stats", get(inspect::stats))
+        .route("/health/history", get(inspect::health_history))
+        .route("/metrics/tokens", get(inspect::tokens))
+        .route("/trace/action", post(trace::action))
+        .route("/trace/recent", get(trace::recent))
+        .route("/trace/{id}", get(trace::packet))
+        .route("/v1/chat/completions", post(proxy::chat))
+        .route("/session/{id}/manifest", get(sessions::manifest))
+        .route("/sessions", get(sessions::list))
+        .route("/sessions/register", post(sessions::register))
+        .route("/sessions/{id}/announce", post(sessions::announce))
+        .route("/sessions/{id}/heartbeat", post(sessions::heartbeat))
+        .route("/sessions/{id}/recent", get(sessions::recent))
+        .route("/hitl/emit", post(sessions::emit))
+        .route("/hitl/recent", get(sessions::events))
+        .route("/health", get(about::health))
+        .route("/admin/config-dump", get(about::config_dump))
+        .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
+        .method_not_allowed_fallback(|| async {
+            detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
+        })
+        .layer(limit)
+        .layer(middleware::from_fn(only_this_computer))
+        .with_state(shared)
+}
+
+/// Two ways a web page could reach this server through the browser of whoever
+/// runs it. A page can give its own name this computer's address, and would
+/// then be allowed to read answers; its name still shows as the host. And any
+/// page may post without reading the reply, which is enough to write to the
+/// store; the browser then says which page it was.
+async fn only_this_computer(request: Request, next: Next) -> Response {
+    if !names_this_computer(request.headers()) {
+        return error(StatusCode::BAD_REQUEST, "Invalid host header");
+    }
+    if !is_from_a_local_page(request.headers()) {
+        return error(StatusCode::FORBIDDEN, "Invalid origin");
+    }
+    next.run(request).await
+}
+
+fn is_local(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    loopback(&name.to_ascii_lowercase()).is_ok()
+}
+
+pub(crate) fn names_this_computer(headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST);
+    host.is_none_or(|host| host.to_str().is_ok_and(is_local))
+}
+
+/// Or from no page at all.
+pub(crate) fn is_from_a_local_page(headers: &HeaderMap) -> bool {
+    let is_local_page = |origin: &HeaderValue| {
+        let origin = origin.to_str().unwrap_or_default();
+        let host = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"));
+        host.is_some_and(is_local)
+    };
+    headers.get(header::ORIGIN).is_none_or(is_local_page)
+}
+
+// -- Answers -----------------------------------------------------------------
+
+pub(crate) fn detail(status: StatusCode, text: &str) -> Response {
+    (status, Json(json!({ "detail": text }))).into_response()
+}
+
+pub(crate) fn error(status: StatusCode, text: &str) -> Response {
+    (status, Json(json!({ "error": text }))).into_response()
+}
+
+/// How many requests of each kind are worked on at once; the rest wait. A
+/// health check never waits for questions or for a long count.
+pub(crate) struct Seats {
+    pub questions: Arc<Semaphore>,
+    stats: Arc<Semaphore>,
+    health: Arc<Semaphore>,
+}
+
+impl Seats {
+    /// Seats that are not for questions.
+    pub const OTHERS: usize = 2;
+
+    pub fn new(questions: usize) -> Self {
+        Self {
+            questions: Arc::new(Semaphore::new(questions)),
+            stats: Arc::new(Semaphore::new(1)),
+            health: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+/// Runs `work` on a thread of its own once there is a seat. Work that has
+/// begun is finished, and keeps its seat, even when nobody waits any more.
+pub(crate) async fn seated<T: Send + 'static>(
+    seat: &Arc<Semaphore>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, JoinError> {
+    let seat = seat.clone().acquire_owned().await;
+    let work = move || {
+        let _seat = seat;
+        work()
+    };
+    tokio::task::spawn_blocking(work).await
+}
+
+/// Runs `work` as a question, and sends what it returns in the configured
+/// vocabulary. A failure's cause may name paths, so it goes to the log only.
+async fn answer_with(
+    shared: Arc<Shared>,
+    what: &'static str,
+    work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
+) -> Response {
+    let seat = shared.seats.questions.clone();
+    answer_from(seat, shared, what, work).await
+}
+
+async fn answer_from(
+    seat: Arc<Semaphore>,
+    shared: Arc<Shared>,
+    what: &'static str,
+    work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
+) -> Response {
+    let canonical = shared.engine.config().budget.wire_format == "canonical";
+    let done = seated(&seat, move || work(&shared.engine)).await;
+    let failed = |cause: &dyn std::fmt::Display| {
+        log::error!("{what} failed: {cause}");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+    };
+    match done {
+        Ok(Ok((status, body))) if canonical => match to_canonical(body) {
+            Ok(body) => (status, Json(body)).into_response(),
+            Err(e) => failed(&e),
+        },
+        Ok(Ok((status, body))) => (status, Json(body)).into_response(),
+        Ok(Err(e @ StoreError::ReadOnly)) => error(StatusCode::FORBIDDEN, &e.to_string()),
+        Ok(Err(e)) => failed(&e),
+        Err(e) => failed(&e),
+    }
+}
+
+// -- Requests ----------------------------------------------------------------
+
+/// The fields of a JSON body, or the answer that refuses it.
+#[allow(clippy::result_large_err)]
+pub(crate) fn fields_of(body: Body) -> Result<Fields, Response> {
+    let body = match body {
+        Ok(body) => body,
+        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return Err(error(e.status(), "Request body too large"))
+        }
+        Err(e) => return Err(error(e.status(), "the body could not be read")),
+    };
+    // Python also skips this mark, which some Windows tools write first.
+    let json = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
+    let parsed = serde_json::from_slice(json);
+    match parsed.or_else(|_| serde_json::from_slice(&whole_characters(json))) {
+        Ok(Value::Object(fields)) => Ok(fields),
+        Ok(_) => Err(error(
+            StatusCode::BAD_REQUEST,
+            "the body must be a JSON object",
+        )),
+        Err(e) => {
+            let text = format!("the body must be a JSON object: {e}");
+            Err(error(StatusCode::BAD_REQUEST, &text))
+        }
+    }
+}
+
+/// Like [`fields_of`], for the addresses where Python has its own words for a
+/// body that is no JSON.
+fn json_object(body: Body) -> Result<Fields, Box<Response>> {
+    fields_of(body).map_err(|refused| {
+        Box::new(match refused.status() {
+            StatusCode::BAD_REQUEST => error(StatusCode::BAD_REQUEST, "Invalid JSON body"),
+            _ => refused,
+        })
+    })
+}
+
+/// JSON text with `\ufffd` for every half of a character. JavaScript writes
+/// one when it cut a text in the middle of an emoji; Python reads it.
+fn whole_characters(json: &[u8]) -> Vec<u8> {
+    let escape_at = |at: usize| -> Option<u32> {
+        let hex = json.get(at..at + 6)?.strip_prefix(b"\\u")?;
+        let hex = std::str::from_utf8(hex).ok()?;
+        u32::from_str_radix(hex, 16).ok()
+    };
+    let mut out = Vec::with_capacity(json.len());
+    let mut at = 0;
+    while at < json.len() {
+        let length = match (json[at], escape_at(at)) {
+            (b'\\', Some(0xd800..=0xdbff)) => match escape_at(at + 6) {
+                Some(0xdc00..=0xdfff) => 12,
+                _ => 0,
+            },
+            (b'\\', Some(0xdc00..=0xdfff)) => 0,
+            (b'\\', Some(_)) => 6,
+            // The next character is escaped, so it starts nothing itself.
+            (b'\\', None) => 2,
+            _ => 1,
+        };
+        if length == 0 {
+            out.extend_from_slice(b"\\ufffd");
+            at += 6;
+        } else {
+            let end = (at + length).min(json.len());
+            out.extend_from_slice(&json[at..end]);
+            at = end;
+        }
+    }
+    out
+}

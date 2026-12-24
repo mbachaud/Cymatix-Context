@@ -23,6 +23,7 @@ use crate::pytext::{self, char_len, char_prefix, estimate_tokens, fmt_fixed};
 use crate::retrieve::{retrieve, RetrieveRequest};
 use crate::signals;
 use crate::store::Reader;
+use crate::tiers::Links;
 
 const COORDINATE_FLOOR: f64 = 0.30;
 const FILE_FLOOR: f64 = 0.15;
@@ -94,7 +95,7 @@ pub struct Packet {
     pub stale_risk: Vec<Item>,
     pub companions: Vec<Item>,
     contradictions: Vec<Item>,
-    refresh_targets: Vec<RefreshTarget>,
+    pub refresh_targets: Vec<RefreshTarget>,
     working_set_id: Option<String>,
     notes: Vec<String>,
     pub know: Option<KnowBlock>,
@@ -412,6 +413,7 @@ pub fn build_packet(
         party: request.party,
         combinator: None,
         rerank: None,
+        links: Links::Direct,
     };
     let found = retrieve(reader, &search, config, now, dump.as_deref_mut())?;
     let (documents, scores) = (found.documents, found.scores);

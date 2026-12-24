@@ -16,7 +16,7 @@ use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
 use crate::store::{placeholders, Reader, StoreError};
 use crate::symbols;
-use crate::tiers::{party_scope, run_tiers, Contributions, PartyScope, QueryTerms};
+use crate::tiers::{party_scope, run_tiers, Contributions, Links, PartyScope, QueryTerms};
 
 /// `eps_band_coverage` reads this many documents.
 const COVERAGE_DEPTH: usize = 60;
@@ -36,6 +36,7 @@ pub struct RetrieveRequest<'a> {
     pub combinator: Option<&'a str>,
     /// Instead of the configured rerank switch.
     pub rerank: Option<bool>,
+    pub links: Links,
 }
 
 #[derive(Default)]
@@ -46,6 +47,8 @@ pub struct Retrieved {
     pub scores: IndexMap<String, f64>,
     /// What each tier gave, for every document that was found.
     pub contrib: Contributions,
+    /// How many documents the searches found.
+    pub pool_total: usize,
     /// The final order, before linked documents are added.
     pub ranked: Vec<String>,
 }
@@ -58,13 +61,14 @@ pub fn retrieve(
     mut dump: Option<&mut StageDump>,
 ) -> Result<Retrieved, StoreError> {
     let r = &config.retrieval;
-    let terms = QueryTerms::new(
+    let mut terms = QueryTerms::new(
         request.query,
         request.domains,
         request.entities,
         request.max_genes,
         config,
     );
+    terms.links = request.links;
     let mut note = |stage: &str, value: serde_json::Value| {
         if let Some(dump) = dump.as_deref_mut() {
             dump.put(stage, value);
@@ -81,6 +85,7 @@ pub fn retrieve(
     let Some(mut pool) = run_tiers(reader, &terms, config, &party, dump.as_deref_mut())? else {
         return Ok(Retrieved::default());
     };
+    let pool_total = pool.size();
     let boosts = add_boosts(
         reader,
         &mut pool,
@@ -166,6 +171,7 @@ pub fn retrieve(
         documents,
         scores,
         contrib: pool.contrib,
+        pool_total,
         ranked,
     })
 }

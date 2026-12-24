@@ -68,6 +68,7 @@ fn the_text_matches_every_recorded_answer() {
                 caller_class: field("caller_model_class").unwrap_or("generic"),
                 decoder: field("decoder_mode"),
                 model: field("model"),
+                ..WindowRequest::default()
             };
             let mut dump = StageDump::new(None);
             let window = build_window(&reader, &request, &config, NOW, Some(&mut dump)).unwrap();
@@ -255,11 +256,8 @@ fn a_question_without_a_match_says_so() {
     let reader = store.reader().unwrap();
     let request = WindowRequest {
         query: "zzzz qqqq",
-        session_context: None,
-        party: None,
         caller_class: "generic",
-        decoder: None,
-        model: None,
+        ..WindowRequest::default()
     };
     let window = build_window(&reader, &request, &config, NOW, None).unwrap();
     assert_eq!(

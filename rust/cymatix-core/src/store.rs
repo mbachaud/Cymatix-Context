@@ -27,6 +27,12 @@ pub enum StoreError {
     Sqlite(rusqlite::Error),
     /// A search kernel or a sidecar failed.
     Kernel(String),
+    /// A row that was asked for by name is damaged.
+    Unreadable(String),
+    /// Nothing was stored.
+    Write(String),
+    /// This engine was opened without the right to write.
+    ReadOnly,
 }
 
 impl fmt::Display for StoreError {
@@ -37,6 +43,9 @@ impl fmt::Display for StoreError {
             }
             Self::Sqlite(e) => write!(f, "store query failed: {e}"),
             Self::Kernel(e) => write!(f, "search failed: {e}"),
+            Self::Unreadable(e) => write!(f, "cannot read {e}"),
+            Self::Write(e) => write!(f, "the write failed: {e}"),
+            Self::ReadOnly => f.write_str("this server is read-only"),
         }
     }
 }
@@ -255,6 +264,31 @@ impl Drop for Reader<'_> {
             }
         }
     }
+}
+
+/// Those of `ids` that belong to somebody other than `party`
+/// (`_party_visible_ids`, the other way round).
+pub(crate) fn hidden_from(
+    reader: &Reader<'_>,
+    party: &str,
+    ids: &[String],
+) -> Result<HashSet<String>, StoreError> {
+    let mut hidden = HashSet::new();
+    if !reader.features().has_table("gene_attribution") {
+        return Ok(hidden);
+    }
+    for batch in ids.chunks(500) {
+        let sql = format!(
+            "SELECT gene_id FROM gene_attribution WHERE gene_id IN ({}) AND party_id != ?",
+            placeholders(batch.len())
+        );
+        let mut find = reader.connection().prepare_cached(&sql)?;
+        let given = batch.iter().map(String::as_str).chain([party]);
+        for id in find.query_map(rusqlite::params_from_iter(given), |row| row.get(0))? {
+            hidden.insert(id?);
+        }
+    }
+    Ok(hidden)
 }
 
 /// `?,?,?` for an `IN (...)` list.

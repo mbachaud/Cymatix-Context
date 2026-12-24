@@ -42,6 +42,7 @@ pub struct QueryTerms {
     /// Those of the full-text terms that stand in the query's title.
     pub title: Vec<String>,
     pub max_genes: usize,
+    pub links: Links,
 }
 
 impl QueryTerms {
@@ -67,8 +68,20 @@ impl QueryTerms {
             text,
             title,
             max_genes,
+            links: Links::default(),
         }
     }
+}
+
+/// How far used-together links count for the documents they lead to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Links {
+    None,
+    /// Between two candidates.
+    #[default]
+    Direct,
+    /// Also a few steps on, to documents no search found.
+    Far,
 }
 
 /// Whose documents a request may see (`_party_filter_scope`).
@@ -256,6 +269,17 @@ impl Pool {
         }
     }
 
+    /// How many documents the searches found, copied here or not.
+    pub fn size(&self) -> usize {
+        let Some(tags) = &self.uncopied else {
+            return self.scores.len();
+        };
+        let here: Vec<String> = self.scores.keys().cloned().collect();
+        let tagged = tags.exact.lookup(&here).into_iter();
+        let tagged = tagged.zip(tags.prefix.lookup(&here));
+        tags.count + tagged.filter(|(a, b)| a.is_none() && b.is_none()).count()
+    }
+
     /// Whether there are too many documents to look for links between them.
     fn is_large(&self) -> bool {
         self.uncopied.is_some() || 2 * self.scores.len() > SQLITE_VARIABLE_LIMIT
@@ -290,7 +314,11 @@ fn worth_copying(
     dump: Option<&StageDump>,
 ) -> Option<Vec<String>> {
     let whole = ["tier.tag_exact", "tier.tag_prefix", "tier.lex_anchor"];
-    if party.party.is_some() || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage))) {
+    // Following links starts from the whole pool.
+    if terms.links == Links::Far
+        || party.party.is_some()
+        || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage)))
+    {
         return None;
     }
     // Only a shortlist that is really used limits who can be ranked.

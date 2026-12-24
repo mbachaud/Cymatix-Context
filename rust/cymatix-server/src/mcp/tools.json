@@ -1,0 +1,932 @@
+[
+ {
+  "name": "cymatix_context",
+  "description": "Build a compressed context window for `query` from the cymatix knowledge store.\n\ndecoder_mode: \"condensed\" (default), \"broad\", or \"dense\". Controls\n    how documents are unfolded into tokens. \"broad\" → more documents, less\n    per-document detail. \"condensed\" → fewer documents, more detail each.\nmodel: hint string so cymatix can size the budget for the\n    target model (e.g. \"claude-opus-4-6\", \"gpt-4\").\ncaller_model_class: retrieval/render policy: \"generic\", \"small_moe\",\n    or \"frontier\". Explicit call values are validated by the HTTP server.\nsession_id: explicit session id for the working-set register. When\n    omitted, defaults to MCP_SESSION_ID (CYMATIX_MCP_HANDLE or\n    mcp-<pid>) so every call from this MCP subprocess is attributed\n    to the same session. Pass a fresh value to isolate benches.\nretrieval_profile: optional name of a server-side\n    ``[retrieval_profiles.<name>]`` bundle of query-time retrieval\n    knobs to run THIS search with (e.g. retry a miss under another\n    profile). Omit, or pass \"default\", for the shipped defaults. An\n    unknown name returns an error listing the allowed names.\n",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "decoder_mode": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "model": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "caller_model_class": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "retrieval_profile": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean",
+   "remote-read"
+  ]
+ },
+ {
+  "name": "cymatix_context_packet",
+  "description": "Freshness-labeled evidence packet for agent-safe actions.\n\nReturns a packet with three evidence buckets and a refresh plan:\n    verified         — fresh, authoritative, coordinate-aligned\n    stale_risk       — relevant but aging or weakly grounded\n    refresh_targets  — concrete sources to reread before action\n\ntask_type: \"plan\" | \"explain\" | \"review\" | \"edit\" | \"debug\" | \"ops\"\n    | \"quote\". Higher-risk types are stricter on freshness and\n    coordinate confidence — \"edit\" and \"ops\" will flag marginal\n    evidence that \"explain\" would accept.\nmax_genes: primary retrieval top-K (1-32). Default 8; use 12 for the companion profile.\n\nComposition: freshness_score × authority × specificity gives\nlive_truth; coordinate_confidence gates for \"did we resolve to the\nright place.\" Notes include coordinate_confidence warnings when\nthe retrieval may be off-target.\n\nretrieval_profile: optional server-side ``[retrieval_profiles.<name>]``\n    to run this search with; omit or \"default\" for the shipped defaults.\n",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "task_type": {
+     "default": "explain",
+     "type": "string"
+    },
+    "max_genes": {
+     "default": 8,
+     "type": "integer"
+    },
+    "retrieval_profile": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean",
+   "remote-read"
+  ]
+ },
+ {
+  "name": "cymatix_refresh_targets",
+  "description": "Just the reread plan for a high-risk action.\n\nReturns refresh_targets only — skips the evidence buckets. Use this\nwhen the caller already has content cached and only needs to know\nwhich sources are stale enough that rereading is required before\nthe action completes.\n\nDefaults to task_type=\"edit\" because that's the usual caller.\n",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "task_type": {
+     "default": "edit",
+     "type": "string"
+    },
+    "max_genes": {
+     "default": 8,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_stats",
+  "description": "Return knowledge store health + size stats.\n\nGives document counts, lifecycle tier distribution, session info, current\ncompressor model. Useful as a readiness probe or to confirm the\nknowledge store looks healthy before heavy retrieval work.\n",
+  "inputSchema": {
+   "properties": {},
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_ingest",
+  "description": "Ingest raw text into the knowledge store.\n\ncontent_type: \"text\" | \"markdown\" | \"python\" | \"rust\" | ... — see\n    cymatix's tree_chunker for the full list. Affects how content is\n    split into documents.\nmetadata: optional dict stamped onto every created document. Include\n    \"source_id\" to make re-ingests idempotent.\n\nAttribution defaults come from this MCP process's env vars and are\nforwarded explicitly to Cymatix's 4-layer federation:\n    CYMATIX_ORG -> org_id\n    CYMATIX_DEVICE or CYMATIX_PARTY_ID -> party_id\n    CYMATIX_USER -> participant_handle\n    CYMATIX_AGENT or CYMATIX_MCP_HANDLE -> agent_handle\n    CYMATIX_AGENT_KIND or CYMATIX_MCP_HOST -> agent_kind\n\nThis keeps ingests correctly attributed even when the Cymatix HTTP\nserver was launched from a different shell. See docs/FEDERATION_LOCAL.md.\n",
+  "inputSchema": {
+   "properties": {
+    "content": {
+     "type": "string"
+    },
+    "content_type": {
+     "default": "text",
+     "type": "string"
+    },
+    "metadata": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "content"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean"
+  ]
+ },
+ {
+  "name": "cymatix_resonance",
+  "description": "Four-primitive introspection view for `query`.\n\nReturns the cymatic spectrum (256 -> `downsample` bins). The SEMA prime\nvector, the top-k SEMA neighbors and the\nco-activation edges (legacy: harmonic_links) among them were removed\nwith SEMA in #593: those fields stay in the response, always null/empty.\nRead-only; safe to call anytime without affecting retrieval state.\n\nUse this when you want to debug *why* a query is retrieving what it\ndoes, or to visualize the knowledge store's local structure around a concept.\n",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "k": {
+     "default": 10,
+     "type": "integer"
+    },
+    "downsample": {
+     "default": 64,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_hitl_emit",
+  "description": "Record a HITL (Human-In-The-Loop) pause event in the session registry.\n\npause_type: one of \"permission_request\", \"uncertainty_check\",\n    \"rollback_confirm\", \"other\". Unknown values coerce to \"other\".\n\nChat-channel signals (optional — populate when the client's scorer\ninfrastructure can compute them):\n    tone_uncertainty: 0-1 proxy score of operator tone\n    risk_keywords: list of trigger keywords spotted in the session\n    recoverability: \"recoverable\" | \"uncertain\" | \"lost\"\n\nParticipant resolution (pick the most specific you have):\n    participant_id: explicit participant UUID (from /sessions/register)\n    party_id: explicit party (if no participant)\n    If neither is given, the party_id is derived from CYMATIX_PARTY_ID\n    (or CYMATIX_DEVICE / CYMATIX_PARTY), falling back to\n    socket.gethostname(). This ensures events always land somewhere\n    rather than dropping silently.\n\nReturns {event_id, ok: true} on success, {error: str} on failure.\nDoes not mutate knowledge store state; only writes to hitl_events.\n",
+  "inputSchema": {
+   "properties": {
+    "pause_type": {
+     "type": "string"
+    },
+    "task_context": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "resolved_without_operator": {
+     "default": false,
+     "type": "boolean"
+    },
+    "tone_uncertainty": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "risk_keywords": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "recoverability": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "participant_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "party_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "pause_type"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_hitl_recent",
+  "description": "List recent HITL pause events, newest first.\n\nparty_id: defaults to CYMATIX_PARTY_ID (or CYMATIX_DEVICE / CYMATIX_PARTY),\n    then socket.gethostname(), so calls without args scope to this\n    session's party. Pass an explicit party_id to override.\npause_type: filter to one of \"permission_request\", \"uncertainty_check\",\n    \"rollback_confirm\", \"other\".\nsince_ts: Unix timestamp lower-bound filter.\nlimit: max events to return (server caps at 500).\n\nReturns {events: [...], count: int}.\n",
+  "inputSchema": {
+   "properties": {
+    "party_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "pause_type": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "since_ts": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "limit": {
+     "default": 20,
+     "type": "integer"
+    }
+   },
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_sessions_list",
+  "description": "List participants from the session registry.\n\nparty_id: scope to one party (default: all parties)\nstatus: \"active\" (default) | \"stale\" | \"all\" -- filters by last_heartbeat\nworkspace: prefix match on participant workspace path\n\nReturns {participants: [...], count: int}. Useful for discovering\nother sibling sessions under the same party (laude, raude, gemini,\nbatman, etc) without the caller needing the /sessions HTTP path.\n",
+  "inputSchema": {
+   "properties": {
+    "party_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "status": {
+     "default": "active",
+     "type": "string"
+    },
+    "workspace": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean"
+  ]
+ },
+ {
+  "name": "cymatix_session_recent",
+  "description": "Recent documents authored by `handle`, newest first. No BM25 scoring.\n\nhandle: session handle (e.g. \"laude\", \"raude\", \"gemini\", \"batman\")\nlimit: max documents to return (default 10)\nparty_id: optional scope -- narrows to a single party if a handle\n    is reused across parties (uncommon).\nsince_ts: optional Unix timestamp lower bound.\n\nIdeal for \"what did raude just check in?\" style peer awareness.\n",
+  "inputSchema": {
+   "properties": {
+    "handle": {
+     "type": "string"
+    },
+    "limit": {
+     "default": 10,
+     "type": "integer"
+    },
+    "party_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "since_ts": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "handle"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_health",
+  "description": "Compressor model, document count, upstream URL, and overall status.\n\nCheaper than cymatix_stats -- returns just the readiness signals\n(status, compressor backend, total documents, upstream). Use this for\nconnectivity probes; use cymatix_stats for detailed knowledge store health.\n",
+  "inputSchema": {
+   "properties": {},
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean",
+   "remote-read"
+  ]
+ },
+ {
+  "name": "cymatix_swap_db",
+  "description": "Hot-swap the knowledge store .db file without restarting the server.\n\nSwitches the active knowledge store to a different SQLite database.\nUseful for bench runs, multi-tenant exploration, or A/B comparisons\nbetween different corpora.\n\nArgs:\n    path: Filesystem path to the .db file to swap in.\n    read_only: If true, the new store rejects writes (upsert, link,\n        touch, log_health) so bench runs cannot pollute the target.\n\nReturns:\n    Swap result with old_path, new_path, gene count, and elapsed_ms.\n",
+  "inputSchema": {
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "read_only": {
+     "default": false,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_announce",
+  "description": "Self-report the agent's model identity and (optionally) override\nthe auto-detected IDE.\n\nCall this once per session, after your first ``cymatix_health`` call,\nso the dashboard can display your model in the agent badge tooltip.\n\nArgs:\n    model_id: Free-form model identifier. Examples:\n        \"claude-opus-4-7\", \"claude-sonnet-4-6\", \"gpt-5\",\n        \"gemini-2-5-pro\". The dashboard pretty-maps known IDs to\n        display names; unknown IDs render verbatim.\n    ide_override: Optional. Replaces the adapter's auto-detected\n        IDE. Use only when env-var detection got it wrong.\n\nReturns:\n    {\"ok\": True} on success, {\"ok\": False, \"error\": \"...\"} on\n    failure. Failures are non-fatal — the rest of the session\n    continues to work.\n",
+  "inputSchema": {
+   "properties": {
+    "model_id": {
+     "type": "string"
+    },
+    "ide_override": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "model_id"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean"
+  ]
+ },
+ {
+  "name": "cymatix_metrics_tokens",
+  "description": "Token counters for the current session and lifetime.\n\nReturns exact counts from upstream `usage` fields when available\nand char-count estimates otherwise, split into exact vs estimated\nbuckets. Useful for answering \"how much budget am I burning\nthrough /v1/chat/completions right now?\".\n",
+  "inputSchema": {
+   "properties": {},
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_gene_get",
+  "description": "Fetch a single document by ID (legacy name — prefer cymatix_document_get).\n\nReturns the full document model as JSON -- content, tags\n(domains, entities, intent, summary), signals (access_rate,\nco_activated_with), fragments, lifecycle tier, embedding vector.\n\nUse when investigating a specific retrieval result: \"document X ranked\n#3, let me see what its tags were.\"\n\nReturns {error: str} if the gene_id is unknown.\n",
+  "inputSchema": {
+   "properties": {
+    "gene_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "gene_id"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_splice_preview",
+  "description": "Preview which documents WOULD be selected for a query's context window (legacy name — prefer cymatix_document_preview).\n\nRuns the cheap half of the /context pipeline: query keyword\nextraction + multi-tier retrieve (tags, FTS,\nharmonic boost, TCM tiebreaker, access-rate tiebreaker), then\nSTOPS before the splice step.\n\nReturns {query, extracted: {domains, entities}, candidates:\n[{rank, gene_id, score, preview, path, domains, entities,\nlifecycle tier}], count}.\n\nMuch cheaper than a full /context call -- no compressor calls\nat all. Use for \"why isn't query X surfacing document Y?\" debugging\nwithout burning model quota on splice.\n",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "max_genes": {
+     "default": 12,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_fingerprint",
+  "description": "Return navigation-first retrieval fingerprints, not assembled content.",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "max_results": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "profile": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": []
+ },
+ {
+  "name": "cymatix_document_get",
+  "description": "Fetch a single document by ID. Canonical alias for ``cymatix_gene_get``.\n\nReturns the full document model (content, tags, signals, fragments,\nlifecycle tier, embedding). 404 if unknown.\n\nIdentical behavior to ``cymatix_gene_get`` -- prefer this name in\nnew code.\n",
+  "inputSchema": {
+   "properties": {
+    "document_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "document_id"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean",
+   "remote-read"
+  ]
+ },
+ {
+  "name": "cymatix_document_query",
+  "description": "Build a compressed context window for ``query``. Canonical alias\nfor ``cymatix_context``.\n\nIdentical behavior and identical signature. Prefer this name in new\ncode.\n\nmodel: hint string so cymatix can size the budget for the target\n    model (e.g. \"claude-opus-4-6\", \"gpt-4\").\ncaller_model_class: retrieval/render policy: \"generic\", \"small_moe\",\n    or \"frontier\". Explicit call values are validated by the HTTP server.\nsession_id: explicit session id for the working-set register. When\n    omitted, defaults to MCP_SESSION_ID so repeated calls within\n    this MCP subprocess elide already-delivered documents.\nretrieval_profile: optional server-side ``[retrieval_profiles.<name>]``\n    to run this search with; omit or \"default\" for the shipped defaults.\n    Deliveries under a named profile are elided only against that\n    profile's earlier deliveries, so a retry is not hidden.\n",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "decoder_mode": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "model": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "caller_model_class": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "session_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "retrieval_profile": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean",
+   "remote-read"
+  ]
+ },
+ {
+  "name": "cymatix_document_preview",
+  "description": "Preview which documents WOULD be selected for a query. Canonical\nalias for ``cymatix_splice_preview``.\n\nRuns the retrieval pipeline through candidate selection, skips the\nfinal compression step. Cheap; no compressor calls. Prefer this\nname in new code.\n\nmax_docs: forwarded to the underlying ``/debug/preview`` endpoint as\n    ``max_genes`` -- same cap, canonical parameter name.\n",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "max_docs": {
+     "default": 12,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean",
+   "remote-read"
+  ]
+ },
+ {
+  "name": "cymatix_document_fingerprint",
+  "description": "Canonical alias for ``cymatix_fingerprint``.",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "type": "string"
+    },
+    "max_results": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "profile": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "type": "object"
+  },
+  "outputSchema": {
+   "additionalProperties": true,
+   "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "profiles": [
+   "lean",
+   "remote-read"
+  ]
+ }
+]

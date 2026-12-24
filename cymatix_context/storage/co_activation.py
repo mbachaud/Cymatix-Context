@@ -77,7 +77,7 @@ def auto_link_by_entity(
         f"WHERE entity IN ({placeholders}) AND gene_id != ? "
         f"GROUP BY gene_id "
         f"HAVING shared >= 2 "
-        f"ORDER BY shared DESC "
+        f"ORDER BY shared DESC, gene_id "
         f"LIMIT 10",
         ent_lower + [gene_id],
     ).fetchall()

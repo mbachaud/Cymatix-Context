@@ -15,6 +15,8 @@ QUERY_PATH = (
     "context_manager.py",
     "context_packet.py",
     "knowledge_store.py",
+    "identity/cwola.py",
+    "identity/registry.py",
     "identity/session_delivery.py",
     "schemas.py",
     "scoring/know_calibration.py",

@@ -2,29 +2,40 @@
 //! builds the bodies they send (`server/routes_context.py`).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
-use rusqlite::params_from_iter;
+use rusqlite::{params_from_iter, Connection, Transaction};
 use serde_json::{json, Map, Value};
 
 use crate::clock::Clock;
 use crate::config::{Config, ProfileError};
+use crate::delivery::{delivery_session, manifest};
 use crate::dump::StageDump;
+use crate::exchange::{self, Exchange};
+use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
-    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale,
-    MtimeCache, Verdict,
+    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, KnowBlock,
+    MissBlock, MtimeCache, Verdict,
 };
+use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
 use crate::packet::{build_packet, PacketRequest};
-use crate::pytext::{self, char_prefix, fmt_fixed, round_to};
-use crate::signals::{is_true, py_str};
+use crate::party;
+use crate::pytext::{self, fmt_fixed, round_to};
+use crate::registry;
+use crate::signals::{is_true, py_int as whole, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
+use crate::tcm::Sessions;
+use crate::trace::{self, Chunk, Parent, Settings, Tracer};
+use crate::upsert::{upsert, Gate, GateRules, NewDocument};
 use crate::window::{build_window, Window, WindowRequest};
 use crate::wire::to_canonical;
+use crate::writer::{Checkpoint, Writer};
 
 #[derive(Debug)]
 pub enum EngineError {
@@ -66,30 +77,92 @@ pub struct Answer {
 
 type Fields = Map<String, Value>;
 
-/// One store and its settings. Shared by all requests; keeps nothing about
-/// any of them, except when source files were last seen to change.
+/// Where a request came from.
+#[derive(Clone, Copy)]
+pub struct Caller<'a> {
+    pub address: &'a str,
+    /// The `traceparent` header, if any.
+    pub traceparent: Option<&'a str>,
+}
+
+impl Default for Caller<'_> {
+    fn default() -> Self {
+        Self {
+            address: "127.0.0.1",
+            traceparent: None,
+        }
+    }
+}
+
+/// Context for a chat.
+pub struct ChatContext {
+    pub text: String,
+    /// How the model should read it.
+    pub prompt: String,
+    /// It is arranged for a small model.
+    pub has_slate: bool,
+    /// Too few documents to stand in for what was said before.
+    pub is_new_store: bool,
+    /// Whose chat it is.
+    pub party: Option<String>,
+}
+
+const CALLER_CLASSES: [&str; 3] = ["generic", "small_moe", "frontier"];
+
+/// Whether an engine may write to its store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Writes nothing at all, and also opens stores of an older version.
+    ReadOnly,
+    ReadWrite,
+}
+
+/// One store and its settings, shared by all requests.
 pub struct Engine {
     config: Config,
     store: Store,
+    /// `None` when the store was opened read-only.
+    writer: Option<Writer>,
     clock: Arc<dyn Clock>,
     /// Who an anonymous caller is.
     local_party: Option<String>,
     modified: MtimeCache,
+    sessions: Sessions,
+    gate: Arc<GateRules>,
+    /// How many exchanges were saved.
+    learned: AtomicI64,
+    tracer: Tracer,
 }
 
 impl Engine {
     pub fn open(
         store: &Path,
         config: Config,
+        access: Access,
         clock: Arc<dyn Clock>,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, StoreError> {
+        let writer = match access {
+            Access::ReadOnly => None,
+            Access::ReadWrite => {
+                let clock = clock.clone();
+                let upkeep = move |tx: &Transaction<'_>| registry::sweep(tx, clock.now());
+                Some(Writer::with_upkeep(store, &config, Box::new(upkeep))?)
+            }
+        };
+        let mut traces = Settings::new(&config, store, env);
+        traces.enabled &= access == Access::ReadWrite;
         Ok(Self {
+            tracer: Tracer::open(traces, &config),
+            gate: Arc::new(GateRules::new(&config)?),
             store: Store::open(store, &config)?,
+            writer,
             local_party: local_party(&config, env),
             config,
             clock,
             modified: MtimeCache::default(),
+            sessions: Sessions::default(),
+            learned: AtomicI64::new(0),
         })
     }
 
@@ -101,23 +174,130 @@ impl Engine {
         &self.store
     }
 
-    /// `POST /context`. `may_dump` allows a request to ask for the stages.
-    pub fn context(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
-        self.answered(fields, may_dump, |dump| self.context_body(fields, dump))
+    pub fn tracer(&self) -> &Tracer {
+        &self.tracer
     }
 
-    /// `POST /context/packet`
-    pub fn packet(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
+    /// Reads the store as it is now. `job` also gets the time.
+    pub fn read<T>(
+        &self,
+        job: impl FnOnce(&Connection, f64) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let reader = self.store.reader()?;
+        job(reader.connection(), self.clock.now())
+    }
+
+    /// Changes the store in one transaction, and returns once it is stored.
+    pub fn write<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Transaction<'_>, f64) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
+        let now = self.clock.now();
+        writer.write(move |tx| job(tx, now))
+    }
+
+    /// Stores a document, or replaces the one with its id. Returns the id.
+    pub fn store_document(&self, new: NewDocument, gate: Gate) -> Result<String, StoreError> {
+        let (rules, config) = (self.gate.clone(), self.config.clone());
+        self.write(move |tx, now| upsert(tx, new, gate, &rules, &config, now))
+    }
+
+    /// Saves a question and its answer. Returns at once; the writer does the
+    /// work when it comes to it.
+    pub fn learn(&self, query: String, response: String, party: Option<String>) {
+        let Some(writer) = &self.writer else { return };
+        self.learned.fetch_add(1, Ordering::Relaxed);
+        let exchange = Exchange {
+            query,
+            response,
+            party,
+        };
+        let (rules, config) = (self.gate.clone(), self.config.clone());
+        let clock = self.clock.clone();
+        writer.submit(move |tx| exchange::save(tx, &exchange, &rules, &config, clock.now()));
+    }
+
+    /// Moves what was written from the log into the store.
+    pub fn checkpoint(&self, mode: Checkpoint) -> Result<(), StoreError> {
+        let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
+        writer.checkpoint(mode)
+    }
+
+    /// Stores what is still waiting, for a few seconds at most, and stops
+    /// writing. What does not fit in that time is lost, and nothing else.
+    pub fn close(&self) {
+        if let Some(writer) = &self.writer {
+            writer.close();
+        }
+        self.tracer.close();
+    }
+
+    /// `POST /sessions/{id}/heartbeat`. With a note about what somebody is
+    /// doing, others can find it. `None` for somebody unknown; else the id of
+    /// the note, if there is one.
+    pub fn heartbeat(
+        &self,
+        participant: &str,
+        note: &Fields,
+    ) -> Result<Option<Option<String>>, StoreError> {
+        let id = participant.to_string();
+        if !self.write(move |tx, now| registry::heartbeat(tx, &id, now))? {
+            return Ok(None);
+        }
+        if note.is_empty() {
+            return Ok(Some(None));
+        }
+        let note = registry::presence_note(participant, note, self.clock.now());
+        let stored = self.store_document(note, Gate::Bypass);
+        // The heartbeat itself has worked.
+        let stored = stored.map_err(|e| log::warn!("a presence note was not stored: {e}"));
+        Ok(Some(stored.ok()))
+    }
+
+    /// Whether this engine writes to its store.
+    pub fn access(&self) -> Access {
+        match self.writer {
+            Some(_) => Access::ReadWrite,
+            None => Access::ReadOnly,
+        }
+    }
+
+    /// `POST /context`, asked from this computer. `may_dump` allows a request
+    /// to ask for the stages.
+    pub fn context(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
+        self.context_from(fields, Caller::default(), may_dump)
+    }
+
+    /// `POST /context` from somebody else.
+    pub fn context_from(
+        &self,
+        fields: &Fields,
+        caller: Caller<'_>,
+        may_dump: bool,
+    ) -> Result<Answer, EngineError> {
         self.answered(fields, may_dump, |dump| {
-            let query = match fields.get("query") {
-                Some(query) if is_true(query) => py_str(query),
-                _ => String::new(),
-            };
-            if pytext::strip(&query).is_empty() {
-                return Err(Refusal::new(400, "No query provided").into());
-            }
+            self.context_body(fields, caller, dump)
+        })
+    }
+
+    /// `POST /context/packet`, asked from this computer.
+    pub fn packet(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
+        self.packet_from(fields, Caller::default(), may_dump)
+    }
+
+    /// `POST /context/packet` from somebody else.
+    pub fn packet_from(
+        &self,
+        fields: &Fields,
+        caller: Caller<'_>,
+        may_dump: bool,
+    ) -> Result<Answer, EngineError> {
+        let started = Instant::now();
+        self.answered(fields, may_dump, |dump| {
+            self.clean(fields);
+            let query = asked_query(fields)?;
             let (config, profile) = self.profiled(fields)?;
-            refuse_session(fields)?;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
             let party = self.party(fields);
             let request = PacketRequest {
@@ -128,14 +308,234 @@ impl Engine {
                 raw: flag(fields, "include_raw"),
                 max_item_chars: fields.get("max_item_chars").and_then(whole),
             };
+            let trace = Trace {
+                started,
+                caller,
+                session: session(fields).map(String::from),
+            };
             let (know, mut packet, packet_id) =
-                self.packet_body(&request, &config, profile, dump)?;
+                self.packet_body(&request, &config, profile, trace, dump)?;
             // The verdict leads here, and only the one that is there is sent.
             let mut body = Map::new();
             body.extend(know);
             packet.retain(|key, _| key != "know" && key != "miss");
             body.append(&mut packet);
             Ok((body.into(), packet_id))
+        })
+    }
+
+    /// `POST /context/refresh-plan`: only which sources to read again.
+    pub fn refresh_plan(&self, fields: &Fields) -> Result<Answer, EngineError> {
+        self.settled((|| {
+            self.clean(fields);
+            let query = asked_query(fields)?;
+            let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
+            let task = match fields.get("task_type") {
+                Some(task) if is_true(task) => py_str(task),
+                _ => "edit".into(),
+            };
+            let party = self.party(fields);
+            let request = PacketRequest {
+                query: &query,
+                party: party.as_deref(),
+                task: &task,
+                max_genes: max_genes.clamp(1, 32) as usize,
+                raw: false,
+                max_item_chars: None,
+            };
+            // Python does not hand these two settings on here, so a plan can
+            // ask for a source that a packet calls verified.
+            let mut config = self.config.clone();
+            config.context.freshness_basis = "clock".into();
+            config.budget.full_text_delivery = false;
+            let reader = self.store.reader().map_err(EngineError::from)?;
+            let now = self.clock.now();
+            let packet = build_packet(&reader, &request, &config, now, &self.modified, None)?;
+            Ok(json!({
+                "query": query,
+                "task_type": task,
+                "refresh_targets": packet.refresh_targets,
+                "response_mode": "refresh_plan",
+            }))
+        })())
+    }
+
+    /// `POST /fingerprint`: which documents a query finds and why, without
+    /// their text.
+    pub fn fingerprint(&self, fields: &Fields) -> Result<Answer, EngineError> {
+        let started = Instant::now();
+        self.settled((|| {
+            let query = match fields.get("query") {
+                Some(Value::String(query)) if !query.is_empty() => query,
+                Some(other) if is_true(other) => {
+                    return Err(Refusal::new(400, "query must be a string").into())
+                }
+                _ => return Err(Refusal::new(400, "No query provided").into()),
+            };
+            let default = &self.config.context.fingerprint_mode_profile;
+            let profile = match fields.get("profile") {
+                Some(profile) if is_true(profile) => py_str(profile),
+                _ => default.clone(),
+            };
+            let profile = pytext::lower(pytext::strip(&profile));
+            if !PROFILES.contains(&profile.as_str()) {
+                return Err(Refusal::with_allowed("Invalid profile", &PROFILES).into());
+            }
+            if flag(fields, "clean") {
+                self.sessions.reset(None);
+            }
+            let default = self.config.budget.max_fingerprints_per_turn;
+            let limit = fields.get("max_results").map_or(Some(default), whole);
+            let score_floor = match fields.get("score_floor") {
+                None | Some(Value::Null) => 0.0,
+                Some(floor) => number(floor)
+                    .ok_or_else(|| Refusal::new(400, "score_floor must be a number"))?,
+            };
+            if score_floor < 0.0 {
+                return Err(Refusal::new(400, "score_floor must be >= 0").into());
+            }
+            let party = self.party(fields);
+            let request = Search {
+                query,
+                session_context: fields.get("session_context"),
+                party: party.as_deref(),
+                profile: &profile,
+                limit: limit.unwrap_or(default).clamp(1, 200) as usize,
+                score_floor,
+                limit_name: "max_results",
+            };
+            let reader = self.store.reader().map_err(EngineError::from)?;
+            let found = inspect::search(&reader, &request, &self.config, self.clock.now());
+            let mut body = found.map_err(EngineError::from)?;
+
+            let mut totals: BTreeMap<String, f64> = BTreeMap::new();
+            if let Some(Value::Array(rows)) = body.get_mut("fingerprints") {
+                let ids = rows.iter().filter_map(|row| row["gene_id"].as_str());
+                let ids: Vec<String> = ids.map(String::from).collect();
+                let authors = authors(&reader, &ids).map_err(StoreError::from);
+                let authors = authors.map_err(EngineError::from)?;
+                for (row, id) in rows.iter_mut().zip(&ids) {
+                    if let Some((party, handle)) = authors.get(id) {
+                        row["authored_by_party"] = json!(party);
+                        if let Some(handle) = handle.as_deref().filter(|h| !h.is_empty()) {
+                            row["authored_by_handle"] = handle.into();
+                        }
+                    }
+                    let tiers = row["tier_contributions"].as_object();
+                    for (tier, score) in tiers.into_iter().flatten() {
+                        *totals.entry(tier.clone()).or_insert(0.0) += score.as_f64().unwrap_or(0.0);
+                    }
+                }
+            }
+            totals.values_mut().for_each(|x| *x = round_to(*x, 4));
+            body.insert("mode".into(), "fingerprint".into());
+            let agent = json!({
+                "recommendation": "triage",
+                "hint": "Use tier fingerprints to decide which genes to fetch in full.",
+                "latency_ms": milliseconds(started),
+                // Kept for old readers; these never change.
+                "cold_tier_used": false,
+                "cold_tier_count": 0,
+                "tier_totals": totals,
+            });
+            body.insert("agent".into(), agent);
+            Ok(body.into())
+        })())
+    }
+
+    /// `GET /debug/preview`: like [`Self::fingerprint`], for a person looking.
+    pub fn preview(
+        &self,
+        query: &str,
+        profile: &str,
+        max_genes: i64,
+        score_floor: f64,
+        party: Option<&str>,
+    ) -> Result<Value, StoreError> {
+        let party = self.party_named(party);
+        let request = Search {
+            query,
+            session_context: None,
+            party: party.as_deref(),
+            profile,
+            // No store has more, and no smaller number means anything.
+            limit: max_genes.clamp(0, 1_000_000) as usize,
+            score_floor,
+            limit_name: "max_genes",
+        };
+        let reader = self.store.reader()?;
+        let mut body = inspect::search(&reader, &request, &self.config, self.clock.now())?;
+        let rows = body.get_mut("fingerprints").and_then(Value::as_array_mut);
+        for row in rows.into_iter().flatten() {
+            row.as_object_mut().map(|row| row.shift_remove("source"));
+        }
+        body.insert("candidates".into(), body["fingerprints"].clone());
+        let note = "Splice step skipped; these are pre-splice candidates.";
+        body.insert("note".into(), note.into());
+        Ok(body.into())
+    }
+
+    /// `GET /genes/{id}`. `None` for a document that is not there or is
+    /// somebody else's.
+    pub fn document(&self, id: &str, party: Option<&str>) -> Result<Option<Value>, StoreError> {
+        let party = self.party_named(party);
+        let reader = self.store.reader()?;
+        inspect::document(&reader, id, party.as_deref(), self.clock.now())
+    }
+
+    /// `GET /context/expand`; `direction` is one of [`DIRECTIONS`].
+    pub fn expand(
+        &self,
+        id: &str,
+        direction: &str,
+        k: i64,
+        session: Option<&str>,
+        party: Option<&str>,
+    ) -> Result<Value, StoreError> {
+        debug_assert!(DIRECTIONS.contains(&direction));
+        let party = self.party_named(party);
+        let request = Expand {
+            gene_id: id,
+            direction,
+            k: k.clamp(1, 100) as usize,
+            session,
+            party: party.as_deref(),
+        };
+        inspect::expand(&self.store.reader()?, &request, self.clock.now())
+    }
+
+    /// `GET /stats`
+    pub fn stats(&self) -> Result<Value, StoreError> {
+        let mut body = inspect::stats(&self.store.reader()?, &self.config)?;
+        // Python has a language model go over every tenth exchange and counts
+        // from the start again. There is none here, and the count stays.
+        let since = self.learned.load(Ordering::Relaxed) % 10;
+        body.insert("pending_replications".into(), 0.into());
+        body.insert("session_buffer_size".into(), since.into());
+        body.insert("session_learn_count".into(), since.into());
+        Ok(body.into())
+    }
+
+    /// `GET /health/history`
+    pub fn health_history(&self, limit: i64) -> Result<Value, StoreError> {
+        inspect::health_history(&self.store.reader()?, limit)
+    }
+
+    /// Turns a refusal into its answer and gives the fields their configured
+    /// names.
+    fn settled(&self, done: Result<Value, Failure>) -> Result<Answer, EngineError> {
+        let (status, mut body) = match done {
+            Ok(body) => (200, body),
+            Err(Failure::Refused(refusal)) => (refusal.status, refusal.body),
+            Err(Failure::Failed(e)) => return Err(e),
+        };
+        if self.config.budget.wire_format == "canonical" {
+            body = to_canonical(body).map_err(EngineError::Wire)?;
+        }
+        Ok(Answer {
+            status,
+            body,
+            packet_id: None,
         })
     }
 
@@ -147,27 +547,22 @@ impl Engine {
         body: impl FnOnce(Option<&mut StageDump>) -> Result<(Value, String), Failure>,
     ) -> Result<Answer, EngineError> {
         let mut dump = asked_dump(fields).filter(|_| may_dump);
-        let (status, mut body, packet_id) = match body(dump.as_mut()) {
-            Ok((body, packet_id)) => (200, body, Some(packet_id)),
-            Err(Failure::Refused(refusal)) => (refusal.status, refusal.body, None),
-            Err(Failure::Failed(e)) => return Err(e),
-        };
-        if let Some(dump) = dump.filter(|_| packet_id.is_some()) {
+        let mut id = None;
+        let done = body(dump.as_mut()).map(|(mut body, packet_id)| {
+            id = Some(packet_id);
             let target = match &mut body {
                 Value::Array(answers) => answers.first_mut(),
                 body => Some(body),
             };
-            if let Some(Value::Object(fields)) = target {
+            if let (Some(Value::Object(fields)), Some(dump)) = (target, dump) {
                 fields.insert("stage_dump".into(), dump.as_json());
             }
-        }
-        if self.config.budget.wire_format == "canonical" {
-            body = to_canonical(body).map_err(EngineError::Wire)?;
-        }
+            body
+        });
+        let answer = self.settled(done)?;
         Ok(Answer {
-            status,
-            body,
-            packet_id,
+            packet_id: id,
+            ..answer
         })
     }
 
@@ -200,6 +595,12 @@ impl Engine {
         named.or_else(|| self.local_party.clone())
     }
 
+    /// The same for a name from an address.
+    fn party_named(&self, name: Option<&str>) -> Option<String> {
+        let named = name.and_then(party::name);
+        named.or_else(|| self.local_party.clone())
+    }
+
     /// The verdict under its name, the packet's fields, and its id.
     #[allow(clippy::type_complexity)]
     fn packet_body(
@@ -207,6 +608,7 @@ impl Engine {
         request: &PacketRequest<'_>,
         config: &Config,
         profile: Option<&str>,
+        trace: Trace<'_>,
         dump: Option<&mut StageDump>,
     ) -> Result<(Option<(String, Value)>, Fields, String), EngineError> {
         let reader = self.store.reader()?;
@@ -221,6 +623,33 @@ impl Engine {
             unreachable!("a packet is an object");
         };
         let packet_id = new_packet_id();
+        if self.tracer.is_enabled() {
+            let items = packet.verified.iter().chain(&packet.stale_risk);
+            let chunks = items.map(|item| Chunk {
+                gene_id: &item.gene_id,
+                text: &item.content,
+                score: Some(item.relevance_score),
+                source_kind: item.source_kind.as_deref(),
+            });
+            let verdict = match (&packet.know, &packet.miss) {
+                (Some(know), _) => traced_know(know),
+                (None, Some(miss)) => traced_miss(miss),
+                (None, None) => json!({ "kind": null }),
+            };
+            let traced = trace::Packet {
+                packet_id: &packet_id,
+                session: trace.session.as_deref(),
+                query: request.query,
+                at: now,
+                chunks: chunks.collect(),
+                contrib: None,
+                pool_total: None,
+                verdict,
+                total_ms: milliseconds(trace.started),
+                parent: trace.caller.traceparent.and_then(Parent::parse),
+            };
+            self.tracer.emit(&traced, &reader);
+        }
         fields.insert("response_mode".into(), "packet".into());
         fields.insert("packet_id".into(), packet_id.clone().into());
         if let Some(name) = profile {
@@ -229,12 +658,98 @@ impl Engine {
         Ok((know, fields, packet_id))
     }
 
+    /// The session a question is filed under: the one it names, else one for
+    /// all questions from this address at about this time.
+    fn label_session(&self, fields: &Fields, caller: Caller<'_>) -> Option<String> {
+        let named = session(fields).map(String::from);
+        let made_up = || synthetic_session(caller.address, self.clock.now(), &self.config);
+        named.or_else(made_up)
+    }
+
+    /// `"clean": true` forgets what the session was about, or every session
+    /// when the request names none. This comes before the request is checked.
+    fn clean(&self, fields: &Fields) {
+        if flag(fields, "clean") {
+            self.sessions.reset(session(fields));
+        }
+    }
+
+    /// `GET /session/{id}/manifest`
+    pub fn manifest(&self, session: &str, limit: i64) -> Result<Value, StoreError> {
+        let reader = self.store.reader()?;
+        let rows = manifest(reader.connection(), session, limit.clamp(1, 5000))?;
+        Ok(json!({"session_id": session, "count": rows.len(), "deliveries": rows}))
+    }
+
+    /// Stores what a question left behind, before its answer goes out. The
+    /// caller gets the answer even when that fails.
+    ///
+    /// Takes the question's view of the store and gives it up first: the
+    /// writer may be waiting for the last reader to leave.
+    fn record(&self, reader: Reader<'_>, tail: TailWrites) {
+        drop(reader);
+        let Some(writer) = &self.writer else { return };
+        if let Err(e) = writer.write(move |tx| write_tail(tx, &tail)) {
+            log::warn!("what a question left behind was not stored: {e}");
+        }
+    }
+
+    /// Context for a chat that goes on to the model `model`. An unknown
+    /// `class` of model counts as none.
+    pub fn context_window(
+        &self,
+        query: &str,
+        model: &str,
+        class: Option<&Value>,
+        party: Option<&Value>,
+    ) -> Result<ChatContext, EngineError> {
+        let class = class.map(py_str).unwrap_or_default();
+        let class = CALLER_CLASSES.into_iter().find(|c| *c == class);
+        let party = party.and_then(identity);
+        let party = party.or_else(|| self.local_party.clone());
+        let request = WindowRequest {
+            query,
+            party: party.as_deref(),
+            caller_class: class.unwrap_or("generic"),
+            model: Some(model).filter(|m| !m.is_empty()),
+            learns: self.writer.is_some(),
+            ..WindowRequest::default()
+        };
+        let reader = self.store.reader()?;
+        let now = self.clock.now();
+        let mut window = build_window(&reader, &request, &self.config, now, None)?;
+        let (used, weights) = match window.lesson.take() {
+            Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
+            None => (None, Vec::new()),
+        };
+        let tail = TailWrites {
+            deliveries: None,
+            now,
+            query: query.to_string(),
+            used,
+            weights,
+            health: window.delivery.is_some().then_some(window.health),
+            label: None,
+        };
+        let is_new_store = reader.corpus_size()? < self.config.genome.cold_start_threshold;
+        self.record(reader, tail);
+        Ok(ChatContext {
+            text: window.text,
+            prompt: window.decoder_prompt,
+            has_slate: window.has_slate,
+            is_new_store,
+            party,
+        })
+    }
+
     fn context_body(
         &self,
         fields: &Fields,
+        caller: Caller<'_>,
         dump: Option<&mut StageDump>,
     ) -> Result<(Value, String), Failure> {
         let started = Instant::now();
+        self.clean(fields);
         let query = match fields.get("query") {
             Some(Value::String(query)) if !query.is_empty() => query,
             // Python fails on these with a server error.
@@ -256,7 +771,6 @@ impl Engine {
             if pytext::strip(query).is_empty() {
                 return Err(Refusal::new(400, "No query provided").into());
             }
-            refuse_session(fields)?;
             let default = config.budget.max_genes_per_turn;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(default);
             let party = self.party(fields);
@@ -268,21 +782,31 @@ impl Engine {
                 raw: false,
                 max_item_chars: None,
             };
-            let (_, packet, packet_id) = self.packet_body(&request, &config, profile, dump)?;
+            let trace = Trace {
+                started,
+                caller,
+                session: self.label_session(fields, caller),
+            };
+            let (_, packet, packet_id) =
+                self.packet_body(&request, &config, profile, trace, dump)?;
             return Ok((packet.into(), packet_id));
         }
 
-        let classes = ["generic", "small_moe", "frontier"];
         let caller_class = match fields.get("caller_model_class") {
             None | Some(Value::Null) => "generic",
             Some(asked) => {
                 let asked = py_str(asked);
-                let known = classes.into_iter().find(|c| *c == asked);
-                known
-                    .ok_or_else(|| Refusal::with_allowed("Invalid caller_model_class", &classes))?
+                let known = CALLER_CLASSES.into_iter().find(|c| *c == asked);
+                let problem = "Invalid caller_model_class";
+                known.ok_or_else(|| Refusal::with_allowed(problem, &CALLER_CLASSES))?
             }
         };
-        refuse_session(fields)?;
+        let session = session(fields);
+        let topic = self.sessions.context(session);
+        let tracks = config.budget.session_delivery_enabled && !flag(fields, "ignore_delivered");
+        let delivery_session = session
+            .filter(|_| tracks)
+            .map(|session| delivery_session(session, profile));
         let decoder = fields.get("decoder_mode").and_then(Value::as_str);
         let model = fields.get("model").or(match fields.contains_key("model") {
             true => None,
@@ -296,13 +820,40 @@ impl Engine {
             caller_class,
             decoder: decoder.filter(|d| ["full", "condensed", "minimal", "none"].contains(d)),
             model: model.and_then(Value::as_str),
+            learns: self.writer.is_some() && !is_read_only(fields),
+            topic: topic.as_ref(),
+            has_session: session.is_some(),
+            delivery_session: delivery_session.as_deref(),
         };
 
         let reader = self.store.reader().map_err(EngineError::from)?;
         let now = self.clock.now();
         let mut dump = dump;
-        let window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
+        let mut window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
             .map_err(EngineError::from)?;
+        let (used, weights) = match window.lesson.take() {
+            Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
+            None => (None, Vec::new()),
+        };
+        if let Some(session) = session {
+            self.sessions.drift(session, &window.topics);
+        }
+        let new = std::mem::take(&mut window.new_deliveries);
+        let labelled = self.label_session(fields, caller);
+        let tail = TailWrites {
+            deliveries: delivery_session.map(|session| (session, new)),
+            now,
+            query: query.clone(),
+            used,
+            weights,
+            health: window.delivery.is_some().then(|| window.health.clone()),
+            label: Some(Label {
+                session: labelled.clone(),
+                party: party.clone(),
+                tier_totals: tier_totals(&window.contrib),
+                top_gene_id: window.gene_ids.first().cloned(),
+            }),
+        };
         let verdict = decide_for_window(
             &reader,
             &window,
@@ -353,7 +904,7 @@ impl Engine {
             "recommendation": recommendation,
             "hint": hint,
             "citations": citations(&reader, &window, verbose)?,
-            "latency_ms": round_to(started.elapsed().as_secs_f64() * 1000.0, 1),
+            "latency_ms": milliseconds(started),
             "total_tokens_est": window.est_tokens,
             "compression_ratio": round_to(window.compression_ratio, 2),
             "moe_mode": window.has_slate,
@@ -384,8 +935,52 @@ impl Engine {
             agent["tier_totals"] = json!(totals);
         }
         body.insert("agent".into(), agent);
+        if self.tracer.is_enabled() {
+            let chunks = window.documents.iter().map(|document| Chunk {
+                gene_id: &document.gene_id,
+                text: &document.content,
+                score: window.scores.get(&document.gene_id).copied(),
+                source_kind: document.source_kind.as_deref(),
+            });
+            let traced = trace::Packet {
+                packet_id: &packet_id,
+                session: labelled.as_deref(),
+                query,
+                at: now,
+                chunks: chunks.collect(),
+                contrib: Some(&window.contrib),
+                pool_total: window.pool_total,
+                verdict: match &verdict {
+                    Verdict::Know(know) => traced_know(know),
+                    Verdict::Miss(miss) => traced_miss(miss),
+                },
+                total_ms: milliseconds(started),
+                parent: caller.traceparent.and_then(Parent::parse),
+            };
+            self.tracer.emit(&traced, &reader);
+        }
+        self.record(reader, tail);
         Ok((json!([body]), packet_id))
     }
+}
+
+/// What the record of a packet needs to know about its request.
+struct Trace<'a> {
+    started: Instant,
+    caller: Caller<'a>,
+    session: Option<String>,
+}
+
+fn milliseconds(since: Instant) -> f64 {
+    round_to(since.elapsed().as_secs_f64() * 1000.0, 1)
+}
+
+fn traced_know(know: &KnowBlock) -> Value {
+    json!({"kind": "know", "confidence": know.confidence})
+}
+
+fn traced_miss(miss: &MissBlock) -> Value {
+    json!({"kind": "miss", "reason": miss.reason})
 }
 
 // -- Reading requests --------------------------------------------------------
@@ -434,14 +1029,33 @@ fn flag(fields: &Fields, name: &str) -> bool {
     fields.get(name).is_some_and(is_true)
 }
 
-/// `int(value)`; `None` where Python raises. Beyond 64 bits it stays at the
-/// end of the range, and every caller has a smaller limit.
-fn whole(value: &Value) -> Option<i64> {
-    match value {
-        Value::Bool(b) => Some(i64::from(*b)),
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|x| x as i64)),
-        Value::String(s) => pytext::parse_int(s),
+/// `_request_read_only`: `clean` means so too, unless the request says
+/// otherwise.
+fn is_read_only(fields: &Fields) -> bool {
+    match fields.get("read_only") {
+        None | Some(Value::Null) => flag(fields, "clean"),
+        Some(asked) => is_true(asked),
+    }
+}
+
+/// `float(value)`; `None` where Python raises, and for what is no amount.
+fn number(value: &Value) -> Option<f64> {
+    let number = match value {
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => pytext::parse_float(s),
         _ => None,
+    };
+    number.filter(|x| x.is_finite())
+}
+
+/// The query of a packet, which may be any value but not an empty one.
+fn asked_query(fields: &Fields) -> Result<String, Refusal> {
+    let query = fields.get("query").filter(|query| is_true(query));
+    let query = query.map(py_str).unwrap_or_default();
+    match pytext::strip(&query) {
+        "" => Err(Refusal::new(400, "No query provided")),
+        _ => Ok(query),
     }
 }
 
@@ -454,20 +1068,14 @@ fn task_type(fields: &Fields) -> String {
 
 /// `_normalize_identity_token`
 fn identity(value: &Value) -> Option<String> {
-    let name = is_true(value).then(|| py_str(value))?;
-    let name = pytext::lower(pytext::strip(&name));
-    Some(char_prefix(&name, 64).to_string()).filter(|n| !n.is_empty())
+    party::name(&is_true(value).then(|| py_str(value))?)
 }
 
-/// What a session was already sent is not remembered yet, so an answer would
-/// repeat it. Better none than a wrong one.
-fn refuse_session(fields: &Fields) -> Result<(), Refusal> {
-    match fields.get("session_id") {
-        Some(Value::String(id)) if !pytext::strip(id).is_empty() => {
-            Err(Refusal::new(501, "sessions are not supported yet"))
-        }
-        _ => Ok(()),
-    }
+/// The session a request names. Anything but a text that says something is
+/// no session.
+fn session(fields: &Fields) -> Option<&str> {
+    let named = fields.get("session_id")?.as_str()?;
+    Some(pytext::strip(named)).filter(|id| !id.is_empty())
 }
 
 /// `"stage_dump": true`, or a list of stage names.
@@ -485,22 +1093,10 @@ fn asked_dump(fields: &Fields) -> Option<StageDump> {
 /// which is also what documents added without a party get.
 fn local_party(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let configured = &config.session.default_party_id;
-    let named = identity(&json!(configured)).filter(|p| p != "default");
-    let from_env = || {
-        // CYMATIX_DEVICE can also pick the hardware; that is no party.
-        const HARDWARE: [&str; 5] = ["auto", "cuda", "rocm", "mps", "cpu"];
-        ["CYMATIX_PARTY_ID", "CYMATIX_DEVICE", "CYMATIX_PARTY"]
-            .into_iter()
-            .find_map(|name| {
-                let party = identity(&env(name)?.into())?;
-                let is_pin = name == "CYMATIX_DEVICE" && HARDWARE.contains(&party.as_str());
-                (!is_pin).then_some(party)
-            })
-    };
-    let host = || identity(&gethostname::gethostname().to_string_lossy().into());
+    let named = party::name(configured).filter(|p| p != "default");
     named
-        .or_else(from_env)
-        .or_else(host)
+        .or_else(|| party::from_env(env))
+        .or_else(party::host)
         .or_else(|| Some(configured.clone()).filter(|p| !p.is_empty()))
 }
 

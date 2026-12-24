@@ -1,10 +1,10 @@
-//! Notes the commit this is built from, for `/health` and
+//! Notes the commit this is built from, for `/health`, traces and
 //! `/admin/config-dump`. Without git it stays unknown.
 
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../build_commit.rs");
     if let Some(commit) = git(&["rev-parse", "HEAD"]) {
         println!("cargo:rustc-env=CYMATIX_BUILD_COMMIT={commit}");
     }

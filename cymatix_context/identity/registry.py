@@ -46,6 +46,7 @@ import time
 import uuid
 from typing import List, Optional, Tuple
 
+from .. import clock
 from ..accel import json_dumps, json_loads
 from ..schemas import (
     GeneAttribution,
@@ -74,7 +75,7 @@ def _new_participant_id() -> str:
 
 def _status_from_last_heartbeat(last_heartbeat: float, now: Optional[float] = None) -> str:
     """Derive status from last_heartbeat age. Pure function — no DB access."""
-    now = now if now is not None else time.time()
+    now = now if now is not None else clock.now()
     age = now - last_heartbeat
     if age <= DEFAULT_TTL_S:
         return "active"
@@ -128,7 +129,7 @@ class Registry:
 
         Returns the full Participant model with server-generated participant_id.
         """
-        now = time.time()
+        now = clock.now()
         participant_id = _new_participant_id()
         with self._wlock():
             cur = self.genome.conn.cursor()
@@ -204,7 +205,7 @@ class Registry:
                 "INSERT OR IGNORE INTO parties "
                 "(party_id, display_name, trust_domain, created_at, metadata) "
                 "VALUES (?, ?, 'local', ?, NULL)",
-                (party_id, party_id, time.time()),
+                (party_id, party_id, clock.now()),
             )
             self.genome.conn.commit()
 
@@ -230,7 +231,7 @@ class Registry:
                 "INSERT OR IGNORE INTO orgs "
                 "(org_id, display_name, trust_domain, created_at) "
                 "VALUES (?, ?, 'local', ?)",
-                (org_handle, display_name or org_handle, time.time()),
+                (org_handle, display_name or org_handle, clock.now()),
             )
             self.genome.conn.commit()
         return org_handle
@@ -263,7 +264,7 @@ class Registry:
                 "WHERE participant_id = ? AND handle = ? LIMIT 1",
                 (participant_id, handle),
             ).fetchone()
-            now = time.time()
+            now = clock.now()
             if row is not None:
                 agent_id = row["agent_id"]
                 cur.execute(
@@ -323,7 +324,7 @@ class Registry:
                 "INSERT OR IGNORE INTO orgs "
                 "(org_id, display_name, trust_domain, created_at) "
                 "VALUES (?, ?, 'local', ?)",
-                (effective_org, effective_org, time.time()),
+                (effective_org, effective_org, clock.now()),
             )
 
             # Ensure the party.org_id link is set even if the party row
@@ -388,7 +389,7 @@ class Registry:
         Returns (ttl_remaining_s, new_status) on success, or None if the
         participant_id is unknown. Unknown participants should re-register.
         """
-        now = time.time()
+        now = clock.now()
         with self._wlock():
             cur = self.genome.conn.cursor()
             row = cur.execute(
@@ -480,7 +481,7 @@ class Registry:
         that doesn't require any new retrieval, lifecycle tier, or access-control
         primitives. Everything else composes on top of it.
         """
-        now = time.time()
+        now = clock.now()
         blocked_on = blocked_on or []
         in_flight = in_flight or []
 
@@ -554,7 +555,7 @@ class Registry:
         Does not raise on unknown participant_id; just skips. Does not commit;
         caller is expected to commit as part of the surrounding write.
         """
-        now = time.time()
+        now = clock.now()
         # No commit here (caller owns it) but the UPDATE still executes on
         # the shared writer — lock the execute; RLock nesting makes this
         # free when the caller (attribute_gene / emit_hitl_event) already
@@ -602,7 +603,7 @@ class Registry:
             sql += " WHERE " + " AND ".join(conditions)
         sql += " ORDER BY last_heartbeat DESC"
 
-        now = time.time()
+        now = clock.now()
         rows = cur.execute(sql, params).fetchall()
         out: List[ParticipantInfo] = []
         for r in rows:
@@ -749,7 +750,7 @@ class Registry:
         if not participant_id and not party_id:
             return None
 
-        now = authored_at if authored_at is not None else time.time()
+        now = authored_at if authored_at is not None else clock.now()
 
         cur = self.genome.conn.cursor()
 
@@ -934,7 +935,7 @@ class Registry:
             log.warning("emit_hitl_event: no participant_id and no party_id; event not written")
             return None
 
-        now = time.time()
+        now = clock.now()
         event_id = uuid.uuid4().hex
 
         cs = chat_signals or {}
@@ -1088,7 +1089,7 @@ class Registry:
         """
         if window_seconds <= 0:
             return 0.0
-        cutoff = time.time() - window_seconds
+        cutoff = clock.now() - window_seconds
         cur = self.genome.conn.cursor()
         row = cur.execute(
             "SELECT COUNT(*) AS n FROM hitl_events "
@@ -1180,7 +1181,7 @@ class Registry:
 
         Returns a summary dict with transition counts.
         """
-        now = now if now is not None else time.time()
+        now = now if now is not None else clock.now()
 
         counts = {"active": 0, "idle": 0, "stale": 0, "gone": 0, "hard_deleted": 0}
 

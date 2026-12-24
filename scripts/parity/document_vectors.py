@@ -4,7 +4,8 @@
 
 ``stores`` covers every row of the fixture stores. ``odd_rows`` are rows no
 healthy store has: wrong types, broken JSON, missing values. ``null`` means
-Python raises for that row, and its callers skip the document.
+Python raises for that row, and its callers skip the document. Rows are read
+after the repair Python makes whenever it opens a store.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from scripts.parity.build_fixture import NOW  # noqa: E402
 os.environ["CYMATIX_TEST_NOW"] = str(int(NOW))
 
 from cymatix_context.knowledge_store import KnowledgeStore  # noqa: E402
+from cymatix_context.storage.ddl import _auto_repair  # noqa: E402
 
 OUT = REPO / "rust" / "cymatix-core" / "tests" / "data" / "document_vectors.json"
 GENES = """CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT, codons TEXT, promoter TEXT,
@@ -92,8 +94,12 @@ def odd_rows() -> List[Dict[str, Any]]:
 def main() -> int:
     stores = {}
     for name in ("store", "store-parties"):
-        conn = sqlite3.connect(f"file:{(REPO / 'tests' / 'parity' / (name + '.db')).as_posix()}?mode=ro", uri=True)
+        source = sqlite3.connect(f"file:{(REPO / 'tests' / 'parity' / (name + '.db')).as_posix()}?mode=ro", uri=True)
+        conn = sqlite3.connect(":memory:")
+        source.backup(conn)
+        source.close()
         conn.row_factory = sqlite3.Row
+        _auto_repair(conn.cursor(), conn)
         stores[name] = {r["gene_id"]: as_read(r) for r in conn.execute("SELECT * FROM genes ORDER BY gene_id")}
         conn.close()
 
@@ -104,8 +110,11 @@ def main() -> int:
     for i, given in enumerate(odd_rows()):
         row = {"gene_id": f"odd{i:03d}", "content": "text", "complement": "short", **given}
         conn.execute(f"INSERT INTO genes ({','.join(row)}) VALUES ({','.join('?' * len(row))})", list(row.values()))
-        read = conn.execute("SELECT * FROM genes WHERE gene_id = ?", (row["gene_id"],)).fetchone()
-        odd.append({"row": row, "expect": as_read(read)})
+        odd.append({"row": row})
+    _auto_repair(conn.cursor(), conn)
+    for item in odd:
+        read = conn.execute("SELECT * FROM genes WHERE gene_id = ?", (item["row"]["gene_id"],)).fetchone()
+        item["expect"] = as_read(read)
 
     parts = [
         '"create": ' + json.dumps(GENES),

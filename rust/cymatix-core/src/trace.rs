@@ -1,0 +1,739 @@
+//! A record of what was delivered for each question, for looking up later
+//! (`telemetry/trace.py`, format in `docs/specs/packet-trace-v0.md`).
+//!
+//! At level `metadata` a record names documents and holds keyed hashes, never
+//! the question or a text. Records are written by a thread of their own, and
+//! nothing that goes wrong here reaches an answer.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use hmac::{Hmac, Mac};
+use indexmap::IndexMap;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::config::Config;
+use crate::pytext::{lower, round_to, split_ws, strip};
+use crate::store::{Reader, StoreError};
+use crate::tiers::Contributions;
+
+const FILE: &str = "packets.jsonl";
+const KEY_FILE: &str = ".trace_key";
+/// Records that may wait to be written.
+const QUEUE: usize = 10_000;
+/// Sessions whose last packet is remembered.
+const MAX_SESSIONS: usize = 10_000;
+const CLOSE_WITHIN: Duration = Duration::from_secs(1);
+
+// -- Settings ----------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub enabled: bool,
+    /// Questions and texts are recorded too.
+    pub full: bool,
+    pub folder: PathBuf,
+    pub hash_chain: bool,
+    pub sampler_ratio: f64,
+    pub rotate_bytes: u64,
+}
+
+impl Settings {
+    /// `CYMATIX_TRACE_*` goes before `[trace]`.
+    pub fn new(config: &Config, store: &Path, env: &dyn Fn(&str) -> Option<String>) -> Self {
+        let env = |name: &str| {
+            let value = env(name)?;
+            Some(strip(&value).to_string()).filter(|v| !v.is_empty())
+        };
+        let trace = &config.trace;
+        let level = env("CYMATIX_TRACE_LEVEL").unwrap_or_else(|| trace.level.clone());
+        let level = lower(&level);
+        if !["off", "metadata", "full"].contains(&level.as_str()) {
+            log::warn!("[trace] level '{level}' is unknown; using 'metadata'");
+        }
+        let is_on = env("CYMATIX_TRACE_ENABLED").map_or(trace.enabled, |v| v == "1");
+        let folder = env("CYMATIX_TRACE_PATH").unwrap_or_else(|| trace.path.clone());
+        Self {
+            enabled: is_on && level != "off",
+            full: level == "full",
+            folder: match folder.is_empty() {
+                true => store.with_file_name("traces"),
+                false => folder.into(),
+            },
+            hash_chain: trace.hash_chain,
+            sampler_ratio: trace.sampler_ratio,
+            rotate_bytes: trace.rotate_bytes.max(1) as u64,
+        }
+    }
+
+    fn level(&self) -> &'static str {
+        if self.full {
+            "full"
+        } else {
+            "metadata"
+        }
+    }
+}
+
+// -- What is recorded --------------------------------------------------------
+
+/// The caller's place in a wider trace, from a W3C `traceparent` header.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parent {
+    trace_id: String,
+    span_id: String,
+    flags: String,
+}
+
+impl Parent {
+    /// `None` for a header that is not valid.
+    pub fn parse(header: &str) -> Option<Self> {
+        let header = strip(header).to_ascii_lowercase();
+        let parts: Vec<&str> = header.split('-').collect();
+        let [version, trace_id, span_id, flags] = parts[..] else {
+            return None;
+        };
+        let is_hex = |text: &str, length: usize| {
+            text.len() == length && text.bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        let is_zero = |text: &str| text.bytes().all(|b| b == b'0');
+        let is_valid = is_hex(version, 2)
+            && is_hex(trace_id, 32)
+            && is_hex(span_id, 16)
+            && is_hex(flags, 2)
+            && version != "ff"
+            && !is_zero(trace_id)
+            && !is_zero(span_id);
+        is_valid.then(|| Self {
+            trace_id: trace_id.into(),
+            span_id: span_id.into(),
+            flags: flags.into(),
+        })
+    }
+
+    fn as_json(&self) -> Value {
+        json!({
+            "trace_id": self.trace_id,
+            "parent_span_id": self.span_id,
+            "trace_flags": self.flags,
+        })
+    }
+}
+
+/// A delivered document.
+pub struct Chunk<'a> {
+    pub gene_id: &'a str,
+    pub text: &'a str,
+    pub score: Option<f64>,
+    pub source_kind: Option<&'a str>,
+}
+
+pub struct Packet<'a> {
+    pub packet_id: &'a str,
+    pub session: Option<&'a str>,
+    pub query: &'a str,
+    /// When it was asked.
+    pub at: f64,
+    /// The best first.
+    pub chunks: Vec<Chunk<'a>>,
+    /// What each search found, delivered or not.
+    pub contrib: Option<&'a Contributions>,
+    pub pool_total: Option<usize>,
+    pub verdict: Value,
+    pub total_ms: f64,
+    pub parent: Option<Parent>,
+}
+
+/// Something an agent did with a packet.
+pub struct Action<'a> {
+    pub session: Option<&'a str>,
+    pub tool: &'a str,
+    pub args: &'a Value,
+    /// Else the last one of the session.
+    pub packet_id: Option<&'a str>,
+    pub parent: Option<Parent>,
+}
+
+// -- Recording ---------------------------------------------------------------
+
+pub struct Tracer {
+    settings: Settings,
+    key: OnceLock<[u8; 32]>,
+    config_hash: String,
+    /// `None` once closed, and when nothing is recorded.
+    queue: Mutex<Option<SyncSender<Map<String, Value>>>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+    is_dropping: AtomicBool,
+    /// Session to its last packet, the oldest first.
+    latest: Mutex<IndexMap<String, String>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Tracer {
+    pub fn open(settings: Settings, config: &Config) -> Self {
+        let mut shown = json!(config);
+        shown["server"]["admin_token"] = match config.server.admin_token.is_empty() {
+            true => "".into(),
+            false => "<redacted>".into(),
+        };
+        let tracer = Self {
+            key: OnceLock::new(),
+            config_hash: hex(&Sha256::digest(shown.to_string())),
+            queue: Mutex::new(None),
+            thread: Mutex::new(None),
+            is_dropping: AtomicBool::new(false),
+            latest: Mutex::default(),
+            settings,
+        };
+        if tracer.settings.enabled {
+            let (send, receive) = sync_channel(QUEUE);
+            let journal = Journal::new(&tracer.settings);
+            let thread = std::thread::Builder::new().name("trace".into());
+            match thread.spawn(move || journal.run(receive)) {
+                Ok(thread) => {
+                    *lock(&tracer.thread) = Some(thread);
+                    *lock(&tracer.queue) = Some(send);
+                }
+                Err(e) => log::warn!("no thread to record traces: {e}"),
+            }
+        }
+        tracer
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.settings.enabled
+    }
+
+    /// Records a delivery, or not, as the sampler decides.
+    pub fn emit(&self, packet: &Packet<'_>, reader: &Reader<'_>) {
+        if !self.settings.enabled || !self.is_sampled() {
+            return;
+        }
+        match self.packet_event(packet, reader) {
+            Ok(event) => self.submit(event),
+            Err(e) => log::warn!("a packet was not traced: {e}"),
+        }
+        if let Some(session) = packet.session {
+            let mut latest = lock(&self.latest);
+            latest.shift_remove(session);
+            latest.insert(session.into(), packet.packet_id.into());
+            if latest.len() > MAX_SESSIONS {
+                latest.shift_remove_index(0);
+            }
+        }
+    }
+
+    fn is_sampled(&self) -> bool {
+        let mut random = [0u8; 4];
+        self.settings.sampler_ratio >= 1.0
+            || getrandom::fill(&mut random).is_ok()
+                && f64::from(u32::from_le_bytes(random)) / 4_294_967_296.0
+                    < self.settings.sampler_ratio
+    }
+
+    fn packet_event(
+        &self,
+        packet: &Packet<'_>,
+        reader: &Reader<'_>,
+    ) -> Result<Map<String, Value>, TraceError> {
+        let mut chunks = Vec::new();
+        for (n, chunk) in packet.chunks.iter().enumerate() {
+            let mut out = Map::new();
+            let mut put = |name: &str, value: Value| {
+                out.insert(name.into(), value);
+            };
+            put("chunk_id", chunk.gene_id.into());
+            put("doc_id", chunk.gene_id.into());
+            put("content_hash", self.hash(chunk.text)?.into());
+            put("rank", (n + 1).into());
+            if let Some(score) = chunk.score {
+                put("score", round_to(score, 6).into());
+            }
+            if let Some(kind) = chunk.source_kind {
+                put("source_kind", kind.into());
+            }
+            let tiers = packet.contrib.and_then(|c| c.get(chunk.gene_id));
+            if let Some(tiers) = tiers.filter(|tiers| !tiers.is_empty()) {
+                put("lane_contribs", json!(tiers));
+            }
+            if self.settings.full {
+                put("text", chunk.text.into());
+            }
+            chunks.push(Value::Object(out));
+        }
+        let mut event = json!({
+            "schema_version": "0",
+            "event": "packet",
+            "packet_id": packet.packet_id,
+            "pipeline_request_id": null,
+            "session_id": packet.session,
+            "ts": round_to(packet.at, 3),
+            "level": self.settings.level(),
+            "query_hash": self.hash(packet.query)?,
+            "query_len_terms": split_ws(packet.query).len(),
+            "replay": self.replay(reader)?,
+            "chunks": chunks,
+            "verdict": packet.verdict,
+            "timing_ms": {"total": packet.total_ms},
+        });
+        let mut pool: IndexMap<&str, usize> = IndexMap::new();
+        for tier in packet.contrib.into_iter().flatten().flat_map(|(_, t)| t) {
+            *pool.entry(tier.0).or_insert(0) += 1;
+        }
+        if let Some(total) = packet.pool_total {
+            pool.insert("pool_total", total);
+        }
+        if !pool.is_empty() {
+            event["pool"] = json!(pool);
+        }
+        if let Some(parent) = &packet.parent {
+            event["trace"] = parent.as_json();
+        }
+        if self.settings.full {
+            event["query"] = packet.query.into();
+        }
+        Ok(object(event))
+    }
+
+    /// What it would take to get the same answer again.
+    fn replay(&self, reader: &Reader<'_>) -> Result<Value, StoreError> {
+        let count = reader.corpus_size()?;
+        let last: i64 = reader
+            .connection()
+            .prepare_cached("SELECT COALESCE(MAX(rowid), 0) FROM genes")?
+            .query_row([], |row| row.get(0))?;
+        let state = hex(&Sha256::digest(format!("{count}:{last}")));
+        Ok(json!({
+            "index_fingerprint": state[..32],
+            "doc_count": count,
+            "config_hash": self.config_hash,
+            "cymatix_version": concat!("rs-", env!("CARGO_PKG_VERSION")),
+            "git_sha": option_env!("CYMATIX_BUILD_COMMIT"),
+        }))
+    }
+
+    /// Records an action. Returns the packet it belongs to; the outer `None`
+    /// when it could not be recorded.
+    pub fn action(&self, action: &Action<'_>) -> Option<Option<String>> {
+        if !self.settings.enabled {
+            return None;
+        }
+        let latest = |session: &str| lock(&self.latest).get(session).cloned();
+        let named = action.packet_id.filter(|id| !id.is_empty());
+        let packet_id = match named {
+            Some(id) => Some(id.to_string()),
+            None => action.session.and_then(latest),
+        };
+        let args_hash = match self.hash(&ascii_json(&sorted(action.args))) {
+            Ok(hash) => hash,
+            Err(e) => {
+                log::warn!("an action was not traced: {e}");
+                return None;
+            }
+        };
+        let mut keys: Vec<&String> = action
+            .args
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.keys())
+            .collect();
+        keys.sort();
+        let mut event = json!({
+            "schema_version": "0",
+            "event": "action",
+            "packet_id": packet_id,
+            "orphan": packet_id.is_none(),
+            "session_id": action.session,
+            "ts": round_to(seconds_now(), 3),
+            "level": self.settings.level(),
+            "tool_name": action.tool,
+            "args_hash": args_hash,
+            "args_keys": keys,
+        });
+        if let Some(parent) = &action.parent {
+            event["trace"] = parent.as_json();
+        }
+        if self.settings.full {
+            event["args"] = action.args.clone();
+        }
+        self.submit(object(event));
+        Some(packet_id)
+    }
+
+    fn submit(&self, event: Map<String, Value>) {
+        let sent = match &*lock(&self.queue) {
+            Some(queue) => queue.try_send(event),
+            None => return,
+        };
+        match sent {
+            Ok(()) => self.is_dropping.store(false, Ordering::Relaxed),
+            // Said once, not ten thousand times.
+            Err(TrySendError::Full(_)) => {
+                if !self.is_dropping.swap(true, Ordering::Relaxed) {
+                    log::warn!("traces come in faster than they are written; some are lost");
+                }
+            }
+            Err(TrySendError::Disconnected(_)) => log::warn!("a trace was lost"),
+        }
+    }
+
+    /// HMAC-SHA256 with this store's secret. The plain hash of a short
+    /// question could be found by trying questions.
+    fn hash(&self, text: &str) -> Result<String, TraceError> {
+        let key = match self.key.get() {
+            Some(key) => key,
+            None => {
+                let read = secret(&self.settings.folder)?;
+                self.key.get_or_init(|| read)
+            }
+        };
+        let mut hash = Hmac::<Sha256>::new_from_slice(key).expect("any length is a key");
+        hash.update(text.as_bytes());
+        Ok(hex(&hash.finalize().into_bytes()))
+    }
+
+    // -- Reading -------------------------------------------------------------
+
+    /// The newest record about this packet.
+    pub fn get(&self, packet_id: &str) -> Option<Value> {
+        self.find(1, |record| record["packet_id"] == packet_id)
+            .pop()
+    }
+
+    /// The newest records, at most 500, of one session or kind if asked.
+    pub fn recent(&self, session: Option<&str>, limit: i64, event: Option<&str>) -> Vec<Value> {
+        let is = |record: &Value, name: &str, wanted: Option<&str>| {
+            wanted.is_none_or(|wanted| record[name] == wanted)
+        };
+        self.find(limit.clamp(1, 500) as usize, |record| {
+            is(record, "session_id", session) && is(record, "event", event)
+        })
+    }
+
+    fn find(&self, limit: usize, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+        let mut found = Vec::new();
+        if !self.settings.enabled {
+            return found;
+        }
+        for path in files_newest_first(&self.settings.folder) {
+            let text = match fs::read(&path) {
+                Ok(text) => text,
+                Err(e) => {
+                    log::warn!("cannot read the traces in {}: {e}", path.display());
+                    continue;
+                }
+            };
+            for line in text.rsplit(|b| *b == b'\n') {
+                // A line that is half written or damaged is no record.
+                let Ok(record) = serde_json::from_slice::<Value>(line) else {
+                    continue;
+                };
+                if wanted(&record) {
+                    found.push(record);
+                    if found.len() >= limit {
+                        return found;
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Writes what is still waiting, for a few seconds at most.
+    pub fn close(&self) {
+        drop(lock(&self.queue).take());
+        let Some(thread) = lock(&self.thread).take() else {
+            return;
+        };
+        let started = Instant::now();
+        while !thread.is_finished() && started.elapsed() < CLOSE_WITHIN {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Tracer {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn files_newest_first(folder: &Path) -> Vec<PathBuf> {
+    let mut old: Vec<PathBuf> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("packets-") && name.ends_with(".jsonl")
+        })
+        .collect();
+    old.sort();
+    let live = Some(folder.join(FILE)).filter(|path| path.exists());
+    live.into_iter().chain(old.into_iter().rev()).collect()
+}
+
+// -- Writing -----------------------------------------------------------------
+
+#[derive(Debug)]
+enum TraceError {
+    File(io::Error),
+    Store(StoreError),
+}
+
+impl std::fmt::Display for TraceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(e) => e.fmt(f),
+            Self::Store(e) => e.fmt(f),
+        }
+    }
+}
+
+impl From<io::Error> for TraceError {
+    fn from(e: io::Error) -> Self {
+        Self::File(e)
+    }
+}
+
+impl From<StoreError> for TraceError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+/// The secret of this folder, made when there is none.
+fn secret(folder: &Path) -> io::Result<[u8; 32]> {
+    fs::create_dir_all(folder)?;
+    let path = folder.join(KEY_FILE);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(&path) {
+        Ok(mut file) => {
+            let mut key = [0; 32];
+            getrandom::fill(&mut key).map_err(|e| io::Error::other(e.to_string()))?;
+            file.write_all(&key)?;
+            Ok(key)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let key = fs::read(&path)?;
+            // Python uses a key of any length; both only ever write this one.
+            key.try_into()
+                .map_err(|_| io::Error::other(format!("{} is damaged", path.display())))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The file records are added to.
+struct Journal {
+    folder: PathBuf,
+    rotate_bytes: u64,
+    has_chain: bool,
+    /// The hash of the line before.
+    last: Option<String>,
+}
+
+impl Journal {
+    fn new(settings: &Settings) -> Self {
+        Self {
+            folder: settings.folder.clone(),
+            rotate_bytes: settings.rotate_bytes,
+            has_chain: settings.hash_chain,
+            last: None,
+        }
+    }
+
+    fn run(mut self, records: Receiver<Map<String, Value>>) {
+        for record in records {
+            if let Err(e) = self.write(record) {
+                log::warn!("a trace was not written: {e}");
+            }
+        }
+    }
+
+    fn write(&mut self, mut record: Map<String, Value>) -> io::Result<()> {
+        fs::create_dir_all(&self.folder)?;
+        let path = self.folder.join(FILE);
+        if self.has_chain {
+            if self.last.is_none() {
+                self.last = last_line(&path)?.map(|line| hex(&Sha256::digest(line)));
+            }
+            record.insert("prev_hash".into(), json!(self.last));
+        }
+        let line = ascii_json(&Value::Object(record));
+        if fs::metadata(&path).is_ok_and(|m| m.len() >= self.rotate_bytes) {
+            fs::rename(&path, self.name_for_old())?;
+        }
+        let mut file = OpenOptions::new().append(true).create(true).open(&path)?;
+        file.write_all(format!("{line}\n").as_bytes())?;
+        if self.has_chain {
+            self.last = Some(hex(&Sha256::digest(line)));
+        }
+        Ok(())
+    }
+
+    fn name_for_old(&self) -> PathBuf {
+        let stamp = utc_stamp(seconds_now() as i64);
+        let name = |n: usize| match n {
+            0 => format!("packets-{stamp}.jsonl"),
+            n => format!("packets-{stamp}-{n}.jsonl"),
+        };
+        let mut paths = (0..).map(|n| self.folder.join(name(n)));
+        paths
+            .find(|path| !path.exists())
+            .expect("some name is free")
+    }
+}
+
+fn last_line(path: &Path) -> io::Result<Option<String>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut last = None;
+    // Python writes Windows line ends on Windows; `lines` takes both off.
+    for line in BufReader::new(file).lines() {
+        last = Some(line?).filter(|line| !line.is_empty()).or(last);
+    }
+    Ok(last)
+}
+
+fn seconds_now() -> f64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.unwrap_or_default().as_secs_f64()
+}
+
+/// `20261223T190501`
+fn utc_stamp(seconds: i64) -> String {
+    let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Years that begin in March end with the odd day.
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day = days.rem_euclid(146_097);
+    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year + era * 400 + i64::from(month <= 2);
+    let (hour, minute, second) = (time / 3600, time / 60 % 60, time % 60);
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}")
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(fields) => fields,
+        _ => unreachable!("a record is an object"),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// JSON as Python writes it, with nothing but ASCII in it. Python's reader
+/// would end a line at some other characters.
+fn ascii_json(value: &Value) -> String {
+    let json = value.to_string();
+    if json.is_ascii() {
+        return json;
+    }
+    let mut out = String::with_capacity(json.len() * 2);
+    for c in json.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
+}
+
+/// The same with the fields of every object in order.
+fn sorted(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            fields.sort_by_key(|(name, _)| *name);
+            let fields = fields.into_iter();
+            Value::Object(fields.map(|(k, v)| (k.clone(), sorted(v))).collect())
+        }
+        Value::Array(items) => items.iter().map(sorted).collect(),
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamps_are_dates() {
+        assert_eq!(utc_stamp(0), "19700101T000000");
+        assert_eq!(utc_stamp(951_782_399), "20000228T235959");
+        assert_eq!(utc_stamp(951_782_400), "20000229T000000");
+        assert_eq!(utc_stamp(1_798_000_000), "20261223T042640");
+        assert_eq!(utc_stamp(1_798_761_599), "20261231T235959");
+    }
+
+    #[test]
+    fn json_is_ascii() {
+        let value = json!({"é": "\u{2028}🚀\"\n"});
+        let text = ascii_json(&value);
+        assert_eq!(text, r#"{"\u00e9":"\u2028\ud83d\ude80\"\n"}"#);
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+    }
+
+    #[test]
+    fn a_full_queue_does_not_block() {
+        let settings = Settings {
+            enabled: true,
+            full: false,
+            folder: PathBuf::from("never-written"),
+            hash_chain: false,
+            sampler_ratio: 1.0,
+            rotate_bytes: 1,
+        };
+        let tracer = Tracer {
+            settings,
+            key: OnceLock::new(),
+            config_hash: String::new(),
+            queue: Mutex::new(None),
+            thread: Mutex::new(None),
+            is_dropping: AtomicBool::new(false),
+            latest: Mutex::default(),
+        };
+        // Nobody takes anything out of this one.
+        let (send, receive) = sync_channel(3);
+        *lock(&tracer.queue) = Some(send);
+        let started = Instant::now();
+        for n in 0..1000 {
+            tracer.submit(object(json!({ "n": n })));
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(receive.try_iter().count(), 3);
+        // Once there is room, records are taken again.
+        tracer.submit(object(json!({})));
+        assert_eq!(receive.try_iter().count(), 1);
+    }
+}

@@ -106,8 +106,12 @@ class CymatixSupervisor:
         cymatix_log_path: Optional[Path] = None,
         extra_env: Optional[dict] = None,
         cwd: Optional[str] = None,
+        command: Optional[List[str]] = None,
     ) -> None:
         self.store = store
+        # A lane served by another program (cymatix-rs): its whole command
+        # line. None = the Python server.
+        self._program_command = command
         # Lane engine tree (a worktree serving another engine build); None =
         # the repo-root default in _cwd().
         self._cwd_override = cwd
@@ -153,6 +157,8 @@ class CymatixSupervisor:
     # ── command construction ───────────────────────────────────────
 
     def _command(self) -> List[str]:
+        if getattr(self, "_program_command", None):
+            return list(self._program_command)
         return [
             self.python_executable,
             "-m",
@@ -163,6 +169,19 @@ class CymatixSupervisor:
             "--port",
             str(self.cymatix_port),
         ]
+
+    def _is_ours(self, cmdline: List[str]) -> bool:
+        """Whether this command line is a server this supervisor would run:
+        the Python one, or this lane's own program on this lane's port."""
+        program = getattr(self, "_program_command", None)
+        if not program:
+            return any("cymatix_context._asgi:app" in part for part in cmdline)
+        port = ("--port", str(self.cymatix_port))
+        return (
+            [os.path.normcase(part) for part in cmdline[:2]]
+            == [os.path.normcase(part) for part in program[:2]]
+            and port in zip(cmdline, cmdline[1:])
+        )
 
     # ── liveness checks ────────────────────────────────────────────
 
@@ -193,8 +212,7 @@ class CymatixSupervisor:
             self.store.clear_cymatix()
             self._owns_cymatix_process = False
             return False
-        expected_markers = ("cymatix_context._asgi:app", "cymatix_context._asgi:app")
-        if not any(m in part for part in cmdline for m in expected_markers):
+        if not self._is_ours(cmdline):
             log.warning(
                 "PID %d exists but command line doesn't match cymatix uvicorn; clearing state",
                 pid,
@@ -305,8 +323,7 @@ class CymatixSupervisor:
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return None
 
-        expected_markers = ("cymatix_context._asgi:app", "cymatix_context._asgi:app")
-        if not any(m in part for part in listener_cmdline for m in expected_markers):
+        if not self._is_ours(listener_cmdline):
             log.debug(
                 "Orphan scan: PID %d listens on %d but is not cymatix (%r)",
                 listener_pid, self.cymatix_port, listener_cmdline[:3],
@@ -321,7 +338,7 @@ class CymatixSupervisor:
             parent = listener_proc.parent()
             if parent is not None:
                 parent_cmdline = parent.cmdline()
-                if any(m in part for part in parent_cmdline for m in expected_markers):
+                if self._is_ours(parent_cmdline):
                     return parent.pid
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
