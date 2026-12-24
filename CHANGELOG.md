@@ -84,8 +84,10 @@
   first 1,024 characters, was stored without an owner, so every party could find
   it. It now has the same owner as the file's chunks; stores written before this
   are updated when opened.
-  **What changes for you:** the second party's copy has an id that is not the
-  plain hash of the text. `attributed` in the `/ingest` response can be lower
+  **What changes for you:** a document a party owns has an id made from the party
+  and the text, not the plain hash of the text, so a party's ids do not depend on
+  what other parties stored. Documents a party already owns keep their ids.
+  `attributed` in the `/ingest` response can be lower
   than `count`: it leaves out texts that were already stored without an owner,
   so ingesting a document no longer claims it. Folder sync, `cymatix ingest` and
   the Python API name no party; for a text a party owns they now store an
@@ -93,6 +95,17 @@
   this version, ingest it again to have your own copy. `/ingest` now fails with
   422 if the owner cannot be recorded, instead of storing the text without one.
   In a store where no document has an owner, ids and contents are unchanged.
+- **Security fix: `/ingest` no longer stores a document for everyone when it
+  cannot tell who you are.** A request that named an unknown `participant_id`
+  and no party was stored without an owner, so every party could find it. So was
+  one with `local_federation: false` that named only a handle or an agent, and
+  one from a verified caller without a party. If the request has an `org_id`, the
+  documents now belong to `org:{org_id}`; otherwise the answer is a 400 and
+  nothing is stored. When the server fails to register the user or agent, the
+  documents still belong to the caller's party. A request that names nobody and
+  sends `local_federation: false` still stores unowned documents.
+  **What changes for you:** a client that keeps a `participant_id` from before a
+  store was replaced must register again before it can ingest.
 - **Added, in development: `cymatix-rs serve`, the Rust query server.** It
   answers `POST /context` and `POST /context/packet` from an existing store and
   never writes to it. Its answers match the Python server's on all 7,039 board

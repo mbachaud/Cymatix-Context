@@ -1399,9 +1399,9 @@ class CymatixContextManager:
         Returns list of gene_ids created.
 
         The documents belong to ``owner``; ``None`` stores them unowned,
-        visible to every party. No document changes hands: a text another
-        party owns is stored again for this caller, and one nobody owns stays
-        that way (``identity.ownership``).
+        visible to every party. No document changes hands: each party has its
+        own copy of a text, and one nobody owns stays that way
+        (``identity.ownership``).
         """
         # Ingest stage timers (issue #372): tag this call with a request id
         # so the ring attributes the ingest_* stage entries, mirroring
@@ -1619,8 +1619,7 @@ class CymatixContextManager:
         have is kept as it is.
 
         Parent shape:
-            gene_id      — deterministic from source_path (and the party, when
-                           another one already has a parent for this path)
+            gene_id      — deterministic from source_path (and the owner)
             content      — first 1024 chars of original file
             fragments       — ordered list of child gene_ids (reassembly key)
             key_values   — [chunk_count=N, total_size_bytes=B, is_parent=true]

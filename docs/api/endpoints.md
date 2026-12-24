@@ -128,9 +128,16 @@ Ingest a document or conversation exchange into the knowledge store.
 }
 ```
 
-The documents belong to the caller's party. If another party already owns the
-same text, the caller gets its own copy under its own id. If nobody owns it, it
+The documents belong to the caller's party: `party_id`, else the party of
+`participant_id`, else the server's own party. With an unknown `participant_id`,
+or with `local_federation: false`, they belong to `org:{org_id}` if you send an
+`org_id`. Each party has its own copy of a text, and a party's ids do not depend
+on what other parties stored. A text that is already stored without an owner
 stays unowned and every party can still find it.
+
+A caller that names an identity which leads to no party, such as an unknown
+`participant_id` without a `party_id` or `org_id`, gets a **400** and nothing is
+stored.
 
 ### POST /consolidate
 
