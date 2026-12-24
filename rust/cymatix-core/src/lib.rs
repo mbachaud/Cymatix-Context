@@ -23,6 +23,7 @@ pub mod pyrandom;
 pub mod pytext;
 pub mod rank;
 pub mod refine;
+pub mod registry;
 pub mod retrieve;
 pub mod sidecars;
 pub mod signals;

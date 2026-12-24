@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
-use rusqlite::params_from_iter;
+use rusqlite::{params_from_iter, Connection, Transaction};
 use serde_json::{json, Map, Value};
 
 use crate::clock::Clock;
@@ -23,6 +23,7 @@ use crate::know::{
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
 use crate::packet::{build_packet, PacketRequest};
 use crate::pytext::{self, char_prefix, fmt_fixed, round_to};
+use crate::registry;
 use crate::signals::{is_true, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
 use crate::tcm::Sessions;
@@ -101,7 +102,11 @@ impl Engine {
     ) -> Result<Self, StoreError> {
         let writer = match access {
             Access::ReadOnly => None,
-            Access::ReadWrite => Some(Writer::open(store, &config)?),
+            Access::ReadWrite => {
+                let clock = clock.clone();
+                let upkeep = move |tx: &Transaction<'_>| registry::sweep(tx, clock.now());
+                Some(Writer::with_upkeep(store, &config, Box::new(upkeep))?)
+            }
         };
         Ok(Self {
             store: Store::open(store, &config)?,
@@ -120,6 +125,25 @@ impl Engine {
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// Reads the store as it is now. `job` also gets the time.
+    pub fn read<T>(
+        &self,
+        job: impl FnOnce(&Connection, f64) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let reader = self.store.reader()?;
+        job(reader.connection(), self.clock.now())
+    }
+
+    /// Changes the store in one transaction, and returns once it is stored.
+    pub fn write<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Transaction<'_>, f64) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
+        let now = self.clock.now();
+        writer.write(move |tx| job(tx, now))
     }
 
     /// Whether this engine writes to its store.

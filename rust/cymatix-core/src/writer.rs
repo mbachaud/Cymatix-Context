@@ -118,8 +118,15 @@ pub struct Writer {
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// What the writer does once a minute, besides a checkpoint.
+type Upkeep = Box<dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + Send>;
+
 impl Writer {
     pub fn open(path: &Path, config: &Config) -> Result<Self, StoreError> {
+        Self::with_upkeep(path, config, Box::new(|_| Ok(())))
+    }
+
+    pub fn with_upkeep(path: &Path, config: &Config, upkeep: Upkeep) -> Result<Self, StoreError> {
         let failed = |reason: String| StoreError::Open {
             path: path.to_path_buf(),
             reason,
@@ -136,7 +143,7 @@ impl Writer {
         let (jobs, waiting) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("cymatix-writer".into())
-            .spawn(move || work(conn, &waiting))
+            .spawn(move || work(conn, &waiting, &upkeep))
             .map_err(|e| failed(format!("no thread to write with: {e}")))?;
         Ok(Self {
             jobs: Mutex::new(Some(jobs)),
@@ -213,7 +220,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The writer thread.
-fn work(mut conn: Connection, jobs: &mpsc::Receiver<Job>) {
+fn work(mut conn: Connection, jobs: &mpsc::Receiver<Job>, upkeep: &Upkeep) {
     let mut last = Instant::now();
     loop {
         let wait = CHECKPOINT_EVERY.saturating_sub(last.elapsed());
@@ -229,6 +236,9 @@ fn work(mut conn: Connection, jobs: &mpsc::Receiver<Job>) {
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if last.elapsed() >= CHECKPOINT_EVERY {
+            if let Err(e) = in_transaction(&mut conn, |tx| upkeep(tx)) {
+                log::warn!("the upkeep of the store failed: {e}");
+            }
             if let Err(e) = checkpoint(&mut conn, Checkpoint::Passive) {
                 log::warn!("a checkpoint failed: {e}");
             }

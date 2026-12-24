@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use cymatix_core::engine::Engine;
+use cymatix_core::store::StoreError;
 use cymatix_core::wire::to_canonical;
 use serde_json::{json, Map, Value};
 
@@ -33,6 +34,13 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/context", post(context::context))
         .route("/context/packet", post(context::packet))
         .route("/session/{id}/manifest", get(sessions::manifest))
+        .route("/sessions", get(sessions::list))
+        .route("/sessions/register", post(sessions::register))
+        .route("/sessions/{id}/announce", post(sessions::announce))
+        .route("/sessions/{id}/heartbeat", post(sessions::heartbeat))
+        .route("/sessions/{id}/recent", get(sessions::recent))
+        .route("/hitl/emit", post(sessions::emit))
+        .route("/hitl/recent", get(sessions::events))
         .route("/health", get(about::health))
         .route("/admin/config-dump", get(about::config_dump))
         .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
@@ -90,10 +98,10 @@ fn error(status: StatusCode, text: &str) -> Response {
 /// Runs `work` on a thread for questions, and sends what it returns in the
 /// configured vocabulary. A failure's cause may name paths, so it goes to the
 /// log only.
-async fn answer_with<E: std::fmt::Display + Send + 'static>(
+async fn answer_with(
     shared: Arc<Shared>,
     what: &'static str,
-    work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), E> + Send + 'static,
+    work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
 ) -> Response {
     let canonical = shared.engine.config().budget.wire_format == "canonical";
     let done = tokio::task::spawn_blocking(move || work(&shared.engine)).await;
@@ -107,6 +115,7 @@ async fn answer_with<E: std::fmt::Display + Send + 'static>(
             Err(e) => failed(&e),
         },
         Ok(Ok((status, body))) => (status, Json(body)).into_response(),
+        Ok(Err(e @ StoreError::ReadOnly)) => error(StatusCode::FORBIDDEN, &e.to_string()),
         Ok(Err(e)) => failed(&e),
         Err(e) => failed(&e),
     }
@@ -138,6 +147,17 @@ fn fields_of(body: Body) -> Result<Fields, Response> {
             Err(error(StatusCode::BAD_REQUEST, &text))
         }
     }
+}
+
+/// Like [`fields_of`], for the addresses where Python has its own words for a
+/// body that is no JSON.
+fn json_object(body: Body) -> Result<Fields, Box<Response>> {
+    fields_of(body).map_err(|refused| {
+        Box::new(match refused.status() {
+            StatusCode::BAD_REQUEST => error(StatusCode::BAD_REQUEST, "Invalid JSON body"),
+            _ => refused,
+        })
+    })
 }
 
 /// JSON text with `\ufffd` for every half of a character. JavaScript writes

@@ -29,6 +29,8 @@ pub enum StoreError {
     Kernel(String),
     /// Nothing was stored.
     Write(String),
+    /// This engine was opened without the right to write.
+    ReadOnly,
 }
 
 impl fmt::Display for StoreError {
@@ -40,6 +42,7 @@ impl fmt::Display for StoreError {
             Self::Sqlite(e) => write!(f, "store query failed: {e}"),
             Self::Kernel(e) => write!(f, "search failed: {e}"),
             Self::Write(e) => write!(f, "the write failed: {e}"),
+            Self::ReadOnly => f.write_str("this server is read-only"),
         }
     }
 }

@@ -284,7 +284,7 @@ fn hint_words(hint: &Value) -> Option<BTreeSet<String>> {
 }
 
 /// `bool(value)`
-pub(crate) fn is_true(value: &Value) -> bool {
+pub fn is_true(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -297,7 +297,7 @@ pub(crate) fn is_true(value: &Value) -> bool {
 
 /// `str(value)`. Close enough for lists and mappings, of which only the words
 /// are used.
-pub(crate) fn py_str(value: &Value) -> String {
+pub fn py_str(value: &Value) -> String {
     match value {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
