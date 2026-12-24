@@ -2,9 +2,10 @@
 //! builds the bodies they send (`server/routes_context.py`).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,6 +18,7 @@ use crate::config::{Config, ProfileError};
 use crate::delivery::{delivery_session, manifest};
 use crate::dump::StageDump;
 use crate::exchange::{self, Exchange};
+use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
     calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale,
     MtimeCache, Verdict,
@@ -93,6 +95,8 @@ pub struct Engine {
     modified: MtimeCache,
     sessions: Sessions,
     gate: Arc<GateRules>,
+    /// How many exchanges were saved.
+    learned: AtomicI64,
 }
 
 impl Engine {
@@ -120,6 +124,7 @@ impl Engine {
             clock,
             modified: MtimeCache::default(),
             sessions: Sessions::default(),
+            learned: AtomicI64::new(0),
         })
     }
 
@@ -160,6 +165,7 @@ impl Engine {
     /// work when it comes to it.
     pub fn learn(&self, query: String, response: String, party: Option<String>) {
         let Some(writer) = &self.writer else { return };
+        self.learned.fetch_add(1, Ordering::Relaxed);
         let exchange = Exchange {
             query,
             response,
@@ -230,13 +236,7 @@ impl Engine {
     pub fn packet(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
         self.answered(fields, may_dump, |dump| {
             self.clean(fields);
-            let query = match fields.get("query") {
-                Some(query) if is_true(query) => py_str(query),
-                _ => String::new(),
-            };
-            if pytext::strip(&query).is_empty() {
-                return Err(Refusal::new(400, "No query provided").into());
-            }
+            let query = asked_query(fields)?;
             let (config, profile) = self.profiled(fields)?;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
             let party = self.party(fields);
@@ -259,6 +259,221 @@ impl Engine {
         })
     }
 
+    /// `POST /context/refresh-plan`: only which sources to read again.
+    pub fn refresh_plan(&self, fields: &Fields) -> Result<Answer, EngineError> {
+        self.settled((|| {
+            self.clean(fields);
+            let query = asked_query(fields)?;
+            let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
+            let task = match fields.get("task_type") {
+                Some(task) if is_true(task) => py_str(task),
+                _ => "edit".into(),
+            };
+            let party = self.party(fields);
+            let request = PacketRequest {
+                query: &query,
+                party: party.as_deref(),
+                task: &task,
+                max_genes: max_genes.clamp(1, 32) as usize,
+                raw: false,
+                max_item_chars: None,
+            };
+            // Python does not hand these two settings on here, so a plan can
+            // ask for a source that a packet calls verified.
+            let mut config = self.config.clone();
+            config.context.freshness_basis = "clock".into();
+            config.budget.full_text_delivery = false;
+            let reader = self.store.reader().map_err(EngineError::from)?;
+            let now = self.clock.now();
+            let packet = build_packet(&reader, &request, &config, now, &self.modified, None)?;
+            Ok(json!({
+                "query": query,
+                "task_type": task,
+                "refresh_targets": packet.refresh_targets,
+                "response_mode": "refresh_plan",
+            }))
+        })())
+    }
+
+    /// `POST /fingerprint`: which documents a query finds and why, without
+    /// their text.
+    pub fn fingerprint(&self, fields: &Fields) -> Result<Answer, EngineError> {
+        let started = Instant::now();
+        self.settled((|| {
+            let query = match fields.get("query") {
+                Some(Value::String(query)) if !query.is_empty() => query,
+                Some(other) if is_true(other) => {
+                    return Err(Refusal::new(400, "query must be a string").into())
+                }
+                _ => return Err(Refusal::new(400, "No query provided").into()),
+            };
+            let default = &self.config.context.fingerprint_mode_profile;
+            let profile = match fields.get("profile") {
+                Some(profile) if is_true(profile) => py_str(profile),
+                _ => default.clone(),
+            };
+            let profile = pytext::lower(pytext::strip(&profile));
+            if !PROFILES.contains(&profile.as_str()) {
+                return Err(Refusal::with_allowed("Invalid profile", &PROFILES).into());
+            }
+            if flag(fields, "clean") {
+                self.sessions.reset(None);
+            }
+            let default = self.config.budget.max_fingerprints_per_turn;
+            let limit = fields.get("max_results").map_or(Some(default), whole);
+            let score_floor = match fields.get("score_floor") {
+                None | Some(Value::Null) => 0.0,
+                Some(floor) => number(floor)
+                    .ok_or_else(|| Refusal::new(400, "score_floor must be a number"))?,
+            };
+            if score_floor < 0.0 {
+                return Err(Refusal::new(400, "score_floor must be >= 0").into());
+            }
+            let party = self.party(fields);
+            let request = Search {
+                query,
+                session_context: fields.get("session_context"),
+                party: party.as_deref(),
+                profile: &profile,
+                limit: limit.unwrap_or(default).clamp(1, 200) as usize,
+                score_floor,
+                limit_name: "max_results",
+            };
+            let reader = self.store.reader().map_err(EngineError::from)?;
+            let found = inspect::search(&reader, &request, &self.config, self.clock.now());
+            let mut body = found.map_err(EngineError::from)?;
+
+            let mut totals: BTreeMap<String, f64> = BTreeMap::new();
+            if let Some(Value::Array(rows)) = body.get_mut("fingerprints") {
+                let ids = rows.iter().filter_map(|row| row["gene_id"].as_str());
+                let ids: Vec<String> = ids.map(String::from).collect();
+                let authors = authors(&reader, &ids).map_err(StoreError::from);
+                let authors = authors.map_err(EngineError::from)?;
+                for (row, id) in rows.iter_mut().zip(&ids) {
+                    if let Some((party, handle)) = authors.get(id) {
+                        row["authored_by_party"] = json!(party);
+                        if let Some(handle) = handle.as_deref().filter(|h| !h.is_empty()) {
+                            row["authored_by_handle"] = handle.into();
+                        }
+                    }
+                    let tiers = row["tier_contributions"].as_object();
+                    for (tier, score) in tiers.into_iter().flatten() {
+                        *totals.entry(tier.clone()).or_insert(0.0) += score.as_f64().unwrap_or(0.0);
+                    }
+                }
+            }
+            totals.values_mut().for_each(|x| *x = round_to(*x, 4));
+            body.insert("mode".into(), "fingerprint".into());
+            let agent = json!({
+                "recommendation": "triage",
+                "hint": "Use tier fingerprints to decide which genes to fetch in full.",
+                "latency_ms": round_to(started.elapsed().as_secs_f64() * 1000.0, 1),
+                // Kept for old readers; these never change.
+                "cold_tier_used": false,
+                "cold_tier_count": 0,
+                "tier_totals": totals,
+            });
+            body.insert("agent".into(), agent);
+            Ok(body.into())
+        })())
+    }
+
+    /// `GET /debug/preview`: like [`Self::fingerprint`], for a person looking.
+    pub fn preview(
+        &self,
+        query: &str,
+        profile: &str,
+        max_genes: i64,
+        score_floor: f64,
+        party: Option<&str>,
+    ) -> Result<Value, StoreError> {
+        let party = self.party_named(party);
+        let request = Search {
+            query,
+            session_context: None,
+            party: party.as_deref(),
+            profile,
+            // No store has more, and no smaller number means anything.
+            limit: max_genes.clamp(0, 1_000_000) as usize,
+            score_floor,
+            limit_name: "max_genes",
+        };
+        let reader = self.store.reader()?;
+        let mut body = inspect::search(&reader, &request, &self.config, self.clock.now())?;
+        let rows = body.get_mut("fingerprints").and_then(Value::as_array_mut);
+        for row in rows.into_iter().flatten() {
+            row.as_object_mut().map(|row| row.shift_remove("source"));
+        }
+        body.insert("candidates".into(), body["fingerprints"].clone());
+        let note = "Splice step skipped; these are pre-splice candidates.";
+        body.insert("note".into(), note.into());
+        Ok(body.into())
+    }
+
+    /// `GET /genes/{id}`. `None` for a document that is not there or is
+    /// somebody else's.
+    pub fn document(&self, id: &str, party: Option<&str>) -> Result<Option<Value>, StoreError> {
+        let party = self.party_named(party);
+        let reader = self.store.reader()?;
+        inspect::document(&reader, id, party.as_deref(), self.clock.now())
+    }
+
+    /// `GET /context/expand`; `direction` is one of [`DIRECTIONS`].
+    pub fn expand(
+        &self,
+        id: &str,
+        direction: &str,
+        k: i64,
+        session: Option<&str>,
+        party: Option<&str>,
+    ) -> Result<Value, StoreError> {
+        debug_assert!(DIRECTIONS.contains(&direction));
+        let party = self.party_named(party);
+        let request = Expand {
+            gene_id: id,
+            direction,
+            k: k.clamp(1, 100) as usize,
+            session,
+            party: party.as_deref(),
+        };
+        inspect::expand(&self.store.reader()?, &request, self.clock.now())
+    }
+
+    /// `GET /stats`
+    pub fn stats(&self) -> Result<Value, StoreError> {
+        let mut body = inspect::stats(&self.store.reader()?, &self.config)?;
+        // Python has a language model go over every tenth exchange and counts
+        // from the start again. There is none here, and the count stays.
+        let since = self.learned.load(Ordering::Relaxed) % 10;
+        body.insert("pending_replications".into(), 0.into());
+        body.insert("session_buffer_size".into(), since.into());
+        body.insert("session_learn_count".into(), since.into());
+        Ok(body.into())
+    }
+
+    /// `GET /health/history`
+    pub fn health_history(&self, limit: i64) -> Result<Value, StoreError> {
+        inspect::health_history(&self.store.reader()?, limit)
+    }
+
+    /// Turns a refusal into its answer and gives the fields their configured
+    /// names.
+    fn settled(&self, done: Result<Value, Failure>) -> Result<Answer, EngineError> {
+        let (status, mut body) = match done {
+            Ok(body) => (200, body),
+            Err(Failure::Refused(refusal)) => (refusal.status, refusal.body),
+            Err(Failure::Failed(e)) => return Err(e),
+        };
+        if self.config.budget.wire_format == "canonical" {
+            body = to_canonical(body).map_err(EngineError::Wire)?;
+        }
+        Ok(Answer {
+            status,
+            body,
+            packet_id: None,
+        })
+    }
+
     /// Runs one request and adds what every answer shares.
     fn answered(
         &self,
@@ -267,27 +482,22 @@ impl Engine {
         body: impl FnOnce(Option<&mut StageDump>) -> Result<(Value, String), Failure>,
     ) -> Result<Answer, EngineError> {
         let mut dump = asked_dump(fields).filter(|_| may_dump);
-        let (status, mut body, packet_id) = match body(dump.as_mut()) {
-            Ok((body, packet_id)) => (200, body, Some(packet_id)),
-            Err(Failure::Refused(refusal)) => (refusal.status, refusal.body, None),
-            Err(Failure::Failed(e)) => return Err(e),
-        };
-        if let Some(dump) = dump.filter(|_| packet_id.is_some()) {
+        let mut id = None;
+        let done = body(dump.as_mut()).map(|(mut body, packet_id)| {
+            id = Some(packet_id);
             let target = match &mut body {
                 Value::Array(answers) => answers.first_mut(),
                 body => Some(body),
             };
-            if let Some(Value::Object(fields)) = target {
+            if let (Some(Value::Object(fields)), Some(dump)) = (target, dump) {
                 fields.insert("stage_dump".into(), dump.as_json());
             }
-        }
-        if self.config.budget.wire_format == "canonical" {
-            body = to_canonical(body).map_err(EngineError::Wire)?;
-        }
+            body
+        });
+        let answer = self.settled(done)?;
         Ok(Answer {
-            status,
-            body,
-            packet_id,
+            packet_id: id,
+            ..answer
         })
     }
 
@@ -317,6 +527,12 @@ impl Engine {
     /// nobody owns. Without sign-in the request says who it is.
     fn party(&self, fields: &Fields) -> Option<String> {
         let named = fields.get("party_id").and_then(identity);
+        named.or_else(|| self.local_party.clone())
+    }
+
+    /// The same for a name from an address.
+    fn party_named(&self, name: Option<&str>) -> Option<String> {
+        let named = name.and_then(|name| identity(&name.into()));
         named.or_else(|| self.local_party.clone())
     }
 
@@ -621,6 +837,27 @@ fn whole(value: &Value) -> Option<i64> {
         Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|x| x as i64)),
         Value::String(s) => pytext::parse_int(s),
         _ => None,
+    }
+}
+
+/// `float(value)`; `None` where Python raises, and for what is no amount.
+fn number(value: &Value) -> Option<f64> {
+    let number = match value {
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => pytext::parse_float(s),
+        _ => None,
+    };
+    number.filter(|x| x.is_finite())
+}
+
+/// The query of a packet, which may be any value but not an empty one.
+fn asked_query(fields: &Fields) -> Result<String, Refusal> {
+    let query = fields.get("query").filter(|query| is_true(query));
+    let query = query.map(py_str).unwrap_or_default();
+    match pytext::strip(&query) {
+        "" => Err(Refusal::new(400, "No query provided")),
+        _ => Ok(query),
     }
 }
 

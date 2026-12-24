@@ -9,13 +9,14 @@ use axum::Json;
 use cymatix_core::engine::Access;
 use serde_json::{json, Value};
 
-use super::detail;
+use super::{detail, seated};
 use crate::Shared;
 
 /// How many documents the store holds; `None` when it cannot be read.
 async fn corpus_size(shared: Arc<Shared>) -> Option<i64> {
+    let seat = shared.seats.health.clone();
     let count = move || shared.engine.store().reader()?.corpus_size();
-    match tokio::task::spawn_blocking(count).await {
+    match seated(&seat, count).await {
         Ok(Ok(count)) => Some(count),
         Ok(Err(e)) => {
             log::warn!("could not count the documents: {e}");

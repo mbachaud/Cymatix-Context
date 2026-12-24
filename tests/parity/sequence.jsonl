@@ -72,3 +72,16 @@
 {"at": 9223, "method": "GET", "path": "/sessions/ada/recent"}
 {"at": 9500, "method": "GET", "path": "/sessions?status=idle"}
 {"at": 9501, "method": "GET", "path": "/sessions?status=all"}
+{"at": 9510, "method": "GET", "path": "/stats"}
+{"at": 9511, "method": "GET", "path": "/health/history"}
+{"at": 9512, "method": "GET", "path": "/health/history?limit=2"}
+{"at": 9513, "method": "GET", "path": "/health/history?limit=-1"}
+{"at": 9514, "method": "GET", "path": "/context/expand?gene_id=472932ada7bb6a90&session_id=chat-3"}
+{"at": 9515, "method": "GET", "path": "/context/expand?gene_id=a82fefa50e442e4c&direction=sideways&k=2&session_id=chat-3"}
+{"at": 9516, "method": "GET", "path": "/genes/472932ada7bb6a90"}
+{"at": 9517, "method": "POST", "path": "/fingerprint", "body": {"query": "walkchain resonance", "profile": "quality"}}
+{"at": 9518, "method": "POST", "path": "/fingerprint", "body": {"query": "handbook travel policy", "party_id": "party-a", "clean": true}}
+{"at": 9519, "method": "POST", "path": "/context", "body": {"query": "walkchain resonance", "session_id": "chat-3"}}
+{"at": 9520, "method": "POST", "path": "/context/refresh-plan", "body": {"query": "walkchain resonance", "session_id": "chat-3", "clean": true}}
+{"at": 9521, "method": "GET", "path": "/debug/preview?query=walkchain+resonance&profile=quality"}
+{"at": 9522, "method": "GET", "path": "/stats"}

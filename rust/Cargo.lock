@@ -405,6 +405,7 @@ dependencies = [
  "axum",
  "cymatix-core",
  "log",
+ "rusqlite",
  "serde_json",
  "tokio",
 ]

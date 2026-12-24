@@ -18,7 +18,7 @@ use crate::retrieve::{retrieve, RetrieveRequest};
 use crate::signals;
 use crate::store::{Reader, StoreError};
 use crate::tcm::{topic_of, Snapshot, Topic};
-use crate::tiers::Contributions;
+use crate::tiers::{Contributions, Links};
 
 #[derive(Default)]
 pub struct WindowRequest<'a> {
@@ -154,6 +154,7 @@ fn build(
             let switches = &r.rerank_enabled_by_class;
             switches.get(c).or_else(|| switches.get("default")).copied()
         }),
+        links: Links::Direct,
     };
     let found = retrieve(reader, &retrieval, config, now, dump.as_deref_mut())?;
     let (mut scores, contrib) = (found.scores, found.contrib);

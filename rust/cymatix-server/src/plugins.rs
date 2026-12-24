@@ -1,8 +1,10 @@
 //! Plugins run in the Python server only. Here one is noticed, so that a
 //! plugin that guards the store is not passed over in silence.
 //!
-//! Plugins installed as Python packages cannot be seen from here.
+//! Plugins installed as Python packages cannot be seen from here; the launcher
+//! looks for those before it starts this server.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use cymatix_core::config::Plugins;
@@ -31,8 +33,14 @@ pub fn refuse_guards(config: &Plugins, env: Env<'_>) -> Result<(), ServerError> 
     let Some(folder) = folder.filter(|_| config.enabled) else {
         return Ok(());
     };
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Ok(()); // no plugins, the normal case
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()), // the normal case
+        Err(e) => {
+            let folder = folder.display();
+            let problem = format!("cannot tell which plugins there are in {folder}: {e}");
+            return Err(ServerError(problem));
+        }
     };
     let mut guards = Vec::new();
     for entry in entries.flatten().filter(|e| e.path().is_dir()) {

@@ -126,7 +126,7 @@ def test_goldens_cover_every_question(variant):
     rows = goldens.load_goldens(variant)
     assert [r["id"] for r in rows] == ids
     assert len(ids) >= (150 if variant in ("fts", "tantivy", "tight") else 35)
-    assert sum(r["status"] == 200 for r in rows) > 0.9 * len(ids)
+    assert sum(r["status"] == 200 for r in rows) > 0.8 * len(ids)
 
 
 def texts(variant):

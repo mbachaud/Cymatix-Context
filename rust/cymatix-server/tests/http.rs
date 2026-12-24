@@ -164,6 +164,10 @@ fn a_plugin_that_controls_access_stops_the_server() {
     for off in ["enabled = false", "disabled = ['guard']"] {
         assert!(open(&dir, "127.0.0.1", &settings(off), &[]).is_ok());
     }
+    // Not knowing is no reason to start either.
+    std::fs::remove_dir_all(&plugins).unwrap();
+    std::fs::write(&plugins, "no folder").unwrap();
+    assert!(open(&dir, "127.0.0.1", &settings(""), &[]).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

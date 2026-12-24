@@ -11,6 +11,7 @@ use cymatix_core::retrieve::{retrieve, RetrieveRequest, Retrieved};
 use cymatix_core::signals;
 use cymatix_core::store::{Reader, Store};
 use cymatix_core::symbols::centrality;
+use cymatix_core::tiers::Links;
 use indexmap::IndexMap;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -121,6 +122,7 @@ fn no_terms_returns_empty() {
         party: None,
         combinator: None,
         rerank: None,
+        links: Links::Direct,
     };
     let mut dump = StageDump::new(None);
     let found = retrieve(&reader, &request, &config, NOW, Some(&mut dump)).unwrap();
@@ -144,6 +146,7 @@ fn rerank_keeps_the_count() {
             party: None,
             combinator: Some("eps_band"),
             rerank: Some(rerank),
+            links: Links::Direct,
         };
         retrieve(&reader, &request, &config, NOW, None).unwrap()
     };
@@ -253,6 +256,7 @@ fn referenced_definitions_come_along_up_to_the_cap() {
             party: None,
             combinator: None,
             rerank: None,
+            links: Links::Direct,
         };
         let found = retrieve(&reader, &request, &config, NOW, None).unwrap();
         assert_eq!(ids(&found)[0], "caller");
@@ -320,6 +324,7 @@ fn links_do_not_reach_another_partys_documents() {
                 party: Some(party),
                 combinator: None,
                 rerank: None,
+                links: Links::Direct,
             };
             ids(&retrieve(&reader, &request, &config, NOW, None).unwrap())
         };

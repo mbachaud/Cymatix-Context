@@ -20,8 +20,9 @@ use crate::pytext;
 use crate::signals::SynonymMap;
 use crate::store::{Reader, StoreError};
 use crate::tcm::Snapshot;
+use crate::tiers::Contributions;
 
-const BINS: usize = 256;
+pub(crate) const BINS: usize = 256;
 pub(crate) type Spectrum = [f64; BINS];
 
 /// A bonus counts in proportion to a typical score of this size.
@@ -36,16 +37,36 @@ const BOUNCES: usize = 2;
 pub fn refine(
     reader: &Reader<'_>,
     query: &str,
-    mut documents: Vec<Document>,
+    documents: Vec<Document>,
     scores: &mut IndexMap<String, f64>,
     max_genes: usize,
     config: &Config,
 ) -> Result<Vec<Document>, StoreError> {
+    let notes = &mut Contributions::new();
+    refine_with_notes(reader, query, documents, scores, notes, max_genes, config)
+}
+
+/// Like [`refine`], and adds both bonuses to what the tiers gave.
+pub fn refine_with_notes(
+    reader: &Reader<'_>,
+    query: &str,
+    mut documents: Vec<Document>,
+    scores: &mut IndexMap<String, f64>,
+    notes: &mut Contributions,
+    max_genes: usize,
+    config: &Config,
+) -> Result<Vec<Document>, StoreError> {
+    let mut note = |id: &str, name: &'static str, bonus: f64| {
+        if bonus != 0.0 {
+            notes.entry(id.into()).or_default().insert(name, bonus);
+        }
+    };
     let blends = config.retrieval.blend_mode != "off";
     if blends && config.cymatics.enabled && documents.len() > 1 {
         let tuned = TunedQuery::new(query, &config.synonym_map, peak_width(config));
         for document in &documents {
             let bonus = tuned.likeness(document) * 0.5;
+            note(&document.gene_id, "cymatics", bonus);
             // A linked document may have no score yet; it gets one, zero.
             *scores.entry(document.gene_id.clone()).or_insert(0.0) *=
                 multiplier(bonus, SPECTRUM_CAP);
@@ -59,6 +80,7 @@ pub fn refine(
         if !boosts.is_empty() {
             for document in &documents {
                 if let Some(bonus) = boosts.get(&document.gene_id) {
+                    note(&document.gene_id, "harmonic_bin", *bonus);
                     *scores.entry(document.gene_id.clone()).or_insert(0.0) *=
                         multiplier(*bonus, WALK_CAP);
                 }
@@ -199,7 +221,7 @@ fn bell(bin: usize, center: usize, width: f64) -> f64 {
 }
 
 /// A peak over all bins, never cut off.
-fn add_peak(spectrum: &mut Spectrum, term: &str, height: f64, width: f64) {
+pub(crate) fn add_peak(spectrum: &mut Spectrum, term: &str, height: f64, width: f64) {
     let center = spectrum_bin(term);
     for (bin, value) in spectrum.iter_mut().enumerate() {
         *value += height * bell(bin, center, width);
@@ -326,7 +348,7 @@ pub fn walk_boosts(
 
 /// The raw link list, in stored order. Unlike `Document` this does not care
 /// whether the rest of the column is valid.
-fn used_together(reader: &Reader<'_>, id: &str) -> Result<Vec<String>, StoreError> {
+pub(crate) fn used_together(reader: &Reader<'_>, id: &str) -> Result<Vec<String>, StoreError> {
     let signals: Option<Option<String>> = reader
         .connection()
         .prepare_cached("SELECT epigenetics FROM genes WHERE gene_id = ?")?

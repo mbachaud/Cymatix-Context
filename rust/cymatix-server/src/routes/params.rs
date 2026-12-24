@@ -25,7 +25,6 @@ fn refuse(problem: Value) -> Refused {
     Box::new((StatusCode::UNPROCESSABLE_ENTITY, body).into_response())
 }
 
-#[allow(dead_code)] // the read endpoints use the rest
 impl Params {
     /// The last value given wins.
     pub fn text(&self, name: &str) -> Option<&str> {

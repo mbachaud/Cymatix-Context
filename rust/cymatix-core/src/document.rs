@@ -3,7 +3,7 @@
 use rusqlite::types::ValueRef;
 use rusqlite::Row;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::pytext;
 
@@ -31,6 +31,8 @@ pub struct Document {
     pub entities: Vec<String>,
     pub summary: String,
     pub sequence_index: Option<i64>,
+    /// `metadata["path"]`, whatever it is.
+    pub path: Value,
 
     // From the `epigenetics` column.
     pub created_at: f64,
@@ -77,12 +79,7 @@ const INTENT_CLASSES: [&str; 8] = [
 impl Document {
     /// `now` dates a document whose signals do not say when it was created.
     pub fn from_row(row: &Row<'_>, now: f64) -> Result<Self, Unreadable> {
-        let tags = json_column(row, "promoter")?
-            .and_then(|v| Tags::read(&v))
-            .unwrap_or_default();
-        let signals = json_column(row, "epigenetics")?
-            .and_then(|v| Signals::read(&v, now))
-            .unwrap_or_else(|| Signals::new(now));
+        let (tags, signals) = tags_and_signals(row, now)?;
         // These two have no fallback in Python: a broken list costs the row.
         // A store from before `key_values` existed has none.
         let codons = string_list(row, "codons")?;
@@ -107,6 +104,7 @@ impl Document {
             entities: tags.entities,
             summary: tags.summary,
             sequence_index: tags.sequence_index,
+            path: tags.metadata.get("path").cloned().unwrap_or_default(),
             created_at: signals.created_at,
             decay_score: signals.decay_score,
             co_activated_with: signals.co_activated_with,
@@ -130,7 +128,54 @@ impl Document {
     }
 }
 
+/// Everything about a document under the names Python gives its fields
+/// (`GET /genes/{id}`).
+pub fn whole_document(row: &Row<'_>, now: f64) -> Result<Value, Unreadable> {
+    let d = Document::from_row(row, now)?;
+    let (tags, signals) = tags_and_signals(row, now)?;
+    let is_fragment = match row.get_ref("is_fragment")? {
+        ValueRef::Integer(i) => i != 0,
+        ValueRef::Real(x) => x != 0.0,
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => !bytes.is_empty(),
+        ValueRef::Null => false,
+    };
+    Ok(json!({
+        "gene_id": d.gene_id,
+        "content": d.content,
+        "complement": d.complement,
+        "codons": d.codons,
+        "promoter": tags,
+        "epigenetics": signals,
+        "key_values": d.key_values,
+        "chromatin": d.chromatin,
+        "is_fragment": is_fragment,
+        "embedding": d.embedding,
+        "source_id": d.source_id,
+        "repo_root": d.repo_root,
+        "source_kind": d.source_kind,
+        "observed_at": d.observed_at,
+        "mtime": d.mtime,
+        "content_hash": newer(row, "content_hash", text)?,
+        "volatility_class": d.volatility_class,
+        "authority_class": d.authority_class,
+        "support_span": d.support_span,
+        "last_verified_at": d.last_verified_at,
+        "version": number(row, "version")?.map_or(1, |v| v as i64),
+        "supersedes": d.supersedes,
+    }))
+}
+
 // -- Columns ----------------------------------------------------------------
+
+/// The two JSON columns. One that is missing or broken counts as empty.
+fn tags_and_signals(row: &Row<'_>, now: f64) -> Result<(Tags, Signals), Unreadable> {
+    let tags = json_column(row, "promoter")?.and_then(|v| Tags::read(&v));
+    // Python writes the year 1970 into an empty column when it opens a store.
+    let missing = matches!(row.get_ref("epigenetics")?, ValueRef::Null);
+    let signals = json_column(row, "epigenetics")?.and_then(|v| Signals::read(&v, now));
+    let default = || Signals::new(if missing { 0.0 } else { now });
+    Ok((tags.unwrap_or_default(), signals.unwrap_or_else(default)))
+}
 
 fn has_column(row: &Row<'_>, name: &str) -> bool {
     row.as_ref().column_index(name).is_ok()

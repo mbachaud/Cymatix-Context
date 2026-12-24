@@ -2,6 +2,7 @@
 
 mod about;
 mod context;
+mod inspect;
 mod params;
 mod sessions;
 
@@ -19,6 +20,8 @@ use cymatix_core::engine::Engine;
 use cymatix_core::store::StoreError;
 use cymatix_core::wire::to_canonical;
 use serde_json::{json, Map, Value};
+use tokio::sync::Semaphore;
+use tokio::task::JoinError;
 
 use crate::{loopback, Shared};
 
@@ -33,6 +36,17 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/context", post(context::context))
         .route("/context/packet", post(context::packet))
+        .route("/context/refresh-plan", post(context::refresh_plan))
+        .route("/context/expand", get(inspect::expand))
+        .route("/fingerprint", post(context::fingerprint))
+        .route("/genes/{id}", get(inspect::document))
+        .route("/documents/{id}", get(inspect::document))
+        .route("/debug/preview", get(inspect::preview))
+        .route("/debug/resonance", get(inspect::spectrum))
+        .route("/debug/neighbors", get(inspect::neighbors))
+        .route("/stats", get(inspect::stats))
+        .route("/health/history", get(inspect::health_history))
+        .route("/metrics/tokens", get(inspect::tokens))
         .route("/session/{id}/manifest", get(sessions::manifest))
         .route("/sessions", get(sessions::list))
         .route("/sessions/register", post(sessions::register))
@@ -95,16 +109,60 @@ fn error(status: StatusCode, text: &str) -> Response {
     (status, Json(json!({ "error": text }))).into_response()
 }
 
-/// Runs `work` on a thread for questions, and sends what it returns in the
-/// configured vocabulary. A failure's cause may name paths, so it goes to the
-/// log only.
+/// How many requests of each kind are worked on at once; the rest wait. A
+/// health check never waits for questions or for a long count.
+pub(crate) struct Seats {
+    questions: Arc<Semaphore>,
+    stats: Arc<Semaphore>,
+    health: Arc<Semaphore>,
+}
+
+impl Seats {
+    /// Seats that are not for questions.
+    pub const OTHERS: usize = 2;
+
+    pub fn new(questions: usize) -> Self {
+        Self {
+            questions: Arc::new(Semaphore::new(questions)),
+            stats: Arc::new(Semaphore::new(1)),
+            health: Arc::new(Semaphore::new(1)),
+        }
+    }
+}
+
+/// Runs `work` on a thread of its own once there is a seat. Work that has
+/// begun is finished, and keeps its seat, even when nobody waits any more.
+async fn seated<T: Send + 'static>(
+    seat: &Arc<Semaphore>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, JoinError> {
+    let seat = seat.clone().acquire_owned().await;
+    let work = move || {
+        let _seat = seat;
+        work()
+    };
+    tokio::task::spawn_blocking(work).await
+}
+
+/// Runs `work` as a question, and sends what it returns in the configured
+/// vocabulary. A failure's cause may name paths, so it goes to the log only.
 async fn answer_with(
     shared: Arc<Shared>,
     what: &'static str,
     work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
 ) -> Response {
+    let seat = shared.seats.questions.clone();
+    answer_from(seat, shared, what, work).await
+}
+
+async fn answer_from(
+    seat: Arc<Semaphore>,
+    shared: Arc<Shared>,
+    what: &'static str,
+    work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
+) -> Response {
     let canonical = shared.engine.config().budget.wire_format == "canonical";
-    let done = tokio::task::spawn_blocking(move || work(&shared.engine)).await;
+    let done = seated(&seat, move || work(&shared.engine)).await;
     let failed = |cause: &dyn std::fmt::Display| {
         log::error!("{what} failed: {cause}");
         error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")

@@ -5,6 +5,7 @@
 
 mod plugins;
 mod routes;
+pub mod tokens;
 
 use std::fmt;
 use std::future::Future;
@@ -15,6 +16,9 @@ use std::sync::Arc;
 use cymatix_core::clock;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
+
+use routes::Seats;
+use tokens::TokenCounter;
 
 /// How many questions are worked on at once; the rest wait.
 const WORKERS: usize = 8;
@@ -47,6 +51,8 @@ impl std::error::Error for ServerError {}
 /// What every request can use.
 pub(crate) struct Shared {
     pub engine: Engine,
+    pub tokens: TokenCounter,
+    pub seats: Seats,
     /// `CYMATIX_STAGE_DUMP=1`: requests may ask for the retrieval stages.
     pub may_dump: bool,
     /// The moment `CYMATIX_TEST_NOW` froze the clock at.
@@ -101,6 +107,11 @@ impl Server {
             listener,
             shared: Arc::new(Shared {
                 engine,
+                tokens: TokenCounter::open(
+                    &store.with_file_name("metrics.json"),
+                    !options.read_only,
+                ),
+                seats: Seats::new(WORKERS),
                 may_dump: env("CYMATIX_STAGE_DUMP").is_some_and(|v| v.trim() == "1"),
                 frozen_at,
             }),
@@ -116,9 +127,10 @@ impl Server {
     pub fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> Result<(), ServerError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(WORKERS)
+            .max_blocking_threads(WORKERS + Seats::OTHERS)
             .enable_all()
             .build();
+        let shared = self.shared.clone();
         let served = runtime.and_then(|runtime| {
             runtime.block_on(async {
                 let listener = tokio::net::TcpListener::from_std(self.listener)?;
@@ -129,6 +141,7 @@ impl Server {
                     .await
             })
         });
+        shared.tokens.flush();
         served.map_err(|e| ServerError(format!("the server failed: {e}")))
     }
 }

@@ -16,7 +16,7 @@ use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
 use crate::store::{placeholders, Reader, StoreError};
 use crate::symbols;
-use crate::tiers::{party_scope, run_tiers, Contributions, PartyScope, QueryTerms};
+use crate::tiers::{party_scope, run_tiers, Contributions, Links, PartyScope, QueryTerms};
 
 /// `eps_band_coverage` reads this many documents.
 const COVERAGE_DEPTH: usize = 60;
@@ -36,6 +36,7 @@ pub struct RetrieveRequest<'a> {
     pub combinator: Option<&'a str>,
     /// Instead of the configured rerank switch.
     pub rerank: Option<bool>,
+    pub links: Links,
 }
 
 #[derive(Default)]
@@ -58,13 +59,14 @@ pub fn retrieve(
     mut dump: Option<&mut StageDump>,
 ) -> Result<Retrieved, StoreError> {
     let r = &config.retrieval;
-    let terms = QueryTerms::new(
+    let mut terms = QueryTerms::new(
         request.query,
         request.domains,
         request.entities,
         request.max_genes,
         config,
     );
+    terms.links = request.links;
     let mut note = |stage: &str, value: serde_json::Value| {
         if let Some(dump) = dump.as_deref_mut() {
             dump.put(stage, value);

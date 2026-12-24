@@ -42,6 +42,7 @@ pub struct QueryTerms {
     /// Those of the full-text terms that stand in the query's title.
     pub title: Vec<String>,
     pub max_genes: usize,
+    pub links: Links,
 }
 
 impl QueryTerms {
@@ -67,8 +68,20 @@ impl QueryTerms {
             text,
             title,
             max_genes,
+            links: Links::default(),
         }
     }
+}
+
+/// How far used-together links count for the documents they lead to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Links {
+    None,
+    /// Between two candidates.
+    #[default]
+    Direct,
+    /// Also a few steps on, to documents no search found.
+    Far,
 }
 
 /// Whose documents a request may see (`_party_filter_scope`).
@@ -290,7 +303,11 @@ fn worth_copying(
     dump: Option<&StageDump>,
 ) -> Option<Vec<String>> {
     let whole = ["tier.tag_exact", "tier.tag_prefix", "tier.lex_anchor"];
-    if party.party.is_some() || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage))) {
+    // Following links starts from the whole pool.
+    if terms.links == Links::Far
+        || party.party.is_some()
+        || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage)))
+    {
         return None;
     }
     // Only a shortlist that is really used limits who can be ranked.

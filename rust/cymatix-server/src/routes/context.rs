@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use cymatix_core::engine::{Answer, Engine, EngineError};
 
-use super::{error, fields_of, Body, Fields};
+use super::{error, fields_of, seated, Body, Fields};
 use crate::Shared;
 
 pub async fn context(
@@ -28,6 +28,16 @@ pub async fn packet(State(shared): State<Arc<Shared>>, body: Body) -> Response {
     answer(shared, body, Engine::packet).await
 }
 
+pub async fn refresh_plan(State(shared): State<Arc<Shared>>, body: Body) -> Response {
+    let ask = |engine: &Engine, fields: &Fields, _| engine.refresh_plan(fields);
+    answer(shared, body, ask).await
+}
+
+pub async fn fingerprint(State(shared): State<Arc<Shared>>, body: Body) -> Response {
+    let ask = |engine: &Engine, fields: &Fields, _| engine.fingerprint(fields);
+    answer(shared, body, ask).await
+}
+
 async fn answer(
     shared: Arc<Shared>,
     body: Body,
@@ -37,8 +47,9 @@ async fn answer(
         Ok(fields) => fields,
         Err(refused) => return refused,
     };
+    let seat = shared.seats.questions.clone();
     let work = move || ask(&shared.engine, &fields, shared.may_dump);
-    let answer = match tokio::task::spawn_blocking(work).await {
+    let answer = match seated(&seat, work).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(e @ EngineError::PacketTooSmall)) => {
             return error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())
