@@ -15,6 +15,7 @@ pub mod dump;
 pub mod engine;
 pub mod health;
 pub mod know;
+pub mod learning;
 pub mod packet;
 pub mod paths;
 pub mod pyrandom;

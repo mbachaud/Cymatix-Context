@@ -99,6 +99,14 @@ def _config(out: Path) -> Path:
     return path
 
 
+def _bring_up_to_date(store: Path) -> None:
+    """Open the store once with Python, which adds and repairs what an older
+    version left out. The Rust engine asks for such a store."""
+    from cymatix_context.knowledge_store import KnowledgeStore
+
+    KnowledgeStore(path=str(store), cover_index_autobuild=False).close()
+
+
 def _wait_until_stored(store: Path, at: float, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     with closing(sqlite3.connect(f"{store.resolve().as_uri()}?mode=ro", uri=True, timeout=10)) as conn:
@@ -114,6 +122,7 @@ def run(engine: str, store: Path, out: Path, rust: Optional[Path] = None, hash_s
     out.mkdir(parents=True)
     copy, moment = store_of(out), out / "now"
     shutil.copy2(store, copy)
+    _bring_up_to_date(copy)
     _set_clock(moment, 0)
     with StubUpstream() as upstream:
         env = {k: v for k, v in ENV.items() if k != "CYMATIX_DISABLE_LEARN"}

@@ -10,13 +10,15 @@ use crate::config::Config;
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::Health;
+use crate::learning::{harmonic_weights, Weight};
 use crate::pytext::{self, char_len, estimate_tokens};
-use crate::refine::refine;
+use crate::refine::{peak_width, refine};
 use crate::retrieve::{retrieve, RetrieveRequest};
 use crate::signals;
 use crate::store::{Reader, StoreError};
 use crate::tiers::Contributions;
 
+#[derive(Default)]
 pub struct WindowRequest<'a> {
     pub query: &'a str,
     /// The caller's open project and files.
@@ -28,6 +30,8 @@ pub struct WindowRequest<'a> {
     pub decoder: Option<&'a str>,
     /// The model that will read the answer.
     pub model: Option<&'a str>,
+    /// The store may learn from this question.
+    pub learns: bool,
 }
 
 /// What was delivered out of how much, and what set the limit.
@@ -53,6 +57,15 @@ pub struct Window {
     /// The final score of everything that was ranked.
     pub scores: IndexMap<String, f64>,
     pub contrib: Contributions,
+    /// What the store learns from; `None` when it may not, or when there is
+    /// nothing to learn.
+    pub lesson: Option<Lesson>,
+}
+
+/// Every candidate for the answer, delivered or not, best first.
+pub struct Lesson {
+    pub gene_ids: Vec<String>,
+    pub weights: Vec<Weight>,
 }
 
 pub fn build_window(
@@ -146,6 +159,7 @@ fn build(
         delivery: None,
         scores,
         contrib,
+        lesson: None,
     };
     if found.documents.is_empty() {
         let total = reader.corpus_size()?;
@@ -204,6 +218,14 @@ fn build(
         dump.put("budget", value);
     }
 
+    let lesson = request.learns.then(|| Lesson {
+        gene_ids: kept.documents.iter().map(|d| d.gene_id.clone()).collect(),
+        weights: match config.cymatics.enabled && config.cymatics.harmonic_links {
+            true => harmonic_weights(&kept.documents, peak_width(config)),
+            false => Vec::new(),
+        },
+    });
+
     let use_slate = match request.caller_class {
         "small_moe" => true,
         "frontier" => false,
@@ -247,6 +269,7 @@ fn build(
         }),
         scores,
         contrib,
+        lesson,
     })
 }
 

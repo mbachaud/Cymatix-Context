@@ -19,6 +19,7 @@ use crate::know::{
     calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale,
     MtimeCache, Verdict,
 };
+use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
 use crate::packet::{build_packet, PacketRequest};
 use crate::pytext::{self, char_prefix, fmt_fixed, round_to};
 use crate::signals::{is_true, py_str};
@@ -125,9 +126,22 @@ impl Engine {
         }
     }
 
-    /// `POST /context`. `may_dump` allows a request to ask for the stages.
+    /// `POST /context`, asked from this computer. `may_dump` allows a request
+    /// to ask for the stages.
     pub fn context(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
-        self.answered(fields, may_dump, |dump| self.context_body(fields, dump))
+        self.context_from(fields, "127.0.0.1", may_dump)
+    }
+
+    /// `POST /context` from a client's address.
+    pub fn context_from(
+        &self,
+        fields: &Fields,
+        client: &str,
+        may_dump: bool,
+    ) -> Result<Answer, EngineError> {
+        self.answered(fields, may_dump, |dump| {
+            self.context_body(fields, client, dump)
+        })
     }
 
     /// `POST /context/packet`
@@ -253,9 +267,19 @@ impl Engine {
         Ok((know, fields, packet_id))
     }
 
+    /// Stores what a question left behind, before its answer goes out. The
+    /// caller gets the answer even when that fails.
+    fn record(&self, tail: TailWrites) {
+        let Some(writer) = &self.writer else { return };
+        if let Err(e) = writer.write(move |tx| write_tail(tx, &tail)) {
+            log::warn!("what a question left behind was not stored: {e}");
+        }
+    }
+
     fn context_body(
         &self,
         fields: &Fields,
+        client: &str,
         dump: Option<&mut StageDump>,
     ) -> Result<(Value, String), Failure> {
         let started = Instant::now();
@@ -320,13 +344,31 @@ impl Engine {
             caller_class,
             decoder: decoder.filter(|d| ["full", "condensed", "minimal", "none"].contains(d)),
             model: model.and_then(Value::as_str),
+            learns: self.writer.is_some() && !is_read_only(fields),
         };
 
         let reader = self.store.reader().map_err(EngineError::from)?;
         let now = self.clock.now();
         let mut dump = dump;
-        let window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
+        let mut window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
             .map_err(EngineError::from)?;
+        let (used, weights) = match window.lesson.take() {
+            Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
+            None => (None, Vec::new()),
+        };
+        self.record(TailWrites {
+            now,
+            query: query.clone(),
+            used,
+            weights,
+            health: window.delivery.is_some().then(|| window.health.clone()),
+            label: Some(Label {
+                session: synthetic_session(client, now, &config),
+                party: party.clone(),
+                tier_totals: tier_totals(&window.contrib),
+                top_gene_id: window.gene_ids.first().cloned(),
+            }),
+        });
         let verdict = decide_for_window(&reader, &window, query, &config, now, &self.modified);
         if let Some(dump) = dump {
             dump.put("know", json!(verdict));
@@ -448,6 +490,15 @@ impl From<EngineError> for Failure {
 
 fn flag(fields: &Fields, name: &str) -> bool {
     fields.get(name).is_some_and(is_true)
+}
+
+/// `_request_read_only`: `clean` means so too, unless the request says
+/// otherwise.
+fn is_read_only(fields: &Fields) -> bool {
+    match fields.get("read_only") {
+        None | Some(Value::Null) => flag(fields, "clean"),
+        Some(asked) => is_true(asked),
+    }
 }
 
 /// `int(value)`; `None` where Python raises. Beyond 64 bits it stays at the

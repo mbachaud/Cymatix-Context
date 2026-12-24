@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -126,7 +126,9 @@ impl Server {
         let served = runtime.and_then(|runtime| {
             runtime.block_on(async {
                 let listener = tokio::net::TcpListener::from_std(self.listener)?;
-                axum::serve(listener, router(self.shared))
+                let app = router(self.shared);
+                let app = app.into_make_service_with_connect_info::<SocketAddr>();
+                axum::serve(listener, app)
                     .with_graceful_shutdown(stop)
                     .await
             })
@@ -220,10 +222,16 @@ async fn only_this_computer(request: Request, next: Next) -> Response {
 
 // -- Questions ---------------------------------------------------------------
 
-type Ask = fn(&Engine, &Map<String, Value>, bool) -> Result<Answer, EngineError>;
-
-async fn context(state: State<Arc<Shared>>, body: Result<Bytes, BytesRejection>) -> Response {
-    answer(state, body, Engine::context).await
+async fn context(
+    state: State<Arc<Shared>>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let client = client.ip().to_string();
+    let ask = move |engine: &Engine, fields: &Map<String, Value>, may_dump: bool| {
+        engine.context_from(fields, &client, may_dump)
+    };
+    answer(state, body, ask).await
 }
 
 async fn packet(state: State<Arc<Shared>>, body: Result<Bytes, BytesRejection>) -> Response {
@@ -233,7 +241,7 @@ async fn packet(state: State<Arc<Shared>>, body: Result<Bytes, BytesRejection>) 
 async fn answer(
     State(shared): State<Arc<Shared>>,
     body: Result<Bytes, BytesRejection>,
-    ask: Ask,
+    ask: impl FnOnce(&Engine, &Map<String, Value>, bool) -> Result<Answer, EngineError> + Send + 'static,
 ) -> Response {
     let body = match body {
         Ok(body) => body,

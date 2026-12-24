@@ -22,7 +22,7 @@ use crate::signals::SynonymMap;
 use crate::store::{Reader, StoreError};
 
 const BINS: usize = 256;
-type Spectrum = [f64; BINS];
+pub(crate) type Spectrum = [f64; BINS];
 
 /// A bonus counts in proportion to a typical score of this size.
 const SCALE_REF: f64 = 10.0;
@@ -42,11 +42,7 @@ pub fn refine(
 ) -> Result<Vec<Document>, StoreError> {
     let blends = config.retrieval.blend_mode != "off";
     if blends && config.cymatics.enabled && documents.len() > 1 {
-        let width = config
-            .cymatics
-            .peak_width
-            .unwrap_or_else(|| (2.0 - 1.5 * config.budget.splice_aggressiveness).max(0.5));
-        let tuned = TunedQuery::new(query, &config.synonym_map, width);
+        let tuned = TunedQuery::new(query, &config.synonym_map, peak_width(config));
         for document in &documents {
             let bonus = tuned.likeness(document) * 0.5;
             // A linked document may have no score yet; it gets one, zero.
@@ -124,32 +120,56 @@ impl TunedQuery {
 
     /// Weighted cosine similarity, 0 to 1.
     fn likeness(&self, document: &Document) -> f64 {
-        let decay = pytext::round_to(document.decay_score, 2);
-        let mut spectrum = [0.0; BINS];
-        for tags in [&document.domains, &document.entities] {
-            let mut tags = tags.clone();
-            tags.sort();
-            // Python joins the tags with a bar for its cache and splits them
-            // again, so a tag with a bar in it is two.
-            for tag in tags.iter().flat_map(|t| t.split('|')) {
-                if !tag.is_empty() {
-                    add_peak(&mut spectrum, tag, decay, self.width);
-                }
+        let weighted = |spectrum: &Spectrum| {
+            let mut out = *spectrum;
+            for (value, weight) in out.iter_mut().zip(&self.weights) {
+                *value *= weight;
+            }
+            out
+        };
+        let document = spectrum_of(document, self.width);
+        likeness(&weighted(&self.spectrum), &weighted(&document))
+    }
+}
+
+/// Every tag of a document as a peak.
+pub(crate) fn spectrum_of(document: &Document, width: f64) -> Spectrum {
+    let decay = pytext::round_to(document.decay_score, 2);
+    let mut spectrum = [0.0; BINS];
+    for tags in [&document.domains, &document.entities] {
+        let mut tags = tags.clone();
+        tags.sort();
+        // Python joins the tags with a bar for its cache and splits them
+        // again, so a tag with a bar in it is two.
+        for tag in tags.iter().flat_map(|t| t.split('|')) {
+            if !tag.is_empty() {
+                add_peak(&mut spectrum, tag, decay, width);
             }
         }
-        // Added one by one, not with `py_sum`.
-        let (mut dot, mut a2, mut b2) = (0.0, 0.0, 0.0);
-        for ((a, b), weight) in self.spectrum.iter().zip(&spectrum).zip(&self.weights) {
-            let (a, b) = (a * weight, b * weight);
-            dot += a * b;
-            a2 += a * a;
-            b2 += b * b;
-        }
-        if a2 == 0.0 || b2 == 0.0 {
-            return 0.0;
-        }
-        dot / (a2.sqrt() * b2.sqrt())
     }
+    spectrum
+}
+
+/// Cosine similarity, 0 to 1.
+pub(crate) fn likeness(a: &Spectrum, b: &Spectrum) -> f64 {
+    // Added one by one, not with `py_sum`.
+    let (mut dot, mut a2, mut b2) = (0.0, 0.0, 0.0);
+    for (a, b) in a.iter().zip(b) {
+        dot += a * b;
+        a2 += a * a;
+        b2 += b * b;
+    }
+    if a2 == 0.0 || b2 == 0.0 {
+        return 0.0;
+    }
+    dot / (a2.sqrt() * b2.sqrt())
+}
+
+/// How wide a peak is, in bins.
+pub(crate) fn peak_width(config: &Config) -> f64 {
+    let narrower = 1.5 * config.budget.splice_aggressiveness;
+    let set = config.cymatics.peak_width;
+    set.unwrap_or_else(|| (2.0 - narrower).max(0.5))
 }
 
 /// How high a bell curve around `center` stands at `bin`.

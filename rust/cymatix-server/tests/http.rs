@@ -39,6 +39,16 @@ fn scratch() -> PathBuf {
 
 /// Tries to open a server with these additions to the shipped `[server]`.
 fn open(dir: &Path, host: &str, settings: &str, env: &[(&str, &str)]) -> Result<Server, String> {
+    open_as(false, dir, host, settings, env)
+}
+
+fn open_as(
+    read_only: bool,
+    dir: &Path,
+    host: &str,
+    settings: &str,
+    env: &[(&str, &str)],
+) -> Result<Server, String> {
     let store = dir.join("store.db");
     std::fs::copy(parity("store.db"), &store).unwrap();
     let config = dir.join("cymatix.toml");
@@ -48,7 +58,7 @@ fn open(dir: &Path, host: &str, settings: &str, env: &[(&str, &str)]) -> Result<
         store: Some(store),
         host: host.into(),
         port: 0,
-        read_only: false,
+        read_only,
     };
     let env = |name: &str| {
         let found = env.iter().find(|(n, _)| *n == name);
@@ -60,6 +70,10 @@ fn open(dir: &Path, host: &str, settings: &str, env: &[(&str, &str)]) -> Result<
 fn start_with(settings: &str, env: &[(&str, &str)]) -> Running {
     let dir = scratch();
     let server = open(&dir, "127.0.0.1", settings, env).unwrap();
+    running(server, dir)
+}
+
+fn running(server: Server, dir: PathBuf) -> Running {
     let address = server.address();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let thread = std::thread::spawn(move || {
@@ -375,8 +389,10 @@ fn the_admin_token_is_asked_for_and_never_shown() {
 }
 
 #[test]
-fn the_store_is_left_as_it_was() {
-    let mut server = start();
+fn read_only_leaves_the_store_as_it_was() {
+    let dir = scratch();
+    let server = open_as(true, &dir, "127.0.0.1", "", &ENV).unwrap();
+    let mut server = running(server, dir);
     let before = std::fs::read(&server.store).unwrap();
     for query in ["cache", "handbook travel policy", "zzzz"] {
         let body = json!({ "query": query }).to_string();

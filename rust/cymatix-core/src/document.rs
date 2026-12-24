@@ -2,12 +2,13 @@
 
 use rusqlite::types::ValueRef;
 use rusqlite::Row;
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::pytext;
 
 /// A link to another document with a natural-logic relation (0 to 6).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TypedLink {
     pub gene_id: String,
     pub relation: i64,
@@ -245,67 +246,117 @@ fn field<T>(
     object.get(name).map_or(Some(default), read)
 }
 
-#[derive(Default)]
-struct Tags {
-    domains: Vec<String>,
-    entities: Vec<String>,
-    summary: String,
-    sequence_index: Option<i64>,
+/// The `promoter` column. Fields are in the order Python writes them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Tags {
+    pub domains: Vec<String>,
+    pub entities: Vec<String>,
+    pub intent: String,
+    /// One of `INTENT_CLASSES`.
+    pub intent_class: String,
+    pub summary: String,
+    pub sequence_index: Option<i64>,
+    pub metadata: Map<String, Value>,
+}
+
+impl Default for Tags {
+    fn default() -> Self {
+        Self {
+            domains: Vec::new(),
+            entities: Vec::new(),
+            intent: String::new(),
+            intent_class: "unknown".into(),
+            summary: String::new(),
+            sequence_index: None,
+            metadata: Map::new(),
+        }
+    }
 }
 
 impl Tags {
+    /// `None` when Python's model refuses the text.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::read(&serde_json::from_str(text).ok()?)
+    }
+
+    pub fn to_json(&self) -> String {
+        json_text(self)
+    }
+
     fn read(value: &Value) -> Option<Self> {
         let o = value.as_object()?;
-        field(o, "intent", String::new(), string)?;
-        field(o, "metadata", (), |v| v.is_object().then_some(()))?;
-        field(o, "intent_class", (), |v| {
-            INTENT_CLASSES.contains(&v.as_str()?).then_some(())
-        })?;
+        let new = Self::default();
         Some(Self {
-            domains: field(o, "domains", Vec::new(), |v| list(v, string))?,
-            entities: field(o, "entities", Vec::new(), |v| list(v, string))?,
-            summary: field(o, "summary", String::new(), string)?,
+            domains: field(o, "domains", new.domains, |v| list(v, string))?,
+            entities: field(o, "entities", new.entities, |v| list(v, string))?,
+            intent: field(o, "intent", new.intent, string)?,
+            intent_class: field(o, "intent_class", new.intent_class, |v| {
+                string(v).filter(|c| INTENT_CLASSES.contains(&c.as_str()))
+            })?,
+            summary: field(o, "summary", new.summary, string)?,
             sequence_index: field(o, "sequence_index", None, |v| match v {
                 Value::Null => Some(None),
                 v => whole(v).map(Some),
             })?,
+            metadata: field(o, "metadata", new.metadata, |v| v.as_object().cloned())?,
         })
     }
 }
 
-struct Signals {
-    created_at: f64,
-    decay_score: f64,
-    co_activated_with: Vec<String>,
-    typed_co_activated: Vec<TypedLink>,
-    recent_accesses: Vec<f64>,
+/// The `epigenetics` column: how a document is used. Fields are in the order
+/// Python writes them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Signals {
+    pub created_at: f64,
+    pub last_accessed: f64,
+    pub access_count: i64,
+    pub co_activated_with: Vec<String>,
+    pub typed_co_activated: Vec<TypedLink>,
+    pub decay_score: f64,
+    pub recent_accesses: Vec<f64>,
 }
 
 impl Signals {
-    fn new(now: f64) -> Self {
+    pub fn new(now: f64) -> Self {
         Self {
             created_at: now,
-            decay_score: 1.0,
+            last_accessed: now,
+            access_count: 0,
             co_activated_with: Vec::new(),
             typed_co_activated: Vec::new(),
+            decay_score: 1.0,
             recent_accesses: Vec::new(),
         }
     }
 
+    /// `None` when Python's model refuses the text. `now` stands in for times
+    /// that are missing.
+    pub fn parse(text: &str, now: f64) -> Option<Self> {
+        Self::read(&serde_json::from_str(text).ok()?, now)
+    }
+
+    pub fn to_json(&self) -> String {
+        json_text(self)
+    }
+
     fn read(value: &Value, now: f64) -> Option<Self> {
         let o = value.as_object()?;
-        field(o, "last_accessed", 0.0, float)?;
-        field(o, "access_count", 0, whole)?;
         Some(Self {
             created_at: field(o, "created_at", now, float)?,
-            decay_score: field(o, "decay_score", 1.0, float)?,
+            last_accessed: field(o, "last_accessed", now, float)?,
+            access_count: field(o, "access_count", 0, whole)?,
             co_activated_with: field(o, "co_activated_with", Vec::new(), |v| list(v, string))?,
             typed_co_activated: field(o, "typed_co_activated", Vec::new(), |v| {
                 list(v, TypedLink::read)
             })?,
+            decay_score: field(o, "decay_score", 1.0, float)?,
             recent_accesses: field(o, "recent_accesses", Vec::new(), |v| list(v, float))?,
         })
     }
+}
+
+fn json_text(value: &impl Serialize) -> String {
+    serde_json::to_string(value).expect("names are text and numbers have a form")
 }
 
 impl TypedLink {
@@ -326,18 +377,15 @@ impl TypedLink {
 
 /// The domain tags in a `promoter` column; `None` when it is malformed.
 pub(crate) fn domains(promoter: &str) -> Option<Vec<String>> {
-    let value = serde_json::from_str(promoter).ok()?;
-    Some(Tags::read(&value)?.domains)
+    Some(Tags::parse(promoter)?.domains)
 }
 
 /// When the document was made, from its `epigenetics` column.
 pub(crate) fn created_at(signals: &str, now: f64) -> Option<f64> {
-    let value = serde_json::from_str(signals).ok()?;
-    Some(Signals::read(&value, now)?.created_at)
+    Some(Signals::parse(signals, now)?.created_at)
 }
 
 /// When the document was used, from its `epigenetics` column.
 pub(crate) fn recent_accesses(signals: &str, now: f64) -> Option<Vec<f64>> {
-    let value = serde_json::from_str(signals).ok()?;
-    Some(Signals::read(&value, now)?.recent_accesses)
+    Some(Signals::parse(signals, now)?.recent_accesses)
 }
