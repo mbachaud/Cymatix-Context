@@ -58,6 +58,22 @@
   saved by earlier versions stay unowned and visible to every party, and so do
   those saved through the Python API or `cymatix query --learn`, which name no
   party.
+- **Security fix: ingesting a text no longer changes who owns it.** The same text was
+  stored once, for whoever ingested it last. Two parties that ingest the same
+  text now each keep their own copy, with their own path. A text nobody owns
+  stays unowned. The document that stands for a whole file, which holds its
+  first 1,024 characters, was stored without an owner, so every party could find
+  it. It now has the same owner as the file's chunks; stores written before this
+  are updated when opened.
+  **What changes for you:** the second party's copy has an id that is not the
+  plain hash of the text. `attributed` in the `/ingest` response can be lower
+  than `count`: it leaves out texts that were already stored without an owner,
+  so ingesting a document no longer claims it. Folder sync, `cymatix ingest` and
+  the Python API name no party; for a text a party owns they now store an
+  unowned copy beside it. If another party ingested the same text as you before
+  this version, ingest it again to have your own copy. `/ingest` now fails with
+  422 if the owner cannot be recorded, instead of storing the text without one.
+  In a store where no document has an owner, ids and contents are unchanged.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable

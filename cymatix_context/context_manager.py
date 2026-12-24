@@ -38,7 +38,9 @@ from .genome import Genome
 from .budget_zone import is_enabled as _budget_zone_is_enabled, zone_cap as _budget_zone_cap
 from .encoding.splice_trim import compress_text
 from .encoding import legibility
+from .identity import ownership
 from .identity import session_delivery as _session_delivery
+from .identity.ownership import Owner
 from .ribosome import DisabledBackend, LiteLLMBackend, Ribosome, OllamaBackend
 from .identity.provenance import apply_metadata_hints, apply_provenance
 from .retrieval.query_classifier import ClassifierResult, classify_query
@@ -1387,11 +1389,19 @@ class CymatixContextManager:
 
     # -- Ingest: add new content to the knowledge store -------------------------
 
-    def ingest(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
+    def ingest(
+        self, content: str, content_type: str = "text", metadata: Optional[Dict] = None,
+        owner: Optional[Owner] = None,
+    ) -> List[str]:
         """
         Pack new content and store in the knowledge store.
         Call for documents, files, or conversation history.
         Returns list of gene_ids created.
+
+        The documents belong to ``owner``; ``None`` stores them unowned,
+        visible to every party. No document changes hands: a text another
+        party owns is stored again for this caller, and one nobody owns stays
+        that way (``identity.ownership``).
         """
         # Ingest stage timers (issue #372): tag this call with a request id
         # so the ring attributes the ingest_* stage entries, mirroring
@@ -1442,6 +1452,7 @@ class CymatixContextManager:
         return self._commit_prepared(
             content, content_type, source_path, prepared,
             chunk_s=_chunk_s, encode_s=_encode_s, tag_s=_tag_s, commit_c0=_commit_c0,
+            owner=owner,
         )
 
     def _commit_prepared(
@@ -1455,6 +1466,7 @@ class CymatixContextManager:
         encode_s: float,
         tag_s: float,
         commit_c0: int,
+        owner: Optional[Owner] = None,
     ) -> List[str]:
         """Pass 2 of ``ingest``: write one document's tagged strands in one transaction.
 
@@ -1479,15 +1491,26 @@ class CymatixContextManager:
         _txn = _txn_factory() if callable(_txn_factory) else _contextlib.nullcontext()
         _t0 = _time.monotonic()
         _upsert_s = 0.0
+        if owner is not None and not getattr(self.genome, "read_only", True):
+            from .identity.registry import Registry
+            Registry(self.genome).ensure_party(owner.party_id)  # commits, so before the transaction
         with _txn:
+            # Read under the write lock: nobody can take a text in between.
+            check_owners = ownership.applies(self.genome, owner)
+            all_shared = True
             for strand, gene in prepared:
+                placed = ownership.SHARED
+                if check_owners:
+                    gene.gene_id = gene.gene_id or Genome.make_gene_id(gene.content)
+                    placed = ownership.place(self.genome.conn, gene, gene.content, owner)
+                all_shared = all_shared and placed != ownership.OWNED
                 # Density gate now lives in genome.upsert_doc() itself so that
                 # bulk ingest scripts (ingest_steam.py, ingest_all.py, etc.)
                 # that call upsert_gene directly also respect it. The gate
                 # reads the final lifecycle tier back onto the document object
                 # and sets compression_tier accordingly during the INSERT.
                 # See cymatix_context/genome.py:apply_density_gate for the logic.
-                gid = self.genome.upsert_doc(gene)
+                gid = gene.gene_id if placed == ownership.KEEP else self.genome.upsert_doc(gene)
                 gene_ids.append(gid)
 
                 # WS2: stash this chunk's symbols (set on the strand metadata by the
@@ -1499,7 +1522,7 @@ class CymatixContextManager:
                 # A heterochromatin demotion used to be compressed here only
                 # when the gene carried a SEMA vector; ingest writes none
                 # since #593, so that branch (already dead at defaults) is gone.
-                if gene.chromatin == ChromatinState.EUCHROMATIN:
+                if gene.chromatin == ChromatinState.EUCHROMATIN and placed != ownership.KEEP:
                     self.genome.compress_to_euchromatin(gid)
 
             # Layered fingerprints: create a parent document when a file chunks
@@ -1515,6 +1538,9 @@ class CymatixContextManager:
                         source_path=source_path,
                         child_gene_ids=gene_ids,
                         original_content=content,
+                        owner=owner,
+                        check_owners=check_owners,
+                        children_shared=all_shared,
                     )
                     if parent_gid:
                         log.debug("Created parent gene %s for %d chunks of %s",
@@ -1569,19 +1595,32 @@ class CymatixContextManager:
         can't collide with content-hashed child gene_ids.
         """
         return hashlib.sha256(
-            (source_path + "::parent").encode("utf-8")
+            ownership.parent_text(source_path).encode("utf-8")
         ).hexdigest()[:16]
+
+    def _unowned_parent_doc_id(self, source_path: str) -> str:
+        """The parent that an ingest naming no party wrote for ``source_path``."""
+        return ownership.unowned_parent_id(
+            self.genome.conn, source_path, self._make_parent_doc_id(source_path))
 
     def _upsert_parent_doc(
         self,
         source_path: str,
         child_gene_ids: List[str],
         original_content: str,
+        owner: Optional[Owner] = None,
+        check_owners: bool = False,
+        children_shared: bool = False,
     ) -> Optional[str]:
         """Create or refresh a parent document for a multi-chunk file.
 
+        It holds the start of the file, so it belongs to the file's owner. If
+        nobody owns any chunk (``children_shared``), the parent they already
+        have is kept as it is.
+
         Parent shape:
-            gene_id      — deterministic from source_path
+            gene_id      — deterministic from source_path (and the party, when
+                           another one already has a parent for this path)
             content      — first 1024 chars of original file
             fragments       — ordered list of child gene_ids (reassembly key)
             key_values   — [chunk_count=N, total_size_bytes=B, is_parent=true]
@@ -1596,7 +1635,7 @@ class CymatixContextManager:
 
         parent = Gene(
             gene_id=parent_gid,
-            content=original_content[:1024],
+            content=original_content[:ownership.PARENT_CONTENT_CHARS],
             complement=f"File-level parent aggregating {n_chunks} chunks of {source_path}",
             codons=list(child_gene_ids),
             key_values=[
@@ -1611,6 +1650,12 @@ class CymatixContextManager:
             source_id=source_path,
         )
         apply_provenance(parent, source_path, content_type="text")
+        if check_owners:
+            ownership.place(
+                self.genome.conn, parent, ownership.parent_text(source_path), owner,
+                parent=True, shared_chunks=children_shared,
+            )
+            parent_gid = parent.gene_id
         # apply_gate=False: parents are metadata aggregators, not content —
         # they should not be density-gated into heterochromatin.
         self.genome.upsert_doc(parent, apply_gate=False)
@@ -1782,10 +1827,13 @@ class CymatixContextManager:
             tantivy_schema=self.config.retrieval.tantivy_schema,
         )
 
-    async def ingest_async(self, content: str, content_type: str = "text", metadata: Optional[Dict] = None) -> List[str]:
+    async def ingest_async(
+        self, content: str, content_type: str = "text", metadata: Optional[Dict] = None,
+        owner: Optional[Owner] = None,
+    ) -> List[str]:
         """Async wrapper for ingest -- runs compressor calls in thread pool."""
         loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(_get_executor(), self.ingest, content, content_type, metadata)
+        return await loop.run_in_executor(_get_executor(), self.ingest, content, content_type, metadata, owner)
 
     # -- Build context: the main per-turn operation --------------------
 
@@ -2907,7 +2955,7 @@ class CymatixContextManager:
         if party_id is None or getattr(self.genome, "read_only", True):
             return
         from .identity.registry import Registry
-        gene.gene_id = Genome.make_gene_id(f"{party_id}\0{gene.content}")
+        gene.gene_id = ownership.copy_id(gene.content, party_id)
         registry = Registry(self.genome)
         registry.ensure_party(party_id)
         registry.attribute_gene(gene.gene_id, party_id=party_id)

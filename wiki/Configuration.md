@@ -396,6 +396,8 @@ autostart = false
   files hold each chunk, so deleting or editing one copy never hides a chunk
   the other still holds. A store synced by an older version re-ingests each
   tracked file once, throttled by `max_files_per_pass`, to record this.
+- Synced documents belong to nobody, so every party finds them. If a party
+  already owns the same text, sync stores an unowned copy beside it.
 - Guards: a missing root is skipped, never read as "everything deleted"; if
   more than `max_delete_fraction` of tracked files vanish in one pass, the
   pass tombstones nothing until `POST /sync/rescan {"allow_mass_delete": true}`;

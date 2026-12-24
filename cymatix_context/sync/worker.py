@@ -20,6 +20,10 @@ stays live, and that file is re-ingested, which points ``source_id``, mtime
 and the full-text row (it includes the path) back at it. A gene held only by
 files that all vanished in the same pass is tombstoned.
 
+Synced genes have no owner. A text some party owns is stored again without one
+(``identity.ownership``). A party's copy ingested from a tracked path is
+released with the file's own genes, but not while the file still holds its text.
+
 Stores synced before ``sync_gene_owner`` existed have no owner rows: each
 tracked file is re-ingested once (throttled by ``max_files_per_pass``) to
 record them. Until a file has been, a gene it shares with another file is
@@ -262,9 +266,24 @@ class SyncWorker:
         new_ids = self.cymatix.ingest(text, _content_type_for(path), {"path": source}) or []
         keep = set(new_ids)
         if len(new_ids) >= 2:
-            keep.add(self.cymatix._make_parent_doc_id(source))
+            keep.add(self.cymatix._unowned_parent_doc_id(source))
         self.tracker.record_ingest(source, root_key, sha, st.st_mtime, st.st_size, keep)
-        report.tombstoned += self._release(before - keep, report, gone, done)
+        report.tombstoned += self._release(self._outdated(before - keep, keep), report, gone, done)
+
+    def _outdated(self, gene_ids: set, keep: set) -> set:
+        """``gene_ids`` minus the ones whose text the file still holds: a
+        party's own copy of a chunk in ``keep``, ingested from this path."""
+        if not gene_ids:
+            return gene_ids
+        genome = self.cymatix.genome
+        with genome._write_lock:
+            text = {
+                g: genome.conn.execute(
+                    "SELECT content_hash FROM genes WHERE gene_id = ?", (g,)).fetchone()
+                for g in gene_ids | keep
+            }
+        current = {text[g][0] for g in keep if text[g] and text[g][0]}
+        return {g for g in gene_ids if not (text[g] and text[g][0] in current)}
 
     def _release(self, gene_ids: set, report: PassReport, gone: set, done: set) -> int:
         """Genes no longer held by the file(s) that just changed or
