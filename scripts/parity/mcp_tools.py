@@ -30,12 +30,20 @@ def untitled(schema):
     return [untitled(v) for v in schema] if isinstance(schema, list) else schema
 
 
+def dedented(text: str) -> str:
+    """A docstring as Python 3.13 and later keep it, without its indentation."""
+    first, *rest = text.split("\n")
+    margin = min((len(line) - len(line.lstrip(" ")) for line in rest if line.strip()), default=0)
+    return "\n".join([first.lstrip(" "), *(line[margin:] for line in rest)])
+
+
 def plain_tool(tool: dict) -> dict:
-    """A listed tool in the form of ``mcp`` 2.4."""
+    """A listed tool in the form of ``mcp`` 2.4 and Python 3.13."""
     output = untitled(tool["outputSchema"])
     if list(output.get("properties", ())) == ["result"]:
         output = output["properties"]["result"]
-    return {**tool, "inputSchema": untitled(tool["inputSchema"]), "outputSchema": output}
+    return {**tool, "description": dedented(tool["description"]), "inputSchema": untitled(tool["inputSchema"]),
+            "outputSchema": output}
 
 
 def plain_result(result: dict) -> dict:
