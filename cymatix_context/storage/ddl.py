@@ -120,6 +120,16 @@ def _init_db_once(conn: sqlite3.Connection) -> bool:
     except Exception:
         log.warning("Session registry schema init failed", exc_info=True)
 
+    from ..identity.ownership import file_parents_with_their_chunks
+    try:
+        filed = file_parents_with_their_chunks(cur)
+        if filed:
+            log.info("gave %d parent documents the owner of their chunks", filed)
+    except Exception as exc:
+        if isinstance(exc, sqlite3.OperationalError) and _is_lock_error(exc):
+            raise  # init_db retries
+        log.warning("parent documents were not given their owners", exc_info=True)
+
     conn.commit()
     return fts_available
 
@@ -1066,7 +1076,8 @@ def _sync_fts5_external(cur: sqlite3.Cursor, conn: sqlite3.Connection) -> None:
                 -delta, orphan_ratio * 100, gene_count,
             )
         else:
-            cur.execute("INSERT INTO genes_fts(genes_fts) VALUES ('rebuild')")
+            from .indexes import rebuild_external_fts
+            rebuild_external_fts(cur)
             conn.commit()
             log.info("FTS5 (external) rebuild: removed %d orphan entries", -delta)
 

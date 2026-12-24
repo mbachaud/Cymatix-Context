@@ -47,6 +47,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Collection, Optional, Sequence
 
+from .. import clock
+
 log = logging.getLogger("cymatix.know_calibration")
 
 
@@ -190,11 +192,10 @@ def calibration_age_days(
     if not calibrated_at:
         return None
 
-    import time as _time
     from datetime import datetime, timezone
 
     if now is None:
-        now = _time.time()
+        now = clock.now()
 
     raw = str(calibrated_at).strip()
     # tomllib hands us either a string or a datetime; normalize.

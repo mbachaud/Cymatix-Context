@@ -1,0 +1,42 @@
+# Accepted differences from the Python engine
+
+The Rust engine has to give the same documents, order and text as the Python
+engine (`docs/specs/2026-12-23-rust-rewrite-design.md`, section 6). This is the
+complete list of exceptions.
+
+- An entry needs an example question, what each engine returns, why matching is
+  not worth it, and how many of the 7,039 board questions it affects.
+- **Max approves every entry.** Until then it is a bug, not a difference.
+- Scores that differ by a relative 1e-9 or less are not differences.
+
+| # | What differs | Example | Board questions affected | Why | Approved |
+|---|---|---|---|---|---|
+
+None. Phases 1 and 2 matched all 7,039 board questions (rows `2026-12-23-rust-query-path` and
+`2026-12-23-rust-daily-use` in
+`docs/benchmarks/BASELINES.md`).
+
+## By design, not differences in answers
+
+Refused where Python answers 500 or lets it pass:
+
+- A body, query, message or number of the wrong type gets 400. A reply of the model server that is no JSON gets 502.
+- A request from a web page that is not on this computer gets 403, as it could write to the store.
+- `serve` does not start with a setting it cannot honour: sign-in, rate limits, allowed hosts and origins, or a plugin
+  in the plugin folder that controls access. The launcher looks for such plugins among installed packages.
+- `serve --read-only` writes nothing, no traces and no token counts either.
+- `mcp serve --http` accepts this computer only, and does not start with an API token of its own unless
+  `CYMATIX_MCP_HTTP_TOKEN` is set too.
+
+Not there:
+
+- Ingest, `/admin/*` other than `config-dump`, and everything in the plan's phases 3 and 4. The MCP tools
+  `cymatix_ingest` and `cymatix_swap_db` answer with an error. `cymatix_neighbors`, `cymatix_document_neighbors`,
+  `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
+- Timings per stage in packet traces. `replay.config_hash` compares records of one engine only.
+
+Copied from Python although it looks wrong, until Max decides:
+
+- With the shipped settings a saved chat is stored cold, and no search finds it again.
+- `/context/refresh-plan` does not follow `[context] freshness_basis` and `[budget] full_text_delivery`, so it can ask
+  for a source that `/context/packet` calls verified.

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "cymatix-context-marketplace",
+  "description": "Official Cymatix Context plugin for deterministic RAG, compressed repository memory, and multi-agent session awareness.",
+  "owner": {
+    "name": "Michael Bachaud",
+    "url": "https://cymatixcontext.com"
+  },
+  "plugins": [
+    {
+      "name": "cymatix-context",
+      "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
+      "author": {
+        "name": "Michael Bachaud"
+      },
+      "category": "developer-tools",
+      "source": "./"
+    }
+  ]
+}

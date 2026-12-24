@@ -1,0 +1,35 @@
+[package]
+name = "cymatix-core"
+description = "Cymatix store, retrieval and assembly: no HTTP, no async"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "../build_commit.rs"
+
+[dependencies]
+cymatix-native.workspace = true
+# Python's patterns look ahead, which `regex` does not do.
+fancy-regex = "0.16"
+gethostname = "1"
+getrandom = "0.3"
+hmac = "0.12"
+indexmap = { version = "2", features = ["serde"] }
+log = "0.4"
+md-5 = "0.10"
+regex = "1"
+rusqlite.workspace = true
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha1 = "0.10"
+sha2 = "0.10"
+toml = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+flate2 = "1"
+rusqlite = { workspace = true, features = ["limits"] }
+sha2 = "0.10"

@@ -278,6 +278,10 @@ Names below are **verbatim** — they are the query contract.
   (document count, config hash, version, git SHA). No raw query or chunk text.
   `full` adds the raw text, for local debugging only. The HMAC key is
   `<trace dir>/.trace_key`, created on first use.
+- **Who can read it:** on Linux and macOS only the account that runs the
+  server (from 0.15.0; in 0.14.2 and earlier the files got the system's
+  default permissions). Files of earlier versions are changed before the next
+  record is written. A trace folder that already exists keeps its permissions.
 - **Cost:** since 0.11.3 the per-request trace work at 947k is 0.19 ms at p50
   and 0.70 ms at p95 (metadata level); on 0.11.2 it was 47 / 57 ms. The 0.11.3
   release witness ran with tracing on and reproduced the previous release

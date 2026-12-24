@@ -2,6 +2,230 @@
 
 ## Unreleased
 
+## 0.15.0 (2026-12-24)
+
+- **The Python engine is pending deprecation.** The Rust program `cymatix-rs`
+  is to replace it, so that Cymatix can be installed without Python. Nothing
+  changes for now: the Python package stays supported and gets fixes, but no
+  new features. No removal date is set; a release will announce it first.
+  Existing stores stay usable. On this release's board both engines gave the
+  same documents, order and text for all 13,095 questions on 24 stores, and for
+  8,409 questions on six stores newly built by this version. Rust cannot ingest
+  yet, so Python is still needed (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-24-v0150-release-board`).
+- **Ingesting or deleting a shortened document again no longer breaks text
+  search.** Ingest keeps only a pointer line of low-density documents, while the
+  full-text index keeps their full text. Ingesting or deleting such a document
+  again left its old words in the index: a search for one of them then failed
+  inside SQLite ("database disk image is malformed") or found an unrelated
+  document. The old words are now removed, and `KnowledgeStore.rebuild_fts()`
+  and the rebuild at open keep the full text of these documents. Nothing changes
+  in a store until then. In a store that already has such leftovers,
+  `rebuild_fts()` removes them.
+- **Fixed: `cymatix query` crashed on Windows when its output went to a file or
+  another program.** The old Windows code page has no `◇`, which the document
+  headers use. The CLI now writes UTF-8 there. A console window, and an encoding
+  chosen with `PYTHONIOENCODING`, are unchanged.
+- **Security fix: other accounts on a Linux or macOS computer could read packet
+  traces.** The files got the system's default permissions, which usually let
+  every account read them. By default they hold document ids and keyed hashes;
+  at `[trace] level = "full"` also questions and texts. The Python and the Rust
+  server now make them readable by their owner only, and do the same with the
+  files that are already there, before the next record is written. A trace
+  folder that already exists keeps its permissions; in one that others can
+  write to, the server does not follow links and does not write to a trace file
+  that belongs to another account. If another account reads
+  your traces, for example a log collector, give it a copy with
+  `cymatix trace export`. Windows is unchanged.
+- **A lane can run another server program (experimental).** `[[lanes]] program =
+  "path/to/cymatix-rs"` starts that program on the lane's port and store instead
+  of the Python server, to try the Rust version next to the stable lane.
+  `cymatix uninstall` finds and stops it like any other server.
+- **Packet traces no longer mix up two questions.** The trace of a question
+  that matched nothing carried the pool size and search timings of the question
+  before it. A `[trace]` section in `cymatix.toml` no longer logs a warning that
+  the section is unknown.
+- **A chat client sees why its stream failed.** When the model server refused a
+  streaming chat or could not be reached, `/v1/chat/completions` answered
+  `200 OK` with an empty stream that broke off. It now passes on the model
+  server's status, and answers 502 when the server is missing, too slow or
+  hangs up. Chats without streaming also get 502 there instead of 500. A
+  character such as U+2028 inside a streamed reply no longer splits its line.
+- **One damaged document no longer fails the whole answer.** When a stored
+  document's metadata could not be read, `/context` and proxied chats that
+  retrieved it answered with a server error and left the store's write
+  transaction open. Its metadata is now left as it is, with a warning in the log.
+- **The same use leaves the same links.** A document keeps up to ten links to
+  documents it was found together with. Which ten depended on chance, so a new
+  link could push out an old one. Existing links now stay, and new ones are
+  added in ranked order while there is room. Links between documents that share
+  entities now break ties by id.
+- **Security fix: evidence packets and refresh plans could cross parties.**
+  `POST /context/packet`, `POST /context/refresh-plan` and `POST /context` with
+  `response_mode: "packet"` never told the search which party was asking, so
+  they returned documents another party owns: items, `full_text_delivery`
+  companions and refresh targets. They now pick the party as `/context` does (a
+  verified caller's party, then `party_id` in the body, then the anonymous
+  party) and return only documents that belong to it or to nobody. The MCP tools
+  `cymatix_context_packet` and `cymatix_refresh_targets` now send the party
+  named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. The CLI and the Python API
+  read the store directly and are unchanged. Packets also rely on the
+  linked-documents fix below, which makes the search itself apply the rule to
+  documents reached through a link.
+- **Security fix: the retrieval preview could cross parties, and most MCP
+  searches did not say who was asking.** `GET /debug/preview` never told the
+  search which party was asking, so it listed other parties' documents with
+  their scores and a text preview. It now takes `party_id` as a query parameter,
+  picks the party as `/context` does, and lists only documents that belong to it
+  or to nobody. The MCP tools `cymatix_context`, `cymatix_document_query`,
+  `cymatix_fingerprint`, `cymatix_document_fingerprint`,
+  `cymatix_splice_preview` and `cymatix_document_preview` now send the party
+  named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. Without it they were
+  answered as the server's own party and could miss what they had ingested.
+  **What changes for you:** if you set a party for an MCP client and the
+  server's own party is a different one, these tools now find that client's
+  documents and no longer find the server party's. With no party set, only the
+  preview changes.
+- **Security fix: a "superseded" miss could name another party's file.** When
+  a newer document says it replaces the best match, `POST /context` answers with
+  a `miss` whose `refresh_targets` holds the newer document's source path. That
+  lookup did not check who owns the newer document. It now names only one that
+  belongs to the asking party or to nobody, and one that is hidden no longer
+  masks one that is not. Both the Python and the Rust engine are fixed. Ingest
+  and the HTTP routes never set the field behind this (`supersedes`), so only
+  stores filled through the Python API (`upsert_doc`, `import_genome`) could be
+  affected.
+- **Security fix: a "superseded" miss could name a file outside the request's
+  scope.** A security plugin can limit a request to some documents. The same
+  lookup ignored that limit, so `POST /context` could put the source path of a
+  document outside it in `refresh_targets`. It now names only a newer document
+  inside the scope, and one outside it no longer masks one inside. Requests
+  without a scope are unchanged. The Rust engine has no scopes. As above, only
+  stores filled through the Python API could be affected.
+- **Security fix: linked documents could cross parties.** A search for one
+  party skips documents another party owns, but documents added afterwards
+  because a hit links to them were not checked. A shared or unowned document
+  that linked to another party's document returned that document too. This
+  covered co-activation links, entity-graph and symbol links, links between
+  shards, and two options that are off by default (`[retrieval] sr_enabled` and
+  `CYMATIX_LAYERED_FINGERPRINTS`). Linked documents now come back only if they
+  belong to the asking party or to nobody. Searches without a party are
+  unchanged.
+- **Security fix: chat requests could cross parties.**
+  `POST /v1/chat/completions` limited its search only for a verified caller with
+  a party, so any other chat could get another party's documents in its prompt.
+  It now picks the party as `/context` does, and uses only documents that belong
+  to it or to nobody. An optional `party_id` in the body names the party; it is
+  removed before the request is forwarded to the model. **What changes for
+  you:** a chat client that names no party now acts as the server's own party,
+  and no longer sees documents filed under another one, for example by an MCP
+  client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
+  verified caller without a party that sends none now sees only unowned
+  documents and those of `[session] default_party_id`.
+- **Security fix: anyone who knew a document's id could read it.**
+  `GET /genes/{id}` (alias `/documents/{id}`) returned any party's document in
+  full, and `GET /context/expand` listed the summaries and tags of any party's
+  linked documents. Both now take `party_id` as a query parameter and pick the
+  party as `/context` does. Another party's document answers 404, the same as one
+  that does not exist, and expand lists only documents that belong to the caller's
+  party or to nobody. The MCP tools `cymatix_document_get` and
+  `cymatix_gene_get` send the configured party. **What changes for you:** an id
+  you saved for a document filed under another party no longer opens it; send that
+  party's `party_id`. The CLI and the Python API are unchanged.
+- **Security fix: saved chat exchanges had no owner.** After a chat the server
+  stores the question and answer as a document. It was stored unowned, so an
+  answer written from one party's documents could be found by every other party.
+  An exchange now belongs to the party the chat acted as, also while it is still
+  being written, and it is not stored if its owner cannot be recorded.
+  `POST /consolidate` now distills each party's exchanges separately and files
+  the facts under that party; it used to mix them. **Not changed:** exchanges
+  saved by earlier versions stay unowned and visible to every party, and so do
+  those saved through the Python API or `cymatix query --learn`, which name no
+  party.
+- **Fixed: a query that found nothing reported the previous query's scores.**
+  When a query had no usable terms ("the and of") or matched no document, the
+  `miss` block of `/context` could show `top_score` and `ratio` from an earlier
+  question answered on the same server thread. Both are now 0. The answer text
+  and the documents found do not change. A sharded store whose search fails no
+  longer keeps old scores either.
+- **Security fix: ingesting a text no longer changes who owns it.** The same text was
+  stored once, for whoever ingested it last. Two parties that ingest the same
+  text now each keep their own copy, with their own path. A text nobody owns
+  stays unowned. The document that stands for a whole file, which holds its
+  first 1,024 characters, was stored without an owner, so every party could find
+  it. It now has the same owner as the file's chunks; stores written before this
+  are updated when opened.
+  **What changes for you:** a document a party owns has an id made from the party
+  and the text, not the plain hash of the text, so a party's ids do not depend on
+  what other parties stored. Documents a party already owns keep their ids.
+  `attributed` in the `/ingest` response can be lower
+  than `count`: it leaves out texts that were already stored without an owner,
+  so ingesting a document no longer claims it. Folder sync, `cymatix ingest` and
+  the Python API name no party; for a text a party owns they now store an
+  unowned copy beside it. If another party ingested the same text as you before
+  this version, ingest it again to have your own copy. `/ingest` now fails with
+  422 if the owner cannot be recorded, instead of storing the text without one.
+  In a store where no document has an owner, ids and contents are unchanged.
+- **Security fix: `/ingest` no longer stores a document for everyone when it
+  cannot tell who you are.** A request that named an unknown `participant_id`
+  and no party was stored without an owner, so every party could find it. So was
+  one with `local_federation: false` that named only a handle or an agent, and
+  one from a verified caller without a party. If the request has an `org_id`, the
+  documents now belong to `org:{org_id}`; otherwise the answer is a 400 and
+  nothing is stored. When the server fails to register the user or agent, the
+  documents still belong to the caller's party. A request that names nobody and
+  sends `local_federation: false` still stores unowned documents.
+  **What changes for you:** a client that keeps a `participant_id` from before a
+  store was replaced must register again before it can ingest.
+- **Added, in development: `cymatix-rs`, the Rust server.** `cymatix-rs serve`
+  answers questions from an existing store like the Python server: the same
+  documents, order and text on all 7,039 board questions
+  (`docs/benchmarks/BASELINES.md`, rows `2026-12-23-rust-query-path` and
+  `2026-12-23-rust-daily-use`). It also learns from use, keeps sessions,
+  proxies chats and saves them, and writes packet traces, and it leaves the same
+  rows in the store as Python does. `cymatix-rs mcp serve` offers the MCP tools
+  over stdio or, with `--http`, on this computer only. With `serve --read-only`
+  it writes nothing. It cannot ingest, create or upgrade a store, has no
+  sign-in, only serves the local machine, and refuses to start on settings it
+  does not support yet. It is built from source and is not in the package; keep
+  using the Python `cymatix`.
+- **Added: tools for comparing engines, off by default.** Groundwork for the
+  Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
+  environment variables freeze the query clock, swap numpy for portable
+  arithmetic and let a request ask for every retrieval stage. With none of them
+  set, answers are unchanged, with one exception: extra terms taken from
+  `session_context` are now in a fixed order. It used to depend on Python's hash
+  seed.
+- **Added: `cymatix uninstall` and `cymatix mcp remove`.** `uninstall` lists
+  what Cymatix put on the machine, asks, removes it, and checks again: chat MCP
+  entries and skills, processes, the login service, shortcuts, add-ons, the
+  account token, telemetry and launcher state. Knowledge stores, traces, vault
+  exports and `cymatix.toml` stay unless you pass `--delete-data` and type
+  `delete`. What a second install also uses is kept. It prints the command that
+  removes the package instead of running it. `mcp remove` only disconnects chat
+  hosts, and keeps the comments in Codex and Grok configs. `mcp install` now
+  notes each file it writes in `~/.cymatix/mcp_targets.json`, so a later
+  uninstall finds project-level configs.
+- **Fixed: the setup guide's uninstall steps could delete vault exports.** They
+  said deleting `~/.cymatix` loses no documents, but the default vault export
+  is `~/.cymatix/vault`.
+- **Fixed: store sizes in the launcher left out the `.tagidx` index.**
+- **Security: checking whether a source changed no longer contacts other hosts
+  on Windows.** A stored source such as `\\host\share\file` made the server
+  connect to that host, which offers it the Windows login. Such a source now
+  has unknown freshness. Mapped drive letters work as before.
+
+- **Added: desktop plugins, and one-command setup for more AI apps.** The repo
+  now carries plugin manifests for Claude Code, Codex / ChatGPT Desktop, Gemini
+  CLI and Antigravity. `cymatix mcp install` also writes T3 Code, Grok Build,
+  Pi, OpenCode, Roo Code and Cline configs. `--with-skill` adds the shared
+  `SKILL.md`, now bundled in the wheel; `install-skill` writes only that, and
+  `install-plugin --host antigravity` writes a self-contained plugin. A host with
+  no skill path refuses `--with-skill` before anything is written.
+  `cymatix-status` knows Claude Desktop, and picks it only when no other host in
+  the same scope is set up. A blank `CYMATIX_MCP_URL` now means the default
+  address. `scripts/release.py` bumps the manifest versions with the package.
+
 ## 0.14.2 (2026-12-22)
 
 - **Release check: only the title fix below changes what is found.** On 10

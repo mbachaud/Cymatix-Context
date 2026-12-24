@@ -596,6 +596,20 @@ class TestEgmSecurityRegressionFixes:
         assert client.get(f"/genes/{gid}", headers={"Authorization": "Bearer alice-orgA"}).status_code == 200
 
 
+def test_a_verified_caller_without_a_party_cannot_ingest_for_everyone():
+    client = _make_plugin_client(plugins=[_RoleTokenPlugin()])
+
+    def ingest(token, **extra):
+        return client.post("/ingest", headers={"Authorization": f"Bearer {token}"},
+                           json={"content": "a note", "local_federation": False, **extra}).status_code
+
+    assert ingest("nobody-tok") == 400
+    assert ingest("nobody-tok", party_id="party-a") == 400
+    stored = client.app.state.cymatix.genome.conn.execute("SELECT COUNT(*) FROM genes")
+    assert stored.fetchone()[0] == 0
+    assert ingest("oa-tok") == 200
+
+
 class _RoleTokenPlugin:
     """Auth-only plugin (no authorize hook), so the admin-token gate decides."""
     name = "role-token"
@@ -607,6 +621,8 @@ class _RoleTokenPlugin:
         if auth == "Bearer oa-tok":
             return Principal(subject="oa", org_id="org-a", party_id="party-a",
                              roles=("org_admin",), auth_method="api_key")
+        if auth == "Bearer nobody-tok":
+            return Principal(subject="", roles=("member",), auth_method="api_key")
         if auth == "Bearer ga-tok":
             return Principal(subject="ga", org_id="org-a", roles=("admin",), auth_method="api_key")
         return None

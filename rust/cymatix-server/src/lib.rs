@@ -1,0 +1,223 @@
+//! HTTP front end. Parses a request, calls `cymatix-core`, sends the answer;
+//! no retrieval logic belongs here.
+//!
+//! There is no sign-in yet, so it only serves this computer.
+
+pub mod mcp;
+mod plugins;
+mod proxy;
+mod routes;
+pub mod tokens;
+
+use std::fmt;
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cymatix_core::clock;
+use cymatix_core::config::Config;
+use cymatix_core::engine::{Access, Engine};
+
+use proxy::Upstream;
+use routes::Seats;
+use tokens::TokenCounter;
+
+/// How many questions are worked on at once; the rest wait.
+const WORKERS: usize = 8;
+/// How long open requests may go on once the server is asked to stop, and how
+/// long the work of those that did not end may. With the writer's and the
+/// tracer's own limits, stopping takes less than ten seconds.
+const FINISH_WITHIN: Duration = Duration::from_secs(2);
+const ABANDON_WITHIN: Duration = Duration::from_secs(1);
+
+type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+pub struct Options {
+    /// Else `CYMATIX_CONFIG`, else `cymatix.toml` in the working folder.
+    pub config: Option<PathBuf>,
+    /// Else the store the config names.
+    pub store: Option<PathBuf>,
+    pub host: String,
+    pub port: u16,
+    /// Write nothing at all to the store.
+    pub read_only: bool,
+}
+
+/// Why the server did not start, or stopped.
+#[derive(Debug)]
+pub struct ServerError(String);
+
+impl fmt::Display for ServerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ServerError {}
+
+/// What every request can use.
+pub(crate) struct Shared {
+    pub engine: Engine,
+    pub tokens: TokenCounter,
+    pub upstream: Upstream,
+    /// Chats are saved.
+    pub learns: bool,
+    pub seats: Seats,
+    /// `CYMATIX_STAGE_DUMP=1`: requests may ask for the retrieval stages.
+    pub may_dump: bool,
+    /// The moment `CYMATIX_TEST_NOW` froze the clock at.
+    pub frozen_at: Option<f64>,
+}
+
+/// A server that has its store open and its port taken.
+pub struct Server {
+    listener: TcpListener,
+    address: SocketAddr,
+    shared: Arc<Shared>,
+}
+
+impl Server {
+    pub fn open(options: &Options, env: Env<'_>) -> Result<Self, ServerError> {
+        let host = loopback(&options.host)?;
+        let failed = |e: &dyn fmt::Display| ServerError(e.to_string());
+        let (config, warnings) =
+            Config::load(options.config.as_deref(), env).map_err(|e| failed(&e))?;
+        for warning in warnings {
+            log::warn!("{warning}");
+        }
+        if options.config.is_some() && config.source.status == "missing" {
+            let path = &config.source.path;
+            return Err(ServerError(format!("no such config file: {path}")));
+        }
+        refuse_missing_protections(&config)?;
+        plugins::refuse_guards(&config.plugins, env)?;
+
+        let store = match &options.store {
+            Some(path) => path.clone(),
+            None => PathBuf::from(&config.genome.path),
+        };
+        let clock = clock::from_env(env);
+        let is_set = |name: &str| env(name).is_some_and(|v| !v.trim().is_empty());
+        let frozen_at = is_set("CYMATIX_TEST_NOW")
+            .then(|| (clock.now(), clock.now()))
+            .filter(|(a, b)| a == b)
+            .map(|(at, _)| at);
+        let access = match options.read_only {
+            true => Access::ReadOnly,
+            false => Access::ReadWrite,
+        };
+        let upstream = Upstream::new(&config).map_err(|e| failed(&e))?;
+        let engine = Engine::open(&store, config, access, clock, env).map_err(|e| failed(&e))?;
+
+        let address = SocketAddr::new(host, options.port);
+        let listener = TcpListener::bind(address)
+            .map_err(|e| ServerError(format!("cannot listen on {address}: {e}")))?;
+        listener.set_nonblocking(true).map_err(|e| failed(&e))?;
+        Ok(Self {
+            address: listener.local_addr().map_err(|e| failed(&e))?,
+            listener,
+            shared: Arc::new(Shared {
+                engine,
+                upstream,
+                learns: !env("CYMATIX_DISABLE_LEARN").is_some_and(|v| {
+                    let v = v.trim().to_lowercase();
+                    ["1", "true", "yes", "on"].contains(&v.as_str())
+                }),
+                tokens: TokenCounter::open(
+                    &store.with_file_name("metrics.json"),
+                    !options.read_only,
+                ),
+                seats: Seats::new(WORKERS),
+                may_dump: env("CYMATIX_STAGE_DUMP").is_some_and(|v| v.trim() == "1"),
+                frozen_at,
+            }),
+        })
+    }
+
+    /// With the real port, when port 0 asked for any.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Serves until `stop` completes and the open requests are answered, or
+    /// have had a moment for it.
+    pub fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> Result<(), ServerError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(WORKERS + Seats::OTHERS)
+            .enable_all()
+            .build();
+        let shared = self.shared.clone();
+        let served = runtime.and_then(|runtime| {
+            let served = runtime.block_on(async {
+                let listener = tokio::net::TcpListener::from_std(self.listener)?;
+                let app = routes::router(self.shared);
+                let app = app.into_make_service_with_connect_info::<SocketAddr>();
+                let (asked, is_asked) = tokio::sync::oneshot::channel();
+                let stop = async {
+                    stop.await;
+                    let _ = asked.send(());
+                };
+                let too_long = async {
+                    if is_asked.await.is_err() {
+                        // The server ended by itself.
+                        std::future::pending::<()>().await;
+                    }
+                    tokio::time::sleep(FINISH_WITHIN).await;
+                };
+                tokio::select! {
+                    served = axum::serve(listener, app).with_graceful_shutdown(stop) => served,
+                    () = too_long => {
+                        log::warn!("stopped before every open request was answered");
+                        Ok(())
+                    }
+                }
+            });
+            // Dropping it would wait for a question that waits for the store.
+            runtime.shutdown_timeout(ABANDON_WITHIN);
+            served
+        });
+        shared.tokens.flush();
+        shared.engine.close();
+        served.map_err(|e| ServerError(format!("the server failed: {e}")))
+    }
+}
+
+pub(crate) fn loopback(host: &str) -> Result<IpAddr, ServerError> {
+    let address = match host {
+        "localhost" => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        host => host.parse().ok().filter(IpAddr::is_loopback),
+    };
+    address.ok_or_else(|| {
+        ServerError(format!(
+            "cannot serve on '{host}': this version has no sign-in, so it only serves a \
+             loopback address such as 127.0.0.1"
+        ))
+    })
+}
+
+/// A protection that is configured must work or stop the server.
+fn refuse_missing_protections(config: &Config) -> Result<(), ServerError> {
+    let s = &config.server;
+    let set: Vec<&str> = [
+        ("server.require_auth", s.require_auth),
+        ("server.rate_limit_rpm", s.rate_limit_rpm > 0),
+        ("server.trusted_hosts", !s.trusted_hosts.is_empty()),
+        (
+            "server.cors_allowed_origins",
+            !s.cors_allowed_origins.is_empty(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(key, set)| set.then_some(key))
+    .collect();
+    if set.is_empty() {
+        return Ok(());
+    }
+    Err(ServerError(format!(
+        "not supported by this version yet: {}",
+        set.join(", ")
+    )))
+}

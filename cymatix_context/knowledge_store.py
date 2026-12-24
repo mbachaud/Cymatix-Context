@@ -30,6 +30,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from . import clock
 from .request_scoped import LastQueryValue, own_last
 from .serialized_conn import CommitCountingConnection, SerializedConnection
 from .accel import (
@@ -47,6 +48,7 @@ from .schemas import ChromatinState, EpigeneticMarkers, Gene, PromoterTags
 from .embedding_blob import decode_embedding, embedding_to_blob
 from .plugins.api import QueryScope
 from .retrieval.measurement import current_retrieval, trace_retrieval
+from .retrieval.stage_dump import FULL_TIER_STAGES, current_dump, record_tiers
 from .sqlite_uri import sqlite_ro_uri
 from .retrieval.query_title import TITLE_FETCH_DEPTH, fuse_title_hits, query_title_terms, search_terms
 from .retrieval.profiles import (
@@ -871,6 +873,21 @@ def _rerank_doc_text(doc) -> str:
     ]
 
 
+def _signals_to_update(row: sqlite3.Row):
+    """The document's stored signals, or None if it has none to update.
+
+    Unreadable ones are left as they are: queries read such a document with
+    defaults, and one bad row must not fail the whole answer.
+    """
+    if not row["epigenetics"]:
+        return None
+    try:
+        return parse_epigenetics(row["epigenetics"], use_cache=False)
+    except ValueError:
+        log.warning("Unreadable signals of document %s were not updated", row["gene_id"])
+        return None
+
+
 class KnowledgeStore:
     """SQLite-backed document storage with tags-tag retrieval."""
 
@@ -1460,7 +1477,7 @@ class KnowledgeStore:
         2026-10-07 compaction-recall determinism diff). The TTL now only
         bounds how long other processes' writes go unseen.
         """
-        now = time.time()
+        now = clock.now()
         # Check the timestamp, not the value: a legitimately empty knowledge store
         # (count = 0) would otherwise never get cached and every call
         # would re-hit SQLite. _corpus_size_ts is initialized to 0.0 in
@@ -1915,7 +1932,7 @@ class KnowledgeStore:
         last_verified_at = (
             gene.last_verified_at
             if gene.last_verified_at is not None
-            else (observed_at if observed_at is not None else time.time())
+            else (observed_at if observed_at is not None else clock.now())
         )
 
         # Bug bash 2026-07-18: the write connection is shared across threads
@@ -1964,8 +1981,9 @@ class KnowledgeStore:
                 # indexed.
                 prior_fts_row = None
                 if self._fts_available and self._fts_external and prior is not None:
-                    from .storage.indexes import fetch_fts_source_row
-                    prior_fts_row = fetch_fts_source_row(cur, gene_id)
+                    from .storage.indexes import fetch_indexed_fts_row
+                    prior_fts_row = fetch_indexed_fts_row(
+                        cur, gene_id, incoming=gene.content)
 
                 # Bulk mode (storage.bulk.deferred_secondary_indexes): the
                 # gene_id-keyed secondary indexes on entity_graph and
@@ -2017,7 +2035,7 @@ class KnowledgeStore:
                         gene.supersedes,
                         json_dumps(gene.key_values) if gene.key_values else None,
                         tier,
-                        time.time(),  # last_seen: always stamp current epoch on every upsert
+                        clock.now(),  # last_seen: always stamp current epoch on every upsert
                     ),
                 )
                 # Invalidate parse cache for this document's promoter/epigenetics
@@ -2289,8 +2307,7 @@ class KnowledgeStore:
         if scope_ids is not None and not scope_ids:
             return None
 
-        import time as _time
-        now = _time.time()
+        now = clock.now()
         recency_window = 48 * 3600  # 48 hours in seconds
 
         gene_ids = list(gene_scores.keys()) if scope_ids is None else list(scope_ids)
@@ -2517,6 +2534,30 @@ class KnowledgeStore:
             return None, False
         return (party_id, False) if own else (None, False)
 
+    @staticmethod
+    def _party_visible_ids(cur, gene_ids, party_id: str) -> set:
+        """``gene_ids`` minus the documents another party owns.
+
+        The party rule of ``query_docs`` for ids a graph step adds after the
+        SQL tiers ran. Errors propagate: callers must drop the added
+        documents, not return them unchecked.
+        """
+        visible = set(gene_ids)
+        try:
+            for _ph, _batch in _iter_in_batches(sorted(visible)):
+                visible.difference_update(
+                    r[0] for r in cur.execute(
+                        f"SELECT gene_id FROM gene_attribution "
+                        f"WHERE gene_id IN ({_ph}) AND party_id != ?",
+                        (*_batch, party_id),
+                    ).fetchall()
+                )
+        except sqlite3.OperationalError as exc:
+            # No gene_attribution table: nothing is attributed to anyone.
+            if "no such table" not in str(exc):
+                raise
+        return visible
+
     def _compact_tiers_possible(
         self,
         party_id: Optional[str],
@@ -2543,6 +2584,9 @@ class KnowledgeStore:
         ):
             return False
         if measurement is not None:
+            return False
+        dump = current_dump()
+        if dump is not None and any(dump.wants(s) for s in FULL_TIER_STAGES):
             return False
         if (not getattr(self, "_bm25_shortlist_enabled", False)
                 or self._bm25_prefilter_enabled or not self._fts_available):
@@ -3494,6 +3538,18 @@ class KnowledgeStore:
             )
             return None
 
+    def _forget_last_query(self) -> None:
+        """Blank everything a query publishes. Runs first in every query, so
+        one that leaves early never reports the previous query's values."""
+        with self._last_query_scores_lock:
+            self.last_query_scores = {}
+            self.last_tier_contributions = {}
+            self.last_signal_timings = {}
+            self.last_pool_total = None
+            self.last_ranked_ids = []
+            self.last_fused_scores = {}
+            self.last_rerank_additive = {}
+
     @trace_retrieval
     def query_docs(
         self,
@@ -3577,11 +3633,15 @@ class KnowledgeStore:
                     query_text=query_text, rerank_override=rerank_override,
                     query_scope=query_scope,
                 )
+        self._forget_last_query()
         _measurement = current_retrieval()
+        _dump = current_dump()
         domains = self._expand_terms(domains)
         entities = self._expand_terms(entities)
 
         query_terms = domains + entities
+        if _dump is not None:
+            _dump.put("query_terms", list(query_terms))
         if not query_terms:
             raise PromoterMismatch("No query terms after expansion")
 
@@ -3589,12 +3649,8 @@ class KnowledgeStore:
         # genome-signal histogram observation is mirrored into a per-query
         # {signal: ms} map, published as self.last_signal_timings on return
         # so the pipeline ring / bench receipts can read sub-stage detail
-        # over HTTP without an OTel collector. Cleared up front so a query
-        # that raises (e.g. zero tier matches) never leaves the previous
-        # query's map behind.
+        # over HTTP without an OTel collector.
         _sig_ms: Dict[str, float] = {}
-        with self._last_query_scores_lock:
-            self.last_signal_timings = {}
 
         def _sig(name: str, t0: float) -> None:
             _dt = time.monotonic() - t0
@@ -3607,11 +3663,6 @@ class KnowledgeStore:
 
         self._refresh_snapshot()  # See latest WAL state (external thinning, deletes)
         if query_scope is not None and query_scope.deny_all:
-            with self._last_query_scores_lock:
-                self.last_query_scores = {}
-                self.last_tier_contributions = {}
-                self.last_ranked_ids = []
-                self.last_signal_timings = {}
             return []
         cur = self.read_conn.cursor()  # Read path — avoids WAL lock contention
         # A party filter that can exclude nothing is dropped here so it does not
@@ -3685,6 +3736,8 @@ class KnowledgeStore:
             gate_min_score=_gate_min_score,
             lazy=_compact,
         )
+        if _dump is not None:
+            record_tiers(fuser, _dump)
 
         # ── Stage 3: re-rank-class additive collector ──────────────
         # The post-fusion additives — sema_boost (gate-only re-rank
@@ -3935,6 +3988,9 @@ class KnowledgeStore:
             query_title_terms(query_text, _fts_terms, self._query_title_min_terms)
             if _title_weight > 0 and query_text else []
         )
+        if _dump is not None:
+            _dump.put("fts_terms", list(_fts_terms))
+            _dump.put("title_terms", list(_title_terms))
 
         def _tantivy_hits(n: int):
             if not _title_terms:
@@ -4565,6 +4621,11 @@ class KnowledgeStore:
                     weight=self._sr_weight,
                     cap=self._sr_cap,
                 )
+                if _party_filter:
+                    # SR reaches documents no tier matched, so none of them
+                    # passed the tiers' party clause.
+                    _sr_visible = self._party_visible_ids(cur, sr_bonus, party_id)
+                    sr_bonus = {g: b for g, b in sr_bonus.items() if g in _sr_visible}
                 _sr_ranked: List[Tuple[str, float]] = []  # Stage 3 RRF
                 for gid, bonus in sr_bonus.items():
                     gene_scores[gid] = gene_scores.get(gid, 0) + bonus
@@ -4663,7 +4724,10 @@ class KnowledgeStore:
         # CYMATIX_LAYERED_FINGERPRINTS=1. See docs/FUTURE/LAYERED_FINGERPRINTS.md.
         if os.environ.get("CYMATIX_LAYERED_FINGERPRINTS", "0") == "1":
             try:
-                self._aggregate_parent_fingerprints(gene_scores, tier_contrib)
+                self._aggregate_parent_fingerprints(
+                    gene_scores, tier_contrib,
+                    party_id=party_id if _party_filter else None,
+                )
             except Exception:
                 log.warning("parent fingerprint aggregation failed", exc_info=True)
 
@@ -4680,9 +4744,6 @@ class KnowledgeStore:
             }
             if not gene_scores:
                 with self._last_query_scores_lock:
-                    self.last_query_scores = {}
-                    self.last_tier_contributions = {}
-                    self.last_ranked_ids = []
                     self.last_signal_timings = dict(_sig_ms)
                 return []
 
@@ -4844,6 +4905,11 @@ class KnowledgeStore:
         # bm25_shortlist dropped should not resurface in the fused
         # output.
         eligible_ids = set(gene_scores.keys())
+        if _dump is not None:
+            for _cls, _members in rerank_by_class.items():
+                _dump.put_pairs(f"add.{_cls}", sorted(_members.items()))
+            _dump.put("shortlist",
+                      sorted(shortlist) if _shortlist_status == "applied" else None)
         # Restrict all three combinator inputs to the eligible set BEFORE
         # combining (issue #255, PR-2). scores_for_ids avoids materializing
         # 150k+ fused scores across PyO3 when bm25_shortlist narrowed the pool.
@@ -4903,6 +4969,9 @@ class KnowledgeStore:
             coverage=_coverage_map,
         )
         _sig("rerank_combine", _combine_t0)
+        if _dump is not None:
+            _dump.put_scores("fused", dict(fused))
+            _dump.put_scores("combined", final_scores)
         # last_query_scores semantics under RRF: the combined final
         # score, NOT the raw additive accumulator. This is what
         # context_manager reads for ratio gates. Also stash the
@@ -5037,6 +5106,8 @@ class KnowledgeStore:
         # absent, which is an unmeasurable, not a rank of zero.
         with self._last_query_scores_lock:
             self.last_ranked_ids = list(ranked_ids)
+        if _dump is not None:
+            _dump.put("ranked", list(ranked_ids))
 
         # Walking tie-break (opt-in via CYMATIX_WALKING_TIEBREAK=1).
         # When adjacent top-k documents have bitwise-identical fused scores,
@@ -5098,6 +5169,12 @@ class KnowledgeStore:
         # Co-activation pull-forward
         _coact_t0 = time.monotonic()
         expanded = self._expand_coactivated(genes, limit=limit)
+        if _party_filter and expanded:
+            # Links are followed by id, so they never met the tiers' clause.
+            _party_exp = self._party_visible_ids(
+                cur, (g.gene_id for g in expanded), party_id,
+            )
+            expanded = [g for g in expanded if g.gene_id in _party_exp]
         if query_scope is not None and not query_scope.is_unrestricted and expanded:
             _allowed_exp = filter_gene_ids_by_scope(
                 cur, (g.gene_id for g in expanded), query_scope,
@@ -5130,6 +5207,8 @@ class KnowledgeStore:
 
         if _measurement is not None:
             _measurement.record("retrieval_returned", (g.gene_id for g in result[:limit]))
+        if _dump is not None:
+            _dump.put("retrieved", [g.gene_id for g in result[:limit]])
         return result[:limit]
 
     def _note_commit(self) -> None:
@@ -5266,7 +5345,7 @@ class KnowledgeStore:
         # parse/dump inside is pure CPU (mirrors upsert_doc).
         with self._write_lock:
             cur = self.conn.cursor()
-            now = time.time()
+            now = clock.now()
 
             # Batch fetch all signals in one query
             placeholders = ",".join("?" * len(gene_ids))
@@ -5278,9 +5357,9 @@ class KnowledgeStore:
             # Individual UPDATEs — safe against column-swap corruption
             # (CASE WHEN batch was causing signals JSON to land in lifecycle tier)
             for row in rows:
-                if not row["epigenetics"]:
+                epi = _signals_to_update(row)
+                if epi is None:
                     continue
-                epi = parse_epigenetics(row["epigenetics"], use_cache=False)
                 epi.last_accessed = now
                 epi.access_count += 1
                 epi.decay_score = min(1.0, epi.decay_score + 0.1)
@@ -5325,15 +5404,15 @@ class KnowledgeStore:
 
             # Build individual updates (signals only, preserve lifecycle tier)
             for row in rows:
-                if not row["epigenetics"]:
+                epi = _signals_to_update(row)
+                if epi is None:
                     continue
-                epi = parse_epigenetics(row["epigenetics"], use_cache=False)
                 gid = row["gene_id"]
                 peers = [other for other in gene_ids if other != gid]
 
-                existing = set(epi.co_activated_with)
-                existing.update(peers)
-                epi.co_activated_with = list(existing)[:10]
+                # Existing links first, then new peers in ranked order. A set
+                # here kept ten that depended on the process's hash seed.
+                epi.co_activated_with = list(dict.fromkeys([*epi.co_activated_with, *peers]))[:10]
 
                 cur.execute(
                     "UPDATE genes SET epigenetics = ? WHERE gene_id = ?",
@@ -5427,9 +5506,12 @@ class KnowledgeStore:
         self,
         gene_scores: Dict[str, float],
         tier_contrib: Dict[str, Dict[str, float]],
+        *,
+        party_id: Optional[str] = None,
     ) -> None:
         """Inject parent-document aggregate scores into gene_scores + tier_contrib
-        when ≥ 2 chunks of the same file hit current candidates.
+        when ≥ 2 chunks of the same file hit current candidates. With
+        ``party_id``, a parent another party owns is left out.
 
         Mutates the two dicts in place. Called only when
         CYMATIX_LAYERED_FINGERPRINTS=1. Errors are swallowed by the caller.
@@ -5468,6 +5550,9 @@ class KnowledgeStore:
         parent_children: Dict[str, set] = defaultdict(set)
         for r in rows:
             parent_children[r["parent"]].add(r["child"])
+        if party_id is not None:
+            visible = self._party_visible_ids(self.conn.cursor(), parent_children, party_id)
+            parent_children = {p: c for p, c in parent_children.items() if p in visible}
 
         for parent_gid, children in parent_children.items():
             n_hits = len(children)
@@ -5759,7 +5844,10 @@ class KnowledgeStore:
         gene_id: str,
         *,
         query_scope: Optional[QueryScope] = None,
+        party_id: Optional[str] = None,
     ) -> Optional[Gene]:
+        """The document, or None if it is missing, out of scope, or owned by a
+        party other than ``party_id`` (``None``: no party check)."""
         # read_conn, not the shared writer: /context calls this while another
         # request's touch_genes holds _write_lock mid-UPDATE on conn, and two
         # threads on one connection hard-deadlock on py3.14 sqlite3.
@@ -5768,6 +5856,10 @@ class KnowledgeStore:
                 self.read_conn.cursor(), [gene_id], query_scope,
             ):
                 return None
+        if party_id is not None and not self._party_visible_ids(
+            self.read_conn.cursor(), [gene_id], party_id,
+        ):
+            return None
         row = self.read_conn.execute(
             "SELECT * FROM genes WHERE gene_id = ?", (gene_id,)
         ).fetchone()
@@ -5886,7 +5978,7 @@ class KnowledgeStore:
                 "INSERT INTO health_log (timestamp, query, ellipticity, coverage, "
                 "density, freshness, genes_expressed, genes_available, status) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (time.time(), query, ellipticity, coverage, density, freshness,
+                (clock.now(), query, ellipticity, coverage, density, freshness,
                  genes_expressed, genes_available, status),
             )
             self.conn.commit()
@@ -5968,7 +6060,8 @@ class KnowledgeStore:
                 # Issue #338: external-content form — the special 'rebuild'
                 # command repopulates the index from the backing view in one
                 # pass (plain DELETE is not legal on this form).
-                cur.execute("INSERT INTO genes_fts(genes_fts) VALUES ('rebuild')")
+                from .storage.indexes import rebuild_external_fts
+                rebuild_external_fts(cur)
             else:
                 # Clear and repopulate with enriched content
                 cur.execute("DELETE FROM genes_fts")
@@ -6275,7 +6368,11 @@ class KnowledgeStore:
 
         Keeps: complement, fragments, tags, signals, embedding, key_values
         Drops: content (replaced with pointer to source_id for unwinding)
+
+        The FTS5 index keeps the full text, so the document stays findable by
+        it; ``storage.indexes.fetch_indexed_fts_row`` is what removes it later.
         """
+        from .storage.indexes import COMPRESSED_PREFIX
         # W2.3 Phase A: check-then-write + commit on the shared writer —
         # hold the write lock for the whole section (see log_health).
         with self._write_lock:
@@ -6293,7 +6390,7 @@ class KnowledgeStore:
             with self._write_unit():
                 cur.execute(
                     "UPDATE genes SET content = ?, compression_tier = 1 WHERE gene_id = ?",
-                    (f"[COMPRESSED:euchromatin] source={row['source_id'] or 'unknown'}", gene_id),
+                    (f"{COMPRESSED_PREFIX}{row['source_id'] or 'unknown'}", gene_id),
                 )
         log.debug("Compressed gene %s to EUCHROMATIN", gene_id)
         return True
@@ -6415,10 +6512,10 @@ class KnowledgeStore:
                         # view BEFORE the genes/promoter rows go away
                         # (afterwards the token stream is unrecoverable).
                         from .storage.indexes import (
-                            fetch_fts_source_row,
+                            fetch_indexed_fts_row,
                             fts_delete_row,
                         )
-                        prior_fts_row = fetch_fts_source_row(cur, gene_id)
+                        prior_fts_row = fetch_indexed_fts_row(cur, gene_id)
                         if prior_fts_row is not None:
                             fts_delete_row(cur, prior_fts_row)
                     else:

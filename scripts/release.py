@@ -2,9 +2,9 @@
 Release helper for the beta-branch flow described in docs/RELEASING.md.
 
 Stdlib only, Windows-safe (preserves each file's newline style and never
-prints anything the cp1252 console cannot show). It edits exactly three
-files -- pyproject.toml, cymatix_context/__init__.py and CHANGELOG.md --
-and never runs git commit, git tag or git push itself: every subcommand
+prints anything the cp1252 console cannot show). It edits pyproject.toml,
+cymatix_context/__init__.py, CHANGELOG.md and the version line of the desktop
+plugin manifests (PLUGIN_MANIFESTS) and never runs git commit, git tag or git push itself: every subcommand
 prints the git / gh commands the operator runs next.
 
 Subcommands:
@@ -58,6 +58,13 @@ PYPROJECT = "pyproject.toml"
 INIT = "cymatix_context/__init__.py"
 CHANGELOG = "CHANGELOG.md"
 EDITED_FILES = (PYPROJECT, INIT, CHANGELOG)
+# Desktop plugin manifests that repeat the package version. Bumped when
+# present, so a tree without them still releases.
+PLUGIN_MANIFESTS = (
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    "gemini-extension.json",
+)
 
 UNRELEASED_HEADING = "## Unreleased"
 
@@ -66,6 +73,7 @@ UNRELEASED_HEADING = "## Unreleased"
 _VERSION_RE = re.compile(r"^(?P<base>\d+\.\d+\.\d+)(?:b(?P<beta>\d+))?$")
 _PYPROJECT_LINE_RE = re.compile(r'^version = "(?P<v>[^"]+)"$', re.MULTILINE)
 _INIT_LINE_RE = re.compile(r'^__version__ = "(?P<v>[^"]+)"$', re.MULTILINE)
+_MANIFEST_LINE_RE = re.compile(r'^  "version": "(?P<v>[^"]+)"', re.MULTILINE)
 # [ \t]* rather than \s*: a \s* would swallow the newline after the heading
 # and shift every offset computed from m.end().
 _HEADING_RE = re.compile(r"^## (?P<title>.+?)[ \t]*$", re.MULTILINE)
@@ -168,6 +176,18 @@ def unreleased_body(text: str) -> str:
     return text[body_start:end]
 
 
+def read_manifest_version(rel: str, text: str) -> str:
+    m = _MANIFEST_LINE_RE.search(text)
+    if not m:
+        raise ReleaseError(f'{rel}: no top-level "version" line found')
+    return m.group("v")
+
+
+def set_manifest_version(rel: str, text: str, version: str) -> str:
+    read_manifest_version(rel, text)
+    return _MANIFEST_LINE_RE.sub(f'  "version": "{version}"', text, count=1)
+
+
 def section_body(text: str, version: str) -> str:
     """The body of "## <version> (...)" (or "## <version> -- ..." legacy form)."""
     for m in _HEADING_RE.finditer(text):
@@ -242,7 +262,17 @@ def _load_tree(root: Path) -> dict[str, tuple[str, str]]:
         if not path.is_file():
             raise ReleaseError(f"missing {rel} under {root}")
         files[rel] = _read(path)
+    for rel in PLUGIN_MANIFESTS:
+        if (root / rel).is_file():
+            files[rel] = _read(root / rel)
     return files
+
+
+def _manifest_updates(files: dict[str, tuple[str, str]], version: str) -> dict[str, str]:
+    return {
+        rel: set_manifest_version(rel, files[rel][0], version)
+        for rel in PLUGIN_MANIFESTS if rel in files
+    }
 
 
 def cmd_check(root: Path, skip_git: bool) -> int:
@@ -258,6 +288,16 @@ def cmd_check(root: Path, skip_git: bool) -> int:
             parse_version(pv)
         except ReleaseError as exc:
             problems.append(str(exc))
+    for rel in PLUGIN_MANIFESTS:
+        if rel not in files:
+            continue
+        try:
+            mv = read_manifest_version(rel, files[rel][0])
+        except ReleaseError as exc:
+            problems.append(str(exc))
+        else:
+            if mv != pv:
+                problems.append(f"version mismatch: {PYPROJECT} says {pv}, {rel} says {mv}")
 
     try:
         body = unreleased_body(files[CHANGELOG][0])
@@ -362,12 +402,13 @@ def cmd_pre(root: Path, n: int, write: bool, date: str, version_base: str | None
         PYPROJECT: set_pyproject_version(files[PYPROJECT][0], version),
         INIT: set_init_version(files[INIT][0], version),
         CHANGELOG: insert_prerelease_note(files[CHANGELOG][0], tag, version, date),
+        **_manifest_updates(files, version),
     }
     print(f"pre-release: {current} -> {version} (tag {tag})")
     _apply(root, files, updates, write)
     _print_next([
         "python -m pytest tests/test_version.py -q",
-        f"git add {PYPROJECT} {INIT} {CHANGELOG}",
+        f"git add {' '.join(updates)}",
         f'git commit -m "release: {tag} pre-release"',
         "git push origin HEAD:refs/heads/beta",
         f"python scripts/release.py tag-message --version {version} > tagmsg.txt",
@@ -394,6 +435,7 @@ def cmd_final(root: Path, version: str, write: bool, date: str) -> int:
         PYPROJECT: set_pyproject_version(files[PYPROJECT][0], version),
         INIT: set_init_version(files[INIT][0], version),
         CHANGELOG: roll_unreleased(files[CHANGELOG][0], version, date),
+        **_manifest_updates(files, version),
     }
     print(f"final release: {current} -> {version} (tag {tag}, CHANGELOG section dated {date})")
     _apply(root, files, updates, write)
@@ -401,7 +443,7 @@ def cmd_final(root: Path, version: str, write: bool, date: str) -> int:
         "python -m pytest tests/test_version.py -q",
         f"python scripts/release.py tag-message --version {version} > tagmsg.txt",
         f"python scripts/release.py tag-message --version {version} --body-only > notes.md",
-        f"git add {PYPROJECT} {INIT} {CHANGELOG}",
+        f"git add {' '.join(updates)}",
         f'git commit -m "release: {tag}"',
         f"git push origin HEAD:refs/heads/release/{tag}",
         f'gh pr create --base master --head release/{tag} --title "release: {tag}" --body-file notes.md',

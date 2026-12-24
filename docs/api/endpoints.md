@@ -128,6 +128,17 @@ Ingest a document or conversation exchange into the knowledge store.
 }
 ```
 
+The documents belong to the caller's party: `party_id`, else the party of
+`participant_id`, else the server's own party. With an unknown `participant_id`,
+or with `local_federation: false`, they belong to `org:{org_id}` if you send an
+`org_id`. Each party has its own copy of a text, and a party's ids do not depend
+on what other parties stored. A text that is already stored without an owner
+stays unowned and every party can still find it.
+
+A caller that names an identity which leads to no party, such as an unknown
+`participant_id` without a `party_id` or `org_id`, gets a **400** and nothing is
+stored.
+
 ### POST /consolidate
 
 Persist the session buffer back into the knowledge store as new,
@@ -177,6 +188,11 @@ Drop-in replacement for the OpenAI chat completions endpoint. Cymatix intercepts
 ```bash
 OPENAI_BASE_URL=http://localhost:11437/v1 your-app
 ```
+
+An optional `party_id` in the body picks the party as on `/context`: the
+injected context uses only that party's and unowned documents. It is removed
+before the request is forwarded. The saved question and answer belong to that
+party too.
 
 (Cymatix does not register a `/v1/messages` route, so pointing
 `ANTHROPIC_BASE_URL` at it will not work — the proxy is

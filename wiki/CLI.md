@@ -32,7 +32,11 @@
 | `cymatix diag bed [--db PATH] [--identity]` | Bed provenance: what built this store, on what code, and how it has aged. `--identity` adds the live document-id digest (a full scan) |
 | `cymatix config show [--text] [--config PATH]` | The effective configuration — TOML merged with env overrides. JSON by default; `--text` prints flat `key=value` lines |
 | `cymatix mcp lanes` | List the configured lanes: name, role, URL, MCP entry name, store path (0.11.0) |
-| `cymatix mcp install --host H [--lane L]` | Point a chat host's MCP config at a lane (0.11.0) |
+| `cymatix mcp install --host H [--lane L] [--with-skill]` | Point a chat host's MCP config at a lane (0.11.0), optionally with the shared skill |
+| `cymatix mcp install-skill --host H` | Install only the shared `SKILL.md` for a host |
+| `cymatix mcp install-plugin --host antigravity` | Install a self-contained Antigravity plugin (MCP entry and skill) |
+| `cymatix mcp remove (--host H \| --all) [--lane L]` | Take Cymatix entries out of a chat host's MCP config (0.15.0) |
+| `cymatix uninstall [--dry-run] [--delete-data]` | Remove Cymatix from this machine; stores are kept unless you ask (0.15.0) |
 | `cymatix compare --lanes A,B --queries FILE` | Run the same queries against two lanes and write a diff receipt (0.11.0) |
 | `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
@@ -115,18 +119,49 @@ machine-readable summary.
 
 ## Lanes, MCP over HTTP, compare, trace export, and plugins
 
-**`cymatix mcp install --host H [--lane L] [--scope workspace|user] [--dry-run]`**
+**`cymatix mcp install --host H [--lane L] [--scope workspace|user] [--with-skill] [--dry-run]`**
 
-- `--host` ∈ `{claude-code, claude-desktop, cursor, gemini-cli}`. The primary
+- `--host` ∈ `{claude-code, claude-desktop, codex, gemini-cli, antigravity,
+  cursor, vscode, windsurf, qwen-code, kimi-code, t3-code, grok-build, pi,
+  opencode, roo-code, cline}`. The primary
   lane is written as the canonical `cymatix-context` entry; any other lane as
   `cymatix-context-<lane>` beside it, so one host can reach several lanes.
 - Only the entry's `CYMATIX_MCP_URL` and host tags are rewritten; its command,
   args and any env keys you added are kept. The file is backed up and
-  replaced atomically. Only JSON `mcpServers` hosts are written; Codex (TOML)
-  keeps using `cymatix-status` snippets. `--dry-run` prints the entry
-  without writing.
+  replaced atomically. Codex and Grok Build get TOML, the rest JSON.
+  `--dry-run` prints the entry without writing.
+- `--with-skill` also installs the shared `SKILL.md`. It is refused, with
+  nothing written, for `vscode`, `windsurf`, `qwen-code` and `kimi-code`,
+  which have no skill path here.
 - `--server-command` / `--server-arg` (repeatable) override the launch
   command; the desktop app passes its bundled engine here.
+
+**`cymatix mcp remove (--host H | --all) [--lane L] [--scope workspace|user] [--workspace PATH] [--dry-run]`** (0.15.0)
+
+- Removes every `cymatix-context` and `cymatix-context-<lane>` entry, in the
+  user config and in the project (`--workspace`, default the current folder).
+  `--lane` and `--scope` narrow that. Other projects are not touched.
+- Same safety as `install`: a backup, an atomic replace, and unreadable files
+  left alone. Comments in TOML configs survive. An entry with our name that
+  does not start Cymatix is kept.
+- Skill files and plugin folders stay, since several hosts can share them.
+  `cymatix uninstall` removes them.
+- Exit **0** removed or nothing found, **1** a file could not be edited.
+
+**`cymatix uninstall [--dry-run] [--yes] [--delete-data] [--workspace PATH]... [--json]`** (0.15.0)
+
+- Lists processes, MCP entries, skills, shortcuts, the login service, add-ons,
+  the account token, telemetry and launcher state, asks once, removes them,
+  then checks again.
+- Knowledge stores, packet traces, vault exports, `cymatix.toml` and anything
+  not recognised are kept. `--delete-data` adds the stores this config and the
+  launcher name, their traces and the default vault exports, and asks you to
+  type `delete`. It is refused when `cymatix.toml` can't be read.
+- What another install on the machine also uses is kept, and the output says why.
+- It prints the command that removes the package; it does not run it.
+- Exit **0** done, **1** something is left or you declined, **2** no terminal
+  to ask on and no `--yes`. Details:
+  [`docs/SETUP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/SETUP.md#uninstall--cleanup).
 
 **`cymatix mcp serve --http [--port N] [--lane NAME] [--profile lean|full|remote-read] [--host 127.0.0.1]`** (0.12.0)
 

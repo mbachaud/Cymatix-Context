@@ -245,6 +245,20 @@ class SecurityRuntime:
         return classify_route(method, norm_path)
 
     @property
+    def controls_access(self) -> bool:
+        """Whether who is asking can change what they may see.
+
+        The middleware enforces each of these on its own, so any one of them
+        is enough; ``require_auth`` alone is not the test.
+        """
+        return bool(
+            getattr(self.config.server, "require_auth", False)
+            or self.auth_plugins
+            or self.authz_plugins
+            or self.scope_plugins
+        )
+
+    @property
     def active(self) -> bool:
         srv = self.config.server
         return bool(

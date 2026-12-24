@@ -39,6 +39,7 @@ import queue
 import random
 import re
 import secrets
+import stat
 import threading
 import time
 from pathlib import Path
@@ -153,6 +154,63 @@ def resolve_trace_settings(config: Any = None) -> Dict[str, Any]:
     }
 
 
+# -- files --------------------------------------------------------------
+#
+# Traces tell who asked for what, and at level ``full`` hold questions and
+# texts, so on POSIX only their owner may read them. On Windows they inherit
+# the permissions of the folder they are in.
+
+
+def _make_folder(folder: Path) -> None:
+    """Make the trace folder. One that exists keeps its permissions: it may be
+    shared with other programs."""
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700 if os.name == "posix" else 0o777, exist_ok=True)
+
+
+def _is_ours(account: int, file_owner: int, folder_owner: int) -> bool:
+    """Whether ``account`` may write to a trace file of ``file_owner``. An
+    administrator may run the server on somebody's folder, but in a shared one
+    a file may be anybody's."""
+    return file_owner == account or (account == 0 and file_owner == folder_owner)
+
+
+def _open_private(path: str, flags: int) -> int:
+    """An ``opener`` for a file only its owner may read. On POSIX it takes
+    other accounts' access away, and refuses what somebody who may write to the
+    folder could have planted there: a link, or a file of their own."""
+    if os.name != "posix":
+        return os.open(path, flags)
+    # Without O_NONBLOCK, opening a pipe would wait for its other end.
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode):
+            raise OSError(f"{path} is not a regular file")
+        if found.st_nlink != 1:
+            raise OSError(f"{path} has another name as well")
+        if not _is_ours(os.geteuid(), found.st_uid, os.stat(os.path.dirname(path) or ".").st_uid):
+            raise PermissionError(f"{path} belongs to another account")
+        if found.st_mode & 0o077:
+            os.fchmod(fd, 0o600)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _close_old_files(folder: Path) -> None:
+    """Take other accounts' access to files that earlier versions wrote."""
+    if os.name != "posix":
+        return
+    # The current one too: if it is full, it is renamed before it is written to.
+    for path in [*folder.glob(PACKETS_FILE), *folder.glob("packets-*.jsonl")]:
+        try:
+            os.close(_open_private(str(path), os.O_RDONLY))
+        except OSError:
+            log.warning("other accounts may be able to read %s", path, exc_info=True)
+
+
 # -- keyed hashing ------------------------------------------------------
 
 
@@ -169,7 +227,7 @@ class KeyedHasher:
             if self._key is not None:
                 return self._key
             path = self._dir / KEY_FILE
-            self._dir.mkdir(parents=True, exist_ok=True)
+            _make_folder(self._dir)
             try:
                 fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "wb") as fh:
@@ -334,6 +392,7 @@ class TraceWriter:
         self._chain = hash_chain
         self._rotate = max(1, int(rotate_bytes))
         self._prev: Optional[str] = None
+        self._closed_old_files = False
         self._q: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue(maxsize=_QUEUE_MAX)
         self._thread = threading.Thread(target=self._run, name="cymatix-trace-writer", daemon=True)
         self._thread.start()
@@ -374,7 +433,10 @@ class TraceWriter:
                 log.warning("trace write failed", exc_info=True)
 
     def _write(self, rec: Dict[str, Any]) -> None:
-        self._dir.mkdir(parents=True, exist_ok=True)
+        _make_folder(self._dir)
+        if not self._closed_old_files:
+            _close_old_files(self._dir)
+            self._closed_old_files = True
         path = self._dir / PACKETS_FILE
         if self._chain:
             self._resume_chain(path)
@@ -389,7 +451,7 @@ class TraceWriter:
                     break
                 n += 1
             os.replace(path, dest)
-        with open(path, "a", encoding="utf-8") as fh:
+        with open(path, "a", encoding="utf-8", opener=_open_private) as fh:
             fh.write(line + "\n")
         if self._chain:
             self._prev = _line_hash(line)

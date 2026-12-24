@@ -1,0 +1,36 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "cymatix-context",
+  "version": "0.15.0",
+  "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
+  "author": {
+    "name": "Michael Bachaud",
+    "url": "https://cymatixcontext.com"
+  },
+  "repository": "https://github.com/mbachaud/Cymatix-Context",
+  "homepage": "https://cymatixcontext.com",
+  "license": "Apache-2.0",
+  "keywords": [
+    "rag",
+    "context",
+    "mcp",
+    "memory",
+    "deterministic",
+    "cymatix"
+  ],
+  "skills": "./skills/",
+  "mcpServers": {
+    "cymatix-context": {
+      "command": "python",
+      "args": [
+        "-m",
+        "cymatix_context.mcp_server"
+      ],
+      "env": {
+        "CYMATIX_MCP_URL": "http://127.0.0.1:11437",
+        "CYMATIX_AGENT_KIND": "claude-code",
+        "CYMATIX_MCP_HOST": "claude-code"
+      }
+    }
+  }
+}

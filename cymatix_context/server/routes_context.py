@@ -6,7 +6,9 @@ Extracted from the monolithic server.py -- NO logic changes.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import types
 from typing import Optional
 
@@ -15,19 +17,21 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .security import NO_ORG_SENTINEL, caller_org_constraint
 from .helpers import (
-    _anonymous_party_id,
     _compute_know_or_miss_block,
     _compute_plr_confidence,
     _forward_raw,
     _merge_tier_contributions,
     _munge_messages,
-    _normalize_identity_token,
+    _open_stream,
+    _request_party_id,
     _resolve_caller_agent,
     _stream_and_tee,
     _forward_and_replicate,
     run_store_call,
 )
+from .. import clock
 from ..request_scoped import own_last
+from ..retrieval.stage_dump import current_dump, dump_stages
 from ..schemas import KnowBlock, MissBlock
 from ..telemetry import trace_chunks as _trace_chunks
 
@@ -48,6 +52,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
     @app.post("/v1/chat/completions")
     async def chat_proxy(request: Request, background_tasks: BackgroundTasks):
         body = await request.json()
+        # Ours, not the upstream's: taken out before any forward.
+        body_party = body.pop("party_id", None)
         messages = body.get("messages", [])
 
         if not messages:
@@ -91,10 +97,8 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 _proxy_caller_model_class = CALLER_MODEL_CLASS_DEFAULT
         _proxy_principal = getattr(request.state, "principal", None)
         _proxy_scope = getattr(request.state, "query_scope", None)
-        _proxy_party = (
-            _normalize_identity_token(getattr(_proxy_principal, "party_id", None))
-            if _proxy_principal is not None and getattr(_proxy_principal, "auth_method", "anonymous") != "anonymous"
-            else None
+        _proxy_party = _request_party_id(
+            _proxy_principal, {"party_id": body_party}, config,
         )
         context_window = await cymatix.build_context_async(
             user_query,
@@ -153,17 +157,18 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         _allow_learn = not _proxy_sec_active
 
         if body.get("stream", False):
+            upstream = await _open_stream(body, config)
             return StreamingResponse(
                 _stream_and_tee(
-                    body, config, cymatix, user_query, background_tasks,
-                    allow_learn=_allow_learn,
+                    upstream, body, config, cymatix, user_query, background_tasks,
+                    allow_learn=_allow_learn, party_id=_proxy_party,
                 ),
                 media_type="text/event-stream",
             )
         else:
             return await _forward_and_replicate(
                 body, config, cymatix, user_query, background_tasks,
-                allow_learn=_allow_learn,
+                allow_learn=_allow_learn, party_id=_proxy_party,
             )
 
     # -- Context endpoint (Continue HTTP context provider format) -------
@@ -221,7 +226,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         ]
 
     def _emit_trace(request: Request, *, packet_id, traceparent, query, session_id,
-                    chunks_fn, kmblock, t0, pipeline_request_id=None,
+                    chunks_fn, kmblock, t0, t_wall, pipeline_request_id=None,
                     window=None) -> None:
         """Record the packet event; never raises into the request."""
         import time as _time
@@ -243,17 +248,50 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 packet_id=packet_id, pipeline_request_id=pipeline_request_id,
                 session_id=session_id, query=str(query), chunks=chunks_fn(),
                 verdict=_verdict_of(kmblock),
-                timing_ms={"total": round((_time.time() - t0) * 1000, 1)},
+                timing_ms={"total": round((_time.time() - t_wall) * 1000, 1)},
                 traceparent=traceparent, ts=t0,
             )
         except Exception:
             log.warning("packet trace emit failed", exc_info=True)
 
+    # -- Stage dump (engine comparison only) ------------------------------
+
+    async def _with_stage_dump(request: Request, answer):
+        """Run ``answer()``, adding ``stage_dump`` when this request may have one.
+
+        A dump holds document ids, scores and text hashes for the whole
+        candidate pool, so it takes both ``CYMATIX_STAGE_DUMP=1`` and a
+        ``stage_dump`` field (``true`` or a list of stage names), and a server
+        that controls access in any way never returns one.
+        """
+        if (
+            os.environ.get("CYMATIX_STAGE_DUMP", "").strip() != "1"
+            or app.state.security.controls_access
+            or getattr(request.state, "principal", None) is not None
+            or getattr(request.state, "query_scope", None) is not None
+        ):
+            return await answer()  # before the body is read: the normal path is untouched
+        data = await request.json()
+        asked = data.get("stage_dump") if isinstance(data, dict) else None
+        if asked is not True and not (isinstance(asked, list) and asked):
+            return await answer()
+        only = [str(s) for s in asked] if isinstance(asked, list) else None
+        with dump_stages(only) as dump:
+            result = await answer()
+        target = result[0] if isinstance(result, list) and result else result
+        if isinstance(target, dict):
+            target["stage_dump"] = dump.as_dict()
+        return result
+
     @app.post("/context")
     async def context_endpoint(request: Request, fastapi_response: Response):
+        return await _with_stage_dump(request, lambda: _context_answer(request, fastapi_response))
+
+    async def _context_answer(request: Request, fastapi_response: Response):
         import time as _time
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
         packet_id, traceparent = _begin_packet(request, fastapi_response)
 
         data = await request.json()
@@ -296,12 +334,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         if explicit_session_id is not None and is_authed:
             explicit_session_id = f"{principal.org_id or 'default'}:{principal.subject}:{explicit_session_id}"
         cwola_session_id = explicit_session_id
-        # Normalised (trimmed, lowercased) as /ingest normalises it, so a
-        # party_id finds the documents filed under it whatever its case.
-        if is_authed and getattr(principal, "party_id", None):
-            cwola_party_id = _normalize_identity_token(principal.party_id)
-        else:
-            cwola_party_id = _normalize_identity_token(data.get("party_id"))
+        cwola_party_id = _request_party_id(principal, data, config)
         if cwola_session_id is None and config.session.synthetic_session_enabled:
             import hashlib as _hashlib
             client_ip = request.client.host if request.client else "unknown"
@@ -310,11 +343,6 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             cwola_session_id = "syn_" + _hashlib.sha1(
                 f"{client_ip}:{bucket_ts}".encode("utf-8")
             ).hexdigest()[:12]
-        if cwola_party_id is None:
-            # Anonymous: the party /ingest attributes an anonymous document to.
-            cwola_party_id = (
-                None if is_authed else _anonymous_party_id(config)
-            ) or config.session.default_party_id
 
         # clean=true: scope reset to caller's session_id when provided so one
         # agent never wipes another concurrent agent's TCM state. When
@@ -363,6 +391,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                     budget_config=_budget,
                     freshness_basis=config.context.freshness_basis,
                     query_scope=query_scope,
+                    party_id=cwola_party_id,
                 )
             request.state.audit_resource_ids = tuple(
                 item.gene_id
@@ -378,7 +407,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 request, packet_id=packet_id, traceparent=traceparent,
                 query=query, session_id=cwola_session_id,
                 chunks_fn=lambda: _packet_chunks(packet),
-                kmblock=packet.know or packet.miss, t0=t0,
+                kmblock=packet.know or packet.miss, t0=t0, t_wall=t_wall,
             )
             return payload
 
@@ -450,7 +479,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 window.metadata["retrieval_profile"] = profile.name
 
         health = window.context_health
-        latency_ms = round((_time.time() - t0) * 1000, 1)
+        latency_ms = round((_time.time() - t_wall) * 1000, 1)
 
         # Stage 6: machine-tagged know/miss block
         try:
@@ -460,10 +489,15 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 window=window,
                 query=str(query),
                 query_scope=query_scope,
+                party_id=cwola_party_id,
             )
         except Exception:
             log.warning("Stage-6 know/miss decision failed", exc_info=True)
             kmblock = None
+
+        _dump = current_dump()
+        if _dump is not None:
+            _dump.put("know", None if kmblock is None else kmblock.model_dump())
 
         # Build base response (Continue-compatible).
         response = {}
@@ -734,7 +768,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                             top_gene_id=top_gene,
                             ts=t0,
                         )
-                        cwola.sweep_buckets(cymatix.genome.conn, now=_time.time())
+                        cwola.sweep_buckets(cymatix.genome.conn, now=clock.now())
 
                 await run_store_call(_log_label)
         except Exception:
@@ -755,7 +789,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             )
             agent_label = _resolve_caller_agent(request, data)
             context_latency_histogram().record(
-                _time.time() - t0,
+                _time.time() - t_wall,
                 {
                     "health": health.status,
                     "budget_tier": window.metadata.get("budget_tier", "broad"),
@@ -773,7 +807,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         _emit_trace(
             request, packet_id=packet_id, traceparent=traceparent,
             query=query, session_id=cwola_session_id,
-            chunks_fn=lambda: _window_chunks(window), kmblock=kmblock, t0=t0,
+            chunks_fn=lambda: _window_chunks(window), kmblock=kmblock, t0=t0, t_wall=t_wall,
             pipeline_request_id=(window.metadata or {}).get("pipeline_request_id"),
             window=window,
         )
@@ -782,10 +816,14 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
     @app.post("/context/packet")
     async def context_packet_endpoint(request: Request, fastapi_response: Response):
         """Freshness-labeled evidence packet for agent-safe actions."""
+        return await _with_stage_dump(request, lambda: _packet_answer(request, fastapi_response))
+
+    async def _packet_answer(request: Request, fastapi_response: Response):
         import time as _time
 
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
         packet_id, traceparent = _begin_packet(request, fastapi_response)
 
         data = await request.json()
@@ -852,6 +890,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 ),
                 freshness_basis=config.context.freshness_basis,
                 query_scope=pkt_scope,
+                party_id=_request_party_id(_pkt_principal, data, config),
             )
         packet_dict = packet.model_dump()
         request.state.audit_resource_ids = tuple(
@@ -878,7 +917,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             request, packet_id=packet_id, traceparent=traceparent,
             query=query, session_id=_pkt_sid,
             chunks_fn=lambda: _packet_chunks(packet),
-            kmblock=packet.know or packet.miss, t0=t0,
+            kmblock=packet.know or packet.miss, t0=t0, t_wall=t_wall,
         )
 
         # PLR query-confidence head
@@ -917,8 +956,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         """Just the refresh-before-action plan for an agent-safe task."""
         import time as _time
 
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
 
         data = await request.json()
         query = data.get("query", "")
@@ -966,6 +1006,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             now_ts=t0,
             read_only=read_only,
             query_scope=rp_scope,
+            party_id=_request_party_id(_rp_principal, data, config),
         )
         return {
             "query": str(query),
@@ -979,8 +1020,9 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         """Navigation-first retrieval payload with tier scores, not content."""
         import time as _time
 
-        t0 = _time.time()
-        cymatix._last_activity_ts = t0
+        t_wall = _time.time()
+        t0 = clock.now()
+        cymatix._last_activity_ts = t_wall
 
         data = await request.json()
         query = data.get("query", "")
@@ -1046,15 +1088,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
 
         fp_principal = getattr(request.state, "principal", None)
         fp_scope = getattr(request.state, "query_scope", None)
-        fp_authed = fp_principal is not None and getattr(fp_principal, "auth_method", "anonymous") != "anonymous"
-        if fp_authed and getattr(fp_principal, "party_id", None):
-            party_id = _normalize_identity_token(fp_principal.party_id)
-        else:
-            party_id = _normalize_identity_token(data.get("party_id"))
-            if party_id is None:
-                party_id = (
-                    None if fp_authed else _anonymous_party_id(config)
-                ) or config.session.default_party_id
+        party_id = _request_party_id(fp_principal, data, config)
 
         # Semantic-wiring arm (PRD 2026-06-02): optional per-call query_type.
         # The bench injects the needle's ground-truth type so the arm can be
@@ -1224,7 +1258,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         else:
             response_hint = "No filtering or truncation applied."
 
-        latency_ms = round((_time.time() - t0) * 1000, 1)
+        latency_ms = round((_time.time() - t_wall) * 1000, 1)
         return {
             "mode": "fingerprint",
             "profile": profile,

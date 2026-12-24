@@ -1,0 +1,314 @@
+{
+ "row": "2026-12-23-rust-answer-key-python",
+ "what": "The Python engine's answers that the Rust engine is compared with. Asked over HTTP (/context, clean, read_only, ignore_delivered) by scripts/parity/board.py.",
+ "comparator": "2026-12-22-v0142-merged-stack-witness (in-process, numpy arithmetic, real clock)",
+ "compared": [
+  "final_rank_of_first_gold",
+  "delivered_gene_ids",
+  "delivered_chars",
+  "delivered_gold"
+ ],
+ "not_compared": "delivered text: the v0.14.2 receipts have no text hash. It is recorded here for the Rust engine.",
+ "env": {
+  "CYMATIX_TEST_NOW": "1798000000",
+  "CYMATIX_MATH": "loops",
+  "CYMATIX_PARTY_ID": "parity-caller",
+  "CYMATIX_STAGE_DUMP": "1",
+  "CYMATIX_DISABLE_LEARN": "1",
+  "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+  "PYTHONHASHSEED": "0",
+  "PYTHONUTF8": "1",
+  "CYMATIX_NATIVE_SCAN_WORKERS": "4",
+  "CYMATIX_TANTIVY": "1",
+  "OMP_NUM_THREADS": "6",
+  "MKL_NUM_THREADS": "6"
+ },
+ "questions": 7039,
+ "verdict": "EXACT EXCEPT TEXT",
+ "exact": true,
+ "beds": {
+  "coderag_docs": {
+   "questions": 709,
+   "delivered_gold": 220,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "f7634857c379e042b91f1cf60b7542c84f0b282bf5f3df4eb4aa4e82c985bcd2",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\coderag_docs\\coderag_docs.db",
+    "bytes": 742154240,
+    "sha256_edges": "63121e763daab713e98757da9e060202f5884e63e96ec9d98fc2c4470c89a93e"
+   },
+   "total_genes": 31201,
+   "questions_sha256": "d9392bc04cd96e8e663614e775dd465a4349ef3c24a14d092b4205b581420ffa",
+   "gold_sha256": "6291c3c10ebe04bb485ac786be94bc2e9a33cfffc352e1a619ffd536d2477b5d",
+   "answers_sha256": "6af524959cbe0d66c3310fc8ec335c56fa76bd6b12629693c01b97ee8ca2fc67"
+  },
+  "coderag_solutions": {
+   "questions": 663,
+   "delivered_gold": 663,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "4545170ca17cf3ac5bc4da848082548166c3a1f61802359c6b24396d8175118f",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\coderag_solutions\\coderag_solutions.db",
+    "bytes": 24342528,
+    "sha256_edges": "09f7834efc1b663ecf1389a0c751b0abdcb782675803521ae1a4a020d703019d"
+   },
+   "total_genes": 1127,
+   "questions_sha256": "201ca21879d073a8ae60cfeb9b7c4b849276e4e848967a5d468e04d60d751bef",
+   "gold_sha256": "ef961291ab2fac7c71e87abead53f6530095359b5a334b5db90876211b2e774f",
+   "answers_sha256": "1f3c3a3f0f44935cc3b5ff3e0008a7dd77466cba8af7d6073b6b358016d9f479"
+  },
+  "cosqa": {
+   "questions": 500,
+   "delivered_gold": 248,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "55e3523f265fd6c5279f9af64e9474bf8bc74be8f8f43d1573ec27ef3e4456cd",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\cosqa\\cosqa.db",
+    "bytes": 111566848,
+    "sha256_edges": "45cc4106e86e84522a11f38f36989aca67568b8679818ec5c9c630f767b376b0"
+   },
+   "total_genes": 6271,
+   "questions_sha256": "9d5e595fdcb35f7f9ef10436c7b27ddff274edac283c5ae50664b14de8e7afe5",
+   "gold_sha256": "01ab8953cfd6c50a51319a02f35f1876b0f42853ea0a6bce97dfcc93cbb399b7",
+   "answers_sha256": "78e758f2c847f79261bba8f8f8462e18015aa8e89bb1c563c5efe18787e53c3d"
+  },
+  "enronqa_padded": {
+   "questions": 500,
+   "delivered_gold": 443,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "1087496194c4991d2b64e5f6f7d411f92d8ffe3ee557e11255d9d333859ffa9f",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\enronqa_padded\\enronqa_padded.db",
+    "bytes": 9729945600,
+    "sha256_edges": "26a2cbb744fc413f83f81f627d3b50c21de227855dbb9f41731fc53123a75cbf"
+   },
+   "total_genes": 596707,
+   "questions_sha256": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+   "gold_sha256": "7261442e90bb56ae9a5ce4d490be99e7693e3db8b38df0574efccd864911795d",
+   "answers_sha256": "420e18b57ff2841832d68ad2cd3366d12526f01cd7fca785d77ec9ceb83d5d90"
+  },
+  "enronqa_v2": {
+   "questions": 500,
+   "delivered_gold": 474,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "c7506251f7f6f1b22c38da2c0987e504bdfe103af080c73310c47be3d31037e3",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\enronqa_v2\\enronqa.db",
+    "bytes": 1217667072,
+    "sha256_edges": "84c4b04ecd1606cb49a987e9428851403380894677e606f543522c94dce9cec6"
+   },
+   "total_genes": 84677,
+   "questions_sha256": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+   "gold_sha256": "2b2878e50bd3fa481b8cef6489897cdc0851fa6bf5eadc3f449ff609a70572c6",
+   "answers_sha256": "04b9852e78da18b155b7e29f6f3ed3f52741ee533d73f9f731de419d6f603442"
+  },
+  "erb947k_lean": {
+   "questions": 470,
+   "delivered_gold": 362,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "507230fb74d17ba638b6f4149a18f1aa0fd05d82d0524e02b40716a256012704",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\erb947k_lean\\erb_947k_lean_spacy_oct.db",
+    "bytes": 13571289088,
+    "sha256_edges": "209937d08f4d13906de723cdb53e4e8d44fcf38c1ccad5548b99ad57aebecf73"
+   },
+   "total_genes": 947532,
+   "questions_sha256": "c09b630613cb18d317195148254f3e3cd68980add29e3d79dc09c88a2e850cae",
+   "gold_sha256": "d0d203b88281fecf4b86948b0f86b37c6878f48ce5f7d7506088e4546f2b223a",
+   "answers_sha256": "fb5d20648c5fda4550a99c8106a8b78cf0cfbd1b693169f17687ecda0e9a1b1e"
+  },
+  "financebench": {
+   "questions": 150,
+   "delivered_gold": 24,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "3d9cfb831b6aa80f8c2083d203beec30f6d39a3e6e6a4a2c578b91757f6684f8",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\financebench\\financebench.db",
+    "bytes": 939397120,
+    "sha256_edges": "2d646fd38bca1b8cd4ff14f917187ad17b09e18f2ae62f59c541d990f118de0e"
+   },
+   "total_genes": 73759,
+   "questions_sha256": "458abcff6efe2448798a1bd50c49357d8ffb36b6b0985baa0e7c5a4a4760d138",
+   "gold_sha256": "0c9d626f28621ce34488f341e707b8868562e96d8a4af17761c8e39f5cb72874",
+   "answers_sha256": "3c05d41e22613755d9c7f50ac39244bd9a33b3ac3a1ca5ad073a8fa27031809a"
+  },
+  "locomo": {
+   "questions": 2378,
+   "delivered_gold": 1339,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "175a0f1678a3c7c4c56a161fca000d88fc8181f7a362afc34cbee0e8be02bec4",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\locomo\\locomo.db",
+    "bytes": 38051840,
+    "sha256_edges": "9fd4d52b0e32eb9c4793422b37a7e71c3dfb6026431c237b07ab6a9c76078e37"
+   },
+   "total_genes": 6276,
+   "questions_sha256": "008aa5d1365d2bb7d1c9aff36bf7b5d014b9f6c7d905fef7940565c1da9aab23",
+   "gold_sha256": "f0670a0762230bc9a266e9da2cb16ee369bfedb214995e8122c59f9bbdc34881",
+   "answers_sha256": "93b88c3325e003cf84752f0a76a4b5539b9b9edbf2c2ed94d65afd64adcfd62b"
+  },
+  "muloc": {
+   "questions": 680,
+   "delivered_gold": 340,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "15d2c603613aed2f2e620f8b08247990f8f9384a0218194e032894ea8c6d4a40",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\muloc\\muloc.db",
+    "bytes": 1830322176,
+    "sha256_edges": "f804121271753b215e05d9701a09762aa0f57dfefe90c51a318a7c8cdc6fa2fc"
+   },
+   "total_genes": 108375,
+   "questions_sha256": "f3459e28eb1b30d0aca4d5584ba611629d86576df376898a36d37956497ed26c",
+   "gold_sha256": "0c0c036455814629d91c050b50b2be34c69a17f1674bdc0aedbc4e912d1a0848",
+   "answers_sha256": "f592d21918f1ecb0f2248f6faec6397f883d3b4f29a14938bc64baa1c31b7c49"
+  },
+  "swebench": {
+   "questions": 489,
+   "delivered_gold": 345,
+   "exact_vs_v0142": true,
+   "text_identical_in_two_passes": true,
+   "engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops",
+    "hash_seed": "0"
+   },
+   "native": {
+    "available": true,
+    "reason": "loaded",
+    "abi_version": 10,
+    "extension_version": "0.1.0"
+   },
+   "config_sha256": "f395e56e39ac25f38100534a9d8e45ef6ec7c6dcd2171be1c9db9fa6814bd867",
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\swebench\\swebench.db",
+    "bytes": 1079775232,
+    "sha256_edges": "3dc7586004dadd2606235ce8b1680911dd4b213d6a58d7e50af26a25820c05d6"
+   },
+   "total_genes": 33309,
+   "questions_sha256": "b964ddf4d48eb490e9dc54dc2e6faf765de69d30a2f45174bfc63264faf001fb",
+   "gold_sha256": "13760f33520ce2086d6f5336c30aa09a8bacc84ce26abb67386380a60029d9f4",
+   "answers_sha256": "2a8f123894ddbbdf6742eb38cc2a22c89843404d04bd63771a76e0276f2f8397"
+  }
+ },
+ "two_passes": "All ten beds were asked twice, before and after the review fixes; every field, text hash included, is compared between the passes.",
+ "latency": "no claim: up to four beds ran at once on a shared host",
+ "run_folder": "F:\\tmp\\rust-parity-2026-12-23"
+}

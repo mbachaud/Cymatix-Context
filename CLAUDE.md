@@ -26,6 +26,10 @@ python -m uvicorn cymatix_context._asgi:app --host 127.0.0.1 --port 11437
 
 Full CLI reference: `docs/clients/cli.md`.
 
+`cymatix uninstall [--dry-run] [--delete-data]` takes Cymatix off a machine and
+`cymatix mcp remove` disconnects chat hosts (`cymatix_context/lifecycle/`). On a
+machine with live lanes or stores, run `uninstall` only with `--dry-run`.
+
 Cross-host MCP and Agent Skill guidance: [`docs/clients/cymatix-context.md`](docs/clients/cymatix-context.md),
 with native guides for [Claude Code](docs/clients/claude-code.md),
 [Codex](docs/clients/codex.md), [Gemini CLI](docs/clients/gemini-cli.md),
@@ -57,7 +61,7 @@ The pipeline emits a **know/miss agent contract** on `/context/packet`: every re
 
 ## Package Structure (post-PR #90)
 
-After the repo restructure, `cymatix_context/` is organized into 17 sub-packages plus a handful of top-level orchestration modules. (The old `helix_context` alias package was removed in 0.8.5.)
+After the repo restructure, `cymatix_context/` is organized into 18 sub-packages plus a handful of top-level orchestration modules. (The old `helix_context` alias package was removed in 0.8.5.)
 
 | Package | Purpose |
 |---------|---------|
@@ -76,6 +80,7 @@ After the repo restructure, `cymatix_context/` is organized into 17 sub-packages
 | `telemetry/` | OTel metrics, histogram instrumentation |
 | `vault/` | Obsidian vault export (read-only diagnostic traces) |
 | `launcher/` | System-tray supervisor (backend + telemetry stack) |
+| `lifecycle/` | Uninstall: machine locations, MCP entry removal, process stop, footprint, final check |
 | `mcp/` | MCP tool surface for Claude Code, Codex, Gemini CLI, and Antigravity |
 | `integrations/` | ScoreRift bridge |
 
@@ -103,7 +108,7 @@ All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8
 | `[session]` | synthetic_session_enabled, synthetic_session_window_s, default_party_id |
 | `[genome]` | path (`genomes/main/genome.db`), compact_interval, cold_start_threshold, replicas, cover_index_autobuild (**true**: background-builds the two genes cover indexes, id/chromatin and authority, on a 50k+ row store missing either, holds the write lock ~38 s + ~106 s at 947k; env `CYMATIX_COVER_INDEX_AUTOBUILD=0` disables; `scripts/migrate_genes_cover_index.py` builds them explicitly) |
 | `[server]` | host, port, upstream |
-| `[lanes]` | `[[lanes]]` array: name, port, genome_path, role, python_executable, engine_path, config_path, autostart, genome_source (`"snapshot:<lane>"`). Each entry is one extra launcher-supervised server; diff lanes with `cymatix compare`; a chat selects a lane via `cymatix mcp install --lane NAME` |
+| `[lanes]` | `[[lanes]]` array: name, port, genome_path, role, python_executable, engine_path, program (`""`; EXPERIMENTAL: another server program such as `cymatix-rs`, not with the two before it), config_path, autostart, genome_source (`"snapshot:<lane>"`). Each entry is one extra launcher-supervised server; diff lanes with `cymatix compare`; a chat selects a lane via `cymatix mcp install --lane NAME` |
 | `[telemetry]` | enabled (false), endpoint (`"localhost:4317"`), insecure, sampler_ratio, redact_query, logs_enabled, logs_level. `CYMATIX_OTEL_*` env wins over toml |
 | `[trace]` | Packet trace (experimental, #493, `docs/specs/packet-trace-v0.md`): enabled (**true** since 2026-10-18, metadata level; `enabled = false` or `CYMATIX_TRACE_ENABLED=0` writes nothing), level (`"metadata"` / `"full"` / `"off"`; metadata holds HMAC hashes and ids only), path, hash_chain, sampler_ratio, rotate_bytes. A packet id is returned on every `/context` response even when off; read with `GET /trace/{id}` |
 | `[headroom]` | route_upstream toggle for Headroom proxy integration |
@@ -215,6 +220,6 @@ See [`docs/architecture/OBSERVABILITY.md`](docs/architecture/OBSERVABILITY.md) f
 - **Fusion mode:** Default is `"rrf"` (Reciprocal Rank Fusion) since 2026-07-06 — SIKE Run-2 measured +12pp gold_delivered over additive on xl. The legacy additive accumulator was removed in #593 (`fusion_mode = "additive"` still parses, warns once and runs RRF; last tree with it: tag `tombstone/encoders-v0.13.1`). Under RRF the abstain gates run ratio-only (absolute floors were additive-calibrated).
 - **Session delivery:** `session_delivery_enabled = true` tracks what documents each session has already received and elides repeats. Saves ~40% tokens on multi-turn conversations (unverified design estimate — pending the `cymatix_session_tokens_saved_total` counter). Flip to false or pass `ignore_delivered: true` in /context body for benchmarks.
 - **Ingest concurrency changes the bed:** parallel LLM tagging (client pool > 1 and/or `OLLAMA_NUM_PARALLEL` > 1) produces different gene content and tags than sequential ingest of the same bytes, even at temp 0 (LLM-batching drift, byte-receipted 2026-08-08: content differed on 105/150 shared genes — cc-exchange EXP-A refutation). Cross-bed comparisons must pin ingest concurrency (`ingest_c` in `docs/benchmarks/BASELINES.md`); comparable rebuilds ingest sequentially unless the comparator was built parallel.
-- **The tagger implementation changes the bed:** from 0.13.2 ingest uses the rules tagger (`[ingestion] tagger_impl = "rules"`), which writes different tags, entities and codons than spaCy, and `TAGGER_VERSION` is 2 for both. Pin `tagger_impl` like `ingest_c` when building or comparing beds; every published bed is spaCy-built, so rebuild with `CYMATIX_TAGGER_IMPL=spacy` to compare against them. No retrieval receipt exists yet for the rules default.
+- **The tagger implementation changes the bed:** from 0.13.2 ingest uses the rules tagger (`[ingestion] tagger_impl = "rules"`), which writes different tags, entities and codons than spaCy, and `TAGGER_VERSION` is 2 for both. Pin `tagger_impl` like `ingest_c` when building or comparing beds; every published bed is spaCy-built, so rebuild with `CYMATIX_TAGGER_IMPL=spacy` to compare against them. The rules default finds slightly less than spaCy tags (6,229 against 6,264 of 8,409 questions on six rebuilt beds, `BASELINES.md` row `2026-12-24-v0150-release-board`).
 - **Continue IDE:** Use Chat mode, not Agent mode. The proxy doesn't handle tool routing.
 - **Naming lexicon:** Biology terms (gene, genome, ribosome, chromatin, splice) have canonical software equivalents (document, knowledge store, compressor, etc.). See the wiki Lexicon page (docs/ROSETTA.md is a stub) for the full mapping. Both vocabularies work in code (back-compat shims); new code should use the software terms.

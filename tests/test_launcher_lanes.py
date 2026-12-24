@@ -224,3 +224,98 @@ def test_supervisor_cwd_defaults_to_repo_root():
     from cymatix_context.launcher.supervisor import CymatixSupervisor
     sup = CymatixSupervisor(store=SimpleNamespace(), cymatix_log_path=Path("x.log"))
     assert sup._cwd() is None or Path(sup._cwd(), "pyproject.toml").exists()
+
+
+# ── a lane served by another program (cymatix-rs) ───────────────────────
+
+
+def _program_lane(tmp_path, **kw):
+    cfg = CymatixConfig()
+    cfg.lanes = [LaneConfig(name="rust", port=11442, genome_path="genomes/rust/genome.db",
+                            program="bin/cymatix-rs", **kw)]
+    return build_lane_runtimes(cfg, host="127.0.0.1", base_dir=tmp_path, state_dir=tmp_path / "state")[0].supervisor
+
+
+def test_a_lane_can_run_another_program(tmp_path):
+    program = str((tmp_path / "bin" / "cymatix-rs").resolve())
+    store = str((tmp_path / "genomes" / "rust" / "genome.db").resolve())
+    assert _program_lane(tmp_path)._command() == [
+        program, "serve", "--store", store, "--host", "127.0.0.1", "--port", "11442"]
+    sup = _program_lane(tmp_path, config_path="rust.toml")
+    assert sup._command() == [
+        program, "serve", "--config", str((tmp_path / "rust.toml").resolve()),
+        "--store", store, "--host", "127.0.0.1", "--port", "11442"]
+    assert sup.extra_env["CYMATIX_LANE"] == "rust"
+
+
+def test_a_lane_without_a_program_starts_as_before(tmp_path):
+    import sys
+    cfg = CymatixConfig()
+    cfg.lanes = [LaneConfig(name="staging", port=11441, genome_path="genomes/staging/genome.db")]
+    sup = build_lane_runtimes(cfg, base_dir=tmp_path, state_dir=tmp_path / "state")[0].supervisor
+    assert sup._command() == [sys.executable, "-m", "uvicorn", "cymatix_context._asgi:app",
+                              "--host", "127.0.0.1", "--port", "11441"]
+
+
+class _Psutil:
+    """One process that listens on a port."""
+    class NoSuchProcess(Exception):
+        pass
+
+    class AccessDenied(Exception):
+        pass
+
+    def __init__(self, cmdline, port):
+        self.cmdline, self.port = cmdline, port
+
+    def pid_exists(self, pid):
+        return pid == 77
+
+    def net_connections(self, kind):
+        return [SimpleNamespace(status="LISTEN", laddr=SimpleNamespace(port=self.port), pid=77)]
+
+    def Process(self, pid):
+        return SimpleNamespace(pid=pid, cmdline=lambda: self.cmdline, parent=lambda: None)
+
+
+def test_a_rust_lane_is_recognised_after_a_launcher_restart(tmp_path):
+    first = _program_lane(tmp_path)
+    first.store.set_cymatix(pid=77, command=first._command(), port=11442)
+    again = _program_lane(tmp_path)
+    again._psutil = _Psutil(first._command(), 11442)
+    assert again.is_running() and again.adopt()
+    # Also without the state file, by the port.
+    again.store.clear_cymatix()
+    assert again.adopt() and again.get_pid() == 77
+
+
+@pytest.mark.parametrize("cmdline", [
+    ["{other}", "serve", "--port", "11442"],
+    ["{program}", "serve", "--port", "11437"],
+    ["{program}", "mcp", "serve", "--port", "11442"],
+    ["python", "-m", "uvicorn", "cymatix_context._asgi:app", "--port", "11442"],
+    [],
+])
+def test_another_program_on_the_port_is_not_adopted(tmp_path, cmdline):
+    sup = _program_lane(tmp_path)
+    names = {"program": sup._command()[0], "other": str(tmp_path / "bin" / "other")}
+    sup._psutil = _Psutil([part.format(**names) for part in cmdline], 11442)
+    assert sup.find_orphan_cymatix() is None
+    sup.store.set_cymatix(pid=77, command=[], port=11442)
+    assert not sup.is_running()
+
+
+@pytest.mark.parametrize("capability,refused", [
+    ("authenticate", True), ("authorize", True), ("retrieval_scope", True), ("ingest_policy", True),
+    ("on_audit_event", True), ("classify_route", True), ("panels", False)])
+def test_a_plugin_that_controls_access_stops_a_rust_lane(tmp_path, monkeypatch, capability, refused):
+    """It guards the Python server only, and Rust cannot see installed packages."""
+    from cymatix_context import plugins
+    from cymatix_context.lanes import LaneConfigError
+    found = [SimpleNamespace(name="guard", status="loaded", obj=SimpleNamespace(**{capability: lambda *a: None}))]
+    monkeypatch.setattr(plugins, "get_plugins", lambda: found)
+    if refused:
+        with pytest.raises(LaneConfigError, match="guard"):
+            _program_lane(tmp_path)
+    else:
+        assert _program_lane(tmp_path)

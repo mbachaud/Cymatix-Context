@@ -224,7 +224,7 @@ legibility-header format defined in `cymatix_context/encoding/legibility.py`.
 genome.db (SQLite)
 │
 ├── genes              ─── Primary node table (17,623 rows)
-│   ├── gene_id            (TEXT PK, content-addressed hash)
+│   ├── gene_id            (TEXT PK, hash of the text; of party + text if a party owns it)
 │   ├── content            (TEXT, full original content)
 │   ├── complement         (TEXT, dense summary)
 │   ├── codons             (TEXT JSON, weighted term labels)

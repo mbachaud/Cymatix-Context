@@ -258,6 +258,10 @@ class ShardedGenomeAdapter:
         # fan-out (every per-shard store reads it), not forwarded.
         from .retrieval.profiles import use_retrieval_profile
 
+        # The copy below is skipped when the router raises.
+        with self._last_query_scores_lock:
+            self.last_query_scores = {}
+            self.last_tier_contributions = {}
         with use_retrieval_profile(kwargs.pop("retrieval_profile", None)):
             genes = self._router.query_genes(*args, **kwargs)
         # Snapshot router state under both locks (router's writes are
@@ -397,29 +401,38 @@ class ShardedGenomeAdapter:
         """
         return self._router.main_conn
 
-    def get_doc(self, gene_id: str, *, query_scope: Any = None):
+    def get_doc(
+        self, gene_id: str, *, query_scope: Any = None, party_id: Optional[str] = None,
+    ):
         """Fetch a document by id across shards (R3 canonical name).
 
         Uses ``fingerprint_index`` to locate the owning shard, then opens
         that shard and delegates. Returns ``None`` if the gene_id is not
-        in any registered shard.
+        in any registered shard. With ``party_id`` every shard holding the id
+        is asked, as each copy has its own owner.
         """
         if query_scope is not None and getattr(query_scope, "deny_all", False):
             return None
-        row = self._router.main_conn.execute(
-            "SELECT shard_name FROM fingerprint_index WHERE gene_id = ? ORDER BY shard_name ASC LIMIT 1",
+        rows = self._router.main_conn.execute(
+            "SELECT shard_name FROM fingerprint_index WHERE gene_id = ? ORDER BY shard_name ASC"
+            + (" LIMIT 1" if party_id is None else ""),
             (gene_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        try:
-            shard = self._router._open_shard(row["shard_name"])
-        except Exception:
-            log.warning("get_doc: shard %s unavailable", row["shard_name"], exc_info=True)
-            return None
-        if query_scope is None:
-            return shard.get_doc(gene_id)
-        return shard.get_doc(gene_id, query_scope=query_scope)
+        ).fetchall()
+        # Forward each filter only when set: unfiltered calls keep the
+        # pre-scope shard signature.
+        kw = {} if query_scope is None else {"query_scope": query_scope}
+        if party_id is not None:
+            kw["party_id"] = party_id
+        for row in rows:
+            try:
+                shard = self._router._open_shard(row["shard_name"])
+            except Exception:
+                log.warning("get_doc: shard %s unavailable", row["shard_name"], exc_info=True)
+                continue
+            doc = shard.get_doc(gene_id, **kw)
+            if doc is not None:
+                return doc
+        return None
 
     # Back-compat alias for callers still using the pre-R3 name.
     get_gene = get_doc

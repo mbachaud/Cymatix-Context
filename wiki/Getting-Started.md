@@ -212,9 +212,9 @@ workflow below does not need one.
 ### MCP — Claude Code, Codex, Gemini CLI, Antigravity
 
 - Install the `mcp` extra, run the backend, then register the shim. For
-  Claude Code, Claude Desktop, Cursor, or Gemini CLI,
-  `cymatix mcp install --host claude-code` (or `claude-desktop`, `cursor`,
-  `gemini-cli`) writes the entry for you, backing up the file first. By hand:
+  Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI and eleven more hosts,
+  `cymatix mcp install --host claude-code` (or another id from
+  [CLI](CLI)) writes the entry for you, backing up the file first. By hand:
 
   ```json
   {
@@ -250,6 +250,14 @@ Start at [Troubleshooting](Troubleshooting) — port conflicts, missing extras,
 malformed config, an unreachable upstream, a locked or frozen knowledge
 store, all-stale misses, and the empty-`/context` cases are all indexed there
 by symptom.
+
+## Removing Cymatix
+
+`cymatix uninstall --dry-run` shows everything Cymatix has put on your machine;
+`cymatix uninstall` removes it (0.15.0). Your knowledge stores, vault
+exports and `cymatix.toml` are kept unless you add `--delete-data`. The last
+line it prints removes the Python package itself. Don't delete `~/.cymatix` by
+hand: the default vault export lives in it. More on [CLI](CLI).
 
 ## Go deeper
 

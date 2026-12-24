@@ -29,8 +29,9 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
-from typing import TYPE_CHECKING, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .schemas import Gene
@@ -95,6 +96,20 @@ def _looks_like_url(source_path: str) -> bool:
     return "://" in source_path[:32]
 
 
+def _is_network_path(source_path: str) -> bool:
+    """True for a Windows path that names another host, or a raw device path.
+
+    Windows connects to ``\\\\host\\share`` with the user's own login, so
+    looking at a path from a stored document could hand that login to whoever
+    wrote the document. Slashes of either kind count, in any mix. A mapped
+    drive letter is unaffected.
+    """
+    if sys.platform != "win32":
+        return False
+    start = source_path[:4].replace("/", "\\")
+    return start.startswith("\\\\") or start == "\\??\\"
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Per-document revalidation
 # ─────────────────────────────────────────────────────────────────────
@@ -111,6 +126,7 @@ def revalidate_source(
     Decision matrix (spec §5):
       source_path is None / empty                  -> "unknown"
       source_path is a URL                         -> "unknown"  (delegated to /consolidate)
+      source_path is on another host (Windows)     -> "unknown"  (never contacted)
       file does not exist                          -> "missing"
       gene.last_verified_at is None                -> "unknown"  (legacy row)
       mtime <= last_verified_at                    -> "fresh"
@@ -141,6 +157,8 @@ def revalidate_source(
         return "unknown"
     if _looks_like_url(source_path):
         # URL flow delegated to /consolidate — out-of-scope per §15.
+        return "unknown"
+    if _is_network_path(source_path):
         return "unknown"
 
     # Cache lookup. We trust the cached mtime within the TTL window;
@@ -257,7 +275,10 @@ def revalidate_and_mark(
 # Supersession (Path A — single-pointer reverse lookup)
 # ─────────────────────────────────────────────────────────────────────
 
-def check_superseded(genome, gene: "Gene") -> Optional[str]:
+def check_superseded(
+    genome, gene: "Gene", *, party_id: Optional[str] = None,
+    query_scope: Optional[Any] = None,
+) -> Optional[str]:
     """Return the successor's source_id when ``gene`` has been replaced.
 
     Path A only (spec §7, §15): single SELECT on the reverse-index of
@@ -269,9 +290,16 @@ def check_superseded(genome, gene: "Gene") -> Optional[str]:
     of scope. Stage 7+1 will pick it up if benches surface document rows
     whose ``supersedes IS NULL`` but a claim chain exists.
 
+    With ``party_id``, a successor another party owns is passed over: its
+    source would tell the caller about a document they may not see. ``None``
+    applies no party check. A successor outside ``query_scope`` is passed over
+    the same way; ``None`` or an unrestricted scope applies no scope check. In
+    a sharded store the lookup finds nothing, because the router's database
+    holds no documents.
+
     Returns:
       The successor document's ``source_id`` (a string), or ``None`` when
-      no successor row exists or the successor has no source_id.
+      no visible successor row exists or the successor has no source_id.
     """
     gene_id = getattr(gene, "gene_id", None)
     if not gene_id:
@@ -281,11 +309,21 @@ def check_superseded(genome, gene: "Gene") -> Optional[str]:
         # under the read_only contract.
         conn = getattr(genome, "read_conn", None) or genome.conn
         cur = conn.cursor()
-        row = cur.execute(
-            "SELECT gene_id, source_id FROM genes "
-            "WHERE supersedes = ? LIMIT 1",
-            (gene_id,),
-        ).fetchone()
+        sql = "SELECT gene_id, source_id FROM genes WHERE supersedes = ?"
+        scoped = query_scope is not None and not query_scope.is_unrestricted
+        if party_id is None and not scoped:
+            row = cur.execute(sql + " LIMIT 1", (gene_id,)).fetchone()
+        else:
+            # Filter before picking one: a hidden successor must not mask a
+            # visible one.
+            rows = cur.execute(sql, (gene_id,)).fetchall()
+            visible = {r[0] for r in rows}
+            if party_id is not None:
+                visible = genome._party_visible_ids(cur, visible, party_id)
+            if scoped:
+                from ..knowledge_store import filter_gene_ids_by_scope
+                visible = filter_gene_ids_by_scope(cur, visible, query_scope)
+            row = next((r for r in rows if r[0] in visible), None)
     except Exception:
         log.warning(
             "check_superseded: SELECT failed for gene_id=%s",

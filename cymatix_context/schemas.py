@@ -7,11 +7,12 @@ for SQLite storage (via model_dump_json / model_validate_json).
 
 from __future__ import annotations
 
-import time
 from enum import Enum, IntEnum
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
+
+from . import clock
 
 
 class NLRelation(IntEnum):
@@ -88,8 +89,8 @@ class TypedCoActivation(BaseModel):
 
 class DocumentSignals(BaseModel):
     """Usage and association metadata — how the document evolves over time."""
-    created_at: float = Field(default_factory=lambda: time.time())
-    last_accessed: float = Field(default_factory=lambda: time.time())
+    created_at: float = Field(default_factory=lambda: clock.now())
+    last_accessed: float = Field(default_factory=lambda: clock.now())
     access_count: int = 0
     co_activated_with: List[str] = Field(default_factory=list)
     typed_co_activated: List[TypedCoActivation] = Field(default_factory=list)
@@ -135,7 +136,7 @@ class DocumentSignals(BaseModel):
             return 0.0
         if window_seconds <= 0:
             return 0.0
-        cutoff = time.time() - window_seconds
+        cutoff = clock.now() - window_seconds
         n = sum(1 for t in self.recent_accesses if t > cutoff)
         return n / window_seconds
 
@@ -395,7 +396,7 @@ class Party(BaseModel):
     party_id: str                       # "max@local", "tenant:acme", "peer:swiftwing21"
     display_name: str
     trust_domain: str = "local"         # "local" | "remote" | "tenant:*"
-    created_at: float = Field(default_factory=lambda: time.time())
+    created_at: float = Field(default_factory=lambda: clock.now())
     metadata: Optional[dict] = None
 
 
@@ -411,8 +412,8 @@ class Participant(BaseModel):
     handle: str                         # "taude", "laude", "raude", "subagent-7f3a"
     workspace: Optional[str] = None
     pid: Optional[int] = None
-    started_at: float = Field(default_factory=lambda: time.time())
-    last_heartbeat: float = Field(default_factory=lambda: time.time())
+    started_at: float = Field(default_factory=lambda: clock.now())
+    last_heartbeat: float = Field(default_factory=lambda: clock.now())
     status: str = "active"              # "active" | "idle" | "stale" | "gone"
     capabilities: List[str] = Field(default_factory=list)
     metadata: Optional[dict] = None

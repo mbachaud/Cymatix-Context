@@ -1,0 +1,30 @@
+# Second config for the engine comparison. At shipped settings every question on
+# the release beds lands in the "broad" budget tier and nothing is trimmed to
+# fit, so the abstain, tight and focused paths and the token-budget loop would
+# never be compared. Not a recommended configuration.
+
+[budget]
+tier_tight_ratio = 1.36
+tier_focused_ratio = 1.24
+expression_tokens = 500
+ribosome_tokens = 200
+min_delivered_docs = 4
+max_genes_per_turn = 10
+
+# No source file exists on disk, so with the default basis /context answers
+# "stale" before it looks at the confidence formula.
+[context]
+freshness_basis = "source"
+
+[abstain]
+mode = "global"
+ratio_threshold_rrf_norm = 1.95
+
+[retrieval]
+filename_anchor_enabled = true
+bm25_shortlist_enabled = true
+rerank_enabled = true
+rerank_model = "coverage"
+
+[synonyms]
+cache = ["redis", "ttl"]

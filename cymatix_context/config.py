@@ -375,6 +375,7 @@ class LaneConfig:
     role: str = "custom"                # Informational: "stable" / "bench" / "staging" / "custom". Shown on the dashboard; no behavior is keyed on it.
     python_executable: str = ""         # Interpreter for this lane's child. "" = the launcher's own interpreter. Point at another venv to serve a different engine build.
     engine_path: str = ""               # Optional source tree (e.g. a git worktree) to serve instead of the installed package: prepended to the child's PYTHONPATH and used as its working directory. "" = installed package.
+    program: str = ""                   # EXPERIMENTAL. Another server program for this lane, e.g. a built cymatix-rs: runs `<program> serve --store ... --host ... --port ...` (plus --config when config_path is set) instead of Python. Relative paths resolve against the launcher's working directory. Cannot be combined with python_executable or engine_path, and the primary lane cannot have one. "" = the Python server.
     config_path: str = ""               # Optional cymatix.toml for this lane (exported as CYMATIX_CONFIG). "" = the child reads cymatix.toml from its working directory.
     autostart: bool = True              # Start this lane when the launcher starts (ignored under --no-autostart).
     genome_source: str = ""             # "snapshot:<lane>" = serve a consistent copy of that lane's store (SQLite backup API), taken when genome_path does not exist yet and on POST /api/control/lanes/<name>/snapshot. Use it for staging engines so a newer build never writes to another lane's live store. "" = genome_path is used as-is.
@@ -1511,6 +1512,7 @@ _KNOWN_TOP_LEVEL_SECTIONS = {
     "mem_sync",
     "sync",
     "plugins",
+    "trace",
     "retrieval_profiles",
     *_ARRAY_SECTIONS,
     *_SECTION_ALIASES.keys(),
@@ -1641,6 +1643,7 @@ def _parse_lanes(entries: List[Any]) -> List[LaneConfig]:
                 role=str(entry.get("role", "custom")),
                 python_executable=str(entry.get("python_executable", "")),
                 engine_path=str(entry.get("engine_path", "")),
+                program=str(entry.get("program", "")),
                 config_path=str(entry.get("config_path", "")),
                 autostart=bool(entry.get("autostart", True)),
                 genome_source=str(entry.get("genome_source", "")),

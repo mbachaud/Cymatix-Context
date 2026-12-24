@@ -1771,7 +1771,8 @@ def main(argv: Optional[list] = None) -> int:
     for rt in lane_runtimes:
         log.info("Lane %s planned on :%d (genome=%s%s)",
                  rt.config.name, rt.config.port, rt.config.genome_path,
-                 f", engine={rt.config.engine_path}" if rt.config.engine_path else "")
+                 "".join(f", {what}={value}" for what, value in (
+                     ("engine", rt.config.engine_path), ("program", rt.config.program)) if value))
 
     # First-boot db-selection gate: if the active genome file does not
     # exist yet, do NOT silently autostart onto an empty store — let the

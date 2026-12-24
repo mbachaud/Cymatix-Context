@@ -1,0 +1,91 @@
+{"at": 0, "method": "POST", "path": "/context", "body": {"query": "what is the cache eviction policy?"}}
+{"at": 1, "method": "POST", "path": "/context", "body": {"query": "what is the cache eviction policy?"}}
+{"at": 2, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-1"}}
+{"at": 32, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-1"}}
+{"at": 40, "method": "POST", "path": "/context", "body": {"query": "sqlite migration lock", "session_id": "chat-1"}}
+{"at": 400, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-1"}}
+{"at": 9000, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-1"}}
+{"at": 9001, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-1", "ignore_delivered": true}}
+{"at": 9002, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-2"}}
+{"at": 9003, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-2", "retrieval_profile": "default"}}
+{"at": 9004, "method": "POST", "path": "/context", "body": {"query": "sqlite index vacuum page", "session_id": "chat-2", "retrieval_profile": "default"}}
+{"at": 9010, "method": "POST", "path": "/context", "body": {"query": "auth token session expiry", "session_id": "chat-2", "read_only": true}}
+{"at": 9011, "method": "POST", "path": "/context", "body": {"query": "auth token session expiry", "session_id": "chat-2"}}
+{"at": 9012, "method": "POST", "path": "/context", "body": {"query": "auth token session expiry", "session_id": "chat-2", "clean": true}}
+{"at": 9013, "method": "POST", "path": "/context", "body": {"query": "auth token session expiry", "session_id": "chat-2", "clean": true, "read_only": false, "ignore_delivered": true}}
+{"at": 9014, "method": "POST", "path": "/context", "body": {"query": "login cookie", "clean": true}}
+{"at": 9015, "method": "POST", "path": "/context", "body": {"query": "login cookie", "read_only": true}}
+{"at": 9020, "method": "POST", "path": "/context", "body": {"query": "handbook travel policy", "session_id": "chat-a", "party_id": "party-a"}}
+{"at": 9021, "method": "POST", "path": "/context", "body": {"query": "handbook travel policy", "session_id": "chat-b", "party_id": "party-b"}}
+{"at": 9022, "method": "POST", "path": "/context", "body": {"query": "section3 expenses", "session_id": "chat-b", "party_id": "party-b"}}
+{"at": 9030, "method": "POST", "path": "/context", "body": {"query": "walkchain resonance", "session_id": "chat-3"}}
+{"at": 9031, "method": "POST", "path": "/context", "body": {"query": "walkchain link0", "session_id": "chat-3"}}
+{"at": 9032, "method": "POST", "path": "/context", "body": {"query": "walkchain path step 2", "session_id": "chat-3"}}
+{"at": 9040, "method": "POST", "path": "/context", "body": {"query": "beacon summary", "session_id": "chat-3"}}
+{"at": 9041, "method": "POST", "path": "/context", "body": {"query": "oddjson record", "session_id": "chat-3"}}
+{"at": 9042, "method": "POST", "path": "/context", "body": {"query": "longform chapter", "session_id": "chat-3"}}
+{"at": 9043, "method": "POST", "path": "/context", "body": {"query": "longform chapter", "session_id": "chat-3", "decoder_mode": "minimal"}}
+{"at": 9044, "method": "POST", "path": "/context", "body": {"query": "straße 日本語 キャッシュ", "session_id": "chat-ü"}}
+{"at": 9045, "method": "POST", "path": "/context", "body": {"query": "zzzz-no-match", "session_id": "chat-3"}}
+{"at": 9046, "method": "POST", "path": "/context", "body": {"query": "tiegroup0", "session_id": "  "}}
+{"at": 9047, "method": "POST", "path": "/context", "body": {"query": "lifecycle retention period", "session_id": "chat-3"}}
+{"at": 9048, "method": "POST", "path": "/context", "body": {"query": "server port timeout", "session_id": "chat-3", "verbose": true}}
+{"at": 9049, "method": "POST", "path": "/context", "body": {"query": "", "session_id": "chat-3"}}
+{"at": 9050, "method": "POST", "path": "/context/packet", "body": {"query": "cache eviction policy", "session_id": "chat-1"}}
+{"at": 9051, "method": "POST", "path": "/context/packet", "body": {"query": "cache eviction policy", "session_id": "chat-1"}}
+{"at": 9052, "method": "POST", "path": "/context/packet", "body": {"query": "lifecycle retention window", "task_type": "edit"}}
+{"at": 9053, "method": "POST", "path": "/context", "body": {"query": "lifecycle note", "response_mode": "packet", "session_id": "chat-1"}}
+{"at": 9054, "method": "GET", "path": "/session/chat-1/manifest"}
+{"at": 9055, "method": "GET", "path": "/session/chat-1/manifest?limit=2"}
+{"at": 9056, "method": "GET", "path": "/session/nobody/manifest"}
+{"at": 9100, "method": "POST", "path": "/sessions/register", "body": {"party_id": "party-a", "handle": "ada", "workspace": "/work/one", "pid": 41, "capabilities": ["edit", "naïve"], "metadata": {"z": 1, "a": [1.5, null]}, "agent_kind": "claude-code", "mcp_host": "desktop", "ide_detected": "vscode", "ide_detection_via": "env"}, "save": {"ADA": "participant_id"}}
+{"at": 9101, "method": "POST", "path": "/sessions/register", "body": {"party_id": " party-b ", "handle": " bob ", "display_name": "Party Bé"}, "save": {"BOB": "participant_id"}}
+{"at": 9102, "method": "POST", "path": "/sessions/register", "body": {"party_id": "ab", "handle": "bob"}}
+{"at": 9103, "method": "POST", "path": "/sessions/register", "body": {"handle": "bob"}}
+{"at": 9104, "method": "POST", "path": "/sessions/$ADA/announce", "body": {"model_id": "model-one", "ide_override": "zed"}}
+{"at": 9105, "method": "POST", "path": "/sessions/$ADA/announce", "body": {}}
+{"at": 9106, "method": "POST", "path": "/sessions/$BOB/announce", "body": {"model_id": 5}}
+{"at": 9110, "method": "POST", "path": "/sessions/$ADA/heartbeat"}
+{"at": 9111, "method": "POST", "path": "/sessions/nobody/heartbeat"}
+{"at": 9112, "method": "GET", "path": "/sessions"}
+{"at": 9113, "method": "GET", "path": "/sessions?party_id=party-a&status=all&workspace=/work"}
+{"at": 9120, "method": "POST", "path": "/hitl/emit", "body": {"participant_id": "$ADA", "pause_type": "permission_request", "task_context": "may I run it?", "chat_signals": {"tone_uncertainty": 0.25, "risk_keywords": ["drop", "naïve"], "time_since_last_risk": 12, "recoverability": "uncertain"}, "genome_snapshot": {"total_genes": 3, "hetero_count": 1, "cold_cache_size": 0}, "metadata": {"k": "é"}}}
+{"at": 9121, "method": "POST", "path": "/hitl/emit", "body": {"party_id": "party-b", "pause_type": "other", "resolved_without_operator": true}}
+{"at": 9122, "method": "POST", "path": "/hitl/emit", "body": {"pause_type": "other"}}
+{"at": 9123, "method": "POST", "path": "/hitl/emit", "body": {"participant_id": "nobody", "pause_type": "other"}}
+{"at": 9124, "method": "POST", "path": "/hitl/emit", "body": {}}
+{"at": 9125, "method": "GET", "path": "/hitl/recent"}
+{"at": 9126, "method": "GET", "path": "/hitl/recent?party_id=party-a&limit=1"}
+{"at": 9200, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "stub-large", "messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "old question"}, {"role": "assistant", "content": "old answer"}, {"role": "user", "content": "how does the compiler inline a loop?"}]}}
+{"at": 9201, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "stub-large", "messages": [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "old question"}, {"role": "assistant", "content": "old answer"}, {"role": "user", "content": "how does the compiler inline a loop?"}]}}
+{"at": 9202, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "stub-large", "stream": true, "messages": [{"role": "user", "content": "Où est la Straße? 日本語 🚀"}]}}
+{"at": 9203, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "qwen3:0.6b", "stream": true, "party_id": "party-a", "messages": [{"role": "user", "content": "keep zebrafish budget private [no usage]"}]}}
+{"at": 9204, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "party_id": "party-a", "messages": [{"role": "user", "content": "refuse this [status 429]"}]}}
+{"at": 9205, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "messages": [{"role": "system", "content": "nobody asks"}]}}
+{"at": 9206, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "messages": []}}
+{"at": 9207, "method": "POST", "path": "/v1/chat/completions", "body": {"model": "stub-large", "stream": true, "messages": [{"role": "user", "content": "refuse the stream [status 404]"}]}}
+{"at": 9208, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "QWEN3:4b-instruct", "temperature": 0.7, "messages": [{"role": "user", "content": "/no_think which port does the server use?"}], "caller_model_class": "frontier"}}
+{"at": 9208.5, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "stub-large", "messages": [{"role": "user", "content": "first"}, {"role": "system", "content": "  "}, {"role": "system", "content": "Second prompt."}, {"role": "user", "content": "walkchain resonance path"}, {"role": "assistant", "content": "calling a tool"}], "caller_model_class": "small_moe", "tools": [{"type": "function"}]}}
+{"at": 9209, "method": "POST", "path": "/v1/chat/completions", "stores": true, "body": {"model": "stub-large", "caller_model_class": "huge", "messages": [{"role": "user", "content": "zzzz-no-match"}]}}
+{"at": 9210, "method": "POST", "path": "/context", "body": {"query": "zebrafish budget", "party_id": "party-a", "session_id": "chat-a"}}
+{"at": 9211, "method": "POST", "path": "/context", "body": {"query": "zebrafish budget", "party_id": "party-b", "session_id": "chat-b"}}
+{"at": 9212, "method": "POST", "path": "/context", "body": {"query": "compiler inline loop", "session_id": "chat-3"}}
+{"at": 9220, "method": "POST", "path": "/sessions/$ADA/heartbeat", "body": {"handle": "ada", "party_id": "party-a", "current_focus": "porting the quokka writer to Rust", "blocked_on": ["review", "CI"], "in_flight": ["#1"], "last_commit_hash": "abc123", "notes": "back at noon"}}
+{"at": 9221, "method": "POST", "path": "/sessions/$ADA/heartbeat", "body": {"handle": "ada", "party_id": "party-a", "current_focus": "porting the quokka proxy"}}
+{"at": 9222, "method": "POST", "path": "/context", "body": {"query": "quokka proxy presence", "session_id": "chat-1"}}
+{"at": 9223, "method": "GET", "path": "/sessions/ada/recent"}
+{"at": 9500, "method": "GET", "path": "/sessions?status=idle"}
+{"at": 9501, "method": "GET", "path": "/sessions?status=all"}
+{"at": 9510, "method": "GET", "path": "/stats"}
+{"at": 9511, "method": "GET", "path": "/health/history"}
+{"at": 9512, "method": "GET", "path": "/health/history?limit=2"}
+{"at": 9513, "method": "GET", "path": "/health/history?limit=-1"}
+{"at": 9514, "method": "GET", "path": "/context/expand?gene_id=472932ada7bb6a90&session_id=chat-3"}
+{"at": 9515, "method": "GET", "path": "/context/expand?gene_id=a82fefa50e442e4c&direction=sideways&k=2&session_id=chat-3"}
+{"at": 9516, "method": "GET", "path": "/genes/472932ada7bb6a90"}
+{"at": 9517, "method": "POST", "path": "/fingerprint", "body": {"query": "walkchain resonance", "profile": "quality"}}
+{"at": 9518, "method": "POST", "path": "/fingerprint", "body": {"query": "handbook travel policy", "party_id": "party-a", "clean": true}}
+{"at": 9519, "method": "POST", "path": "/context", "body": {"query": "walkchain resonance", "session_id": "chat-3"}}
+{"at": 9520, "method": "POST", "path": "/context/refresh-plan", "body": {"query": "walkchain resonance", "session_id": "chat-3", "clean": true}}
+{"at": 9521, "method": "GET", "path": "/debug/preview?query=walkchain+resonance&profile=quality"}
+{"at": 9522, "method": "GET", "path": "/stats"}

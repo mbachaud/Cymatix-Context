@@ -128,6 +128,15 @@ def validate_lanes(lanes: List[LaneConfig], base_dir: Optional[Path] = None) -> 
             seen_dirs[store_dir] = lane.name
 
     for lane in lanes:
+        if lane.program and lane.name == PRIMARY_LANE:
+            problems.append(f"lane {lane.name!r}: the primary lane cannot have a program")
+        elif lane.program and (lane.python_executable or lane.engine_path):
+            problems.append(
+                f"lane {lane.name!r}: program cannot be combined with "
+                "python_executable or engine_path"
+            )
+
+    for lane in lanes:
         if not lane.genome_source:
             continue
         kind, _, source = lane.genome_source.partition(":")
@@ -179,6 +188,20 @@ def lane_env(lane: LaneConfig, base_dir: Optional[Path] = None) -> Dict[str, str
         existing = os.environ.get("PYTHONPATH", "")
         env["PYTHONPATH"] = os.pathsep.join(p for p in (engine, existing) if p)
     return env
+
+
+def lane_command(
+    lane: LaneConfig, host: str, base_dir: Optional[Path] = None,
+) -> Optional[List[str]]:
+    """The command line of a lane with its own ``program``, else None."""
+    if not lane.program:
+        return None
+    config = ["--config", str(_resolve(lane.config_path, base_dir))] if lane.config_path else []
+    return [
+        str(_resolve(lane.program, base_dir)), "serve", *config,
+        "--store", str(_resolve(lane.genome_path, base_dir)),
+        "--host", host, "--port", str(lane.port),
+    ]
 
 
 def lane_cwd(lane: LaneConfig, base_dir: Optional[Path] = None) -> Optional[str]:

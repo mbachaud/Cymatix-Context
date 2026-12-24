@@ -60,6 +60,10 @@ jobs:
       - name: Run hardware test suite
         run: pytest tests/test_hardware.py tests/test_hardware_real_device.py tests/test_hardware_mps_smoke.py -v
 
+      # Installs, uses and uninstalls Cymatix in the runner's real home folder.
+      - name: Uninstall for real
+        run: python scripts/smoke_uninstall.py
+
   # Targeted suites for the symbol-graph feature cover
   # extraction, pipeline, lifecycle cleanup, flag-off routing, write-lock
   # integrity, and the config/reference-sync contract. The [ast] extra
@@ -192,6 +196,18 @@ jobs:
           PYTORCH_MPS_HIGH_WATERMARK_RATIO: "0.0"
         run: pytest tests/test_hardware.py tests/test_hardware_real_device.py tests/test_hardware_mps_smoke.py -v
 
+      # Framework Pythons and launchd paths exist only here.
+      - name: Run uninstall tests
+        run: >
+          pytest tests/test_lifecycle_roots.py tests/test_lifecycle_mcp_entries.py
+          tests/test_lifecycle_processes.py tests/test_lifecycle_footprint.py
+          tests/test_lifecycle_uninstall.py tests/test_cli_uninstall.py
+          tests/test_cli_mcp_remove.py -v -rs
+
+      # Installs, uses and uninstalls Cymatix in the runner's real home folder.
+      - name: Uninstall for real
+        run: python scripts/smoke_uninstall.py
+
   test-windows:
     runs-on: windows-latest
     steps:
@@ -213,6 +229,18 @@ jobs:
           pytest tests/test_hardware.py tests/test_hardware_real_device.py
           tests/test_hardware_mps_smoke.py tests/test_install_observability.py
           tests/test_cli_dispatcher.py -v -rs
+
+      # Processes, links, shortcuts and file locks behave differently here.
+      - name: Run uninstall tests
+        run: >
+          pytest tests/test_lifecycle_roots.py tests/test_lifecycle_mcp_entries.py
+          tests/test_lifecycle_processes.py tests/test_lifecycle_footprint.py
+          tests/test_lifecycle_uninstall.py tests/test_cli_uninstall.py
+          tests/test_cli_mcp_remove.py -v -rs
+
+      # Installs, uses and uninstalls Cymatix in the runner's real home folder.
+      - name: Uninstall for real
+        run: python scripts/smoke_uninstall.py
 
   # Optional Rust kernels (native/, issue #552). Builds the extension from
   # source and runs the exact-parity tests against the Python reference.
@@ -253,6 +281,63 @@ jobs:
         env:
           CYMATIX_REQUIRE_NATIVE: "1"
         run: pytest tests/test_native_authority.py tests/test_native_authority_scan.py tests/test_native_tag_scan.py tests/test_native_rrf_and_fused_tags.py tests/test_native_bm25_sidecar.py tests/test_sidecar_live_writes.py tests/test_cross_shard_ranking.py tests/test_shortlist_fts_dedup.py tests/test_authority_head_index.py tests/test_access_rate_index.py tests/test_knowledge_store_batched_in.py tests/test_tier_sql_overlap.py -v -rs
+
+      # The answer key for the Rust engine (scripts/parity/): this Python tree
+      # has to reproduce the recorded answers on both systems, sidecars
+      # included. If a change is meant to alter answers, record them again.
+      - name: Python still gives its recorded answers
+        env:
+          CYMATIX_REQUIRE_NATIVE: "1"
+        run: pytest tests/test_parity_goldens.py tests/test_parity_fixture.py -v -rs
+
+  # The Rust version (rust/, docs/specs/2026-12-23-rust-rewrite-design.md).
+  # Formatting is checked for its own crates only; native/ keeps its layout.
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Formatting
+        run: cargo fmt -p cymatix-core -p cymatix-server -p cymatix -- --check
+
+      - name: Lints
+        run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      # Every recorded question, asked over HTTP as a client would.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Same answers as Python
+        shell: bash
+        run: |
+          cargo build --locked -p cymatix
+          python -m pip install -e "..[mcp]" ../native pytest jsonschema
+          python -c "import os; print('CYMATIX_RS=' + os.path.abspath('target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}'))" >> "$GITHUB_ENV"
+          python ../scripts/parity/goldens.py check --rust target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}
+
+      - name: Same rows in the store, same traces
+        shell: bash
+        run: |
+          python ../scripts/parity/write_check.py check --rust "$CYMATIX_RS"
+          python ../scripts/parity/trace_check.py --rust "$CYMATIX_RS"
+
+      - name: Same MCP tools
+        shell: bash
+        working-directory: .
+        run: |
+          python -m pytest tests/test_mcp_parity.py -q -p no:cacheprovider
+          python -c "import sys; from pathlib import Path; import tests.test_mcp_parity as t; sys.exit(t.BINARY is None)"
 
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch

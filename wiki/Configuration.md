@@ -97,10 +97,10 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[compressor]` *(legacy `[ribosome]`)* | The optional compression / enrichment layer. Off the retrieval hot path entirely. | `enabled = false`, `backend = "none"` (only `"litellm"` and `"deberta"` are honored when enabled; anything else, including `"claude"` and legacy `"ollama"`, dispatches the no-op DisabledBackend), `model = "gemma4:e2b"`, `timeout = 120`, `query_expansion_enabled = false` |
 | `[hardware]` | Device picker and per-model batch-size policy. | `device = "auto"` (cuda → rocm → mps → cpu), `batch_sizes = "auto"`, `low_vram_threshold_gb = 4.0`, `lazy_encoders = true` |
 | `[budget]` | Token caps, per-turn document caps, decoder mode, assembly-time safety. | `retrieval_tokens = 7000` *(legacy `expression_tokens`)*, `max_docs_per_turn = 12` *(legacy `max_genes_per_turn`)*, `decoder_mode = "condensed"`, `splice_aggressiveness = 0.3`, `legibility_enabled = true`, `session_delivery_enabled = true`, `abstain_enabled = true`, `neutralize_control_tags = true`, `min_delivered_docs = 12` *(0.9.1; graduated from 0)*, `full_text_delivery = false`, `companion_chunks = 4`, `context_max_chars = 100000`, `wire_format = "legacy"`, `tier_seat_floor_enabled = true` *(last five 0.10.0, opt-in; the tier seat floor default-on since 2026-12-02, #469)*, `tight_packet_enabled = false` *(0.13.2, opt-in)* |
-| `[session]` | Session and party fallbacks. `default_party_id` is the party an anonymous request that names none acts as, the same on `/ingest` (attribution), `/context` and `/fingerprint` (party filter). `CYMATIX_PARTY_ID` overrides it (env > toml). `"default"` means unset: the local device party (`CYMATIX_PARTY_ID`, then `CYMATIX_DEVICE` unless it holds a hardware device name, then `CYMATIX_PARTY`, else the hostname), which anonymous `/ingest` has always used. A `party_id` given to `/ingest`, `/context` or `/fingerprint` is trimmed and lowercased. Before the 2026-12-21 fix `/context` used the literal `"default"`, so it never returned anonymously ingested documents. Authenticated callers are unchanged. | `default_party_id = "default"`, `synthetic_session_enabled = true`, `synthetic_session_window_s = 300` |
+| `[session]` | Session and party fallbacks. `default_party_id` is the party an anonymous request that names none acts as, the same on `/ingest` (attribution) and on `/context`, `/context/packet`, `/context/refresh-plan`, `/fingerprint`, `/v1/chat/completions`, `/debug/preview`, `/context/expand` and `/genes/{id}` (party filter). `CYMATIX_PARTY_ID` overrides it (env > toml). `"default"` means unset: the local device party (`CYMATIX_PARTY_ID`, then `CYMATIX_DEVICE` unless it holds a hardware device name, then `CYMATIX_PARTY`, else the hostname), which anonymous `/ingest` has always used. A `party_id` given to any of these routes is trimmed and lowercased. Before the 2026-12-21 fix `/context` used the literal `"default"`, so it never returned anonymously ingested documents. Authenticated callers are unchanged. | `default_party_id = "default"`, `synthetic_session_enabled = true`, `synthetic_session_window_s = 300` |
 | `[knowledge_store]` *(legacy `[genome]`)* | Store path, compaction cadence, write durability. | `path = "genomes/main/genome.db"`, `compact_interval = 3600`, `cold_start_threshold = 10`, `replicas = []`, `synchronous = "NORMAL"` (WAL-safe; skips SQLite's per-commit fsync) |
 | `[server]` | HTTP bind, chat upstream, and the two admin-surface hardening knobs. | `host = "127.0.0.1"`, `port = 11437`, `upstream = "http://localhost:11434"`, `upstream_timeout = 180`, `admin_token = ""`, `swap_db_roots = []`, `bench_enabled = false`, `bench_port = 11439` |
-| `[[lanes]]` | Extra launcher-supervised servers, one per port and store directory (0.11.0). Absent from the shipped file except as a commented example. | Each entry: `name`, `port`, `genome_path` (required); `role = "custom"`, `python_executable = ""`, `engine_path = ""`, `config_path = ""`, `autostart = true`, `genome_source = ""` |
+| `[[lanes]]` | Extra launcher-supervised servers, one per port and store directory (0.11.0). Absent from the shipped file except as a commented example. | Each entry: `name`, `port`, `genome_path` (required); `role = "custom"`, `python_executable = ""`, `engine_path = ""`, `program = ""` (experimental, 0.15.0), `config_path = ""`, `autostart = true`, `genome_source = ""` |
 | `[telemetry]` | OpenTelemetry export defaults. | `enabled = false`, `endpoint = "localhost:4317"`, `insecure = true`, `sampler_ratio = 1.0`, `redact_query = true`, `logs_enabled = true`, `logs_level = "INFO"` |
 | `[trace]` | Packet trace (0.11.2; on by default from 0.13.2). Shipped commented out. | `enabled = true`, `level = "metadata"` (`"off"` / `"metadata"` / `"full"`), `path = ""` (= `<store dir>/traces`), `hash_chain = false`, `sampler_ratio = 1.0`, `rotate_bytes = 67108864` |
 | `[headroom]` | Optional Headroom compression-proxy lifecycle — launcher only. | `enabled = true`, `autostart = true`, `port = 8787`, `mode = "token"`, `route_upstream = false` |
@@ -381,6 +381,14 @@ autostart = false
 - Validation rejects duplicate names or ports, shared store directories, and
   the reserved ports 11438 (launcher UI), 11440 (encoder daemon) and 8787
   (Headroom).
+- `program = "path/to/cymatix-rs"` *(experimental, 0.15.0)* runs the lane
+  with another server program instead of Python: `<program> serve --store ...
+  --host ... --port ...`, plus `--config` when `config_path` is set. It is there
+  to try the Rust version, which cannot ingest yet, on a copy of a store. It
+  cannot be combined with `python_executable` or `engine_path`, and the primary
+  lane cannot have one. If an enabled plugin controls access (sign-in, retrieval
+  scope, audit, ingest policy), no extra lane starts, because such a program runs
+  no plugins.
 - `genome_source = "snapshot:<lane>"` serves an SQLite-backup copy, so a newer
   engine build never writes to a live store. A chat picks a lane with
   `cymatix mcp install --lane NAME`; `cymatix compare` diffs two lanes. See
@@ -396,6 +404,8 @@ autostart = false
   files hold each chunk, so deleting or editing one copy never hides a chunk
   the other still holds. A store synced by an older version re-ingests each
   tracked file once, throttled by `max_files_per_pass`, to record this.
+- Synced documents belong to nobody, so every party finds them. If a party
+  already owns the same text, sync stores an unowned copy beside it.
 - Guards: a missing root is skipped, never read as "everything deleted"; if
   more than `max_delete_fraction` of tracked files vanish in one pass, the
   pass tombstones nothing until `POST /sync/rescan {"allow_mass_delete": true}`;
@@ -819,6 +829,7 @@ All process-level overrides use the `CYMATIX_` prefix and beat the TOML file.
 | `CYMATIX_ADMIN_TOKEN` | Client side, not a server override: the bearer the MCP proxy and `cymatix compare` send. The server reads `[server] admin_token` |
 | `CYMATIX_MCP_HTTP_TOKEN` | Optional bearer for `cymatix mcp serve --http` (0.12.0): when set, a request without `Authorization: Bearer <token>` gets 401 |
 | `CYMATIX_MCP_ALLOW_NON_LOOPBACK`, `CYMATIX_MCP_FORWARD_AUTH` | Non-loopback `cymatix mcp serve --http` binds need `CYMATIX_MCP_ALLOW_NON_LOOPBACK=1` plus `CYMATIX_MCP_HTTP_TOKEN` or `CYMATIX_MCP_FORWARD_AUTH=1`. Forward-auth passes the caller's bearer to the upstream cymatix server, which validates it. Without a local token, a non-loopback forward-auth listener starts only if the upstream answers 401/403 to an unauthenticated `GET /stats` ([#618](https://github.com/mbachaud/Cymatix-Context/issues/618)) |
+| `CYMATIX_TEST_NOW`, `CYMATIX_MATH=loops`, `CYMATIX_STAGE_DUMP=1` | Testing only, for comparing engines: freeze the query clock (Unix seconds), score with portable arithmetic instead of numpy, and allow a request with `"stage_dump": true` to get every retrieval stage back. Leave them unset in normal use. A dump exposes document ids and scores, and a server that requires sign-in never returns one |
 | `CYMATIX_ALLOW_UNSIGNED_PLUGINS` | `1` loads unsigned directory plugins (0.12.0); otherwise only signed ones load |
 | `CYMATIX_LAUNCHER_UPDATE_CHECK` | `1` (or `true` / `yes` / `on`) turns on the launcher's PyPI update check. **Off by default since 0.12.0** ([#481](https://github.com/mbachaud/Cymatix-Context/issues/481)); before, it was on unless set to `0` |
 

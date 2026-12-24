@@ -21,8 +21,9 @@ import json
 import logging
 import math
 import sqlite3
-import time
 from typing import Any, Dict, List, Optional, Sequence
+
+from .. import clock
 
 log = logging.getLogger("cymatix.cwola")
 
@@ -102,7 +103,7 @@ def log_query(
     is unavailable.
     """
     if ts is None:
-        ts = time.time()
+        ts = clock.now()
     try:
         features_json = json.dumps(tier_totals, sort_keys=True)
     except Exception:
@@ -157,7 +158,7 @@ def sweep_buckets(
     still flip to 'B' if a re-query arrives. Returns count of rows updated.
     """
     if now is None:
-        now = time.time()
+        now = clock.now()
     cutoff = now - BUCKET_WINDOW_S
     try:
         rows = conn.execute(

@@ -1,0 +1,958 @@
+{
+ "what": "v0.15.0 release board: 24 beds, 13,095 questions, Python and Rust, shipped defaults",
+ "date": "2026-12-24",
+ "commit": "747dc7f1021aa92b40bab568875392d6dc789a54",
+ "tree_clean": true,
+ "config_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "rust_binary_sha256": "675b6f68f7b9bfd620a40276f452aa63d351fe823ca284c58cb267d10412e90e",
+ "settings": {
+  "accuracy": "HTTP /context with clean, read_only, ignore_delivered; frozen clock (CYMATIX_TEST_NOW), CYMATIX_MATH=loops, PYTHONHASHSEED=0, learn off, Tantivy v2 index, native ABI 10; four beds at a time",
+  "speed": "one question at a time, one bed at a time, real clock; the PC had its normal background load"
+ },
+ "host": "AMD Ryzen 7 5800X, 48 GB DDR4, Samsung 980 Pro NVMe, Windows 11; no GPU used",
+ "questions": 13095,
+ "delivered": 9317,
+ "verdicts": {
+  "rust_against_python": "EXACT",
+  "ten_release_beds_against_v0142": "EXACT"
+ },
+ "beds": {
+  "bright_aops": {
+   "questions": 111,
+   "delivered": 22,
+   "share": 0.198,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 26.5,
+     "p95_ms": 53.8,
+     "p99_ms": 61.2,
+     "cpu_load_before": 8.7
+    },
+    "rust": {
+     "p50_ms": 19.5,
+     "p95_ms": 39.1,
+     "p99_ms": 42.2,
+     "cpu_load_before": 13.9
+    }
+   },
+   "answers_sha256": {
+    "python": "be2705a759b34962c0d0ecd15529dc65498b8ecb608eb993844a0fde48f5e650",
+    "rust": "1c71afb63d2fe6182666268aba34280315463e6664adf7ef769af314d64fdb20"
+   }
+  },
+  "bright_biology": {
+   "questions": 103,
+   "delivered": 38,
+   "share": 0.369,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 25.2,
+     "p95_ms": 41.4,
+     "p99_ms": 57.2,
+     "cpu_load_before": 16.3
+    },
+    "rust": {
+     "p50_ms": 10.4,
+     "p95_ms": 16.4,
+     "p99_ms": 29.1,
+     "cpu_load_before": 8.7
+    }
+   },
+   "answers_sha256": {
+    "python": "4aae0f5d5dd519325e6e763f511a901537ca75de96dabf2e76c216db75097b4c",
+    "rust": "27ead2ad8bd19794be2601f2faec8e957ec542be96f53cbb9aedb203b5b64159"
+   }
+  },
+  "bright_earth_science": {
+   "questions": 116,
+   "delivered": 52,
+   "share": 0.448,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 40.7,
+     "p95_ms": 63.3,
+     "p99_ms": 100.8,
+     "cpu_load_before": 14.6
+    },
+    "rust": {
+     "p50_ms": 12.0,
+     "p95_ms": 23.4,
+     "p99_ms": 40.0,
+     "cpu_load_before": 10.5
+    }
+   },
+   "answers_sha256": {
+    "python": "5c472046381670082c31b9fc21085c228e2f65530325bd1b4bb7600b4d003eda",
+    "rust": "c8060f39bf9042019099a1eb27beb511d2603cd862b8b90e4ff3203e2f9d2f98"
+   }
+  },
+  "bright_economics": {
+   "questions": 103,
+   "delivered": 36,
+   "share": 0.35,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 30.3,
+     "p95_ms": 50.5,
+     "p99_ms": 56.8,
+     "cpu_load_before": 17.6
+    },
+    "rust": {
+     "p50_ms": 12.8,
+     "p95_ms": 27.6,
+     "p99_ms": 30.4,
+     "cpu_load_before": 9.1
+    }
+   },
+   "answers_sha256": {
+    "python": "187207d48b04d91d10f8ffab5e0175a09732af03be2b3b6df58f904f9861cce7",
+    "rust": "d822b4bd2659792d3d1e62e481b932dc13cf73a5bec9e67329f661d30c90c868"
+   }
+  },
+  "bright_leetcode": {
+   "questions": 142,
+   "delivered": 54,
+   "share": 0.38,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 73.8,
+     "p95_ms": 128.2,
+     "p99_ms": 182.6,
+     "cpu_load_before": 1.9
+    },
+    "rust": {
+     "p50_ms": 37.5,
+     "p95_ms": 61.6,
+     "p99_ms": 82.0,
+     "cpu_load_before": 10.4
+    }
+   },
+   "answers_sha256": {
+    "python": "e089ce585d06b509f4a07bfc73060e78c4afdaf8db8417f256f47e7235132b5c",
+    "rust": "7400bea2c1c09cdde1ead613941d6122c2f9d716719228d70ba267bfe46a7ced"
+   }
+  },
+  "bright_pony": {
+   "questions": 112,
+   "delivered": 27,
+   "share": 0.241,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 23.8,
+     "p95_ms": 46.7,
+     "p99_ms": 75.7,
+     "cpu_load_before": 17.6
+    },
+    "rust": {
+     "p50_ms": 13.1,
+     "p95_ms": 35.0,
+     "p99_ms": 37.6,
+     "cpu_load_before": 11.9
+    }
+   },
+   "answers_sha256": {
+    "python": "6a2cd98c98ae378767579e54e51173a3f81c6c0f07b9accd96c5bac314869284",
+    "rust": "5d346d4f1deb14da3e12be8532336c671deca037d0b12bfa4bc9ff96fca59223"
+   }
+  },
+  "bright_psychology": {
+   "questions": 101,
+   "delivered": 37,
+   "share": 0.366,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 36.8,
+     "p95_ms": 64.2,
+     "p99_ms": 86.4,
+     "cpu_load_before": 9.3
+    },
+    "rust": {
+     "p50_ms": 16.3,
+     "p95_ms": 38.0,
+     "p99_ms": 41.5,
+     "cpu_load_before": 15.8
+    }
+   },
+   "answers_sha256": {
+    "python": "56813990e7c7e6dbfe962e8286a6a4c740c97f4b5e8d5527dc26986a9db17a09",
+    "rust": "776bc0373faf41ab95a2552111cefa6e3881a28e852028f509d9b87e9a2af9a3"
+   }
+  },
+  "bright_robotics": {
+   "questions": 101,
+   "delivered": 41,
+   "share": 0.406,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 43.7,
+     "p95_ms": 103.1,
+     "p99_ms": 115.9,
+     "cpu_load_before": 8.2
+    },
+    "rust": {
+     "p50_ms": 25.4,
+     "p95_ms": 58.9,
+     "p99_ms": 69.9,
+     "cpu_load_before": 11.2
+    }
+   },
+   "answers_sha256": {
+    "python": "69206f7fd61c503e289d213a46aa769e0065fab00bbf8c927bc1c48eafd5c092",
+    "rust": "b2b03583e63a38be054416f4b7d1fddcc24fa4ec97678ee537462a26362a2835"
+   }
+  },
+  "bright_stackoverflow": {
+   "questions": 117,
+   "delivered": 48,
+   "share": 0.41,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 59.3,
+     "p95_ms": 96.5,
+     "p99_ms": 115.4,
+     "cpu_load_before": 16.5
+    },
+    "rust": {
+     "p50_ms": 30.3,
+     "p95_ms": 57.2,
+     "p99_ms": 89.1,
+     "cpu_load_before": 8.7
+    }
+   },
+   "answers_sha256": {
+    "python": "a5565d04fa6793496508fa05481f861de7f48b9f063c73c7e7c30c06f3870d24",
+    "rust": "b053d38013c68d404baea93ed1afdfdaa34b147231ef19b9b38a484fcb5abae4"
+   }
+  },
+  "bright_sustainable_living": {
+   "questions": 108,
+   "delivered": 32,
+   "share": 0.296,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 39.0,
+     "p95_ms": 63.5,
+     "p99_ms": 112.7,
+     "cpu_load_before": 8.9
+    },
+    "rust": {
+     "p50_ms": 16.1,
+     "p95_ms": 36.7,
+     "p99_ms": 42.2,
+     "cpu_load_before": 15.9
+    }
+   },
+   "answers_sha256": {
+    "python": "62c32fc973fc744ff5780d94b254c786ed37aa0498229f9f9b55eb7fde7b638b",
+    "rust": "5240a6396572b35b8c5a56df141cde23dbadd6152ffbe91eff81ed6ca4b0d8bd"
+   }
+  },
+  "bright_theoremqa_questions": {
+   "questions": 194,
+   "delivered": 30,
+   "share": 0.155,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 23.4,
+     "p95_ms": 44.3,
+     "p99_ms": 82.2,
+     "cpu_load_before": 19.8
+    },
+    "rust": {
+     "p50_ms": 8.8,
+     "p95_ms": 20.0,
+     "p99_ms": 30.2,
+     "cpu_load_before": 3.0
+    }
+   },
+   "answers_sha256": {
+    "python": "cb52145c49d1e73eb32cabc5f3a84573a5f02bb24e0acbb230700a6c2b9b900b",
+    "rust": "759a831a0450434e55b01a588df4181db33db4fd33dc7eb153548ee0d8c6e008"
+   }
+  },
+  "bright_theoremqa_theorems": {
+   "questions": 76,
+   "delivered": 9,
+   "share": 0.118,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 26.7,
+     "p95_ms": 55.8,
+     "p99_ms": 103.7,
+     "cpu_load_before": 10.5
+    },
+    "rust": {
+     "p50_ms": 6.9,
+     "p95_ms": 26.0,
+     "p99_ms": 36.0,
+     "cpu_load_before": 8.8
+    }
+   },
+   "answers_sha256": {
+    "python": "afde91506452b6ca79acc2f04b333b6a79b77e43b6400d383c9b3cafbf2eefa5",
+    "rust": "1f820d09a91038e4fbd63e367552ff4e2af98c489ae6308c607df01af301aa40"
+   }
+  },
+  "coderag_docs": {
+   "questions": 709,
+   "delivered": 220,
+   "share": 0.31,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 80.3,
+     "p95_ms": 147.1,
+     "p99_ms": 175.5,
+     "cpu_load_before": 18.8
+    },
+    "rust": {
+     "p50_ms": 32.7,
+     "p95_ms": 55.3,
+     "p99_ms": 68.2,
+     "cpu_load_before": 15.4
+    }
+   },
+   "answers_sha256": {
+    "python": "bcb0fe1bf80e4fa1985e6ba140689937482b7dcc14ce989be70919e2700a31b4",
+    "rust": "7b0355dfa34d9e7f9487cd171676dfa143a7683ac01dbb3dec50ea9a6c685212"
+   }
+  },
+  "coderag_solutions": {
+   "questions": 663,
+   "delivered": 663,
+   "share": 1.0,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 15.5,
+     "p95_ms": 35.2,
+     "p99_ms": 42.8,
+     "cpu_load_before": 3.4
+    },
+    "rust": {
+     "p50_ms": 3.8,
+     "p95_ms": 28.6,
+     "p99_ms": 31.5,
+     "cpu_load_before": 11.0
+    }
+   },
+   "answers_sha256": {
+    "python": "d1b16f70a99018bc4d1fe9bac5509be24d19ef3426d30cf426f3f5351d58c844",
+    "rust": "514e94e6e5d4ae51531b946f4f7361785a282a83081128110e4496c936974eec"
+   }
+  },
+  "cosqa": {
+   "questions": 500,
+   "delivered": 248,
+   "share": 0.496,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 21.6,
+     "p95_ms": 44.1,
+     "p99_ms": 50.3,
+     "cpu_load_before": 3.8
+    },
+    "rust": {
+     "p50_ms": 3.8,
+     "p95_ms": 4.9,
+     "p99_ms": 26.5,
+     "cpu_load_before": 8.0
+    }
+   },
+   "answers_sha256": {
+    "python": "92d1244d077bdf25b8825b2b846536d826a0b6be7894c8855109510ae80d32cf",
+    "rust": "a2df0162ffaf4b3fa35d250accdc8091e63768c41eda4776de66492683c61a20"
+   }
+  },
+  "enronqa_padded": {
+   "questions": 500,
+   "delivered": 443,
+   "share": 0.886,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 99.8,
+     "p95_ms": 558.0,
+     "p99_ms": 728.7,
+     "cpu_load_before": 5.2
+    },
+    "rust": {
+     "p50_ms": 35.4,
+     "p95_ms": 156.1,
+     "p99_ms": 191.2,
+     "cpu_load_before": 6.4
+    }
+   },
+   "answers_sha256": {
+    "python": "dbe4dad93b3fd6b2df514e2a39c91ff7ac071efabcb9a12f4638f4f6eba5fa0e",
+    "rust": "62971952d01587fe2649911c94c8e81eff7050b58d089c9b1d34a3b5b92ee099"
+   }
+  },
+  "enronqa_v2": {
+   "questions": 500,
+   "delivered": 474,
+   "share": 0.948,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 49.2,
+     "p95_ms": 97.6,
+     "p99_ms": 125.9,
+     "cpu_load_before": 8.3
+    },
+    "rust": {
+     "p50_ms": 18.2,
+     "p95_ms": 39.5,
+     "p99_ms": 53.3,
+     "cpu_load_before": 11.7
+    }
+   },
+   "answers_sha256": {
+    "python": "2d0be761db7a2ce516f20ff2c9d91c0daa3b49daf6a03400778d81ed92d627ad",
+    "rust": "2eb7a80ead460117f699ad9570db2cc11b17edf1d3bd80e25126132082bff884"
+   }
+  },
+  "erb947k_lean": {
+   "questions": 470,
+   "delivered": 362,
+   "share": 0.77,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 372.7,
+     "p95_ms": 1277.5,
+     "p99_ms": 2061.3,
+     "cpu_load_before": 4.0
+    },
+    "rust": {
+     "p50_ms": 164.4,
+     "p95_ms": 412.2,
+     "p99_ms": 581.0,
+     "cpu_load_before": 12.5
+    }
+   },
+   "answers_sha256": {
+    "python": "47bef9b3faab8ac3375a01e81e143c2623b7ce53917241c92fe76d62b5ebb7f0",
+    "rust": "758a6239a27e6489d1586ac911d2a1ee6fdce7a44a4ce549e92c6e1121d90e4e"
+   }
+  },
+  "financebench": {
+   "questions": 150,
+   "delivered": 24,
+   "share": 0.16,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 58.1,
+     "p95_ms": 119.7,
+     "p99_ms": 170.9,
+     "cpu_load_before": 11.7
+    },
+    "rust": {
+     "p50_ms": 23.9,
+     "p95_ms": 49.2,
+     "p99_ms": 62.2,
+     "cpu_load_before": 15.6
+    }
+   },
+   "answers_sha256": {
+    "python": "fb556d180d7fd0b5da3482f2a1486db02f9d184807b7fec59ba02ab8badad872",
+    "rust": "404f6e94fb04cf0510b9c23f61f62fdf69332b81f11d7d674e5bb55c506b2983"
+   }
+  },
+  "locomo": {
+   "questions": 2378,
+   "delivered": 1339,
+   "share": 0.563,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 13.9,
+     "p95_ms": 33.9,
+     "p99_ms": 41.0,
+     "cpu_load_before": 3.1
+    },
+    "rust": {
+     "p50_ms": 3.7,
+     "p95_ms": 16.1,
+     "p99_ms": 25.5,
+     "cpu_load_before": 10.4
+    }
+   },
+   "answers_sha256": {
+    "python": "8cd5163937d7e1a71e6f170af93eb4cfcaf842f69913e8d45b2c96390fdad67a",
+    "rust": "230d805b70dfd573ab281250620ffe2651554ed75595e821c266c9b8cc7480c3"
+   }
+  },
+  "muloc": {
+   "questions": 680,
+   "delivered": 340,
+   "share": 0.5,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 131.4,
+     "p95_ms": 277.3,
+     "p99_ms": 371.4,
+     "cpu_load_before": 10.7
+    },
+    "rust": {
+     "p50_ms": 45.1,
+     "p95_ms": 91.1,
+     "p99_ms": 112.5,
+     "cpu_load_before": 3.6
+    }
+   },
+   "answers_sha256": {
+    "python": "35404bfc7b67a330416ffdfec7d22473843994a5980debd62a1bde23a57cd8c9",
+    "rust": "7306fc792e537595e4ddf5c21ce1b669d88a895dd52c5ef510d2c7ecb74565af"
+   }
+  },
+  "multihoprag": {
+   "questions": 2255,
+   "delivered": 2247,
+   "share": 0.996,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 20.0,
+     "p95_ms": 45.8,
+     "p99_ms": 51.9,
+     "cpu_load_before": 6.1
+    },
+    "rust": {
+     "p50_ms": 8.4,
+     "p95_ms": 29.3,
+     "p99_ms": 34.7,
+     "cpu_load_before": 8.4
+    }
+   },
+   "answers_sha256": {
+    "python": "653318492bbf7fbb0deeb283145829994b9d95d1df7d478701a249d97256275e",
+    "rust": "2d89690620d51f06ae8637fad34abe83575be6c986c91fed205658c94ae4a9ad"
+   }
+  },
+  "musique": {
+   "questions": 2417,
+   "delivered": 2186,
+   "share": 0.904,
+   "against_v0142": null,
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 15.3,
+     "p95_ms": 39.6,
+     "p99_ms": 45.5,
+     "cpu_load_before": 6.0
+    },
+    "rust": {
+     "p50_ms": 6.1,
+     "p95_ms": 25.3,
+     "p99_ms": 31.1,
+     "cpu_load_before": 2.8
+    }
+   },
+   "answers_sha256": {
+    "python": "adcc9bbfc3fb25124acdc5ef18c5a6972d109ec774482adc30f1983a9575374c",
+    "rust": "6eb79e345257fc4293d3c2c43d2194f33464806e0749576e8fcd08d9a4808529"
+   }
+  },
+  "swebench": {
+   "questions": 489,
+   "delivered": 345,
+   "share": 0.706,
+   "against_v0142": "EXACT",
+   "rust_against_python": "EXACT",
+   "speed_one_at_a_time": {
+    "python": {
+     "p50_ms": 102.8,
+     "p95_ms": 166.9,
+     "p99_ms": 195.9,
+     "cpu_load_before": 17.9
+    },
+    "rust": {
+     "p50_ms": 39.9,
+     "p95_ms": 69.7,
+     "p99_ms": 85.1,
+     "cpu_load_before": 13.8
+    }
+   },
+   "answers_sha256": {
+    "python": "5d57e8267757f41a0eac815428c9d3d88fa0222e8874be45af1bf76b35a7f369",
+    "rust": "56bce489eaef2c2b2e45958d817b109b8f137989790dc9e8e1fc93aeca7a404b"
+   }
+  }
+ },
+ "fresh_ingest": {
+  "cosqa": {
+   "seconds": 50.5,
+   "documents": 6277,
+   "documents_per_s": 124,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "old_documents": 6271,
+   "gold_ids": 472,
+   "gold_ids_missing": 0,
+   "questions": 500,
+   "delivered_old": 248,
+   "delivered_fresh": 247,
+   "gained": 4,
+   "lost": 5,
+   "p": 1.0,
+   "python_rust_different": 0
+  },
+  "musique": {
+   "seconds": 70.2,
+   "documents": 21100,
+   "documents_per_s": 301,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "old_documents": 21100,
+   "gold_ids": 2629,
+   "gold_ids_missing": 0,
+   "questions": 2417,
+   "delivered_old": 2186,
+   "delivered_fresh": 2169,
+   "gained": 11,
+   "lost": 28,
+   "p": 0.0095,
+   "python_rust_different": 0
+  },
+  "multihoprag": {
+   "seconds": 12.7,
+   "documents": 2560,
+   "documents_per_s": 201,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "old_documents": 1951,
+   "gold_ids": 1951,
+   "gold_ids_missing": 0,
+   "questions": 2255,
+   "delivered_old": 2247,
+   "delivered_fresh": 2243,
+   "gained": 1,
+   "lost": 5,
+   "p": 0.2188,
+   "python_rust_different": 0
+  },
+  "financebench": {
+   "seconds": 637.1,
+   "documents": 93467,
+   "documents_per_s": 147,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "old_documents": 73759,
+   "gold_ids": 199,
+   "gold_ids_missing": 0,
+   "questions": 150,
+   "delivered_old": 24,
+   "delivered_fresh": 23,
+   "gained": 1,
+   "lost": 2,
+   "p": 1.0,
+   "python_rust_different": 0
+  },
+  "locomo": {
+   "seconds": 36.8,
+   "documents": 6276,
+   "documents_per_s": 171,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "old_documents": 6276,
+   "gold_ids": 1819,
+   "gold_ids_missing": 0,
+   "questions": 2378,
+   "delivered_old": 1339,
+   "delivered_fresh": 1344,
+   "gained": 29,
+   "lost": 24,
+   "p": 0.5831,
+   "python_rust_different": 0
+  },
+  "coderag_docs": {
+   "seconds": 241.8,
+   "documents": 35415,
+   "documents_per_s": 146,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "old_documents": 31201,
+   "gold_ids": 483,
+   "gold_ids_missing": 0,
+   "questions": 709,
+   "delivered_old": 220,
+   "delivered_fresh": 203,
+   "gained": 10,
+   "lost": 27,
+   "p": 0.0076,
+   "python_rust_different": 0
+  }
+ },
+ "bright_settings_check": {
+  "note": "gained and lost questions with one setting changed, 12 BRIGHT beds, 1,384 questions",
+  "query_title_weight = 0": {
+   "gained": 72,
+   "lost": 48,
+   "p": 0.035
+  },
+  "fts5_weight = 6": {
+   "gained": 7,
+   "lost": 3,
+   "p": 0.34
+  },
+  "rerank_enabled = false": {
+   "gained": 5,
+   "lost": 44,
+   "p": 7.6e-09
+  }
+ },
+ "answer_test": {
+  "questions": 40,
+  "models": {
+   "haiku": "claude-haiku-5-5",
+   "sonnet": "claude-sonnet-5-6",
+   "judge": "claude-opus-5-6"
+  },
+  "seed": 20261224,
+  "table": {
+   "erb947k_lean | haiku | canonical": {
+    "correct": 2,
+    "partial": 3,
+    "incorrect": 1,
+    "not_found": 4
+   },
+   "erb947k_lean | haiku | legacy": {
+    "correct": 2,
+    "partial": 2,
+    "not_found": 5,
+    "incorrect": 1
+   },
+   "erb947k_lean | haiku | packet": {
+    "not_found": 10
+   },
+   "erb947k_lean | sonnet | canonical": {
+    "correct": 1,
+    "not_found": 7,
+    "partial": 2
+   },
+   "erb947k_lean | sonnet | legacy": {
+    "correct": 2,
+    "not_found": 6,
+    "partial": 2
+   },
+   "erb947k_lean | sonnet | packet": {
+    "not_found": 10
+   },
+   "financebench | haiku | canonical": {
+    "correct": 3,
+    "incorrect": 1,
+    "not_found": 6
+   },
+   "financebench | haiku | legacy": {
+    "correct": 4,
+    "not_found": 6
+   },
+   "financebench | haiku | packet": {
+    "not_found": 9,
+    "correct": 1
+   },
+   "financebench | sonnet | canonical": {
+    "correct": 7,
+    "incorrect": 1,
+    "not_found": 2
+   },
+   "financebench | sonnet | legacy": {
+    "correct": 8,
+    "not_found": 2
+   },
+   "financebench | sonnet | packet": {
+    "not_found": 8,
+    "correct": 1,
+    "partial": 1
+   },
+   "gold delivered | haiku | canonical": {
+    "correct": 10,
+    "partial": 4,
+    "incorrect": 2,
+    "not_found": 16
+   },
+   "gold delivered | haiku | legacy": {
+    "correct": 12,
+    "partial": 3,
+    "not_found": 15,
+    "incorrect": 2
+   },
+   "gold delivered | haiku | packet": {
+    "not_found": 28,
+    "correct": 4
+   },
+   "gold delivered | sonnet | canonical": {
+    "correct": 18,
+    "not_found": 9,
+    "partial": 3,
+    "incorrect": 2
+   },
+   "gold delivered | sonnet | legacy": {
+    "correct": 20,
+    "not_found": 7,
+    "partial": 3,
+    "incorrect": 2
+   },
+   "gold delivered | sonnet | packet": {
+    "not_found": 25,
+    "correct": 6,
+    "partial": 1
+   },
+   "gold missing | haiku | canonical": {
+    "not_found": 8
+   },
+   "gold missing | haiku | legacy": {
+    "not_found": 8
+   },
+   "gold missing | haiku | packet": {
+    "not_found": 8
+   },
+   "gold missing | sonnet | canonical": {
+    "not_found": 8
+   },
+   "gold missing | sonnet | legacy": {
+    "not_found": 8
+   },
+   "gold missing | sonnet | packet": {
+    "not_found": 8
+   },
+   "multihoprag | haiku | canonical": {
+    "correct": 5,
+    "not_found": 4,
+    "partial": 1
+   },
+   "multihoprag | haiku | legacy": {
+    "not_found": 4,
+    "correct": 5,
+    "partial": 1
+   },
+   "multihoprag | haiku | packet": {
+    "correct": 3,
+    "not_found": 7
+   },
+   "multihoprag | sonnet | canonical": {
+    "correct": 7,
+    "incorrect": 1,
+    "not_found": 2
+   },
+   "multihoprag | sonnet | legacy": {
+    "correct": 7,
+    "incorrect": 1,
+    "not_found": 2
+   },
+   "multihoprag | sonnet | packet": {
+    "correct": 3,
+    "not_found": 7
+   },
+   "musique | haiku | canonical": {
+    "not_found": 10
+   },
+   "musique | haiku | legacy": {
+    "not_found": 8,
+    "incorrect": 1,
+    "correct": 1
+   },
+   "musique | haiku | packet": {
+    "not_found": 10
+   },
+   "musique | sonnet | canonical": {
+    "not_found": 6,
+    "correct": 3,
+    "partial": 1
+   },
+   "musique | sonnet | legacy": {
+    "incorrect": 1,
+    "correct": 3,
+    "not_found": 5,
+    "partial": 1
+   },
+   "musique | sonnet | packet": {
+    "correct": 2,
+    "not_found": 8
+   }
+  },
+  "paired": {
+   "haiku: canonical against legacy": {
+    "only it is correct": 2,
+    "only legacy is correct": 4
+   },
+   "haiku: packet against legacy": {
+    "only it is correct": 2,
+    "only legacy is correct": 10
+   },
+   "sonnet: canonical against legacy": {
+    "only it is correct": 0,
+    "only legacy is correct": 2
+   },
+   "sonnet: packet against legacy": {
+    "only it is correct": 1,
+    "only legacy is correct": 15
+   }
+  },
+  "median_input_tokens": {
+   "haiku | canonical": 13640,
+   "haiku | legacy": 13563,
+   "haiku | packet": 10479,
+   "sonnet | canonical": 13583,
+   "sonnet | legacy": 13506,
+   "sonnet | packet": 10422
+  },
+  "cost_usd_as_api": 6.83,
+  "models_seen": [
+   "claude-haiku-5-5",
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ]
+ }
+}

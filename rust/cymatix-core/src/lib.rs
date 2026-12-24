@@ -1,0 +1,53 @@
+//! Cymatix store, retrieval, scoring and assembly.
+//!
+//! No HTTP and no async, so everything here can be tested directly. The Python
+//! engine is the specification until the cutover: see
+//! `docs/specs/2026-12-23-rust-phase-1-query-plan.md`.
+
+pub mod assemble;
+pub mod boosts;
+pub mod budget;
+pub mod chat;
+pub mod clock;
+pub mod companions;
+pub mod config;
+pub mod delivery;
+pub mod document;
+pub mod dump;
+pub mod engine;
+pub mod exchange;
+pub mod health;
+pub mod inspect;
+pub mod know;
+pub mod learning;
+pub mod packet;
+pub mod party;
+pub mod paths;
+pub mod pyrandom;
+pub mod pytext;
+pub mod rank;
+pub mod refine;
+pub mod registry;
+pub mod retrieve;
+pub mod sidecars;
+pub mod signals;
+pub mod store;
+pub mod successors;
+pub mod symbols;
+pub mod tcm;
+pub mod tiers;
+pub mod trace;
+pub mod upsert;
+pub mod window;
+pub mod wire;
+pub mod writer;
+
+/// The search kernels, shared with the Python engine until the cutover.
+pub use cymatix_native as kernels;
+
+/// How many values one SQL statement may bind.
+///
+/// SQLite builds differ here, and the harmonic tier is skipped when a pool
+/// needs more, so the number changes answers. This is the value the Python
+/// engine was measured with, whatever the linked library allows.
+pub const SQLITE_VARIABLE_LIMIT: usize = 32_766;

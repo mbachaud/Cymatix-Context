@@ -23,8 +23,8 @@
 | `POST /context/packet` | The **agent-safe** surface. Pointers and a verdict, no assembled content: `verified` / `stale_risk` / `contradictions` items plus a `refresh_targets` reread plan. Model-free end to end |
 | `POST /context/refresh-plan` | `refresh_targets` only. Cheaper than a full packet when the caller already has content cached and just needs to know what to reread |
 | `POST /fingerprint` | Navigation-first. Scored document pointers, tier contributions, and honest floor accounting (`evaluated_total` / `above_floor_total` / `returned` / `filtered_by_floor` / `truncated_by_cap`) — no content |
-| `GET /context/expand` | 1-hop neighborhood from a document id. Query params: `gene_id` (required), `direction` (`forward` default), `k` (default 5, clamped to `[1, 100]`), `session_id` |
-| `POST /v1/chat/completions` | OpenAI-compatible proxy. Intercepts the messages, builds the context window, injects it into the system message, forwards to the configured upstream |
+| `GET /context/expand` | 1-hop neighborhood from a document id. Query params: `gene_id` (required), `direction` (`forward` default), `k` (default 5, clamped to `[1, 100]`), `session_id`, `party_id` |
+| `POST /v1/chat/completions` | OpenAI-compatible proxy. Intercepts the messages, builds the context window, injects it into the system message, forwards to the configured upstream. An optional `party_id` in the body picks the party and is not forwarded |
 
 - `/context` and `/context/packet` take the same body. `query` is the only
   required field. A missing or empty string returns **400** on every route;
@@ -33,9 +33,14 @@
 - A query that matches no document on any tier returns
   `miss { reason: "no_promoter_match" }` with empty evidence on every packet
   surface (it was an HTTP 500 before 0.10.0, [#462](https://github.com/mbachaud/Cymatix-Context/issues/462)).
+- **To answer a question, use `/context`.** A packet item holds a 280-character
+  excerpt unless `[budget] full_text_delivery` is on: it tells an agent which
+  sources to open. In a [small test](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-12-24-packet-shape-answer-test.md)
+  Claude Sonnet answered 20 of 32 questions correctly from `/context` and 6
+  from `/context/packet`.
 - `POST /context` with `response_mode: "packet"` is a **subset shortcut**, not
   an alias for `/context/packet`. It honors `query`, `task_type`, `max_genes`,
-  `clean`, and `read_only`, and returns the raw packet dump (a single object,
+  `party_id`, `clean`, and `read_only`, and returns the raw packet dump (a single object,
   not an array) plus `response_mode` and `packet_id`. It does **not** read `include_raw` or `max_item_chars`, does
   **not** attach `plr_confidence`, and leaves the unused verdict key present as
   an explicit `null` rather than omitting it. Reach for the dedicated route
@@ -44,6 +49,16 @@
   `POST /context/packet` and `POST /context/refresh-plan` it is **8**; on the
   `/context` shortcut it is the window cap (`[budget] max_docs_per_turn`,
   legacy `max_genes_per_turn`, default **12**). All three clamp to `[1, 32]`.
+- **Party filter.** `/context` (its packet shortcut included),
+  `/context/packet`, `/context/refresh-plan`, `/fingerprint`,
+  `/v1/chat/completions`, `GET /debug/preview`, `GET /context/expand` and
+  `GET /genes/{gene_id}` use only documents that belong to the caller's party or
+  to nobody. That party is a verified caller's own party, else `party_id` in the
+  body (a query parameter on the `GET` routes), else the anonymous party (see
+  `[session]` in [Configuration](Configuration)). Up to 0.14.2 the packet,
+  refresh-plan and `GET` routes ignored `party_id` and returned every party's
+  documents, and so did `/v1/chat/completions` except for a verified caller with a
+  party.
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.
@@ -61,8 +76,8 @@
 
 | Endpoint | What it does |
 |---|---|
-| `POST /ingest` | Add content. Body: `content` (required, non-empty string), `content_type` (default `"text"`; `"code"` for source), `metadata` (its `path` or `source_id` sets the provenance the freshness gate checks), plus optional attribution fields (`party_id`, `participant_id`, `participant_handle`, `agent_handle`, `agent_kind`, …). Returns `{ gene_ids, count }`, plus `attributed` when attribution ran; **422** if the ingest itself fails |
-| `POST /consolidate` | Distills the active session buffer into consolidated documents. **No request body** — any body is ignored by design; it is an aggregate-over-the-buffer operation, not a per-document rewrite. Returns `{ facts_extracted, gene_ids }` |
+| `POST /ingest` | Add content. Body: `content` (required, non-empty string), `content_type` (default `"text"`; `"code"` for source), `metadata` (its `path` or `source_id` sets the provenance the freshness gate checks), plus optional attribution fields (`party_id`, `participant_id`, `participant_handle`, `agent_handle`, `agent_kind`, …). Returns `{ gene_ids, count }`, plus `attributed` when attribution ran; **400** if the identity you name leads to no party, for example an unknown `participant_id` without a `party_id` or `org_id`; **422** if the ingest itself fails. Each party has its own copy of a text, under its own id. A text that is already stored without an owner stays unowned, and is not counted in `attributed` |
+| `POST /consolidate` | Distills the active session buffer into consolidated documents, each party's exchanges separately and filed under that party. **No request body** — any body is ignored by design; it is an aggregate-over-the-buffer operation, not a per-document rewrite. Returns `{ facts_extracted, gene_ids }` |
 | `POST /admin/refresh` | Reopen the store connection so external changes become visible, and invalidate the retrieval-layer caches. Returns `{"refreshed": true, "genes": <count>}` |
 | `POST /admin/vacuum` | SQLite `VACUUM`. Blocks all writers — maintenance windows only |
 | `POST /admin/compact` | Run the density gate over OPEN documents and demote low-signal ones |
@@ -70,7 +85,7 @@
 | `POST /admin/swap-db` | Hot-swap the `.db` file without a restart. Constrained by `[server] swap_db_roots` when that list is non-empty |
 | `POST /admin/reload` / `POST /admin/shutdown` | Reload config / stop the process |
 | `GET /admin/components` | Per-component load state — `idle (not loaded)` vs loaded, which is how you confirm `[hardware] lazy_encoders` is doing its job |
-| `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`), `genome` (`path`, `total_genes`) and `config_source` (`path`, `via`, `status`: `file`, or `missing` / `malformed` when the built-in defaults are in use). What a benchmark or `cymatix compare` receipt cites (0.11.0) |
+| `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`), `genome` (`path`, `total_genes`) and `config_source` (`path`, `via`, `status`: `file`, or `missing` / `malformed` when the built-in defaults are in use). From 0.15.0: `test_settings` (`test_now`, `math`, `hash_seed`) shows whether the test-only clock and arithmetic are on. What a benchmark or `cymatix compare` receipt cites (0.11.0) |
 | `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, demoted out of default retrieval) |
 | `POST /sync/rescan` | Run one delta-sync pass now and return its report. Body `{"allow_mass_delete": true}` confirms a bulk delete the mass-delete guard held back. `{"enabled": false}` when `[sync]` is off (0.11.0) |
 
@@ -106,10 +121,10 @@
 |---|---|
 | `GET /health` | Readiness and provenance: `status` (`ok` / `degraded`), package `version`, `pid`, compressor model and backend, cost class, document count, upstream URL with `upstream_reachable` and `upstream_state` (`ok` / `unreachable` / `inactive` — not probed while the compressor is off), a `hardware` block, a `calibration` block (`ann_threshold_mode` — always `"absolute"` from 0.14.0, deprecated, #593 — `abstain_mode`, `abstain_classes`), and a `know_calibration` block (`calibrated_at`, `calibrated_on_n`, `stale`) |
 | `GET /stats` | Corpus metrics — see the key list below. Cheap synchronous read; safe to poll |
-| `GET /genes/{gene_id}` | Single document detail |
+| `GET /genes/{gene_id}` | Single document detail. Query param: `party_id`. **404** if the document is missing or belongs to another party |
 | `GET /documents/{gene_id}` | **Canonical alias of the route above.** Same handler, same response, its own OpenAPI operation id. Added by [#419](https://github.com/mbachaud/Cymatix-Context/pull/419) after the 0.9.1 tag — not on a 0.9.1 wheel |
 | `GET /debug/neighbors` | Kept for compatibility: always `{neighbors: [], count: 0}` from 0.14.0 (it was a SEMA vector search; SEMA was removed, [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
-| `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression |
+| `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression. Query parameters: `query` (required), `max_genes`, `profile`, `score_floor`, `party_id` |
 | `GET /debug/resonance` | Tier activation profile |
 | `GET /debug/pipeline/recent` | Recent pipeline traces |
 | `GET /metrics/tokens` | Session and lifetime token counters |

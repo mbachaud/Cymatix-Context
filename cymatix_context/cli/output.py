@@ -6,6 +6,7 @@ contract testable without parsing stderr.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any
 
@@ -15,6 +16,21 @@ EXIT_ERROR = 1
 EXIT_BAD_ARGS = 2          # argparse hands this out itself
 EXIT_STATUS_FAIL = 3       # `cymatix status` only
 EXIT_DEFERRED = 4          # `cymatix serve` and any other "not yet" subcommand
+
+
+def use_utf_8_in_pipes() -> None:
+    """Write UTF-8 when the output goes to a file or another program.
+
+    On Windows Python would use the old code page there, which has no ◇ for
+    the document headers and no letters for much of what a store holds. A
+    console, and an encoding set with ``PYTHONIOENCODING``, are left alone.
+    """
+    if os.environ.get("PYTHONIOENCODING"):
+        return
+    for stream in (sys.stdout, sys.stderr):
+        # Not there without a console, and may be replaced by an embedder.
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
 
 
 def print_json(obj: Any, *, wire_format: str = "legacy") -> None:

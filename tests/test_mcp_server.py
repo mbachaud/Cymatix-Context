@@ -3,6 +3,7 @@
 import io
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from unittest.mock import Mock
 
@@ -354,6 +355,45 @@ def test_packet_is_model_independent(monkeypatch):
 
     assert "model" not in sent
     assert "caller_model_class" not in sent
+
+
+@pytest.mark.parametrize("tool", [
+    "cymatix_context", "cymatix_document_query",
+    "cymatix_context_packet", "cymatix_refresh_targets",
+    "cymatix_fingerprint", "cymatix_document_fingerprint",
+    "cymatix_splice_preview", "cymatix_document_preview",
+])
+def test_search_tools_send_the_configured_party(monkeypatch, tool):
+    """Every search is filtered by party, so these must name the one ingest files under."""
+    from cymatix_context import mcp_server
+
+    sent = []
+
+    def _fake_http(_method, path, body=None):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        sent.append(body if body is not None else {k: v[0] for k, v in query.items()})
+        return {}
+
+    monkeypatch.setattr(mcp_server, "_http", _fake_http)
+    for key in ("CYMATIX_PARTY_ID", "CYMATIX_DEVICE", "CYMATIX_PARTY"):
+        monkeypatch.delenv(key, raising=False)
+
+    # Nothing configured: ingest leaves the party to the server, so do these.
+    getattr(mcp_server, tool)("q")
+    assert "party_id" not in sent[-1]
+
+    # Unescaped, "&" would cut the value short in the preview's query string.
+    monkeypatch.setenv("CYMATIX_PARTY_ID", " Alice&Co ")
+    getattr(mcp_server, tool)("q")
+    assert sent[-1]["query"] == "q"
+    assert sent[-1]["party_id"] == "alice&co" == _default_ingest_identity()["party_id"]
+
+    token = mcp_server._identity_headers.set({"party": "bob"})
+    try:
+        getattr(mcp_server, tool)("q")
+    finally:
+        mcp_server._identity_headers.reset(token)
+    assert sent[-1]["party_id"] == "bob"
 
 
 _HTTP_ERROR_BODY_MAX_BYTES = 8 * 1024
