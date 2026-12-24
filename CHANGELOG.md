@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Packet traces no longer mix up two questions.** The trace of a question
+  that matched nothing carried the pool size and search timings of the question
+  before it. A `[trace]` section in `cymatix.toml` no longer logs a warning that
+  the section is unknown.
 - **A chat client sees why its stream failed.** When the model server refused a
   streaming chat or could not be reached, `/v1/chat/completions` answered
   `200 OK` with an empty stream that broke off. It now passes on the model

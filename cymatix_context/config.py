@@ -1511,6 +1511,7 @@ _KNOWN_TOP_LEVEL_SECTIONS = {
     "mem_sync",
     "sync",
     "plugins",
+    "trace",
     "retrieval_profiles",
     *_ARRAY_SECTIONS,
     *_SECTION_ALIASES.keys(),

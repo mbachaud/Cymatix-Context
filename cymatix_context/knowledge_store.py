@@ -2151,6 +2151,8 @@ class KnowledgeStore:
             self.last_query_scores = {}
             self.last_tier_contributions = {}
             self.last_ranked_ids = []
+            self.last_signal_timings = {}
+            self.last_pool_total = None
 
     # ── Fix 1: synonym expansion ────────────────────────────────────
 
