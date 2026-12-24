@@ -189,6 +189,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     # sys.argv[1:] — the standard Python CLI convention.
     if argv is None:
         argv = sys.argv[1:]
+        output.use_utf_8_in_pipes()
 
     # No args → print usage to stderr and exit 1.
     if not argv:
