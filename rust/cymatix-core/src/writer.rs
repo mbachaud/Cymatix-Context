@@ -18,6 +18,8 @@ use crate::store::StoreError;
 
 /// `helpers._CHECKPOINT_INTERVAL`
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(60);
+/// Whoever stops the server waits about ten seconds before they kill it.
+const CLOSE_WITHIN: Duration = Duration::from_secs(8);
 
 /// What a store must have before anything is written to it. Python adds all of
 /// it to an older store when it opens one.
@@ -179,12 +181,29 @@ impl Writer {
         self.ask(move |conn| checkpoint(conn, mode))
     }
 
-    /// Finishes the queued jobs, moves everything into the store and stops.
+    /// Finishes the queued jobs, moves everything into the store and stops,
+    /// or gives up after a few seconds.
     pub fn close(&self) {
+        self.close_within(CLOSE_WITHIN);
+    }
+
+    /// `false` when that took too long. The thread then goes on for as long
+    /// as the program does; a job that is cut off leaves nothing behind.
+    pub fn close_within(&self, limit: Duration) -> bool {
         drop(lock(&self.jobs).take());
-        if let Some(thread) = lock(&self.thread).take() {
-            let _ = thread.join();
+        let Some(thread) = lock(&self.thread).take() else {
+            return true;
+        };
+        let started = Instant::now();
+        while !thread.is_finished() {
+            if started.elapsed() >= limit {
+                log::warn!("closing the store took too long; waiting writes may be lost");
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
+        let _ = thread.join();
+        true
     }
 
     fn ask<T: Send + 'static>(

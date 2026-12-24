@@ -14,6 +14,7 @@ pub mod delivery;
 pub mod document;
 pub mod dump;
 pub mod engine;
+pub mod exchange;
 pub mod health;
 pub mod know;
 pub mod learning;

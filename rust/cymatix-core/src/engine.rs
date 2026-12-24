@@ -16,6 +16,7 @@ use crate::clock::Clock;
 use crate::config::{Config, ProfileError};
 use crate::delivery::{delivery_session, manifest};
 use crate::dump::StageDump;
+use crate::exchange::{self, Exchange};
 use crate::know::{
     calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale,
     MtimeCache, Verdict,
@@ -153,6 +154,28 @@ impl Engine {
     pub fn store_document(&self, new: NewDocument, gate: Gate) -> Result<String, StoreError> {
         let (rules, config) = (self.gate.clone(), self.config.clone());
         self.write(move |tx, now| upsert(tx, new, gate, &rules, &config, now))
+    }
+
+    /// Saves a question and its answer. Returns at once; the writer does the
+    /// work when it comes to it.
+    pub fn learn(&self, query: String, response: String, party: Option<String>) {
+        let Some(writer) = &self.writer else { return };
+        let exchange = Exchange {
+            query,
+            response,
+            party,
+        };
+        let (rules, config) = (self.gate.clone(), self.config.clone());
+        let clock = self.clock.clone();
+        writer.submit(move |tx| exchange::save(tx, &exchange, &rules, &config, clock.now()));
+    }
+
+    /// Stores what is still waiting, for a few seconds at most, and stops
+    /// writing. What does not fit in that time is lost, and nothing else.
+    pub fn close(&self) {
+        if let Some(writer) = &self.writer {
+            writer.close();
+        }
     }
 
     /// `POST /sessions/{id}/heartbeat`. With a note about what somebody is
