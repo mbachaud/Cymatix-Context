@@ -12,6 +12,7 @@ cymatix-native.workspace = true
 fancy-regex = "0.16"
 gethostname = "1"
 getrandom = "0.3"
+hmac = "0.12"
 indexmap = { version = "2", features = ["serde"] }
 log = "0.4"
 md-5 = "0.10"

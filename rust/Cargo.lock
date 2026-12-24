@@ -464,6 +464,7 @@ dependencies = [
  "flate2",
  "gethostname",
  "getrandom 0.3.4",
+ "hmac",
  "indexmap",
  "log",
  "md-5",
@@ -497,6 +498,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
@@ -517,6 +519,7 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
  "crypto-common",
+ "subtle",
 ]
 
 [[package]]
@@ -829,6 +832,15 @@ name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest",
+]
 
 [[package]]
 name = "htmlescape"

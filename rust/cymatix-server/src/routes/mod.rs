@@ -5,6 +5,7 @@ mod context;
 mod inspect;
 mod params;
 mod sessions;
+mod trace;
 
 use std::sync::Arc;
 
@@ -47,6 +48,9 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/stats", get(inspect::stats))
         .route("/health/history", get(inspect::health_history))
         .route("/metrics/tokens", get(inspect::tokens))
+        .route("/trace/action", post(trace::action))
+        .route("/trace/recent", get(trace::recent))
+        .route("/trace/{id}", get(trace::packet))
         .route("/v1/chat/completions", post(proxy::chat))
         .route("/session/{id}/manifest", get(sessions::manifest))
         .route("/sessions", get(sessions::list))

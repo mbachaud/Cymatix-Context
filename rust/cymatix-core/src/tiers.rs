@@ -269,6 +269,17 @@ impl Pool {
         }
     }
 
+    /// How many documents the searches found, copied here or not.
+    pub fn size(&self) -> usize {
+        let Some(tags) = &self.uncopied else {
+            return self.scores.len();
+        };
+        let here: Vec<String> = self.scores.keys().cloned().collect();
+        let tagged = tags.exact.lookup(&here).into_iter();
+        let tagged = tagged.zip(tags.prefix.lookup(&here));
+        tags.count + tagged.filter(|(a, b)| a.is_none() && b.is_none()).count()
+    }
+
     /// Whether there are too many documents to look for links between them.
     fn is_large(&self) -> bool {
         self.uncopied.is_some() || 2 * self.scores.len() > SQLITE_VARIABLE_LIMIT

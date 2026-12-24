@@ -20,8 +20,8 @@ use crate::dump::StageDump;
 use crate::exchange::{self, Exchange};
 use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
-    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale,
-    MtimeCache, Verdict,
+    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, KnowBlock,
+    MissBlock, MtimeCache, Verdict,
 };
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
 use crate::packet::{build_packet, PacketRequest};
@@ -30,6 +30,7 @@ use crate::registry;
 use crate::signals::{is_true, py_int as whole, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
 use crate::tcm::Sessions;
+use crate::trace::{self, Chunk, Parent, Settings, Tracer};
 use crate::upsert::{upsert, Gate, GateRules, NewDocument};
 use crate::window::{build_window, Window, WindowRequest};
 use crate::wire::to_canonical;
@@ -75,6 +76,23 @@ pub struct Answer {
 
 type Fields = Map<String, Value>;
 
+/// Where a request came from.
+#[derive(Clone, Copy)]
+pub struct Caller<'a> {
+    pub address: &'a str,
+    /// The `traceparent` header, if any.
+    pub traceparent: Option<&'a str>,
+}
+
+impl Default for Caller<'_> {
+    fn default() -> Self {
+        Self {
+            address: "127.0.0.1",
+            traceparent: None,
+        }
+    }
+}
+
 /// Context for a chat.
 pub struct ChatContext {
     pub text: String,
@@ -112,6 +130,7 @@ pub struct Engine {
     gate: Arc<GateRules>,
     /// How many exchanges were saved.
     learned: AtomicI64,
+    tracer: Tracer,
 }
 
 impl Engine {
@@ -130,7 +149,10 @@ impl Engine {
                 Some(Writer::with_upkeep(store, &config, Box::new(upkeep))?)
             }
         };
+        let mut traces = Settings::new(&config, store, env);
+        traces.enabled &= access == Access::ReadWrite;
         Ok(Self {
+            tracer: Tracer::open(traces, &config),
             gate: Arc::new(GateRules::new(&config)?),
             store: Store::open(store, &config)?,
             writer,
@@ -149,6 +171,10 @@ impl Engine {
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    pub fn tracer(&self) -> &Tracer {
+        &self.tracer
     }
 
     /// Reads the store as it is now. `job` also gets the time.
@@ -197,6 +223,7 @@ impl Engine {
         if let Some(writer) = &self.writer {
             writer.close();
         }
+        self.tracer.close();
     }
 
     /// `POST /sessions/{id}/heartbeat`. With a note about what somebody is
@@ -232,23 +259,34 @@ impl Engine {
     /// `POST /context`, asked from this computer. `may_dump` allows a request
     /// to ask for the stages.
     pub fn context(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
-        self.context_from(fields, "127.0.0.1", may_dump)
+        self.context_from(fields, Caller::default(), may_dump)
     }
 
-    /// `POST /context` from a client's address.
+    /// `POST /context` from somebody else.
     pub fn context_from(
         &self,
         fields: &Fields,
-        client: &str,
+        caller: Caller<'_>,
         may_dump: bool,
     ) -> Result<Answer, EngineError> {
         self.answered(fields, may_dump, |dump| {
-            self.context_body(fields, client, dump)
+            self.context_body(fields, caller, dump)
         })
     }
 
-    /// `POST /context/packet`
+    /// `POST /context/packet`, asked from this computer.
     pub fn packet(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
+        self.packet_from(fields, Caller::default(), may_dump)
+    }
+
+    /// `POST /context/packet` from somebody else.
+    pub fn packet_from(
+        &self,
+        fields: &Fields,
+        caller: Caller<'_>,
+        may_dump: bool,
+    ) -> Result<Answer, EngineError> {
+        let started = Instant::now();
         self.answered(fields, may_dump, |dump| {
             self.clean(fields);
             let query = asked_query(fields)?;
@@ -263,8 +301,13 @@ impl Engine {
                 raw: flag(fields, "include_raw"),
                 max_item_chars: fields.get("max_item_chars").and_then(whole),
             };
+            let trace = Trace {
+                started,
+                caller,
+                session: session(fields).map(String::from),
+            };
             let (know, mut packet, packet_id) =
-                self.packet_body(&request, &config, profile, dump)?;
+                self.packet_body(&request, &config, profile, trace, dump)?;
             // The verdict leads here, and only the one that is there is sent.
             let mut body = Map::new();
             body.extend(know);
@@ -382,7 +425,7 @@ impl Engine {
             let agent = json!({
                 "recommendation": "triage",
                 "hint": "Use tier fingerprints to decide which genes to fetch in full.",
-                "latency_ms": round_to(started.elapsed().as_secs_f64() * 1000.0, 1),
+                "latency_ms": milliseconds(started),
                 // Kept for old readers; these never change.
                 "cold_tier_used": false,
                 "cold_tier_count": 0,
@@ -558,6 +601,7 @@ impl Engine {
         request: &PacketRequest<'_>,
         config: &Config,
         profile: Option<&str>,
+        trace: Trace<'_>,
         dump: Option<&mut StageDump>,
     ) -> Result<(Option<(String, Value)>, Fields, String), EngineError> {
         let reader = self.store.reader()?;
@@ -572,12 +616,47 @@ impl Engine {
             unreachable!("a packet is an object");
         };
         let packet_id = new_packet_id();
+        if self.tracer.is_enabled() {
+            let items = packet.verified.iter().chain(&packet.stale_risk);
+            let chunks = items.map(|item| Chunk {
+                gene_id: &item.gene_id,
+                text: &item.content,
+                score: Some(item.relevance_score),
+                source_kind: item.source_kind.as_deref(),
+            });
+            let verdict = match (&packet.know, &packet.miss) {
+                (Some(know), _) => traced_know(know),
+                (None, Some(miss)) => traced_miss(miss),
+                (None, None) => json!({ "kind": null }),
+            };
+            let traced = trace::Packet {
+                packet_id: &packet_id,
+                session: trace.session.as_deref(),
+                query: request.query,
+                at: now,
+                chunks: chunks.collect(),
+                contrib: None,
+                pool_total: None,
+                verdict,
+                total_ms: milliseconds(trace.started),
+                parent: trace.caller.traceparent.and_then(Parent::parse),
+            };
+            self.tracer.emit(&traced, &reader);
+        }
         fields.insert("response_mode".into(), "packet".into());
         fields.insert("packet_id".into(), packet_id.clone().into());
         if let Some(name) = profile {
             fields.insert("retrieval_profile".into(), name.into());
         }
         Ok((know, fields, packet_id))
+    }
+
+    /// The session a question is filed under: the one it names, else one for
+    /// all questions from this address at about this time.
+    fn label_session(&self, fields: &Fields, caller: Caller<'_>) -> Option<String> {
+        let named = session(fields).map(String::from);
+        let made_up = || synthetic_session(caller.address, self.clock.now(), &self.config);
+        named.or_else(made_up)
     }
 
     /// `"clean": true` forgets what the session was about, or every session
@@ -653,7 +732,7 @@ impl Engine {
     fn context_body(
         &self,
         fields: &Fields,
-        client: &str,
+        caller: Caller<'_>,
         dump: Option<&mut StageDump>,
     ) -> Result<(Value, String), Failure> {
         let started = Instant::now();
@@ -690,7 +769,13 @@ impl Engine {
                 raw: false,
                 max_item_chars: None,
             };
-            let (_, packet, packet_id) = self.packet_body(&request, &config, profile, dump)?;
+            let trace = Trace {
+                started,
+                caller,
+                session: self.label_session(fields, caller),
+            };
+            let (_, packet, packet_id) =
+                self.packet_body(&request, &config, profile, trace, dump)?;
             return Ok((packet.into(), packet_id));
         }
 
@@ -741,6 +826,7 @@ impl Engine {
             self.sessions.drift(session, &window.topics);
         }
         let new = std::mem::take(&mut window.new_deliveries);
+        let labelled = self.label_session(fields, caller);
         self.record(TailWrites {
             deliveries: delivery_session.map(|session| (session, new)),
             now,
@@ -749,9 +835,7 @@ impl Engine {
             weights,
             health: window.delivery.is_some().then(|| window.health.clone()),
             label: Some(Label {
-                session: session
-                    .map(String::from)
-                    .or_else(|| synthetic_session(client, now, &config)),
+                session: labelled.clone(),
                 party: party.clone(),
                 tier_totals: tier_totals(&window.contrib),
                 top_gene_id: window.gene_ids.first().cloned(),
@@ -799,7 +883,7 @@ impl Engine {
             "recommendation": recommendation,
             "hint": hint,
             "citations": citations(&reader, &window, verbose)?,
-            "latency_ms": round_to(started.elapsed().as_secs_f64() * 1000.0, 1),
+            "latency_ms": milliseconds(started),
             "total_tokens_est": window.est_tokens,
             "compression_ratio": round_to(window.compression_ratio, 2),
             "moe_mode": window.has_slate,
@@ -830,8 +914,51 @@ impl Engine {
             agent["tier_totals"] = json!(totals);
         }
         body.insert("agent".into(), agent);
+        if self.tracer.is_enabled() {
+            let chunks = window.documents.iter().map(|document| Chunk {
+                gene_id: &document.gene_id,
+                text: &document.content,
+                score: window.scores.get(&document.gene_id).copied(),
+                source_kind: document.source_kind.as_deref(),
+            });
+            let traced = trace::Packet {
+                packet_id: &packet_id,
+                session: labelled.as_deref(),
+                query,
+                at: now,
+                chunks: chunks.collect(),
+                contrib: Some(&window.contrib),
+                pool_total: window.pool_total,
+                verdict: match &verdict {
+                    Verdict::Know(know) => traced_know(know),
+                    Verdict::Miss(miss) => traced_miss(miss),
+                },
+                total_ms: milliseconds(started),
+                parent: caller.traceparent.and_then(Parent::parse),
+            };
+            self.tracer.emit(&traced, &reader);
+        }
         Ok((json!([body]), packet_id))
     }
+}
+
+/// What the record of a packet needs to know about its request.
+struct Trace<'a> {
+    started: Instant,
+    caller: Caller<'a>,
+    session: Option<String>,
+}
+
+fn milliseconds(since: Instant) -> f64 {
+    round_to(since.elapsed().as_secs_f64() * 1000.0, 1)
+}
+
+fn traced_know(know: &KnowBlock) -> Value {
+    json!({"kind": "know", "confidence": know.confidence})
+}
+
+fn traced_miss(miss: &MissBlock) -> Value {
+    json!({"kind": "miss", "reason": miss.reason})
 }
 
 // -- Reading requests --------------------------------------------------------

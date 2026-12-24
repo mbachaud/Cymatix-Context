@@ -17,3 +17,4 @@ tokio = { version = "1", default-features = false, features = ["net", "rt-multi-
 
 [dev-dependencies]
 rusqlite.workspace = true
+sha2 = "0.10"

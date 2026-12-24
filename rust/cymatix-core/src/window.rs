@@ -65,6 +65,8 @@ pub struct Window {
     /// The final score of everything that was ranked.
     pub scores: IndexMap<String, f64>,
     pub contrib: Contributions,
+    /// How many documents the searches found; `None` when they found none.
+    pub pool_total: Option<usize>,
     /// What the store learns from; `None` when it may not, or when there is
     /// nothing to learn.
     pub lesson: Option<Lesson>,
@@ -158,6 +160,7 @@ fn build(
     };
     let found = retrieve(reader, &retrieval, config, now, dump.as_deref_mut())?;
     let (mut scores, contrib) = (found.scores, found.contrib);
+    let pool_total = Some(found.pool_total).filter(|n| *n > 0);
     let bare = |text: String, health: Health, tier, scores, contrib| Window {
         text,
         decoder_prompt: prompt.to_string(),
@@ -172,6 +175,7 @@ fn build(
         delivery: None,
         scores,
         contrib,
+        pool_total,
         lesson: None,
         topics: Vec::new(),
         new_deliveries: Vec::new(),
@@ -294,6 +298,7 @@ fn build(
         }),
         scores,
         contrib,
+        pool_total,
         lesson,
         topics,
         new_deliveries: done.new_deliveries,

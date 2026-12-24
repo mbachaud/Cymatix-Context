@@ -58,19 +58,12 @@ fn engine() -> Value {
 
 /// What this process runs with, for the receipt of a measurement.
 pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    let config = shared.engine.config();
-    let token = &config.server.admin_token;
-    if !token.is_empty() {
-        let given = headers
-            .get(header::AUTHORIZATION)
-            .map(HeaderValue::as_bytes);
-        let wanted = format!("Bearer {token}");
-        if !same_bytes(given.unwrap_or_default(), wanted.as_bytes()) {
-            return detail(StatusCode::UNAUTHORIZED, "admin token required");
-        }
+    if let Some(refused) = refuse_stranger(&shared, &headers) {
+        return refused;
     }
+    let config = shared.engine.config();
     let mut shown = json!(config);
-    if !token.is_empty() {
+    if !config.server.admin_token.is_empty() {
         shown["server"]["admin_token"] = "<redacted>".into();
     }
     let path = shared.engine.store().path();
@@ -87,6 +80,16 @@ pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) 
         "test_settings": {"test_now": shared.frozen_at, "math": "loops"},
     });
     Json(body).into_response()
+}
+
+/// Only the admin may go on, if there is one.
+pub fn refuse_stranger(shared: &Shared, headers: &HeaderMap) -> Option<Response> {
+    let token = &shared.engine.config().server.admin_token;
+    let given = headers.get(header::AUTHORIZATION);
+    let given = given.map(HeaderValue::as_bytes).unwrap_or_default();
+    let wanted = format!("Bearer {token}");
+    let is_fine = token.is_empty() || same_bytes(given, wanted.as_bytes());
+    (!is_fine).then(|| detail(StatusCode::UNAUTHORIZED, "admin token required"))
 }
 
 /// Takes the same time wherever the two differ, so a token cannot be guessed

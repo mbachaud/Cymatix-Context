@@ -47,6 +47,8 @@ pub struct Retrieved {
     pub scores: IndexMap<String, f64>,
     /// What each tier gave, for every document that was found.
     pub contrib: Contributions,
+    /// How many documents the searches found.
+    pub pool_total: usize,
     /// The final order, before linked documents are added.
     pub ranked: Vec<String>,
 }
@@ -83,6 +85,7 @@ pub fn retrieve(
     let Some(mut pool) = run_tiers(reader, &terms, config, &party, dump.as_deref_mut())? else {
         return Ok(Retrieved::default());
     };
+    let pool_total = pool.size();
     let boosts = add_boosts(
         reader,
         &mut pool,
@@ -168,6 +171,7 @@ pub fn retrieve(
         documents,
         scores,
         contrib: pool.contrib,
+        pool_total,
         ranked,
     })
 }

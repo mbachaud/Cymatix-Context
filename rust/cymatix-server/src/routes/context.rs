@@ -4,28 +4,48 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use cymatix_core::engine::{Answer, Engine, EngineError};
+use cymatix_core::engine::{Answer, Caller, Engine, EngineError};
 
 use super::{error, fields_of, seated, Body, Fields};
 use crate::Shared;
 
+type Client = ConnectInfo<SocketAddr>;
+
 pub async fn context(
     State(shared): State<Arc<Shared>>,
-    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    client: Client,
+    headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let client = client.ip().to_string();
     let ask = move |engine: &Engine, fields: &Fields, may_dump: bool| {
-        engine.context_from(fields, &client, may_dump)
+        let address = client.0.ip().to_string();
+        engine.context_from(fields, caller(&address, &headers), may_dump)
     };
     answer(shared, body, ask).await
 }
 
-pub async fn packet(State(shared): State<Arc<Shared>>, body: Body) -> Response {
-    answer(shared, body, Engine::packet).await
+pub async fn packet(
+    State(shared): State<Arc<Shared>>,
+    client: Client,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let ask = move |engine: &Engine, fields: &Fields, may_dump: bool| {
+        let address = client.0.ip().to_string();
+        engine.packet_from(fields, caller(&address, &headers), may_dump)
+    };
+    answer(shared, body, ask).await
+}
+
+fn caller<'a>(address: &'a str, headers: &'a HeaderMap) -> Caller<'a> {
+    let traceparent = headers.get("traceparent");
+    Caller {
+        address,
+        traceparent: traceparent.and_then(|value| value.to_str().ok()),
+    }
 }
 
 pub async fn refresh_plan(State(shared): State<Arc<Shared>>, body: Body) -> Response {

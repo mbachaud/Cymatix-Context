@@ -443,6 +443,15 @@ section!(SystemOne {
     max_item_chars: i64 = 8000,
 });
 
+section!(Trace {
+    enabled: bool = true,
+    level: String = "metadata".into(),
+    path: String = String::new(),
+    hash_chain: bool = false,
+    sampler_ratio: f64 = 1.0,
+    rotate_bytes: i64 = 64 * 1024 * 1024,
+});
+
 section!(Plugins {
     enabled: bool = true,
     disabled: Vec<String> = Vec::new(),
@@ -578,6 +587,7 @@ pub struct Config {
     pub know: Know,
     pub encoder_daemon: EncoderDaemon,
     pub plugins: Plugins,
+    pub trace: Trace,
     pub synonym_map: IndexMap<String, Vec<String>>,
     /// Checked at load: name, then the keys it sets.
     #[serde(skip)]
@@ -620,7 +630,7 @@ const KNOW_INPUTS: [&str; 5] = [
 
 /// `config._KNOWN_TOP_LEVEL_SECTIONS`. `[trace]` is missing there too, so
 /// both versions warn about it.
-const KNOWN_SECTIONS: [&str; 25] = [
+const KNOWN_SECTIONS: [&str; 26] = [
     "ribosome",
     "budget",
     "genome",
@@ -644,6 +654,7 @@ const KNOWN_SECTIONS: [&str; 25] = [
     "mem_sync",
     "sync",
     "plugins",
+    "trace",
     "retrieval_profiles",
     "lanes",
 ];
@@ -1138,6 +1149,7 @@ impl Config {
         self.classifier = Classifier::read("classifier", table("classifier"), warnings)?;
         self.know = Know::read(table("know"), warnings)?;
         self.plugins = Plugins::read("plugins", table("plugins"), warnings)?;
+        self.trace = Trace::read("trace", table("trace"), warnings)?;
 
         for (word, related) in table("synonyms") {
             let related = Vec::convert(related)

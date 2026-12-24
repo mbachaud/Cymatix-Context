@@ -35,6 +35,7 @@ pub mod successors;
 pub mod symbols;
 pub mod tcm;
 pub mod tiers;
+pub mod trace;
 pub mod upsert;
 pub mod window;
 pub mod wire;
