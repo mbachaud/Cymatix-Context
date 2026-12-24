@@ -873,6 +873,21 @@ def _rerank_doc_text(doc) -> str:
     ]
 
 
+def _signals_to_update(row: sqlite3.Row):
+    """The document's stored signals, or None if it has none to update.
+
+    Unreadable ones are left as they are: queries read such a document with
+    defaults, and one bad row must not fail the whole answer.
+    """
+    if not row["epigenetics"]:
+        return None
+    try:
+        return parse_epigenetics(row["epigenetics"], use_cache=False)
+    except ValueError:
+        log.warning("Unreadable signals of document %s were not updated", row["gene_id"])
+        return None
+
+
 class KnowledgeStore:
     """SQLite-backed document storage with tags-tag retrieval."""
 
@@ -5349,9 +5364,9 @@ class KnowledgeStore:
             # Individual UPDATEs — safe against column-swap corruption
             # (CASE WHEN batch was causing signals JSON to land in lifecycle tier)
             for row in rows:
-                if not row["epigenetics"]:
+                epi = _signals_to_update(row)
+                if epi is None:
                     continue
-                epi = parse_epigenetics(row["epigenetics"], use_cache=False)
                 epi.last_accessed = now
                 epi.access_count += 1
                 epi.decay_score = min(1.0, epi.decay_score + 0.1)
@@ -5396,15 +5411,15 @@ class KnowledgeStore:
 
             # Build individual updates (signals only, preserve lifecycle tier)
             for row in rows:
-                if not row["epigenetics"]:
+                epi = _signals_to_update(row)
+                if epi is None:
                     continue
-                epi = parse_epigenetics(row["epigenetics"], use_cache=False)
                 gid = row["gene_id"]
                 peers = [other for other in gene_ids if other != gid]
 
-                existing = set(epi.co_activated_with)
-                existing.update(peers)
-                epi.co_activated_with = list(existing)[:10]
+                # Existing links first, then new peers in ranked order. A set
+                # here kept ten that depended on the process's hash seed.
+                epi.co_activated_with = list(dict.fromkeys([*epi.co_activated_with, *peers]))[:10]
 
                 cur.execute(
                     "UPDATE genes SET epigenetics = ? WHERE gene_id = ?",

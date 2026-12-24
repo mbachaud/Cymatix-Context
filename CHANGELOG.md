@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **One damaged document no longer fails the whole answer.** When a stored
+  document's metadata could not be read, `/context` and proxied chats that
+  retrieved it answered with a server error and left the store's write
+  transaction open. Its metadata is now left as it is, with a warning in the log.
+- **The same use leaves the same links.** A document keeps up to ten links to
+  documents it was found together with. Which ten depended on chance, so a new
+  link could push out an old one. Existing links now stay, and new ones are
+  added in ranked order while there is room. Links between documents that share
+  entities now break ties by id.
 - **Security fix: evidence packets and refresh plans could cross parties.**
   `POST /context/packet`, `POST /context/refresh-plan` and `POST /context` with
   `response_mode: "packet"` never told the search which party was asking, so
