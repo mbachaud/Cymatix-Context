@@ -586,7 +586,8 @@ Handler:
 [`cymatix_context/server/routes_ingest.py:134-148`](../../cymatix_context/server/routes_ingest.py#L134).
 No request body. Distills the session buffer into consolidated
 knowledge documents, extracting only new facts, decisions, and
-discoveries. Returns `{"facts_extracted": int, "gene_ids":
+discoveries. Each party's exchanges are distilled separately and the facts
+belong to that party. Returns `{"facts_extracted": int, "gene_ids":
 list[str]}`. On error returns 500 with `{"error": ..., "facts_extracted":
 0, "gene_ids": []}`.
 

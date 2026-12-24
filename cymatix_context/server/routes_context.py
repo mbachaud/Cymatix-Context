@@ -159,14 +159,14 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
             return StreamingResponse(
                 _stream_and_tee(
                     body, config, cymatix, user_query, background_tasks,
-                    allow_learn=_allow_learn,
+                    allow_learn=_allow_learn, party_id=_proxy_party,
                 ),
                 media_type="text/event-stream",
             )
         else:
             return await _forward_and_replicate(
                 body, config, cymatix, user_query, background_tasks,
-                allow_learn=_allow_learn,
+                allow_learn=_allow_learn, party_id=_proxy_party,
             )
 
     # -- Context endpoint (Continue HTTP context provider format) -------

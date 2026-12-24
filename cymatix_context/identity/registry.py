@@ -188,6 +188,17 @@ class Registry:
             model_id=model_id,
         )
 
+    def ensure_party(self, party_id: str) -> None:
+        """Create the party row on first use (trust-on-first-use). Idempotent."""
+        with self._wlock():
+            self.genome.conn.execute(
+                "INSERT OR IGNORE INTO parties "
+                "(party_id, display_name, trust_domain, created_at, metadata) "
+                "VALUES (?, ?, 'local', ?, NULL)",
+                (party_id, party_id, time.time()),
+            )
+            self.genome.conn.commit()
+
     def local_org(
         self,
         org_handle: str,
