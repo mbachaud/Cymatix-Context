@@ -279,7 +279,7 @@ Names below are **verbatim** — they are the query contract.
   `full` adds the raw text, for local debugging only. The HMAC key is
   `<trace dir>/.trace_key`, created on first use.
 - **Who can read it:** on Linux and macOS only the account that runs the
-  server (after 0.14.2; in 0.14.2 and earlier the files got the system's
+  server (from 0.15.0; in 0.14.2 and earlier the files got the system's
   default permissions). Files of earlier versions are changed before the next
   record is written. A trace folder that already exists keeps its permissions.
 - **Cost:** since 0.11.3 the per-request trace work at 947k is 0.19 ms at p50

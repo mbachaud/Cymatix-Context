@@ -33,6 +33,11 @@
 - A query that matches no document on any tier returns
   `miss { reason: "no_promoter_match" }` with empty evidence on every packet
   surface (it was an HTTP 500 before 0.10.0, [#462](https://github.com/mbachaud/Cymatix-Context/issues/462)).
+- **To answer a question, use `/context`.** A packet item holds a 280-character
+  excerpt unless `[budget] full_text_delivery` is on: it tells an agent which
+  sources to open. In a [small test](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-12-24-packet-shape-answer-test.md)
+  Claude Sonnet answered 20 of 32 questions correctly from `/context` and 6
+  from `/context/packet`.
 - `POST /context` with `response_mode: "packet"` is a **subset shortcut**, not
   an alias for `/context/packet`. It honors `query`, `task_type`, `max_genes`,
   `party_id`, `clean`, and `read_only`, and returns the raw packet dump (a single object,
