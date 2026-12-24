@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from cymatix_context.config import IngestionConfig, SyncConfig
-from cymatix_context.identity.ownership import Owner, file_parents_with_their_chunks
+from cymatix_context.identity.ownership import Owner, copy_id, file_parents_with_their_chunks
 from cymatix_context.identity.registry import Registry
 from cymatix_context.knowledge_store import KnowledgeStore
 from cymatix_context.sync.worker import SyncWorker
@@ -91,7 +91,7 @@ def test_second_party_does_not_take_the_first_partys_document(client, manager):
 
     second = _ingest(client, "/bob/ledger.md", party_id="bob")
 
-    assert first == _PLAIN != second
+    assert (first, second) == (copy_id(_DOC, "alice"), copy_id(_DOC, "bob"))
     assert _rows(manager) == {first: ("alice", "/alice/ledger.md"), second: ("bob", "/bob/ledger.md")}
     assert _finds(client, "bob")
     assert _finds(client, "alice")
@@ -104,7 +104,6 @@ def test_reingesting_keeps_each_partys_one_copy(client, manager):
         assert _ingest(client, f"/{p}/ledger.md", party_id=p) == ids[p]
     assert len(_rows(manager)) == 2
 
-    # Bob keeps his copy even once the plain id is free again.
     manager.genome.delete_gene(ids["alice"])
     assert _ingest(client, "/bob/ledger.md", party_id="bob") == ids["bob"]
     assert _rows(manager) == {ids["bob"]: ("bob", "/bob/ledger.md")}
@@ -115,6 +114,95 @@ def test_the_owner_keeps_who_and_when(client, manager):
     _ingest(client, "/bob/ledger.md", party_id="bob", participant_handle="bo")
     found = Registry(manager.genome).get_attributions_for_genes([gene_id])[gene_id]
     assert (found["party_id"], found["handle"]) == ("alice", "al")
+
+
+# ── ids say nothing about other parties ─────────────────────────────
+
+def _own_plain_rows(manager, party_id):
+    """Put ``party_id``'s documents under plain ids, as earlier versions stored them."""
+    manager.ingest(_FILE, "text", {"path": "README.md"})
+    manager.ingest(_DOC, "text", {"path": "/alice/ledger.md"})
+    registry = Registry(manager.genome)
+    registry.ensure_party(party_id)
+    for gene_id in _rows(manager):
+        registry.attribute_gene(gene_id, party_id=party_id)
+    return _rows(manager)
+
+
+@pytest.mark.parametrize("text", [_DOC, _FILE], ids=["one-chunk", "chunked"])
+def test_the_returned_ids_do_not_depend_on_what_another_party_stored(text):
+    def bobs_ids(alice_first):
+        with make_client(make_cymatix_config(ingestion=IngestionConfig(backend="ollama"))) as c:
+            if alice_first:
+                _post(c, text, "README.md", party_id="alice")
+            ids = _post(c, text, "README.md", party_id="bob")["gene_ids"]
+            return ids, {g for g, (owner, _) in _rows(c.app.state.cymatix).items() if owner == "bob"}
+
+    assert bobs_ids(True) == bobs_ids(False)
+
+
+def test_an_unowned_ingest_gets_the_same_id_whatever_a_party_stored(client):
+    _ingest(client, "/alice/ledger.md", party_id="alice")
+    assert _ingest(client, "/repo/ledger.md", local_federation=False) == _PLAIN
+
+
+def test_a_party_keeps_the_plain_ids_it_already_owns(client, manager):
+    before = _own_plain_rows(manager, "alice")
+    assert _PLAIN in before
+    assert _ingest(client, "/alice/ledger.md", party_id="alice") == _PLAIN
+    _post(client, _FILE, "README.md", party_id="alice")
+    assert _rows(manager) == before
+
+    assert _ingest(client, "/bob/ledger.md", party_id="bob") == copy_id(_DOC, "bob")
+    assert _rows(manager)[_PLAIN] == ("alice", "/alice/ledger.md")
+
+
+def test_a_saved_exchange_and_the_same_text_ingested_are_one_document(client, manager):
+    from tests.conftest import make_gene
+    exchange = make_gene(_DOC)
+    manager._record_owner(exchange, "alice")
+    manager.genome.upsert_doc(exchange)
+    assert _ingest(client, "/alice/ledger.md", party_id="alice") == exchange.gene_id
+    assert len(_rows(manager)) == 1
+
+
+# ── callers whose identity cannot be resolved ───────────────────────
+
+@pytest.mark.parametrize("identity", [
+    {"participant_id": "no-such-participant"},
+    {"participant_id": ["no-such-participant"]},
+    {"participant_id": "no-such-participant", "local_federation": False},
+    {"participant_handle": "al", "local_federation": False},
+    {"agent_handle": "claude", "local_federation": False},
+    {"agent_id": "no-such-agent", "local_federation": False},
+    {"party_id": "  ", "local_federation": False},
+], ids=str)
+def test_a_named_identity_without_a_party_is_refused(client, manager, identity):
+    resp = client.post("/ingest", json={"content": _DOC, **identity})
+    assert resp.status_code == 400
+    assert "party_id" in resp.json()["error"]
+    assert _rows(manager) == {}
+
+
+def test_an_unknown_participant_of_a_named_org_files_under_the_org(client, manager):
+    gene_id = _ingest(client, "/a.md", participant_id="no-such-participant", org_id="acme")
+    assert _rows(manager) == {gene_id: ("org:acme", "/a.md")}
+
+
+def test_a_known_participant_files_under_its_party_not_the_org(client, manager):
+    pid = client.post("/sessions/register", json={"party_id": "alice", "handle": "alice"}).json()["participant_id"]
+    gene_id = _ingest(client, "/a.md", participant_id=pid, org_id="acme")
+    assert _rows(manager) == {gene_id: ("alice", "/a.md")}
+
+
+@pytest.mark.parametrize("extra", [{}, {"participant_handle": "al"}], ids=["anonymous", "handle"])
+def test_a_failed_registration_still_files_under_the_callers_party(client, manager, monkeypatch, extra):
+    def _fail(*_a, **_k):
+        raise RuntimeError("registry down")
+
+    monkeypatch.setattr(client.app.state.registry, "local_participant", _fail)
+    gene_id = _ingest(client, "/a.md", **extra)
+    assert _rows(manager) == {gene_id: ("testhost", "/a.md")}
 
 
 # ── text nobody owns ────────────────────────────────────────────────
@@ -174,10 +262,11 @@ def test_a_caller_that_cannot_read_unowned_documents_gets_a_copy(manager):
 # ── ingest that names no party ──────────────────────────────────────
 
 def test_ingest_without_a_party_leaves_an_owned_document_alone(client, manager):
-    _ingest(client, "/alice/ledger.md", party_id="alice")
+    alice = _ingest(client, "/alice/ledger.md", party_id="alice")
     for _ in range(2):
         (gene_id,) = manager.ingest(_DOC, "text", {"path": "/repo/ledger.md"})
-    assert _rows(manager) == {_PLAIN: ("alice", "/alice/ledger.md"), gene_id: (None, "/repo/ledger.md")}
+    assert gene_id == _PLAIN
+    assert _rows(manager) == {alice: ("alice", "/alice/ledger.md"), _PLAIN: (None, "/repo/ledger.md")}
     assert _finds(client, "alice")
     assert _finds(client, "bob")
 

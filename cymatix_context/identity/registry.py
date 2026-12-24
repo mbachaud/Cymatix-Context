@@ -194,7 +194,7 @@ class Registry:
         row = self.genome.conn.execute(
             "SELECT party_id FROM participants WHERE participant_id = ?", (participant_id,)).fetchone()
         if row is None:
-            log.warning("unknown participant_id=%s: its documents are stored unowned", participant_id)
+            log.warning("unknown participant_id=%s", participant_id)
             return None
         return row["party_id"]
 

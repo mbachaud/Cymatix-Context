@@ -1,9 +1,12 @@
 """Which row an ingested document goes to, and who owns it.
 
-A document's id is the hash of its text, so one text is one row, and a row has
-at most one owner. Ingesting must not change what another party can find, so a
-text that somebody else owns is stored again for the caller, under an id made
-from the party and the text. Everything else keeps the plain id.
+A row has at most one owner, and ingesting must not change what another party
+can find, so each party has its own row for a text, under an id made from the
+party and the text. A text nobody owns has the hash of the text as its id.
+Earlier versions gave that plain id to the first party too; it keeps those rows.
+
+The id goes back to the caller, so it must not depend on what other parties
+stored.
 
 The functions here run inside the caller's write transaction and never commit.
 """
@@ -87,7 +90,10 @@ def place(
         gene.gene_id = mine
     else:
         held = _stored(conn, gene.gene_id)
-        if held is not None and held[0] != party:
+        if held is None:
+            if party is not None:
+                gene.gene_id = mine
+        elif held[0] != party:
             _, tier, source, codons = held
             # An archived document is one no search returns.
             readable = held[0] is None and tier < int(ChromatinState.HETEROCHROMATIN) and owner.reads_unowned

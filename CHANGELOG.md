@@ -71,6 +71,13 @@
   and the HTTP routes never set the field behind this (`supersedes`), so only
   stores filled through the Python API (`upsert_doc`, `import_genome`) could be
   affected.
+- **Security fix: a "superseded" miss could name a file outside the request's
+  scope.** A security plugin can limit a request to some documents. The same
+  lookup ignored that limit, so `POST /context` could put the source path of a
+  document outside it in `refresh_targets`. It now names only a newer document
+  inside the scope, and one outside it no longer masks one inside. Requests
+  without a scope are unchanged. The Rust engine has no scopes. As above, only
+  stores filled through the Python API could be affected.
 - **Security fix: linked documents could cross parties.** A search for one
   party skips documents another party owns, but documents added afterwards
   because a hit links to them were not checked. A shared or unowned document
@@ -111,6 +118,12 @@
   saved by earlier versions stay unowned and visible to every party, and so do
   those saved through the Python API or `cymatix query --learn`, which name no
   party.
+- **Fixed: a query that found nothing reported the previous query's scores.**
+  When a query had no usable terms ("the and of") or matched no document, the
+  `miss` block of `/context` could show `top_score` and `ratio` from an earlier
+  question answered on the same server thread. Both are now 0. The answer text
+  and the documents found do not change. A sharded store whose search fails no
+  longer keeps old scores either.
 - **Security fix: ingesting a text no longer changes who owns it.** The same text was
   stored once, for whoever ingested it last. Two parties that ingest the same
   text now each keep their own copy, with their own path. A text nobody owns
@@ -118,8 +131,10 @@
   first 1,024 characters, was stored without an owner, so every party could find
   it. It now has the same owner as the file's chunks; stores written before this
   are updated when opened.
-  **What changes for you:** the second party's copy has an id that is not the
-  plain hash of the text. `attributed` in the `/ingest` response can be lower
+  **What changes for you:** a document a party owns has an id made from the party
+  and the text, not the plain hash of the text, so a party's ids do not depend on
+  what other parties stored. Documents a party already owns keep their ids.
+  `attributed` in the `/ingest` response can be lower
   than `count`: it leaves out texts that were already stored without an owner,
   so ingesting a document no longer claims it. Folder sync, `cymatix ingest` and
   the Python API name no party; for a text a party owns they now store an
@@ -127,6 +142,17 @@
   this version, ingest it again to have your own copy. `/ingest` now fails with
   422 if the owner cannot be recorded, instead of storing the text without one.
   In a store where no document has an owner, ids and contents are unchanged.
+- **Security fix: `/ingest` no longer stores a document for everyone when it
+  cannot tell who you are.** A request that named an unknown `participant_id`
+  and no party was stored without an owner, so every party could find it. So was
+  one with `local_federation: false` that named only a handle or an agent, and
+  one from a verified caller without a party. If the request has an `org_id`, the
+  documents now belong to `org:{org_id}`; otherwise the answer is a 400 and
+  nothing is stored. When the server fails to register the user or agent, the
+  documents still belong to the caller's party. A request that names nobody and
+  sends `local_federation: false` still stores unowned documents.
+  **What changes for you:** a client that keeps a `participant_id` from before a
+  store was replaced must register again before it can ingest.
 - **Added, in development: `cymatix-rs`, the Rust server.** `cymatix-rs serve`
   answers questions from an existing store like the Python server: the same
   documents, order and text on all 7,039 board questions
@@ -160,9 +186,6 @@
   said deleting `~/.cymatix` loses no documents, but the default vault export
   is `~/.cymatix/vault`.
 - **Fixed: store sizes in the launcher left out the `.tagidx` index.**
-- **Fixed: a `/context` question that matched nothing reported the scores of the
-  question before it.** Only `top_score` and `ratio` in the `miss` block were
-  wrong; the answer was a miss either way.
 - **Security: checking whether a source changed no longer contacts other hosts
   on Windows.** A stored source such as `\\host\share\file` made the server
   connect to that host, which offers it the Windows login. Such a source now
