@@ -377,8 +377,6 @@ def test_health_answers_while_many_requests_wait_for_the_lock(app):
     assert took < MAX_LAG_S, f"/health took {took:.2f}s behind waiting requests"
 
 
-# /admin/compact also runs off the loop; it is not listed because it answers 500
-# for a reason of its own (it passes compact_genome() arguments that are gone).
 ROUTES_THAT_TAKE_THE_LOCK = [
     ("GET", "/stats", None),
     ("GET", "/admin/genome", None),
@@ -386,6 +384,7 @@ ROUTES_THAT_TAKE_THE_LOCK = [
     ("POST", "/admin/refresh", None),
     ("POST", "/admin/reload", None),
     ("POST", "/admin/checkpoint", None),
+    ("POST", "/admin/compact", None),
     ("POST", "/admin/compact-pki", None),
     ("POST", "/admin/kv-backfill", None),
     ("POST", "/admin/vacuum", None),

@@ -22,9 +22,10 @@ shared connection — the same rule ``identity/registry.py`` follows.
 from __future__ import annotations
 
 import contextlib
-import time
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from .. import clock
 
 _DDL = (
     "CREATE TABLE IF NOT EXISTS sync_tracked ("
@@ -126,7 +127,7 @@ class SyncTracker:
             "ON CONFLICT(path) DO UPDATE SET root = excluded.root, "
             "sha256 = excluded.sha256, mtime = excluded.mtime, "
             "size = excluded.size, synced_at = excluded.synced_at",
-            (path, root, sha256, mtime, size, time.time()),
+            (path, root, sha256, mtime, size, clock.now()),
         )
 
     def invalidate(self, path: str) -> None:
@@ -173,7 +174,7 @@ class SyncTracker:
 
     def claim(self, holder: str, stale_after_s: float) -> Tuple[bool, Optional[str]]:
         """Take or renew the sync lease. Returns (ok, current holder)."""
-        now = time.time()
+        now = clock.now()
         with self._wlock():
             row = self.genome.conn.execute(
                 "SELECT holder, heartbeat_at FROM sync_lock WHERE id = 1").fetchone()

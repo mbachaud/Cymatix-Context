@@ -19,6 +19,7 @@ import threading
 import time
 from typing import Optional
 
+from .. import clock
 from ..schemas import ChromatinState
 from . import provenance
 
@@ -1238,7 +1239,7 @@ def ensure_registry_schema(
         "INSERT OR IGNORE INTO orgs "
         "(org_id, display_name, trust_domain, created_at) "
         "VALUES ('local', 'Local Org (default)', 'local', ?)",
-        (time.time(),),
+        (clock.now(),),
     )
 
     cur.execute("""

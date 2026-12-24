@@ -80,7 +80,7 @@
 | `POST /consolidate` | Distills the active session buffer into consolidated documents, each party's exchanges separately and filed under that party. **No request body** — any body is ignored by design; it is an aggregate-over-the-buffer operation, not a per-document rewrite. Returns `{ facts_extracted, gene_ids }` |
 | `POST /admin/refresh` | Reopen the store connection so external changes become visible, and invalidate the retrieval-layer caches. Returns `{"refreshed": true, "genes": <count>}` |
 | `POST /admin/vacuum` | SQLite `VACUUM`. Blocks all writers — maintenance windows only |
-| `POST /admin/compact` | Run the density gate over OPEN documents and demote low-signal ones |
+| `POST /admin/compact` | Run the density gate over OPEN documents and demote low-signal ones; `?dry_run=true` only counts. In 0.15.0 and some earlier versions every call answers 500 |
 | `POST /admin/checkpoint` | WAL checkpoint |
 | `POST /admin/swap-db` | Hot-swap the `.db` file without a restart. Constrained by `[server] swap_db_roots` when that list is non-empty |
 | `POST /admin/reload` / `POST /admin/shutdown` | Reload config / stop the process |

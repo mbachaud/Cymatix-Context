@@ -772,14 +772,9 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
     @app.post("/admin/compact", dependencies=_admin_auth)
     @store_route
-    def admin_compact(dry_run: bool = False, density_threshold: float = 0.3, access_threshold: int = 5):
-        """Run compaction sweep."""
-        result = cymatix.genome.compact_genome(
-            density_threshold=density_threshold,
-            access_threshold=access_threshold,
-            dry_run=dry_run,
-        )
-        return result
+    def admin_compact(dry_run: bool = False):
+        """Run the density gate over the open documents (``dry_run``: only count)."""
+        return cymatix.genome.compact_genome(dry_run=dry_run)
 
     @app.post("/admin/compact-pki", dependencies=_admin_auth)
     @store_route

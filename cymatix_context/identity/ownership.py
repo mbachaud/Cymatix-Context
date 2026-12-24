@@ -14,7 +14,6 @@ The functions here run inside the caller's write transaction and never commit.
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -123,7 +122,7 @@ def _set_owner(conn: Any, gene_id: str, owner: Owner) -> None:
         "ON CONFLICT(gene_id) DO UPDATE SET party_id = excluded.party_id, org_id = excluded.org_id, "
         "authored_at = excluded.authored_at, participant_id = NULL, agent_id = NULL, authored_tz = NULL "
         "WHERE party_id != excluded.party_id",
-        (gene_id, owner.party_id, time.time(), owner.org_id, owner.party_id),
+        (gene_id, owner.party_id, clock.now(), owner.org_id, owner.party_id),
     )
 
 
