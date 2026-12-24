@@ -120,6 +120,16 @@ def _init_db_once(conn: sqlite3.Connection) -> bool:
     except Exception:
         log.warning("Session registry schema init failed", exc_info=True)
 
+    from ..identity.ownership import file_parents_with_their_chunks
+    try:
+        filed = file_parents_with_their_chunks(cur)
+        if filed:
+            log.info("gave %d parent documents the owner of their chunks", filed)
+    except Exception as exc:
+        if isinstance(exc, sqlite3.OperationalError) and _is_lock_error(exc):
+            raise  # init_db retries
+        log.warning("parent documents were not given their owners", exc_info=True)
+
     conn.commit()
     return fts_available
 
