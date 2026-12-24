@@ -8,7 +8,9 @@
   at `[trace] level = "full"` also questions and texts. The Python and the Rust
   server now make them readable by their owner only, and do the same with the
   files that are already there, before the next record is written. A trace
-  folder that already exists keeps its permissions. If another account reads
+  folder that already exists keeps its permissions; in one that others can
+  write to, the server does not follow links and does not write to a trace file
+  that belongs to another account. If another account reads
   your traces, for example a log collector, give it a copy with
   `cymatix trace export`. Windows is unchanged.
 - **A lane can run another server program (experimental).** `[[lanes]] program =

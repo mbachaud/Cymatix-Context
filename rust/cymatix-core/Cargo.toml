@@ -26,6 +26,9 @@ sha1 = "0.10"
 sha2 = "0.10"
 toml = { version = "1", features = ["preserve_order"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
 [dev-dependencies]
 flate2 = "1"
 rusqlite = { workspace = true, features = ["limits"] }

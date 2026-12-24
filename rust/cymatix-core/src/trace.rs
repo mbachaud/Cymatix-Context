@@ -551,23 +551,49 @@ fn owner_only() -> OpenOptions {
     options
 }
 
+/// Opens a file only its owner may read. On Unix it takes other accounts'
+/// access away, and refuses what somebody who may write to the folder could
+/// have planted there: a link, or a file of their own.
+#[cfg(unix)]
+fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    use rustix::fs::OFlags;
+
+    // Without NONBLOCK, opening a pipe would wait for its other end.
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = options.custom_flags(flags.bits() as i32).open(path)?;
+    let found = file.metadata()?;
+    if !found.is_file() {
+        return Err(io::Error::other("it is not a regular file"));
+    }
+    // An administrator may well run the server on somebody's folder.
+    let account = rustix::process::geteuid();
+    if !account.is_root() && account.as_raw() != found.uid() {
+        return Err(io::Error::other("it belongs to another account"));
+    }
+    if found.mode() & 0o077 != 0 {
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    options.open(path)
+}
+
 /// Takes other accounts' access to files that earlier versions wrote.
 #[cfg(unix)]
 fn close_old_files(folder: &Path) {
-    use std::os::unix::fs::PermissionsExt;
+    let live = folder.join(FILE);
     for path in files_newest_first(folder) {
-        let close = || {
-            let file = fs::metadata(&path)?;
-            if file.is_file() && file.permissions().mode() & 0o077 != 0 {
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-            }
-            io::Result::Ok(())
-        };
-        match close() {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                log::warn!("other accounts may be able to read {}: {e}", path.display())
-            }
-            _ => {}
+        // The one that is written to is checked at every write.
+        if path == live {
+            continue;
+        }
+        if let Err(e) = open_private(&path, owner_only().read(true)) {
+            log::warn!("other accounts may be able to read {}: {e}", path.display());
         }
     }
 }
@@ -642,7 +668,7 @@ impl Journal {
         if fs::metadata(&path).is_ok_and(|m| m.len() >= self.rotate_bytes) {
             fs::rename(&path, self.name_for_old())?;
         }
-        let mut file = owner_only().append(true).create(true).open(&path)?;
+        let mut file = open_private(&path, owner_only().append(true).create(true))?;
         file.write_all(format!("{line}\n").as_bytes())?;
         if self.has_chain {
             self.last = Some(hex(&Sha256::digest(line)));
@@ -835,6 +861,23 @@ mod tests {
             // folder that was there.
             assert_eq!(files.map(|file| mode(&file)), [0o600, 0o600, 0o644]);
             assert_eq!(mode(&folder), 0o755);
+            fs::remove_dir_all(folder).unwrap();
+        }
+
+        /// Others may be able to write to the folder `[trace] path` names.
+        #[test]
+        fn a_planted_link_is_not_followed() {
+            let folder = open_folder("link");
+            let mine = folder.join("mine.txt");
+            fs::write(&mine, "keep\n").unwrap();
+            fs::set_permissions(&mine, fs::Permissions::from_mode(0o644)).unwrap();
+            for name in ["packets.jsonl", "packets-20261001T000000.jsonl"] {
+                std::os::unix::fs::symlink(&mine, folder.join(name)).unwrap();
+            }
+            let mut journal = journal(&folder, 1 << 20);
+            assert!(journal.write(object(json!({}))).is_err());
+            assert_eq!(fs::read_to_string(&mine).unwrap(), "keep\n");
+            assert_eq!(mode(&mine), 0o644);
             fs::remove_dir_all(folder).unwrap();
         }
     }

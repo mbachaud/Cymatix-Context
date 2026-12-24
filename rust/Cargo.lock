@@ -471,6 +471,7 @@ dependencies = [
  "regex",
  "rusqlite",
  "rustc-hash 2.1.5",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "sha1",

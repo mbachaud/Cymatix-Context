@@ -281,6 +281,32 @@ def test_traces_of_earlier_versions_become_private(tmp_path, open_umask):
     assert _mode(tmp_path) == 0o755
 
 
+@posix_only
+def test_a_planted_link_is_not_followed(tmp_path, open_umask):
+    """Others may be able to write to the folder ``[trace] path`` names."""
+    folder, mine = tmp_path / "shared", tmp_path / "mine.txt"
+    folder.mkdir()
+    mine.write_text("keep\n", encoding="utf-8")
+    for name in ("packets.jsonl", "packets-20261001T000000.jsonl"):
+        (folder / name).symlink_to(mine)
+    w = tr.TraceWriter(folder, hash_chain=False, rotate_bytes=10_000_000)
+    w.submit({"packet_id": "p"})
+    w.close()
+    assert mine.read_text(encoding="utf-8") == "keep\n"
+    assert _mode(mine) == 0o644
+
+
+@posix_only
+def test_another_accounts_journal_is_not_written(tmp_path, monkeypatch):
+    journal = tmp_path / "packets.jsonl"
+    journal.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(tr.os, "geteuid", lambda: os.getuid() + 1)
+    w = tr.TraceWriter(tmp_path, hash_chain=False, rotate_bytes=10_000_000)
+    w.submit({"packet_id": "p"})
+    w.close()
+    assert journal.read_text(encoding="utf-8") == "{}\n"
+
+
 def test_writer_failure_never_raises(tmp_path, caplog):
     blocker = tmp_path / "afile"
     blocker.write_text("x")

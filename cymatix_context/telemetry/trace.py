@@ -39,6 +39,7 @@ import queue
 import random
 import re
 import secrets
+import stat
 import threading
 import time
 from pathlib import Path
@@ -167,19 +168,36 @@ def _make_folder(folder: Path) -> None:
     folder.mkdir(mode=0o700 if os.name == "posix" else 0o777, exist_ok=True)
 
 
-def _owner_only(path: str, flags: int) -> int:
-    """An ``opener`` that makes a new file readable by its owner alone."""
-    return os.open(path, flags, 0o600)
+def _open_private(path: str, flags: int) -> int:
+    """An ``opener`` for a file only its owner may read. On POSIX it takes
+    other accounts' access away, and refuses what somebody who may write to the
+    folder could have planted there: a link, or a file of their own."""
+    if os.name != "posix":
+        return os.open(path, flags)
+    # Without O_NONBLOCK, opening a pipe would wait for its other end.
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode):
+            raise OSError(f"{path} is not a regular file")
+        # An administrator may well run the server on somebody's folder.
+        if os.geteuid() not in (0, found.st_uid):
+            raise PermissionError(f"{path} belongs to another account")
+        if found.st_mode & 0o077:
+            os.fchmod(fd, 0o600)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _close_old_files(folder: Path) -> None:
     """Take other accounts' access to files that earlier versions wrote."""
     if os.name != "posix":
         return
-    for path in [folder / PACKETS_FILE, *folder.glob("packets-*.jsonl")]:
+    for path in folder.glob("packets-*.jsonl"):
         try:
-            if path.is_file() and path.stat().st_mode & 0o077:
-                path.chmod(0o600)
+            os.close(_open_private(str(path), os.O_RDONLY))
         except OSError:
             log.warning("other accounts may be able to read %s", path, exc_info=True)
 
@@ -424,7 +442,7 @@ class TraceWriter:
                     break
                 n += 1
             os.replace(path, dest)
-        with open(path, "a", encoding="utf-8", opener=_owner_only) as fh:
+        with open(path, "a", encoding="utf-8", opener=_open_private) as fh:
             fh.write(line + "\n")
         if self._chain:
             self._prev = _line_hash(line)
