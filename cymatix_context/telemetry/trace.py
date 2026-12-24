@@ -203,7 +203,8 @@ def _close_old_files(folder: Path) -> None:
     """Take other accounts' access to files that earlier versions wrote."""
     if os.name != "posix":
         return
-    for path in folder.glob("packets-*.jsonl"):
+    # The current one too: if it is full, it is renamed before it is written to.
+    for path in [*folder.glob(PACKETS_FILE), *folder.glob("packets-*.jsonl")]:
         try:
             os.close(_open_private(str(path), os.O_RDONLY))
         except OSError:
