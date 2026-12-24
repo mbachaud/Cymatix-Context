@@ -153,16 +153,23 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
 
     @app.get("/genes/{gene_id}")
     @store_route
-    def gene_get_endpoint(gene_id: str, request: Request):
-        """Fetch a single document by ID."""
+    def gene_get_endpoint(gene_id: str, request: Request, party_id: Optional[str] = None):
+        """Fetch a single document by ID.
+
+        ``party_id`` resolves as on ``/context``. Another party's document is
+        a 404, the same as one that does not exist.
+        """
         query_scope = getattr(request.state, "query_scope", None)
+        party = _request_party_id(
+            getattr(request.state, "principal", None), {"party_id": party_id}, config,
+        )
         try:
             try:
-                gene = cymatix.genome.get_doc(gene_id, query_scope=query_scope)
+                gene = cymatix.genome.get_doc(gene_id, query_scope=query_scope, party_id=party)
             except TypeError:
                 if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
                     raise
-                gene = cymatix.genome.get_doc(gene_id)
+                gene = cymatix.genome.get_doc(gene_id, party_id=party)
         except Exception as exc:
             log.warning("/genes/%s failed: %s", gene_id, exc, exc_info=True)
             return JSONResponse(

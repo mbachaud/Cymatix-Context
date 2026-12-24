@@ -1,0 +1,265 @@
+//! An existing store, opened read-only.
+//!
+//! Every request takes one [`Reader`]. It holds one read transaction, so all
+//! its queries see the same state, even while the Python server writes.
+
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use indexmap::IndexMap;
+use rusqlite::{Connection, OpenFlags};
+
+use crate::config::Config;
+use crate::document::Document;
+use crate::sidecars::{self, SidecarState};
+use crate::SQLITE_VARIABLE_LIMIT;
+
+#[derive(Debug)]
+pub enum StoreError {
+    /// The file is missing, or is not a Cymatix store.
+    Open {
+        path: PathBuf,
+        reason: String,
+    },
+    Sqlite(rusqlite::Error),
+    /// A search kernel or a sidecar failed.
+    Kernel(String),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Open { path, reason } => {
+                write!(f, "cannot open the store {}: {reason}", path.display())
+            }
+            Self::Sqlite(e) => write!(f, "store query failed: {e}"),
+            Self::Kernel(e) => write!(f, "search failed: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Sqlite(e)
+    }
+}
+
+/// What this store has. One written by an older version lacks some tables and
+/// columns; Python adds them when it opens the store, empty.
+#[derive(Debug, Default)]
+pub struct Features {
+    tables: HashSet<String>,
+    gene_columns: HashSet<String>,
+}
+
+impl Features {
+    pub fn has_table(&self, name: &str) -> bool {
+        self.tables.contains(name)
+    }
+
+    pub fn has_gene_column(&self, name: &str) -> bool {
+        self.gene_columns.contains(name)
+    }
+
+    fn read(conn: &Connection) -> rusqlite::Result<Self> {
+        let names = |sql: &str| -> rusqlite::Result<HashSet<String>> {
+            conn.prepare_cached(sql)?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        };
+        Ok(Self {
+            tables: names("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")?,
+            gene_columns: names("SELECT name FROM pragma_table_info('genes')")?,
+        })
+    }
+}
+
+impl From<String> for StoreError {
+    fn from(e: String) -> Self {
+        Self::Kernel(e)
+    }
+}
+
+struct Pooled {
+    conn: Connection,
+    /// The document count, and the `data_version` it was counted at. That
+    /// number changes when another connection commits.
+    count: Cell<Option<(i64, i64)>>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    cache_size: i64,
+    mmap_size: i64,
+    idle: Mutex<Vec<Pooled>>,
+    sidecars: Arc<SidecarState>,
+}
+
+impl Store {
+    pub fn open(path: &Path, config: &Config) -> Result<Self, StoreError> {
+        let failed = |reason: String| StoreError::Open {
+            path: path.to_path_buf(),
+            reason,
+        };
+        if !path.is_file() {
+            return Err(failed("no such file".into()));
+        }
+        let store = Self {
+            path: path.to_path_buf(),
+            cache_size: config.sqlite_memory.cache_size,
+            mmap_size: config.sqlite_memory.mmap_size,
+            idle: Mutex::default(),
+            sidecars: Arc::default(),
+        };
+        let reader = store.reader().map_err(|e| failed(e.to_string()))?;
+        if !reader.features.has_table("genes") {
+            return Err(failed("it has no genes table".into()));
+        }
+        sidecars::prepare(&reader)?;
+        drop(reader);
+        Ok(store)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// A connection of its own for one request, with its transaction open.
+    pub fn reader(&self) -> Result<Reader<'_>, StoreError> {
+        let idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let pooled = match idle {
+            Some(pooled) => pooled,
+            None => Pooled {
+                conn: self.connect()?,
+                count: Cell::new(None),
+            },
+        };
+        pooled.conn.execute_batch("BEGIN")?;
+        // The first read fixes the state this transaction sees.
+        let features = Features::read(&pooled.conn)?;
+        Ok(Reader {
+            store: self,
+            pooled: Some(pooled),
+            features,
+        })
+    }
+
+    /// As `_open_reader_conn`.
+    fn connect(&self) -> rusqlite::Result<Connection> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&self.path, flags)?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        conn.pragma_update(None, "cache_size", self.cache_size)?;
+        conn.pragma_update(None, "mmap_size", self.mmap_size)?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.set_prepared_statement_cache_capacity(64);
+        Ok(conn)
+    }
+}
+
+pub struct Reader<'s> {
+    store: &'s Store,
+    /// Always there until the drop hands it back.
+    pooled: Option<Pooled>,
+    features: Features,
+}
+
+impl Reader<'_> {
+    fn pooled(&self) -> &Pooled {
+        self.pooled.as_ref().expect("held until dropped")
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.pooled().conn
+    }
+
+    pub fn store_path(&self) -> &Path {
+        &self.store.path
+    }
+
+    pub(crate) fn sidecar_state(&self) -> &Arc<SidecarState> {
+        &self.store.sidecars
+    }
+
+    pub fn features(&self) -> &Features {
+        &self.features
+    }
+
+    /// How many documents the store holds. Counting takes about 25 ms per
+    /// million, so an unchanged store is counted once per connection.
+    pub fn corpus_size(&self) -> Result<i64, StoreError> {
+        let conn = self.connection();
+        let version = conn
+            .prepare_cached("PRAGMA data_version")?
+            .query_row([], |row| row.get(0))?;
+        if let Some((at, count)) = self.pooled().count.get() {
+            if at == version {
+                return Ok(count);
+            }
+        }
+        let count = conn
+            .prepare_cached("SELECT COUNT(*) FROM genes")?
+            .query_row([], |row| row.get(0))?;
+        self.pooled().count.set(Some((version, count)));
+        Ok(count)
+    }
+
+    /// The documents with these ids, in the order asked. An id that is not
+    /// there, or whose row cannot be read, is left out.
+    pub fn documents(
+        &self,
+        ids: &[String],
+        now: f64,
+    ) -> Result<IndexMap<String, Document>, StoreError> {
+        let mut found: IndexMap<String, Option<Document>> =
+            ids.iter().map(|id| (id.clone(), None)).collect();
+        for part in ids.chunks(SQLITE_VARIABLE_LIMIT) {
+            let sql = format!(
+                "SELECT * FROM genes WHERE gene_id IN ({})",
+                placeholders(part.len())
+            );
+            let mut statement = self.connection().prepare(&sql)?;
+            let mut rows = statement.query(rusqlite::params_from_iter(part))?;
+            while let Some(row) = rows.next()? {
+                if let Ok(document) = Document::from_row(row, now) {
+                    found.insert(document.gene_id.clone(), Some(document));
+                }
+            }
+        }
+        Ok(found
+            .into_iter()
+            .filter_map(|(id, document)| Some((id, document?)))
+            .collect())
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if let Some(pooled) = self.pooled.take() {
+            // A connection that cannot end its transaction is closed instead.
+            if pooled.conn.execute_batch("ROLLBACK").is_ok() {
+                self.store
+                    .idle
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(pooled);
+            }
+        }
+    }
+}
+
+/// `?,?,?` for an `IN (...)` list.
+pub(crate) fn placeholders(n: usize) -> String {
+    let mut marks = "?,".repeat(n);
+    marks.pop();
+    marks
+}

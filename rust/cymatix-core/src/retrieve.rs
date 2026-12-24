@@ -1,0 +1,335 @@
+//! Retrieval as a whole: search, boost, rank, and return the documents
+//! (`KnowledgeStore.query_docs`).
+
+use std::collections::{HashMap, HashSet};
+
+use indexmap::{IndexMap, IndexSet};
+use rusqlite::params_from_iter;
+use rusqlite::types::Value as Sql;
+use serde_json::json;
+
+use crate::boosts::{access_boosts, add_boosts, authority_boosts};
+use crate::config::Config;
+use crate::document::Document;
+use crate::dump::StageDump;
+use crate::pytext;
+use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
+use crate::store::{placeholders, Reader, StoreError};
+use crate::symbols;
+use crate::tiers::{party_scope, run_tiers, Contributions, PartyScope, QueryTerms};
+
+/// `eps_band_coverage` reads this many documents.
+const COVERAGE_DEPTH: usize = 60;
+/// A relation in `gene_relations`: a chunk refers to a symbol of another.
+const SYMBOL_REF: i64 = 101;
+
+pub struct RetrieveRequest<'a> {
+    /// The question itself. `/context/packet` passes `None`, and then nothing
+    /// is reranked.
+    pub query: Option<&'a str>,
+    pub domains: &'a [String],
+    pub entities: &'a [String],
+    /// Up to twice as many documents come back.
+    pub max_genes: usize,
+    pub party: Option<&'a str>,
+    /// Instead of the configured combinator.
+    pub combinator: Option<&'a str>,
+    /// Instead of the configured rerank switch.
+    pub rerank: Option<bool>,
+}
+
+#[derive(Default)]
+pub struct Retrieved {
+    /// In final order. Empty when nothing matched.
+    pub documents: Vec<Document>,
+    /// The final score of every document that could be ranked.
+    pub scores: IndexMap<String, f64>,
+    /// What each tier gave, for every document that was found.
+    pub contrib: Contributions,
+    /// The final order, before linked documents are added.
+    pub ranked: Vec<String>,
+}
+
+pub fn retrieve(
+    reader: &Reader<'_>,
+    request: &RetrieveRequest<'_>,
+    config: &Config,
+    now: f64,
+    mut dump: Option<&mut StageDump>,
+) -> Result<Retrieved, StoreError> {
+    let r = &config.retrieval;
+    let terms = QueryTerms::new(
+        request.query,
+        request.domains,
+        request.entities,
+        request.max_genes,
+        config,
+    );
+    let mut note = |stage: &str, value: serde_json::Value| {
+        if let Some(dump) = dump.as_deref_mut() {
+            dump.put(stage, value);
+        }
+    };
+    note("query_terms", json!(terms.tags));
+    if terms.tags.is_empty() {
+        return Ok(Retrieved::default());
+    }
+    note("fts_terms", json!(terms.text));
+    note("title_terms", json!(terms.title));
+
+    let party = party_scope(reader, request.party)?;
+    let Some(mut pool) = run_tiers(reader, &terms, config, &party, dump.as_deref_mut())? else {
+        return Ok(Retrieved::default());
+    };
+    let boosts = add_boosts(
+        reader,
+        &mut pool,
+        &terms,
+        &party,
+        config,
+        now,
+        dump.as_deref_mut(),
+    )?;
+
+    // Only the shortlist can be ranked, unless full text found nothing.
+    let shortlist = pool.shortlisted(&terms);
+    let eligible: Vec<String> = pool
+        .scores
+        .keys()
+        .filter(|id| shortlist.as_ref().is_none_or(|s| s.contains(*id)))
+        .cloned()
+        .collect();
+    let fused = pool.fused(&eligible)?;
+    let combinator = request.combinator.unwrap_or(&r.rerank_combinator);
+    let coverage = if combinator == "eps_band_coverage" {
+        Some(term_coverage(reader, &fused, &terms.tags)?)
+    } else {
+        None
+    };
+    let how = Combine {
+        combinator,
+        k: r.rrf_k as f64,
+        tier_weight: r.rerank_tier_weight,
+        band_delta: r.rerank_band_delta,
+        coverage: coverage.as_ref(),
+    };
+    let (mut scores, mut ranked) = combine(&fused, &boosts.total, &boosts.by_class, &how);
+    if let Some(dump) = dump.as_deref_mut() {
+        for (class, members) in &boosts.by_class {
+            let mut members: Vec<_> = members.iter().map(|(id, b)| (id.as_str(), *b)).collect();
+            members.sort_by_key(|(id, _)| *id);
+            dump.put_pairs(&format!("add.{class}"), members);
+        }
+        let shortlist = shortlist.as_ref().map(|s| {
+            let mut ids: Vec<_> = s.iter().collect();
+            ids.sort();
+            ids
+        });
+        dump.put("shortlist", json!(shortlist));
+        dump.put_scores("fused", fused.iter().map(|(id, s)| (id.as_str(), *s)));
+        dump.put_scores("combined", scores.iter().map(|(id, s)| (id.as_str(), *s)));
+    }
+
+    let limit = request.max_genes * 2;
+    if let (Some(query), true) = (request.query, request.rerank.unwrap_or(r.rerank_enabled)) {
+        // The rerank sees more documents than are returned, so it can bring
+        // one in from below the cut.
+        ranked.truncate(limit.max(r.rerank_depth as usize));
+        let depth = ranked.len().min(r.rerank_depth as usize);
+        rerank_head(reader, query, &mut ranked[..depth], &mut scores, now)?;
+    }
+    ranked.truncate(limit);
+    if let Some(dump) = dump.as_deref_mut() {
+        dump.put("ranked", json!(ranked));
+    }
+
+    let found = reader.documents(&ranked, now)?;
+    let mut documents: Vec<Document> = found.into_values().collect();
+    let linked = linked_documents(reader, &documents, &party, config, now)?;
+    documents.extend(linked);
+    documents.truncate(limit);
+
+    if let Some(shortlist) = shortlist {
+        // Boosts were only worked out for the shortlist. A linked document
+        // from the rest of the pool shows its own, too.
+        let mut late: Vec<String> = documents.iter().map(|d| d.gene_id.clone()).collect();
+        late.retain(|id| !shortlist.contains(id));
+        pool.copy_contributions(&late);
+        late.retain(|id| pool.contains(id));
+        add_late_boosts(reader, &mut pool.contrib, &late, &terms.tags, now)?;
+    }
+    if let Some(dump) = dump {
+        let ids: Vec<_> = documents.iter().map(|d| &d.gene_id).collect();
+        dump.put("retrieved", json!(ids));
+    }
+    Ok(Retrieved {
+        documents,
+        scores,
+        contrib: pool.contrib,
+        ranked,
+    })
+}
+
+/// Reorders `head` by coverage. A document that cannot be read keeps its
+/// place.
+fn rerank_head(
+    reader: &Reader<'_>,
+    query: &str,
+    head: &mut [String],
+    scores: &mut IndexMap<String, f64>,
+    now: f64,
+) -> Result<(), StoreError> {
+    let found = reader.documents(head, now)?;
+    let readable: Vec<&Document> = found.values().collect();
+    let places = (0..head.len()).filter(|i| found.contains_key(&head[*i]));
+    let places: Vec<usize> = places.collect();
+    for (place, id) in places.into_iter().zip(coverage_order(query, &readable)) {
+        head[place] = id;
+    }
+    permute_scores(scores, head);
+    Ok(())
+}
+
+/// How many of the terms each of the best documents contains
+/// (`_coverage_for`).
+fn term_coverage(
+    reader: &Reader<'_>,
+    fused: &[(String, f64)],
+    terms: &[String],
+) -> Result<HashMap<String, f64>, StoreError> {
+    let terms: HashSet<String> = terms
+        .iter()
+        .filter(|t| pytext::char_len(t) > 2)
+        .map(|t| pytext::lower(t))
+        .collect();
+    let mut best = fused.to_vec();
+    best.sort_by(by_score);
+    best.truncate(COVERAGE_DEPTH);
+    if best.is_empty() || terms.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let sql = format!(
+        "SELECT gene_id, content FROM genes WHERE gene_id IN ({})",
+        placeholders(best.len())
+    );
+    let mut statement = reader.connection().prepare(&sql)?;
+    let mut rows = statement.query(params_from_iter(best.iter().map(|(id, _)| id)))?;
+    let mut coverage = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let content: Option<String> = row.get(1)?;
+        let content = pytext::lower(&content.unwrap_or_default());
+        let words: HashSet<&str> = content
+            .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || "_/-".contains(c)))
+            .collect();
+        let count = terms.iter().filter(|t| words.contains(t.as_str())).count();
+        coverage.insert(row.get(0)?, count as f64);
+    }
+    Ok(coverage)
+}
+
+/// Documents used together with the ones found, and the definitions their
+/// code refers to (`expand_coactivated`), without those already there and
+/// without those of another party.
+fn linked_documents(
+    reader: &Reader<'_>,
+    documents: &[Document],
+    party: &PartyScope,
+    config: &Config,
+    now: f64,
+) -> Result<Vec<Document>, StoreError> {
+    let present: HashSet<&str> = documents.iter().map(|d| d.gene_id.as_str()).collect();
+    let mut linked: IndexSet<String> = IndexSet::new();
+    for document in documents {
+        if document.typed_co_activated.is_empty() {
+            linked.extend(document.co_activated_with.iter().take(3).cloned());
+        } else {
+            for link in document.typed_co_activated.iter().take(5) {
+                // 0 to 2 say one implies the other, 3 that they exclude each
+                // other; the rest count only when they are certain.
+                if link.relation <= 2 || (link.relation != 3 && link.confidence > 0.7) {
+                    linked.insert(link.gene_id.clone());
+                }
+            }
+        }
+    }
+    linked.extend(referenced_definitions(reader, documents, config)?);
+    linked.retain(|id| !present.contains(id.as_str()));
+    if linked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
+        "SELECT g.* FROM genes g WHERE g.gene_id IN ({}) AND g.chromatin < 2 {}",
+        placeholders(linked.len()),
+        party.clause()
+    );
+    let params = linked.into_iter().map(Sql::Text).chain(party.params());
+    let mut statement = reader.connection().prepare(&sql)?;
+    let mut rows = statement.query(params_from_iter(params))?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        if let Ok(document) = Document::from_row(row, now) {
+            found.push(document);
+        }
+    }
+    Ok(found)
+}
+
+fn referenced_definitions(
+    reader: &Reader<'_>,
+    documents: &[Document],
+    config: &Config,
+) -> Result<Vec<String>, StoreError> {
+    let cap = config.retrieval.symbol_expansion_cap;
+    if documents.is_empty() || cap == 0 || !reader.features().has_table("gene_relations") {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<String> = documents.iter().map(|d| d.gene_id.clone()).collect();
+    let sql = format!(
+        "SELECT gene_id_a, gene_id_b FROM gene_relations WHERE relation = ? AND gene_id_a IN ({})",
+        placeholders(ids.len())
+    );
+    let mut statement = reader.connection().prepare(&sql)?;
+    let params = std::iter::once(Sql::Integer(SYMBOL_REF));
+    let params = params.chain(ids.iter().map(|id| Sql::Text(id.clone())));
+    let edges: Vec<(String, String)> = statement
+        .query_map(params_from_iter(params), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let unique: IndexSet<String> = edges
+        .iter()
+        .map(|(_, definition)| definition.clone())
+        .filter(|id| !ids.contains(id))
+        .collect();
+    let mut definitions: Vec<String> = unique.into_iter().collect();
+    if cap > 0 && definitions.len() > cap as usize {
+        let rank = symbols::centrality(&definitions, &edges, &ids);
+        definitions.sort_by(|a, b| rank[b].total_cmp(&rank[a]));
+        definitions.truncate(cap as usize);
+    }
+    Ok(definitions)
+}
+
+/// `_backfill_scoped_contribs`: authority and recent use, put where the full
+/// pipeline would have noted them.
+fn add_late_boosts(
+    reader: &Reader<'_>,
+    contrib: &mut Contributions,
+    ids: &[String],
+    terms: &[String],
+    now: f64,
+) -> Result<(), StoreError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    for (id, boost) in authority_boosts(reader, ids, terms, now)? {
+        let tiers = contrib.entry(id).or_default();
+        let after = tiers
+            .keys()
+            .position(|tier| ["harmonic", "party_attr"].contains(tier))
+            .unwrap_or(tiers.len());
+        tiers.shift_insert(after, "authority", boost);
+    }
+    for (id, boost) in access_boosts(reader, ids, now)? {
+        contrib.entry(id).or_default().insert("access_rate", boost);
+    }
+    Ok(())
+}

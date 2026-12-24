@@ -48,6 +48,16 @@
   client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
   verified caller without a party that sends none now sees only unowned
   documents and those of `[session] default_party_id`.
+- **Security fix: anyone who knew a document's id could read it.**
+  `GET /genes/{id}` (alias `/documents/{id}`) returned any party's document in
+  full, and `GET /context/expand` listed the summaries and tags of any party's
+  linked documents. Both now take `party_id` as a query parameter and pick the
+  party as `/context` does. Another party's document answers 404, the same as one
+  that does not exist, and expand lists only documents that belong to the caller's
+  party or to nobody. The MCP tools `cymatix_document_get` and
+  `cymatix_gene_get` send the configured party. **What changes for you:** an id
+  you saved for a document filed under another party no longer opens it; send that
+  party's `party_id`. The CLI and the Python API are unchanged.
 - **Security fix: saved chat exchanges had no owner.** After a chat the server
   stores the question and answer as a document. It was stored unowned, so an
   answer written from one party's documents could be found by every other party.
@@ -64,6 +74,14 @@
   question answered on the same server thread. Both are now 0. The answer text
   and the documents found do not change. A sharded store whose search fails no
   longer keeps old scores either.
+- **Added, in development: `cymatix-rs serve`, the Rust query server.** It
+  answers `POST /context` and `POST /context/packet` from an existing store and
+  never writes to it. Its answers match the Python server's on all 7,039 board
+  questions, text included (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-23-rust-query-path`). It has no sign-in, so it only serves the local
+  machine; sessions get a 501, and it refuses to start on settings it does not
+  support yet. It is built from source and is not in the package; keep using
+  the Python `cymatix`.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable
@@ -85,6 +103,10 @@
   said deleting `~/.cymatix` loses no documents, but the default vault export
   is `~/.cymatix/vault`.
 - **Fixed: store sizes in the launcher left out the `.tagidx` index.**
+- **Security: checking whether a source changed no longer contacts other hosts
+  on Windows.** A stored source such as `\\host\share\file` made the server
+  connect to that host, which offers it the Windows login. Such a source now
+  has unknown freshness. Mapped drive letters work as before.
 
 - **Added: desktop plugins, and one-command setup for more AI apps.** The repo
   now carries plugin manifests for Claude Code, Codex / ChatGPT Desktop, Gemini

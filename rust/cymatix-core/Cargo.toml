@@ -8,7 +8,20 @@ publish.workspace = true
 
 [dependencies]
 cymatix-native.workspace = true
+gethostname = "1"
+getrandom = "0.3"
+indexmap = { version = "2", features = ["serde"] }
+log = "0.4"
+md-5 = "0.10"
+regex = "1"
 rusqlite.workspace = true
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.10"
+toml = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
+flate2 = "1"
 rusqlite = { workspace = true, features = ["limits"] }
+sha2 = "0.10"

@@ -313,6 +313,18 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+      # Every recorded question, asked over HTTP as a client would.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Same answers as Python
+        shell: bash
+        run: |
+          cargo build --locked -p cymatix
+          python -m pip install -e .. ../native
+          python ../scripts/parity/goldens.py check --rust target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}
+
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch
   # protection or in a ruleset, so the guard is this status check, required on
