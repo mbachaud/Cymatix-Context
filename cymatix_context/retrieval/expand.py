@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..identity import session_delivery as _session_delivery
 from ..schemas import Gene
@@ -143,12 +143,16 @@ def expand_neighbors(
     k: int = 5,
     session_id: Optional[str] = None,
     query_scope: Any = None,
+    party_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """1-hop neighborhood from `gene_id` in the given direction.
 
     When `session_id` is provided, filters out documents already delivered
     in that session (via session_delivery_log) so the response is
     non-redundant with whatever the consumer is currently holding.
+
+    With `party_id`, neighbors are only documents that belong to that party
+    or to nobody, and another party's `gene_id` has none.
 
     Shape:
         {
@@ -171,32 +175,71 @@ def expand_neighbors(
     if k <= 0:
         k = 5
 
-    if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
+    scoped = query_scope is not None and not getattr(query_scope, "is_unrestricted", True)
+    # Never dropped below: a store that cannot filter by party must not
+    # answer with every party's documents.
+    party_kw = {} if party_id is None else {"party_id": party_id}
+
+    def read(gid: str) -> Optional[Gene]:
         try:
-            seed_doc = genome.get_doc(gene_id, query_scope=query_scope)
+            return genome.get_doc(gid, query_scope=query_scope, **party_kw)
         except TypeError:
-            raise
-        if seed_doc is None:
-            return {
-                "gene_id": gene_id,
-                "direction": direction,
-                "neighbors": [],
-                "count": 0,
-                "skipped_delivered": 0,
-            }
+            if scoped:
+                raise
+            return genome.get_doc(gid, **party_kw)
+
+    # A start id that is not stored can still have links, so only a document
+    # that exists and is not the caller's ends here.
+    if (scoped or party_id is not None) and read(gene_id) is None and (
+        scoped or genome.get_doc(gene_id) is not None
+    ):
+        return {
+            "gene_id": gene_id,
+            "direction": direction,
+            "neighbors": [],
+            "count": 0,
+            "skipped_delivered": 0,
+        }
 
     conn = genome.conn
     # Fetch extra candidates so we can still hit k after filtering out
     # already-delivered ones. The overhead is tiny and bounded.
     raw_k = max(k * 3, k + 5)
-    if direction == "forward":
-        raw = fetch_forward_neighbors(conn, gene_id, k=raw_k)
-    elif direction == "backward":
-        raw = fetch_backward_neighbors(conn, gene_id, k=raw_k)
-    else:
-        raw = fetch_sideways_neighbors(genome, gene_id, k=raw_k)
 
-    skipped = 0
+    def fetch(limit: int) -> List[Tuple[str, float]]:
+        if direction == "forward":
+            return fetch_forward_neighbors(conn, gene_id, k=limit)
+        if direction == "backward":
+            return fetch_backward_neighbors(conn, gene_id, k=limit)
+        return fetch_sideways_neighbors(genome, gene_id, k=limit)
+
+    raw = fetch(raw_k)
+    neighbors, skipped, hidden = _readable_neighbors(conn, raw, read, k, session_id)
+    # Documents the caller may not see must not use up the candidates.
+    while party_id is not None and hidden and len(neighbors) < k and len(raw) == raw_k:
+        raw_k *= 4
+        raw = fetch(raw_k)
+        neighbors, skipped, hidden = _readable_neighbors(conn, raw, read, k, session_id)
+
+    return {
+        "gene_id": gene_id,
+        "direction": direction,
+        "neighbors": neighbors,
+        "count": len(neighbors),
+        "skipped_delivered": skipped,
+    }
+
+
+def _readable_neighbors(
+    conn: sqlite3.Connection,
+    raw: List[Tuple[str, float]],
+    read: Callable[[str], Optional[Gene]],
+    k: int,
+    session_id: Optional[str],
+) -> Tuple[List[Dict[str, Any]], int, int]:
+    """Up to `k` of `raw` as payloads, how many the session already has, and
+    how many `read` did not return (missing, or not the caller's to see)."""
+    skipped = hidden = 0
     neighbors: List[Dict[str, Any]] = []
     for gid, score in raw:
         if session_id is not None:
@@ -213,26 +256,15 @@ def expand_neighbors(
                 # log check errored — consumer can still decide to skip.
         # Resolve the document row so we can emit summary + tags.
         try:
-            try:
-                gene = genome.get_doc(gid, query_scope=query_scope)
-            except TypeError:
-                if query_scope is not None and not getattr(query_scope, "is_unrestricted", True):
-                    raise
-                gene = genome.get_doc(gid)
+            gene = read(gid)
         except Exception:
             log.debug("get_gene(%s) failed during expand", gid, exc_info=True)
             gene = None
         if gene is None:
-            # Dangling reference in harmonic_links — skip silently.
+            # Dangling reference in harmonic_links, or not the caller's.
+            hidden += 1
             continue
         neighbors.append(format_neighbor_compact(gene, score=score))
         if len(neighbors) >= k:
             break
-
-    return {
-        "gene_id": gene_id,
-        "direction": direction,
-        "neighbors": neighbors,
-        "count": len(neighbors),
-        "skipped_delivered": skipped,
-    }
+    return neighbors, skipped, hidden

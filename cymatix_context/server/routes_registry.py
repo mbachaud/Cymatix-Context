@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..identity.registry import DEFAULT_HEARTBEAT_INTERVAL_S, DEFAULT_TTL_S
-from .helpers import run_store_call, store_route
+from .helpers import _request_party_id, run_store_call, store_route
 from .security import NO_ORG_SENTINEL, _PayloadTooLarge, caller_org_constraint
 
 log = logging.getLogger("cymatix.server")
@@ -370,8 +370,12 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
         direction: str = "forward",
         k: int = 5,
         session_id: Optional[str] = None,
+        party_id: Optional[str] = None,
     ):
-        """1-hop expand from `gene_id`. See cymatix_context/expand.py."""
+        """1-hop expand from `gene_id`. See cymatix_context/expand.py.
+
+        ``party_id`` resolves as on ``/context``.
+        """
         query_scope = getattr(request.state, "query_scope", None)
         principal = getattr(request.state, "principal", None)
         eff_session = session_id
@@ -390,6 +394,7 @@ def setup_registry_routes(app: FastAPI, cymatix, config, registry, **_kw) -> Non
                 k=max(1, min(100, int(k))),
                 session_id=eff_session,
                 query_scope=query_scope,
+                party_id=_request_party_id(principal, {"party_id": party_id}, config),
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
