@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **A lane can run another server program (experimental).** `[[lanes]] program =
+  "path/to/cymatix-rs"` starts that program on the lane's port and store instead
+  of the Python server, to try the Rust version next to the stable lane.
+  `cymatix uninstall` finds and stops it like any other server.
+- **Packet traces no longer mix up two questions.** The trace of a question
+  that matched nothing carried the pool size and search timings of the question
+  before it. A `[trace]` section in `cymatix.toml` no longer logs a warning that
+  the section is unknown.
+- **A chat client sees why its stream failed.** When the model server refused a
+  streaming chat or could not be reached, `/v1/chat/completions` answered
+  `200 OK` with an empty stream that broke off. It now passes on the model
+  server's status, and answers 502 when the server is missing, too slow or
+  hangs up. Chats without streaming also get 502 there instead of 500. A
+  character such as U+2028 inside a streamed reply no longer splits its line.
+- **One damaged document no longer fails the whole answer.** When a stored
+  document's metadata could not be read, `/context` and proxied chats that
+  retrieved it answered with a server error and left the store's write
+  transaction open. Its metadata is now left as it is, with a warning in the log.
+- **The same use leaves the same links.** A document keeps up to ten links to
+  documents it was found together with. Which ten depended on chance, so a new
+  link could push out an old one. Existing links now stay, and new ones are
+  added in ranked order while there is room. Links between documents that share
+  entities now break ties by id.
 - **Security fix: evidence packets and refresh plans could cross parties.**
   `POST /context/packet`, `POST /context/refresh-plan` and `POST /context` with
   `response_mode: "packet"` never told the search which party was asking, so
@@ -28,6 +51,15 @@
   server's own party is a different one, these tools now find that client's
   documents and no longer find the server party's. With no party set, only the
   preview changes.
+- **Security fix: a "superseded" miss could name another party's file.** When
+  a newer document says it replaces the best match, `POST /context` answers with
+  a `miss` whose `refresh_targets` holds the newer document's source path. That
+  lookup did not check who owns the newer document. It now names only one that
+  belongs to the asking party or to nobody, and one that is hidden no longer
+  masks one that is not. Both the Python and the Rust engine are fixed. Ingest
+  and the HTTP routes never set the field behind this (`supersedes`), so only
+  stores filled through the Python API (`upsert_doc`, `import_genome`) could be
+  affected.
 - **Security fix: linked documents could cross parties.** A search for one
   party skips documents another party owns, but documents added afterwards
   because a hit links to them were not checked. A shared or unowned document
@@ -90,14 +122,18 @@
   this version, ingest it again to have your own copy. `/ingest` now fails with
   422 if the owner cannot be recorded, instead of storing the text without one.
   In a store where no document has an owner, ids and contents are unchanged.
-- **Added, in development: `cymatix-rs serve`, the Rust query server.** It
-  answers `POST /context` and `POST /context/packet` from an existing store and
-  never writes to it. Its answers match the Python server's on all 7,039 board
-  questions, text included (`docs/benchmarks/BASELINES.md`, row
-  `2026-12-23-rust-query-path`). It has no sign-in, so it only serves the local
-  machine; sessions get a 501, and it refuses to start on settings it does not
-  support yet. It is built from source and is not in the package; keep using
-  the Python `cymatix`.
+- **Added, in development: `cymatix-rs`, the Rust server.** `cymatix-rs serve`
+  answers questions from an existing store like the Python server: the same
+  documents, order and text on all 7,039 board questions
+  (`docs/benchmarks/BASELINES.md`, rows `2026-12-23-rust-query-path` and
+  `2026-12-23-rust-daily-use`). It also learns from use, keeps sessions,
+  proxies chats and saves them, and writes packet traces, and it leaves the same
+  rows in the store as Python does. `cymatix-rs mcp serve` offers the MCP tools
+  over stdio or, with `--http`, on this computer only. With `serve --read-only`
+  it writes nothing. It cannot ingest, create or upgrade a store, has no
+  sign-in, only serves the local machine, and refuses to start on settings it
+  does not support yet. It is built from source and is not in the package; keep
+  using the Python `cymatix`.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable

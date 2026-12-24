@@ -16,7 +16,8 @@ use crate::dump::StageDump;
 use crate::kernels::authority::{self, Col};
 use crate::pytext;
 use crate::store::{placeholders, Reader, StoreError};
-use crate::tiers::{harmonic_tier, PartyScope, Pool, QueryTerms};
+use crate::successors::successor_tier;
+use crate::tiers::{harmonic_tier, Links, PartyScope, Pool, QueryTerms};
 
 /// A document this young gets the recency boost.
 pub const RECENT_S: f64 = 48.0 * 3600.0;
@@ -51,25 +52,28 @@ pub fn add_boosts(
     dump: Option<&mut StageDump>,
 ) -> Result<Boosts, StoreError> {
     let mut boosts = Boosts::default();
-    let ids: Vec<String> = match pool.shortlisted(terms) {
-        Some(shortlist) => {
-            let inside = pool.scores.keys().filter(|id| shortlist.contains(*id));
-            inside.cloned().collect()
-        }
-        None => pool.scores.keys().cloned().collect(),
+    let shortlist = pool.shortlisted(terms);
+    let rankable = |pool: &Pool| -> Vec<String> {
+        let is_in = |id: &&String| shortlist.as_ref().is_none_or(|s| s.contains(*id));
+        pool.scores.keys().filter(is_in).cloned().collect()
     };
 
-    for (id, boost) in authority_boosts(reader, &ids, &terms.tags, now)? {
+    for (id, boost) in authority_boosts(reader, &rankable(pool), &terms.tags, now)? {
         boosts.add(pool, "authority", &id, boost);
     }
-    harmonic_tier(reader, pool, config, dump)?;
+    if terms.links != Links::None {
+        harmonic_tier(reader, pool, config, dump)?;
+    }
+    if terms.links == Links::Far {
+        successor_tier(reader, pool, party, config)?;
+    }
     if let Some(party) = &party.party {
         let everyone: Vec<String> = pool.scores.keys().cloned().collect();
         for id in owned_by(reader, party, &everyone)? {
             boosts.add(pool, "party_attr", &id, 0.5);
         }
     }
-    for (id, boost) in access_boosts(reader, &ids, now)? {
+    for (id, boost) in access_boosts(reader, &rankable(pool), now)? {
         boosts.add(pool, "access_rate", &id, boost);
     }
     Ok(boosts)

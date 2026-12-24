@@ -275,7 +275,9 @@ def revalidate_and_mark(
 # Supersession (Path A — single-pointer reverse lookup)
 # ─────────────────────────────────────────────────────────────────────
 
-def check_superseded(genome, gene: "Gene") -> Optional[str]:
+def check_superseded(
+    genome, gene: "Gene", *, party_id: Optional[str] = None,
+) -> Optional[str]:
     """Return the successor's source_id when ``gene`` has been replaced.
 
     Path A only (spec §7, §15): single SELECT on the reverse-index of
@@ -287,9 +289,14 @@ def check_superseded(genome, gene: "Gene") -> Optional[str]:
     of scope. Stage 7+1 will pick it up if benches surface document rows
     whose ``supersedes IS NULL`` but a claim chain exists.
 
+    With ``party_id``, a successor another party owns is passed over: its
+    source would tell the caller about a document they may not see. ``None``
+    applies no party check. In a sharded store the lookup finds nothing,
+    because the router's database holds no documents.
+
     Returns:
       The successor document's ``source_id`` (a string), or ``None`` when
-      no successor row exists or the successor has no source_id.
+      no visible successor row exists or the successor has no source_id.
     """
     gene_id = getattr(gene, "gene_id", None)
     if not gene_id:
@@ -299,11 +306,15 @@ def check_superseded(genome, gene: "Gene") -> Optional[str]:
         # under the read_only contract.
         conn = getattr(genome, "read_conn", None) or genome.conn
         cur = conn.cursor()
-        row = cur.execute(
-            "SELECT gene_id, source_id FROM genes "
-            "WHERE supersedes = ? LIMIT 1",
-            (gene_id,),
-        ).fetchone()
+        sql = "SELECT gene_id, source_id FROM genes WHERE supersedes = ?"
+        if party_id is None:
+            row = cur.execute(sql + " LIMIT 1", (gene_id,)).fetchone()
+        else:
+            # Filter before picking one: a hidden successor must not mask a
+            # visible one.
+            rows = cur.execute(sql, (gene_id,)).fetchall()
+            visible = genome._party_visible_ids(cur, [r[0] for r in rows], party_id)
+            row = next((r for r in rows if r[0] in visible), None)
     except Exception:
         log.warning(
             "check_superseded: SELECT failed for gene_id=%s",

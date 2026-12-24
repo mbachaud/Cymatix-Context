@@ -8,12 +8,14 @@ monolithic ``server.py`` -- NO logic changes, pure code motion.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import functools
 import getpass
 import hmac
 import logging
 import os
+import re
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -383,6 +385,7 @@ def _compute_know_or_miss_block(
     window,  # ContextWindow
     query: str,
     query_scope=None,
+    party_id: Optional[str] = None,
 ):
     """Run the Stage 6 know/miss discriminator for a finished /context turn.
 
@@ -397,6 +400,9 @@ def _compute_know_or_miss_block(
       * Path-A supersession check via ``freshness.check_superseded``
       * ``health.freshness_min`` plumbed through to ``compute_confidence``
         for the beta5 contribution.
+
+    ``party_id`` is the asking party: a miss names a newer document only if
+    that party may see it.
     """
     # Pull retrieval scores. Issue #350 (W1.6b): prefer the request-scoped
     # snapshot the pipeline attached to the window — the genome-global
@@ -557,7 +563,7 @@ def _compute_know_or_miss_block(
 
                 try:
                     successor_source_id = check_superseded(
-                        cymatix.genome, top_proxy,
+                        cymatix.genome, top_proxy, party_id=party_id,
                     )
                 except Exception:
                     log.debug("Stage-7 supersession check failed", exc_info=True)
@@ -1022,7 +1028,56 @@ def _emit_genai_proxy_telemetry(
         log.debug("GenAI proxy telemetry emission failed", exc_info=True)
 
 
+def _unreachable(exc: Exception) -> HTTPException:
+    """The answer for a model server that is missing, too slow, or hangs up."""
+    log.warning("Upstream chat backend failed: %r", exc)
+    return HTTPException(
+        status_code=502, detail=f"Upstream chat backend unreachable: {exc}")
+
+
+async def _open_stream(body: dict, config: CymatixConfig):
+    """``(client, response)`` once the upstream has agreed to stream.
+
+    Before the reply to our own client begins: after that its status is sent
+    and an upstream error could only show as a broken stream.
+    """
+    client = httpx.AsyncClient(timeout=config.server.upstream_timeout)
+    try:
+        resp = await client.send(
+            client.build_request("POST", f"{config.server.upstream}/v1/chat/completions", json=body),
+            stream=True,
+        )
+        if resp.status_code >= 400:
+            detail = (await resp.aread()).decode("utf-8", errors="replace")[:2000]
+            raise HTTPException(status_code=resp.status_code, detail=detail)
+    except BaseException as exc:
+        await client.aclose()
+        if isinstance(exc, httpx.TransportError):
+            raise _unreachable(exc) from exc
+        raise
+    return client, resp
+
+
+_LINE_END = re.compile(r"\r\n|\n|\r(?!\Z)")
+
+
+async def _sse_lines(resp: httpx.Response):
+    """The lines of an event stream, without their ends.
+
+    ``aiter_lines`` also splits at characters like U+2028 and U+0085, which
+    may stand inside the JSON of one line.
+    """
+    rest = ""
+    async for text in resp.aiter_text():
+        *lines, rest = _LINE_END.split(rest + text)
+        for line in lines:
+            yield line
+    if rest:
+        yield rest.rstrip("\r")
+
+
 async def _stream_and_tee(
+    upstream,
     body: dict,
     config: CymatixConfig,
     cymatix: CymatixContextManager,
@@ -1033,13 +1088,10 @@ async def _stream_and_tee(
 ):
     """
     Stream chunks from upstream to client while accumulating the
-    full response for background persistence.
-
-    Inspects the upstream HTTP status before the first yield; non-2xx
-    responses raise HTTPException so FastAPI propagates the real status
-    code + body instead of forwarding an error payload to the client
-    as if it were a successful stream.
+    full response for background persistence. ``upstream`` is what
+    ``_open_stream`` returned; it is closed here.
     """
+    client, resp = upstream
     accumulated: list[str] = []
     captured_usage: Optional[dict] = None
     # GenAI telemetry capture (#209) — timing + response identity.
@@ -1049,29 +1101,9 @@ async def _stream_and_tee(
     _resp_model: Optional[str] = None
     _finish_reason: Optional[str] = None
 
-    async with httpx.AsyncClient(timeout=config.server.upstream_timeout) as client:
-        async with client.stream(
-            "POST",
-            f"{config.server.upstream}/v1/chat/completions",
-            json=body,
-        ) as resp:
-            if resp.status_code >= 400:
-                # Drain the body so we can forward a readable error
-                # detail upstream. aread() materializes the stream.
-                try:
-                    err_bytes = await resp.aread()
-                    err_detail = err_bytes.decode("utf-8", errors="replace")[:2000]
-                except Exception:
-                    log.warning(
-                        "Upstream stream error body read failed",
-                        exc_info=True,
-                    )
-                    err_detail = f"Upstream returned HTTP {resp.status_code}"
-                raise HTTPException(
-                    status_code=resp.status_code,
-                    detail=err_detail,
-                )
-            async for line in resp.aiter_lines():
+    async with contextlib.aclosing(client):
+        async with contextlib.aclosing(resp):
+            async for line in _sse_lines(resp):
                 if not line:
                     yield "\n"
                     continue
@@ -1153,10 +1185,13 @@ async def _forward_and_replicate(
     """Forward non-streaming request, then persist."""
     _t0 = time.monotonic()
     async with httpx.AsyncClient(timeout=config.server.upstream_timeout) as client:
-        resp = await client.post(
-            f"{config.server.upstream}/v1/chat/completions",
-            json=body,
-        )
+        try:
+            resp = await client.post(
+                f"{config.server.upstream}/v1/chat/completions",
+                json=body,
+            )
+        except httpx.TransportError as exc:
+            raise _unreachable(exc) from exc
         if resp.status_code >= 400:
             # Propagate upstream status + body instead of forwarding
             # the error payload as HTTP 200 to the caller.
@@ -1216,12 +1251,8 @@ async def _forward_raw(body: dict, config: CymatixConfig, cymatix: Optional[Cyma
                 f"{config.server.upstream}/v1/chat/completions",
                 json=body,
             )
-    except (httpx.ConnectError, httpx.TimeoutException) as exc:
-        log.warning("Upstream raw passthrough failed: %s", exc)
-        raise HTTPException(
-            status_code=502,
-            detail=f"Upstream chat backend unreachable: {exc}",
-        ) from exc
+    except httpx.TransportError as exc:
+        raise _unreachable(exc) from exc
 
     try:
         if resp.status_code >= 400:

@@ -156,3 +156,120 @@
 {"id": "q156", "store": "store", "endpoint": "/context/packet", "body": {"query": "", "clean": true, "ignore_delivered": true, "stage_dump": true}}
 {"id": "q157", "store": "store", "endpoint": "/context/packet", "body": {"query": "   ", "clean": true, "ignore_delivered": true, "stage_dump": true}}
 {"id": "q158", "store": "store", "endpoint": "/context/packet", "body": {"query": "cache", "clean": true, "ignore_delivered": true, "stage_dump": true, "retrieval_profile": "no-such-profile"}}
+{"id": "q159", "store": "store", "endpoint": "/fingerprint", "body": {"query": "cache eviction policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "fast"}}
+{"id": "q160", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance path", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "fast"}}
+{"id": "q161", "store": "store", "endpoint": "/fingerprint", "body": {"query": "beacon summary", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "fast"}}
+{"id": "q162", "store": "store", "endpoint": "/fingerprint", "body": {"query": "oddjson record", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "fast"}}
+{"id": "q163", "store": "store", "endpoint": "/fingerprint", "body": {"query": "zzzz-no-match", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "fast"}}
+{"id": "q164", "store": "store-parties", "endpoint": "/fingerprint", "body": {"query": "handbook travel policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "fast"}}
+{"id": "q165", "store": "store-parties", "endpoint": "/fingerprint", "body": {"query": "handbook travel policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "fast", "party_id": "party-b"}}
+{"id": "q166", "store": "store", "endpoint": "/fingerprint", "body": {"query": "cache eviction policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "balanced"}}
+{"id": "q167", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance path", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "balanced"}}
+{"id": "q168", "store": "store", "endpoint": "/fingerprint", "body": {"query": "beacon summary", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "balanced"}}
+{"id": "q169", "store": "store", "endpoint": "/fingerprint", "body": {"query": "oddjson record", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "balanced"}}
+{"id": "q170", "store": "store", "endpoint": "/fingerprint", "body": {"query": "zzzz-no-match", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "balanced"}}
+{"id": "q171", "store": "store-parties", "endpoint": "/fingerprint", "body": {"query": "handbook travel policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "balanced"}}
+{"id": "q172", "store": "store-parties", "endpoint": "/fingerprint", "body": {"query": "handbook travel policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "balanced", "party_id": "party-b"}}
+{"id": "q173", "store": "store", "endpoint": "/fingerprint", "body": {"query": "cache eviction policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "quality"}}
+{"id": "q174", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance path", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "quality"}}
+{"id": "q175", "store": "store", "endpoint": "/fingerprint", "body": {"query": "beacon summary", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "quality"}}
+{"id": "q176", "store": "store", "endpoint": "/fingerprint", "body": {"query": "oddjson record", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "quality"}}
+{"id": "q177", "store": "store", "endpoint": "/fingerprint", "body": {"query": "zzzz-no-match", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "quality"}}
+{"id": "q178", "store": "store-parties", "endpoint": "/fingerprint", "body": {"query": "handbook travel policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "quality"}}
+{"id": "q179", "store": "store-parties", "endpoint": "/fingerprint", "body": {"query": "handbook travel policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "quality", "party_id": "party-b"}}
+{"id": "q180", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": 0.2, "max_results": 3}}
+{"id": "q181", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": 0.5, "max_results": 3}}
+{"id": "q182", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": 2, "max_results": 3}}
+{"id": "q183", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": 1000, "max_results": 3}}
+{"id": "q184", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": "0.5", "max_results": 3}}
+{"id": "q185", "store": "store", "endpoint": "/fingerprint", "body": {"query": "walkchain resonance", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": null, "max_results": 3}}
+{"id": "q186", "store": "store", "endpoint": "/fingerprint", "body": {"query": "longform chapter", "clean": true, "ignore_delivered": true, "stage_dump": true, "max_results": 1}}
+{"id": "q187", "store": "store", "endpoint": "/fingerprint", "body": {"query": "longform chapter", "clean": true, "ignore_delivered": true, "stage_dump": true, "max_results": 0}}
+{"id": "q188", "store": "store", "endpoint": "/fingerprint", "body": {"query": "longform chapter", "clean": true, "ignore_delivered": true, "stage_dump": true, "max_results": 999}}
+{"id": "q189", "store": "store", "endpoint": "/fingerprint", "body": {"query": "longform chapter", "clean": true, "ignore_delivered": true, "stage_dump": true, "max_results": "5"}}
+{"id": "q190", "store": "store", "endpoint": "/fingerprint", "body": {"query": "longform chapter", "clean": true, "ignore_delivered": true, "stage_dump": true, "max_results": "many"}}
+{"id": "q191", "store": "store", "endpoint": "/fingerprint", "body": {"query": "longform chapter", "clean": true, "ignore_delivered": true, "stage_dump": true, "max_results": null}}
+{"id": "q192", "store": "store", "endpoint": "/fingerprint", "body": {"query": "deploy", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": " Quality ", "session_context": {"active_project": "orbit", "active_files": ["cache/ttl.md"]}}}
+{"id": "q193", "store": "store", "endpoint": "/fingerprint", "body": {"query": "cache", "clean": true, "ignore_delivered": true, "stage_dump": true, "session_context": "not a dict", "include_cold": true, "query_type": "semantic"}}
+{"id": "q194", "store": "store", "endpoint": "/fingerprint", "body": {"query": "", "clean": true, "ignore_delivered": true, "stage_dump": true}}
+{"id": "q195", "store": "store", "endpoint": "/fingerprint", "body": {"query": "cache", "clean": true, "ignore_delivered": true, "stage_dump": true, "profile": "slow"}}
+{"id": "q196", "store": "store", "endpoint": "/fingerprint", "body": {"query": "cache", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": "high"}}
+{"id": "q197", "store": "store", "endpoint": "/fingerprint", "body": {"query": "cache", "clean": true, "ignore_delivered": true, "stage_dump": true, "score_floor": -1}}
+{"id": "q198", "store": "store", "endpoint": "/context/refresh-plan", "body": {"query": "cache eviction policy", "clean": true, "ignore_delivered": true, "stage_dump": true}}
+{"id": "q199", "store": "store", "endpoint": "/context/refresh-plan", "body": {"query": "lifecycle retention window", "clean": true, "ignore_delivered": true, "stage_dump": true}}
+{"id": "q200", "store": "store", "endpoint": "/context/refresh-plan", "body": {"query": "zzzz-no-match", "clean": true, "ignore_delivered": true, "stage_dump": true}}
+{"id": "q201", "store": "store", "endpoint": "/context/refresh-plan", "body": {"query": "", "clean": true, "ignore_delivered": true, "stage_dump": true}}
+{"id": "q202", "store": "store", "endpoint": "/context/refresh-plan", "body": {"query": "  ", "clean": true, "ignore_delivered": true, "stage_dump": true}}
+{"id": "q203", "store": "store", "endpoint": "/context/refresh-plan", "body": {"query": "lifecycle retention window", "clean": true, "ignore_delivered": true, "stage_dump": true, "task_type": "explain", "max_genes": 3}}
+{"id": "q204", "store": "store", "endpoint": "/context/refresh-plan", "body": {"query": "lifecycle retention window", "clean": true, "ignore_delivered": true, "stage_dump": true, "task_type": "", "max_genes": "many"}}
+{"id": "q205", "store": "store-parties", "endpoint": "/context/refresh-plan", "body": {"query": "handbook travel policy", "clean": true, "ignore_delivered": true, "stage_dump": true, "party_id": "party-b"}}
+{"id": "q206", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90&direction=forward"}
+{"id": "q207", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=d340a9aacd558929&direction=forward"}
+{"id": "q208", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=1db052aeef73630d&direction=forward"}
+{"id": "q209", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=2656e656570e2453&direction=forward"}
+{"id": "q210", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=0000000000000000&direction=forward"}
+{"id": "q211", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90&direction=backward"}
+{"id": "q212", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=d340a9aacd558929&direction=backward"}
+{"id": "q213", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=1db052aeef73630d&direction=backward"}
+{"id": "q214", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=2656e656570e2453&direction=backward"}
+{"id": "q215", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=0000000000000000&direction=backward"}
+{"id": "q216", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90&direction=sideways"}
+{"id": "q217", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=d340a9aacd558929&direction=sideways"}
+{"id": "q218", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=1db052aeef73630d&direction=sideways"}
+{"id": "q219", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=2656e656570e2453&direction=sideways"}
+{"id": "q220", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=0000000000000000&direction=sideways"}
+{"id": "q221", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90&direction=up"}
+{"id": "q222", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=d340a9aacd558929&direction=up"}
+{"id": "q223", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=1db052aeef73630d&direction=up"}
+{"id": "q224", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=2656e656570e2453&direction=up"}
+{"id": "q225", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=0000000000000000&direction=up"}
+{"id": "q226", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90"}
+{"id": "q227", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90&k=2"}
+{"id": "q228", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90&k=-1&session_id=nobody"}
+{"id": "q229", "store": "store", "body": null, "endpoint": "/context/expand?gene_id=472932ada7bb6a90&k=two"}
+{"id": "q230", "store": "store", "body": null, "endpoint": "/context/expand"}
+{"id": "q231", "store": "store-parties", "body": null, "endpoint": "/context/expand?gene_id=3e4d055519765756"}
+{"id": "q232", "store": "store", "body": null, "endpoint": "/genes/2656e656570e2453"}
+{"id": "q233", "store": "store", "body": null, "endpoint": "/genes/fa43287309cfcccd"}
+{"id": "q234", "store": "store", "body": null, "endpoint": "/genes/797bf401fb5018ac"}
+{"id": "q235", "store": "store", "body": null, "endpoint": "/genes/44acb800eb7dc24b"}
+{"id": "q236", "store": "store", "body": null, "endpoint": "/genes/f59a248bc2cb99a2"}
+{"id": "q237", "store": "store", "body": null, "endpoint": "/genes/2363767a11a5748d"}
+{"id": "q238", "store": "store", "body": null, "endpoint": "/genes/37eccc970d88873d"}
+{"id": "q239", "store": "store", "body": null, "endpoint": "/genes/2d820a06ebca32b4"}
+{"id": "q240", "store": "store", "body": null, "endpoint": "/genes/cfa9b86b54c14655"}
+{"id": "q241", "store": "store", "body": null, "endpoint": "/genes/8c53acd2c5f6e017"}
+{"id": "q242", "store": "store", "body": null, "endpoint": "/genes/472932ada7bb6a90"}
+{"id": "q243", "store": "store", "body": null, "endpoint": "/genes/c54b08e040c0a8c6"}
+{"id": "q244", "store": "store", "body": null, "endpoint": "/genes/0d9f0517041b4548"}
+{"id": "q245", "store": "store", "body": null, "endpoint": "/genes/df31faf01928b343"}
+{"id": "q246", "store": "store", "body": null, "endpoint": "/documents/a82fefa50e442e4c"}
+{"id": "q247", "store": "store", "body": null, "endpoint": "/genes/0000000000000000"}
+{"id": "q248", "store": "store-parties", "body": null, "endpoint": "/genes/5629e767548d6527"}
+{"id": "q249", "store": "store-parties", "body": null, "endpoint": "/genes/5629e767548d6527?party_id=party-b"}
+{"id": "q250", "store": "store-parties", "body": null, "endpoint": "/genes/3e4d055519765756"}
+{"id": "q251", "store": "store-parties", "body": null, "endpoint": "/genes/3e4d055519765756?party_id=party-b"}
+{"id": "q252", "store": "store-parties", "body": null, "endpoint": "/genes/84159f4aca4151f9"}
+{"id": "q253", "store": "store-parties", "body": null, "endpoint": "/genes/84159f4aca4151f9?party_id=party-b"}
+{"id": "q254", "store": "store-parties", "body": null, "endpoint": "/genes/9eedc2f48491ef39"}
+{"id": "q255", "store": "store-parties", "body": null, "endpoint": "/genes/9eedc2f48491ef39?party_id=party-b"}
+{"id": "q256", "store": "store", "body": null, "endpoint": "/debug/preview?query=walkchain+resonance+path"}
+{"id": "q257", "store": "store", "body": null, "endpoint": "/debug/preview?query=walkchain+resonance+path&profile=fast"}
+{"id": "q258", "store": "store", "body": null, "endpoint": "/debug/preview?query=walkchain+resonance+path&profile=quality"}
+{"id": "q259", "store": "store", "body": null, "endpoint": "/debug/preview?query=walkchain+resonance+path&profile=slow"}
+{"id": "q260", "store": "store", "body": null, "endpoint": "/debug/preview?query=beacon+summary&max_genes=2"}
+{"id": "q261", "store": "store", "body": null, "endpoint": "/debug/preview?query=beacon+summary&max_genes=0"}
+{"id": "q262", "store": "store", "body": null, "endpoint": "/debug/preview?query=beacon+summary&score_floor=0.5"}
+{"id": "q263", "store": "store", "body": null, "endpoint": "/debug/preview?query=beacon+summary&score_floor=1000"}
+{"id": "q264", "store": "store", "body": null, "endpoint": "/debug/preview?query=beacon+summary&score_floor=-1"}
+{"id": "q265", "store": "store", "body": null, "endpoint": "/debug/preview?query=beacon+summary&score_floor=high"}
+{"id": "q266", "store": "store", "body": null, "endpoint": "/debug/preview?query="}
+{"id": "q267", "store": "store", "body": null, "endpoint": "/debug/preview"}
+{"id": "q268", "store": "store-parties", "body": null, "endpoint": "/debug/preview?query=handbook+travel+policy&party_id=party-b"}
+{"id": "q269", "store": "store", "body": null, "endpoint": "/debug/resonance?query=cache+eviction+policy"}
+{"id": "q270", "store": "store", "body": null, "endpoint": "/debug/resonance?query=cache+eviction+policy&downsample=7"}
+{"id": "q271", "store": "store", "body": null, "endpoint": "/debug/resonance?query=cache+eviction+policy&downsample=256"}
+{"id": "q272", "store": "store", "body": null, "endpoint": "/debug/resonance?query=cache+eviction+policy&downsample=300"}
+{"id": "q273", "store": "store", "body": null, "endpoint": "/debug/resonance?query=the+and+of&k=3"}
+{"id": "q274", "store": "store", "body": null, "endpoint": "/debug/neighbors?query=cache&k=3"}
+{"id": "q275", "store": "store", "body": null, "endpoint": "/debug/neighbors?query=cache"}

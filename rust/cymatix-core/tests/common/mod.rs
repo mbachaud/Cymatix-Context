@@ -12,7 +12,7 @@ use cymatix_core::kernels;
 use cymatix_core::retrieve::RetrieveRequest;
 use cymatix_core::signals;
 use cymatix_core::store::Store;
-use cymatix_core::tiers::QueryTerms;
+use cymatix_core::tiers::{Links, QueryTerms};
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -149,6 +149,7 @@ impl Retrieval {
             party: self.party.as_deref(),
             combinator: self.combinator.as_deref(),
             rerank: None,
+            links: Links::Direct,
         }
     }
 }
@@ -157,6 +158,8 @@ pub fn stages_of(dump: &StageDump) -> Map<String, Value> {
     dump.as_json()["stages"].as_object().unwrap().clone()
 }
 
+/// The answers to `/context` and `/context/packet`. The other addresses are
+/// checked over HTTP only (`goldens.py check --rust`).
 pub fn goldens(variant: &str) -> Vec<Golden> {
     let questions = std::fs::read_to_string(parity_dir().join("queries.jsonl")).unwrap();
     let questions: Map<String, Value> = questions
@@ -171,8 +174,12 @@ pub fn goldens(variant: &str) -> Vec<Golden> {
         .read_to_string(&mut text)
         .unwrap();
     text.lines()
-        .map(|line| {
-            let answer: Value = serde_json::from_str(line).unwrap();
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|answer| {
+            let question = &questions[answer["id"].as_str().unwrap()];
+            ["/context", "/context/packet"].contains(&question["endpoint"].as_str().unwrap())
+        })
+        .map(|answer| {
             let id = answer["id"].as_str().unwrap().to_string();
             let question = &questions[&id];
             let (stages, body) = normalise(answer["body"].clone());

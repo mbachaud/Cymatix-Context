@@ -41,9 +41,18 @@ fn every_recorded_context_answer_gets_its_verdict() {
                 caller_class: field("caller_model_class").unwrap_or("generic"),
                 decoder: field("decoder_mode"),
                 model: field("model"),
+                ..WindowRequest::default()
             };
             let window = build_window(&reader, &request, &config, NOW, None).unwrap();
-            let verdict = decide_for_window(&reader, &window, golden.query(), &config, NOW, &cache);
+            let verdict = decide_for_window(
+                &reader,
+                &window,
+                golden.query(),
+                Some(&party),
+                &config,
+                NOW,
+                &cache,
+            );
             let verdict = serde_json::to_value(verdict).unwrap();
             common::assert_stage(golden, "know", Some(&verdict));
         }
@@ -198,6 +207,10 @@ fn the_disk_is_asked_once_a_minute() {
 
 /// One answer from a copy of the fixture store, after `change` ran on it.
 fn verdict_after(basis: &str, change: impl FnOnce(&Connection, &Path)) -> Value {
+    verdict_for(None, basis, change)
+}
+
+fn verdict_for(party: Option<&str>, basis: &str, change: impl FnOnce(&Connection, &Path)) -> Value {
     let dir = TempDir::new("know-window");
     let path = dir.copy_fixture("store");
     let source = dir.path("source.md");
@@ -211,16 +224,14 @@ fn verdict_after(basis: &str, change: impl FnOnce(&Connection, &Path)) -> Value 
     let reader = store.reader().unwrap();
     let request = WindowRequest {
         query: "How long does the retention period for lifecycle logs last?",
-        session_context: None,
-        party: None,
+        party,
         caller_class: "generic",
-        decoder: None,
-        model: None,
+        ..WindowRequest::default()
     };
     let window = build_window(&reader, &request, &config, NOW, None).unwrap();
     assert!(!window.documents.is_empty());
     let cache = MtimeCache::default();
-    let verdict = decide_for_window(&reader, &window, request.query, &config, NOW, &cache);
+    let verdict = decide_for_window(&reader, &window, request.query, party, &config, NOW, &cache);
     serde_json::to_value(verdict).unwrap()
 }
 
@@ -249,4 +260,42 @@ fn a_source_from_another_machine_is_stale_by_clock_and_unknown_by_source() {
     };
     assert_eq!(verdict_after("clock", clear)["reason"], "stale");
     assert_ne!(verdict_after("source", clear)["reason"], "stale");
+}
+
+/// The replacement of a document is named only to those who may find it.
+#[test]
+fn a_replacement_owned_by_another_party_is_not_named() {
+    let ask = |party: Option<&str>, change: &str| {
+        let verdict = verdict_for(party, "source", |db, _| {
+            db.execute_batch(
+                "UPDATE genes SET source_id = 'https://example.com/theirs' WHERE supersedes IS NOT NULL;
+                 INSERT INTO parties (party_id, display_name, created_at)
+                   VALUES ('alice', 'a', 0), ('bob', 'b', 0);
+                 INSERT INTO gene_attribution (gene_id, party_id, authored_at)
+                   SELECT gene_id, 'bob', 0 FROM genes WHERE supersedes IS NOT NULL;",
+            )
+            .unwrap();
+            db.execute_batch(change).unwrap();
+        });
+        let named = verdict["reason"] == "superseded";
+        named.then(|| verdict["refresh_targets"][0].as_str().unwrap().to_string())
+    };
+    let theirs = Some("https://example.com/theirs".to_string());
+    assert_eq!(ask(Some("alice"), ""), None);
+    assert_eq!(ask(Some("bob"), ""), theirs);
+    assert_eq!(ask(None, ""), theirs);
+
+    // One that may be found is named, though the hidden one comes first.
+    let second = "INSERT INTO genes (gene_id, content, chromatin, source_id, supersedes)
+                    SELECT 'second', 'walrus', 0, 'https://example.com/second', supersedes
+                    FROM genes WHERE supersedes IS NOT NULL;";
+    let owned = "INSERT INTO gene_attribution (gene_id, party_id, authored_at)
+                   VALUES ('second', 'alice', 0);";
+    let visible = Some("https://example.com/second".to_string());
+    assert_eq!(ask(Some("alice"), second), visible);
+    assert_eq!(ask(Some("alice"), &format!("{second}{owned}")), visible);
+    assert_eq!(ask(None, second), theirs);
+
+    // Without a table of owners nothing belongs to anyone.
+    assert_eq!(ask(Some("alice"), "DROP TABLE gene_attribution;"), theirs);
 }

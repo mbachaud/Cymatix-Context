@@ -3,27 +3,34 @@
 //!
 //! There is no sign-in yet, so it only serves this computer.
 
+pub mod mcp;
+mod plugins;
+mod proxy;
+mod routes;
+pub mod tokens;
+
 use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::body::Bytes;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use cymatix_core::clock;
 use cymatix_core::config::Config;
-use cymatix_core::engine::{Answer, Engine, EngineError};
-use serde_json::{json, Map, Value};
+use cymatix_core::engine::{Access, Engine};
+
+use proxy::Upstream;
+use routes::Seats;
+use tokens::TokenCounter;
 
 /// How many questions are worked on at once; the rest wait.
 const WORKERS: usize = 8;
+/// How long open requests may go on once the server is asked to stop, and how
+/// long the work of those that did not end may. With the writer's and the
+/// tracer's own limits, stopping takes less than ten seconds.
+const FINISH_WITHIN: Duration = Duration::from_secs(2);
+const ABANDON_WITHIN: Duration = Duration::from_secs(1);
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -34,6 +41,8 @@ pub struct Options {
     pub store: Option<PathBuf>,
     pub host: String,
     pub port: u16,
+    /// Write nothing at all to the store.
+    pub read_only: bool,
 }
 
 /// Why the server did not start, or stopped.
@@ -48,12 +57,18 @@ impl fmt::Display for ServerError {
 
 impl std::error::Error for ServerError {}
 
-struct Shared {
-    engine: Engine,
+/// What every request can use.
+pub(crate) struct Shared {
+    pub engine: Engine,
+    pub tokens: TokenCounter,
+    pub upstream: Upstream,
+    /// Chats are saved.
+    pub learns: bool,
+    pub seats: Seats,
     /// `CYMATIX_STAGE_DUMP=1`: requests may ask for the retrieval stages.
-    may_dump: bool,
+    pub may_dump: bool,
     /// The moment `CYMATIX_TEST_NOW` froze the clock at.
-    frozen_at: Option<f64>,
+    pub frozen_at: Option<f64>,
 }
 
 /// A server that has its store open and its port taken.
@@ -77,6 +92,7 @@ impl Server {
             return Err(ServerError(format!("no such config file: {path}")));
         }
         refuse_missing_protections(&config)?;
+        plugins::refuse_guards(&config.plugins, env)?;
 
         let store = match &options.store {
             Some(path) => path.clone(),
@@ -88,7 +104,12 @@ impl Server {
             .then(|| (clock.now(), clock.now()))
             .filter(|(a, b)| a == b)
             .map(|(at, _)| at);
-        let engine = Engine::open(&store, config, clock, env).map_err(|e| failed(&e))?;
+        let access = match options.read_only {
+            true => Access::ReadOnly,
+            false => Access::ReadWrite,
+        };
+        let upstream = Upstream::new(&config).map_err(|e| failed(&e))?;
+        let engine = Engine::open(&store, config, access, clock, env).map_err(|e| failed(&e))?;
 
         let address = SocketAddr::new(host, options.port);
         let listener = TcpListener::bind(address)
@@ -99,6 +120,16 @@ impl Server {
             listener,
             shared: Arc::new(Shared {
                 engine,
+                upstream,
+                learns: !env("CYMATIX_DISABLE_LEARN").is_some_and(|v| {
+                    let v = v.trim().to_lowercase();
+                    ["1", "true", "yes", "on"].contains(&v.as_str())
+                }),
+                tokens: TokenCounter::open(
+                    &store.with_file_name("metrics.json"),
+                    !options.read_only,
+                ),
+                seats: Seats::new(WORKERS),
                 may_dump: env("CYMATIX_STAGE_DUMP").is_some_and(|v| v.trim() == "1"),
                 frozen_at,
             }),
@@ -110,26 +141,51 @@ impl Server {
         self.address
     }
 
-    /// Serves until `stop` completes and the open requests are answered.
+    /// Serves until `stop` completes and the open requests are answered, or
+    /// have had a moment for it.
     pub fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> Result<(), ServerError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(WORKERS)
+            .max_blocking_threads(WORKERS + Seats::OTHERS)
             .enable_all()
             .build();
+        let shared = self.shared.clone();
         let served = runtime.and_then(|runtime| {
-            runtime.block_on(async {
+            let served = runtime.block_on(async {
                 let listener = tokio::net::TcpListener::from_std(self.listener)?;
-                axum::serve(listener, router(self.shared))
-                    .with_graceful_shutdown(stop)
-                    .await
-            })
+                let app = routes::router(self.shared);
+                let app = app.into_make_service_with_connect_info::<SocketAddr>();
+                let (asked, is_asked) = tokio::sync::oneshot::channel();
+                let stop = async {
+                    stop.await;
+                    let _ = asked.send(());
+                };
+                let too_long = async {
+                    if is_asked.await.is_err() {
+                        // The server ended by itself.
+                        std::future::pending::<()>().await;
+                    }
+                    tokio::time::sleep(FINISH_WITHIN).await;
+                };
+                tokio::select! {
+                    served = axum::serve(listener, app).with_graceful_shutdown(stop) => served,
+                    () = too_long => {
+                        log::warn!("stopped before every open request was answered");
+                        Ok(())
+                    }
+                }
+            });
+            // Dropping it would wait for a question that waits for the store.
+            runtime.shutdown_timeout(ABANDON_WITHIN);
+            served
         });
+        shared.tokens.flush();
+        shared.engine.close();
         served.map_err(|e| ServerError(format!("the server failed: {e}")))
     }
 }
 
-fn loopback(host: &str) -> Result<IpAddr, ServerError> {
+pub(crate) fn loopback(host: &str) -> Result<IpAddr, ServerError> {
     let address = match host {
         "localhost" => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         host => host.parse().ok().filter(IpAddr::is_loopback),
@@ -164,228 +220,4 @@ fn refuse_missing_protections(config: &Config) -> Result<(), ServerError> {
         "not supported by this version yet: {}",
         set.join(", ")
     )))
-}
-
-fn router(shared: Arc<Shared>) -> Router {
-    let limit = match shared.engine.config().server.max_request_bytes {
-        bytes if bytes > 0 => DefaultBodyLimit::max(bytes as usize),
-        _ => DefaultBodyLimit::disable(),
-    };
-    Router::new()
-        .route("/context", post(context))
-        .route("/context/packet", post(packet))
-        .route("/health", get(health))
-        .route("/admin/config-dump", get(config_dump))
-        .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
-        .method_not_allowed_fallback(|| async {
-            detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
-        })
-        .layer(limit)
-        .layer(middleware::from_fn(only_this_computer))
-        .with_state(shared)
-}
-
-fn detail(status: StatusCode, text: &str) -> Response {
-    (status, Json(json!({ "detail": text }))).into_response()
-}
-
-fn error(status: StatusCode, text: &str) -> Response {
-    (status, Json(json!({ "error": text }))).into_response()
-}
-
-/// A web page can give its own name this computer's address, and would then
-/// be allowed to read answers. Its name still shows in the request.
-async fn only_this_computer(request: Request, next: Next) -> Response {
-    let host = request.headers().get(header::HOST);
-    let is_local = host.is_none_or(|host| {
-        let host = host.to_str().unwrap_or_default();
-        let name = match host.rsplit_once(':') {
-            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
-            _ => host,
-        };
-        let name = name.trim_start_matches('[').trim_end_matches(']');
-        loopback(&name.to_ascii_lowercase()).is_ok()
-    });
-    if !is_local {
-        return error(StatusCode::BAD_REQUEST, "Invalid host header");
-    }
-    next.run(request).await
-}
-
-// -- Questions ---------------------------------------------------------------
-
-type Ask = fn(&Engine, &Map<String, Value>, bool) -> Result<Answer, EngineError>;
-
-async fn context(state: State<Arc<Shared>>, body: Result<Bytes, BytesRejection>) -> Response {
-    answer(state, body, Engine::context).await
-}
-
-async fn packet(state: State<Arc<Shared>>, body: Result<Bytes, BytesRejection>) -> Response {
-    answer(state, body, Engine::packet).await
-}
-
-async fn answer(
-    State(shared): State<Arc<Shared>>,
-    body: Result<Bytes, BytesRejection>,
-    ask: Ask,
-) -> Response {
-    let body = match body {
-        Ok(body) => body,
-        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return error(e.status(), "Request body too large")
-        }
-        Err(e) => return error(e.status(), "the body could not be read"),
-    };
-    // Python also skips this mark, which some Windows tools write first.
-    let json = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
-    let parsed = serde_json::from_slice(json);
-    let fields = match parsed.or_else(|_| serde_json::from_slice(&whole_characters(json))) {
-        Ok(Value::Object(fields)) => fields,
-        Ok(_) => return error(StatusCode::BAD_REQUEST, "the body must be a JSON object"),
-        Err(e) => {
-            let text = format!("the body must be a JSON object: {e}");
-            return error(StatusCode::BAD_REQUEST, &text);
-        }
-    };
-    let work = move || ask(&shared.engine, &fields, shared.may_dump);
-    let answer = match tokio::task::spawn_blocking(work).await {
-        Ok(Ok(answer)) => answer,
-        Ok(Err(e @ EngineError::PacketTooSmall)) => {
-            return error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())
-        }
-        // The cause may name paths, so it goes to the log only.
-        Ok(Err(e)) => {
-            log::error!("a question failed: {e}");
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
-        }
-        Err(e) => {
-            log::error!("a question crashed: {e}");
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
-        }
-    };
-    let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let mut response = (status, Json(answer.body)).into_response();
-    if let Some(id) = answer.packet_id {
-        if let Ok(id) = HeaderValue::from_str(&id) {
-            response.headers_mut().insert("x-cymatix-packet-id", id);
-        }
-    }
-    response
-}
-
-/// JSON text with `\ufffd` for every half of a character. JavaScript writes
-/// one when it cut a text in the middle of an emoji; Python reads it.
-fn whole_characters(json: &[u8]) -> Vec<u8> {
-    let escape_at = |at: usize| -> Option<u32> {
-        let hex = json.get(at..at + 6)?.strip_prefix(b"\\u")?;
-        let hex = std::str::from_utf8(hex).ok()?;
-        u32::from_str_radix(hex, 16).ok()
-    };
-    let mut out = Vec::with_capacity(json.len());
-    let mut at = 0;
-    while at < json.len() {
-        let length = match (json[at], escape_at(at)) {
-            (b'\\', Some(0xd800..=0xdbff)) => match escape_at(at + 6) {
-                Some(0xdc00..=0xdfff) => 12,
-                _ => 0,
-            },
-            (b'\\', Some(0xdc00..=0xdfff)) => 0,
-            (b'\\', Some(_)) => 6,
-            // The next character is escaped, so it starts nothing itself.
-            (b'\\', None) => 2,
-            _ => 1,
-        };
-        if length == 0 {
-            out.extend_from_slice(b"\\ufffd");
-            at += 6;
-        } else {
-            let end = (at + length).min(json.len());
-            out.extend_from_slice(&json[at..end]);
-            at = end;
-        }
-    }
-    out
-}
-
-// -- About the server --------------------------------------------------------
-
-/// How many documents the store holds; `None` when it cannot be read.
-async fn corpus_size(shared: Arc<Shared>) -> Option<i64> {
-    let count = move || shared.engine.store().reader()?.corpus_size();
-    match tokio::task::spawn_blocking(count).await {
-        Ok(Ok(count)) => Some(count),
-        Ok(Err(e)) => {
-            log::warn!("could not count the documents: {e}");
-            None
-        }
-        Err(e) => {
-            log::warn!("counting the documents crashed: {e}");
-            None
-        }
-    }
-}
-
-async fn health(State(shared): State<Arc<Shared>>) -> Response {
-    let genes = corpus_size(shared.clone()).await;
-    let (status, message) = match genes {
-        Some(_) => ("ok", "Cymatix answered readiness checks."),
-        None => (
-            "degraded",
-            "Genome stats failed; inspect the local knowledge store.",
-        ),
-    };
-    let body = json!({
-        "status": status,
-        "message": message,
-        "ribosome": "disabled",
-        "genes": genes.unwrap_or(0),
-        "engine": engine(),
-    });
-    Json(body).into_response()
-}
-
-fn engine() -> Value {
-    json!({
-        "name": "cymatix-rs",
-        "version": env!("CARGO_PKG_VERSION"),
-        "commit": option_env!("CYMATIX_BUILD_COMMIT"),
-    })
-}
-
-/// What this process runs with, for the receipt of a measurement.
-async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    let config = shared.engine.config();
-    let token = &config.server.admin_token;
-    if !token.is_empty() {
-        let given = headers
-            .get(header::AUTHORIZATION)
-            .map(HeaderValue::as_bytes);
-        let wanted = format!("Bearer {token}");
-        if !same_bytes(given.unwrap_or_default(), wanted.as_bytes()) {
-            return detail(StatusCode::UNAUTHORIZED, "admin token required");
-        }
-    }
-    let mut shown = json!(config);
-    if !token.is_empty() {
-        shown["server"]["admin_token"] = "<redacted>".into();
-    }
-    let path = shared.engine.store().path();
-    let body = json!({
-        "engine": engine(),
-        "genome": {
-            "path": path.to_string_lossy(),
-            "total_genes": corpus_size(shared.clone()).await,
-            "bytes": std::fs::metadata(path).map(|m| m.len()).ok(),
-        },
-        "config": shown,
-        "config_source": config.source,
-        "test_settings": {"test_now": shared.frozen_at, "math": "loops"},
-    });
-    Json(body).into_response()
-}
-
-/// Takes the same time wherever the two differ, so a token cannot be guessed
-/// one character at a time.
-fn same_bytes(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0, |all, (x, y)| all | (x ^ y)) == 0
 }

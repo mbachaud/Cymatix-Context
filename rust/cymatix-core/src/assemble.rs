@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::companions::rank_companions;
 use crate::config::Config;
+use crate::delivery::{already_delivered, queries_since, stub, Delivery};
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::{measure, Health};
@@ -325,6 +326,9 @@ pub struct AssembleInput<'a> {
     pub prompt: &'a str,
     pub use_slate: bool,
     pub party: Option<&'a str>,
+    /// The session whose earlier documents are left out.
+    pub session: Option<&'a str>,
+    pub now: f64,
 }
 
 pub struct Assembled {
@@ -338,12 +342,24 @@ pub struct Assembled {
     /// Documents that did not fit the budget.
     pub evicted: usize,
     pub has_slate: bool,
+    /// The documents the session gets for the first time.
+    pub new_deliveries: Vec<Delivery>,
 }
 
 /// One document and its text.
 struct Block {
     document: Document,
     text: String,
+    /// `None` without a session, or when the text only says that the session
+    /// already has the document.
+    delivery: Option<Delivery>,
+}
+
+fn delivery_of(document: &Document, text: &str) -> Delivery {
+    Delivery {
+        gene_id: document.gene_id.clone(),
+        content_hash: char_prefix(&sha256_hex(text), 16).to_string(),
+    }
 }
 
 pub fn no_match(reason: &str) -> String {
@@ -431,14 +447,26 @@ pub fn assemble(
         ordered.sort_by_key(|d| d.sequence_index.unwrap_or(0));
     }
     let stats = score_stats(&ordered.iter().map(score).collect::<Vec<_>>());
+    let stubs = match input.session {
+        Some(session) => stubs(reader, session, &ordered, input.now, canonical),
+        None => HashMap::new(),
+    };
     let mut blocks: Vec<Block> = ordered
         .into_iter()
         .map(|document| {
+            if let Some(stub) = stubs.get(&document.gene_id) {
+                return Block {
+                    document,
+                    text: stub.clone(),
+                    delivery: None,
+                };
+            }
             let mut text = if b.full_text_delivery {
                 writer.whole(&document)
             } else {
                 writer.trimmed(&document, &trimmed[&document.gene_id])
             };
+            let delivery = input.session.map(|_| delivery_of(&document, &text));
             if b.legibility_enabled && !small {
                 let header = Header {
                     id: &document.gene_id,
@@ -450,7 +478,11 @@ pub fn assemble(
                 };
                 text = format!("{}\n{text}", header.render(stats));
             }
-            Block { document, text }
+            Block {
+                document,
+                text,
+                delivery,
+            }
         })
         .collect();
     let mut raw_chars: usize = blocks.iter().map(|b| char_len(&b.document.content)).sum();
@@ -488,10 +520,19 @@ pub fn assemble(
                 max,
                 |document| {
                     let text = writer.whole(document);
-                    let fits = room(&blocks, &text);
+                    let is_new = || match input.session {
+                        Some(session) => {
+                            let sent =
+                                already_delivered(reader.connection(), session, &document.gene_id);
+                            matches!(sent, Ok(None))
+                        }
+                        None => true,
+                    };
+                    let fits = room(&blocks, &text) && is_new();
                     if fits {
                         blocks.push(Block {
                             document: document.clone(),
+                            delivery: input.session.map(|_| delivery_of(document, &text)),
                             text,
                         });
                     }
@@ -588,12 +629,39 @@ pub fn assemble(
     Ok(Assembled {
         text: wrapped(&inner),
         decoder_prompt: decoder,
+        new_deliveries: blocks.iter().filter_map(|b| b.delivery.clone()).collect(),
         documents: blocks.into_iter().map(|b| b.document).collect(),
         est_tokens,
         compression_ratio: raw_chars as f64 / final_chars.max(1) as f64,
         health,
         evicted,
         has_slate,
+    })
+}
+
+/// A line for each document the session already has. When that cannot be
+/// looked up, it gets every document in full.
+fn stubs(
+    reader: &Reader<'_>,
+    session: &str,
+    documents: &[Document],
+    now: f64,
+    canonical: bool,
+) -> HashMap<String, String> {
+    let conn = reader.connection();
+    let find = || -> Result<_, StoreError> {
+        let mut found = HashMap::new();
+        for id in documents.iter().map(|d| &d.gene_id) {
+            if let Some(at) = already_delivered(conn, session, id)? {
+                let queries = queries_since(conn, session, at)?;
+                found.insert(id.clone(), stub(id, queries, now - at, canonical));
+            }
+        }
+        Ok(found)
+    };
+    find().unwrap_or_else(|e| {
+        log::warn!("could not look up what a session already has: {e}");
+        HashMap::new()
     })
 }
 

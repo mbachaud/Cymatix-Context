@@ -68,6 +68,7 @@ fn main() {
                         party: None,
                         combinator: by_class.get(class).map(String::as_str),
                         rerank: None,
+                        links: Default::default(),
                     };
                     let reader = store.reader().expect("reader");
                     let found = retrieve(&reader, &request, &config, NOW, None).expect(name);

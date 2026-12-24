@@ -8,7 +8,7 @@ use std::sync::Arc;
 use cymatix_core::clock::FixedClock;
 use cymatix_core::config::Config;
 use cymatix_core::document::Document;
-use cymatix_core::engine::{Answer, Engine};
+use cymatix_core::engine::{Access, Answer, Engine};
 use cymatix_core::know::MtimeCache;
 use cymatix_core::packet::{Judging, Labels};
 use serde_json::{json, Map, Value};
@@ -19,7 +19,8 @@ use common::{
 
 fn open(path: &Path, config: Config) -> Engine {
     let env = |name: &str| (name == "CYMATIX_PARTY_ID").then(|| "Parity-Caller ".to_string());
-    Engine::open(path, config, Arc::new(FixedClock(NOW)), &env).unwrap()
+    let clock = Arc::new(FixedClock(NOW));
+    Engine::open(path, config, Access::ReadOnly, clock, &env).unwrap()
 }
 
 /// An engine per fixture store, as a variant was recorded.
@@ -218,20 +219,6 @@ fn answer(endpoint: &str, fields: Value) -> (u16, Value) {
 }
 
 #[test]
-fn a_session_is_refused() {
-    for endpoint in ["/context", "/context/packet"] {
-        let (status, body) = answer(endpoint, json!({"query": "cache", "session_id": "s1"}));
-        assert_eq!(status, 501);
-        assert_eq!(body, json!({"error": "sessions are not supported yet"}));
-        // Python takes these for no session.
-        for none in [json!(null), json!(""), json!("  "), json!(7)] {
-            let fields = json!({"query": "cache", "session_id": none});
-            assert_eq!(answer(endpoint, fields).0, 200);
-        }
-    }
-}
-
-#[test]
 fn a_query_of_the_wrong_type_is_refused() {
     let (status, _) = answer("/context", json!({"query": ["cache"]}));
     assert_eq!(status, 400);
@@ -383,6 +370,30 @@ fn a_packet_holds_no_documents_of_another_party() {
             }
         }
     }
+}
+
+/// Nor does a miss name the replacement another party wrote.
+#[test]
+fn a_miss_names_no_document_of_another_party() {
+    let dir = TempDir::new("superseded-party");
+    let path = dir.copy_fixture("store");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO parties (party_id, display_name, created_at) VALUES ('bob', 'b', 0);
+             INSERT INTO gene_attribution (gene_id, party_id, authored_at)
+               SELECT gene_id, 'bob', 0 FROM genes WHERE supersedes IS NOT NULL;",
+        )
+        .unwrap();
+    let engine = open(&path, config());
+    let reason = |party: &str| {
+        let query = "How long does the retention period for lifecycle logs last?";
+        let fields = request(json!({"query": query, "party_id": party}));
+        let body = engine.context(&fields, false).unwrap().body;
+        body[0]["miss"]["reason"].clone()
+    };
+    assert_eq!(reason("bob"), "superseded");
+    assert_ne!(reason("alice"), "superseded");
 }
 
 #[test]

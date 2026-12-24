@@ -22,6 +22,7 @@ from .helpers import (
     _forward_raw,
     _merge_tier_contributions,
     _munge_messages,
+    _open_stream,
     _request_party_id,
     _resolve_caller_agent,
     _stream_and_tee,
@@ -156,9 +157,10 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
         _allow_learn = not _proxy_sec_active
 
         if body.get("stream", False):
+            upstream = await _open_stream(body, config)
             return StreamingResponse(
                 _stream_and_tee(
-                    body, config, cymatix, user_query, background_tasks,
+                    upstream, body, config, cymatix, user_query, background_tasks,
                     allow_learn=_allow_learn, party_id=_proxy_party,
                 ),
                 media_type="text/event-stream",
@@ -487,6 +489,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 window=window,
                 query=str(query),
                 query_scope=query_scope,
+                party_id=cwola_party_id,
             )
         except Exception:
             log.warning("Stage-6 know/miss decision failed", exc_info=True)

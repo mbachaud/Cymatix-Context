@@ -278,3 +278,23 @@ def test_lane_env_engine_path_and_config(tmp_path, monkeypatch):
     env = lane_env(lane, base_dir=tmp_path)
     assert env["PYTHONPATH"] == os.pathsep.join([str(engine.resolve()), "existing"])
     assert env["CYMATIX_CONFIG"] == str((tmp_path / "lanes/staging.toml").resolve())
+
+
+def test_program_cannot_be_combined_with_python_settings():
+    for other in ({"python_executable": "python"}, {"engine_path": "wt"}):
+        lane = LaneConfig(name="rust", port=11442, genome_path="g/rust/genome.db", program="cymatix-rs", **other)
+        with pytest.raises(LaneConfigError, match="program"):
+            validate_lanes([lane])
+
+
+def test_the_primary_lane_cannot_have_a_program():
+    lane = LaneConfig(name="stable", port=11437, genome_path="g/genome.db", program="cymatix-rs")
+    with pytest.raises(LaneConfigError, match="program"):
+        validate_lanes([lane])
+
+
+def test_program_is_read_from_the_config(tmp_path):
+    path = tmp_path / "cymatix.toml"
+    path.write_text('[[lanes]]\nname = "rust"\nport = 11442\ngenome_path = "g/r.db"\nprogram = "x/cymatix-rs"\n',
+                    encoding="utf-8")
+    assert load_config(str(path)).lanes[0].program == "x/cymatix-rs"
