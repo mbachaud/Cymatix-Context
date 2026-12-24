@@ -3,6 +3,11 @@
     python scripts/parity/write_check.py run --engine python --store STORE --out DIR
     python scripts/parity/write_check.py run --engine rust --rust BINARY --store STORE --out DIR
     python scripts/parity/write_check.py compare DIR DIR
+    python scripts/parity/write_check.py check --rust BINARY [--store STORE ...]
+
+``check`` does all of it, for both fixture stores unless others are named: it
+compares Rust with Python, and as a control Python with itself under another
+hash seed.
 
 ``run`` works on a copy of STORE and writes ``store.db`` and ``answers.jsonl``
 into DIR. Each line of ``tests/parity/sequence.jsonl`` is one request:
@@ -26,7 +31,9 @@ import re
 import shutil
 import sqlite3
 import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
@@ -308,6 +315,30 @@ def compare_runs(a: Path, b: Path) -> List[Difference]:
     return out + compare_stores(store_of(a), store_of(b))
 
 
+def check(rust: Path, stores: Sequence[Path], out: Path) -> int:
+    """How many differences there are in both comparisons, printed per store."""
+    kinds = {"python": ("python", "0"), "rust": ("rust", "0"), "control": ("python", "4711")}
+    jobs = [(store, kind) for store in stores for kind in kinds]
+
+    def one(job: Tuple[Path, str]) -> Path:
+        store, kind = job
+        engine, seed = kinds[kind]
+        return run(engine, store, out / f"{store.stem}-{kind}", rust if engine == "rust" else None, seed)
+
+    with ThreadPoolExecutor(3) as pool:
+        done = dict(zip(jobs, pool.map(one, jobs)))
+    total = 0
+    for store in stores:
+        for kind in ("rust", "control"):
+            differences = compare_runs(done[store, "python"], done[store, kind])
+            total += len(differences)
+            print(f"{store.stem}: python against {kind}, {len(load_sequence())} requests, "
+                  f"{len(differences)} differences")
+            for d in differences[:SHOWN]:
+                print(d)
+    return total
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -321,7 +352,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     comparer = actions.add_parser("compare")
     comparer.add_argument("a", type=Path)
     comparer.add_argument("b", type=Path)
+    checker = actions.add_parser("check")
+    checker.add_argument("--rust", type=Path, metavar="BINARY", required=True)
+    checker.add_argument("--store", type=Path, action="append", help="default: both fixture stores")
+    checker.add_argument("--out", type=Path, help="keep the runs in this new folder")
     args = parser.parse_args(argv)
+    if args.action == "check":
+        stores = args.store or [OUT / "store.db", OUT / "store-parties.db"]
+        if args.out:
+            args.out.mkdir(parents=True)
+            return 1 if check(args.rust, stores, args.out) else 0
+        with tempfile.TemporaryDirectory(prefix="cymatix-writes-", ignore_cleanup_errors=True) as tmp:
+            return 1 if check(args.rust, stores, Path(tmp)) else 0
     if args.action == "run":
         if (args.engine == "rust") != bool(args.rust):
             parser.error("--rust goes with --engine rust")
