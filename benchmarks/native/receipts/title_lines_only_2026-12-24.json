@@ -1,0 +1,243 @@
+{
+ "what": "query_title_weight only for first lines that read like a title",
+ "date": "2026-12-24",
+ "before": "v0.15.0 answers of board_v0150_release_2026-12-24.json (747dc7f1)",
+ "after": "branch fix/title-weight-only-titles on 126832d6, uncommitted when measured",
+ "source_sha256": {
+  "cymatix_context/retrieval/query_title.py": "a5d3117a537c13f876438fd0dfb928f229f2492021f44249e8dc5c99aca0d3c2",
+  "rust/cymatix-core/src/signals.rs": "f04df423ec2c130abe5c9ce5b2af736583c7b3466a5b9ab5fbda91e4a273f9af"
+ },
+ "binary_sha256": "fe40ca75e008f1eed556c43825520d1866aa292182897042ddf82b9df8371887",
+ "config_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "rule_chosen_on": "the 24 release beds",
+ "python_against_rust": "EXACT on the 16 beds with a boosted question",
+ "release_beds": {
+  "bright_aops": {
+   "questions": 111,
+   "before": 22,
+   "after": 23,
+   "gained": 1,
+   "lost": 0,
+   "answers_sha256": "597f9efd3e24d6acec0b5a12a10c5c032069f6e298ef556b66f7b72d438abfd0"
+  },
+  "bright_biology": {
+   "questions": 103,
+   "before": 38,
+   "after": 37,
+   "gained": 0,
+   "lost": 1,
+   "answers_sha256": "bb679fbb4dd6f5802da650a62816f031ae76d2693877edd0fa6f1db589523945"
+  },
+  "bright_earth_science": {
+   "questions": 116,
+   "before": 52,
+   "after": 60,
+   "gained": 10,
+   "lost": 2,
+   "answers_sha256": "92b68b7b8ccb53996bac9df6ff6d68539b087af8c04b9a293f59dd9c0459b72c"
+  },
+  "bright_economics": {
+   "questions": 103,
+   "before": 36,
+   "after": 36,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "08b8bab1b6a1bd7af4642b6dc1d1af8f20d3c7e2cd5d04a9a975532fbccb738c"
+  },
+  "bright_leetcode": {
+   "questions": 142,
+   "before": 54,
+   "after": 54,
+   "gained": 7,
+   "lost": 7,
+   "answers_sha256": "b8698286c9fbe1885ea6a4f8f9b32ab076c16ff2f84812d4730a1f63a2a94722"
+  },
+  "bright_pony": {
+   "questions": 112,
+   "before": 27,
+   "after": 40,
+   "gained": 17,
+   "lost": 4,
+   "answers_sha256": "cdb71a7f5f6e12384542776300787160ade6cfc118a57d1401fde8537e5cc956"
+  },
+  "bright_psychology": {
+   "questions": 101,
+   "before": 37,
+   "after": 36,
+   "gained": 0,
+   "lost": 1,
+   "answers_sha256": "20b7b008ab4b9668c763833f0a467238440b9a6663f725f01b96fa81a11876c8"
+  },
+  "bright_robotics": {
+   "questions": 101,
+   "before": 41,
+   "after": 41,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "cd7f7c066951002db551423f487510970ef35f0a1b90c6ea8dc95782b99f0d60"
+  },
+  "bright_stackoverflow": {
+   "questions": 117,
+   "before": 48,
+   "after": 49,
+   "gained": 1,
+   "lost": 0,
+   "answers_sha256": "704bd502ee0010ec46a1ae2d0f18dcfd392d18cd7909ee54e010f0f55ed97785"
+  },
+  "bright_sustainable_living": {
+   "questions": 108,
+   "before": 32,
+   "after": 32,
+   "gained": 1,
+   "lost": 1,
+   "answers_sha256": "b7478f7f75fbe28c5ee5094c47309f7e9ea0ba91eaaf367efb4242cb57160ea7"
+  },
+  "bright_theoremqa_questions": {
+   "questions": 194,
+   "before": 30,
+   "after": 30,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "b7ea0c5fc1d190fa12c8d0878857fb6795b1584304b663f14f5b1b32b944edbb"
+  },
+  "bright_theoremqa_theorems": {
+   "questions": 76,
+   "before": 9,
+   "after": 9,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "3e723eec5a9204efaf8673bf139d09af07d44815abe845977abfd200723938fe"
+  },
+  "coderag_docs": {
+   "questions": 709,
+   "before": 220,
+   "after": 220,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "c5863d071e8cad8453be1a2698c294e6c0ef767de791beaa266c087eaf014e7c"
+  },
+  "coderag_solutions": {
+   "questions": 663,
+   "before": 663,
+   "after": 663,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "7733ded8f01eb1fba8c3b8ac06f33b188fd36e310117731e656fd77fefb908bd"
+  },
+  "cosqa": {
+   "questions": 500,
+   "before": 248,
+   "after": 248,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "223469646cef2c9686017bed4debc676b2b7597af2fbba63fd1d24b8b2ec1728"
+  },
+  "enronqa_padded": {
+   "questions": 500,
+   "before": 443,
+   "after": 443,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "0b161127fdd9f078ba9d90b24bce6e7c2a7fea208ae7c0cb61bdda6e408af25f"
+  },
+  "enronqa_v2": {
+   "questions": 500,
+   "before": 474,
+   "after": 474,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "45f4f91a8fbadee9b4713a0175851c0b6f106ead0522036f27263d8b2b88051e"
+  },
+  "erb947k_lean": {
+   "questions": 470,
+   "before": 362,
+   "after": 362,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "d6f8a197549fbcb92932180d1e204cea36cbe3d6bb60af7a88eec5edd0d71f2e"
+  },
+  "financebench": {
+   "questions": 150,
+   "before": 24,
+   "after": 24,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "77a0775433c8d081367d7e5422d8ae3d57970d0ccdd5362a1094004bed1b9ca9"
+  },
+  "locomo": {
+   "questions": 2378,
+   "before": 1339,
+   "after": 1339,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "e0b69d2ff191c9661aa53f26fd05a60b26a0ff08d021a1d0ecd9085018e605c0"
+  },
+  "muloc": {
+   "questions": 680,
+   "before": 340,
+   "after": 339,
+   "gained": 0,
+   "lost": 1,
+   "answers_sha256": "d47d4fc38fd35d62c1c55ed958fc4558a67a69b7c6d99174e087073881498b7d"
+  },
+  "multihoprag": {
+   "questions": 2255,
+   "before": 2247,
+   "after": 2247,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "cecf312e3d31fe599644eced3ea6d45c6a81e24179c015581acd2591f682c629"
+  },
+  "musique": {
+   "questions": 2417,
+   "before": 2186,
+   "after": 2186,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "f116ce976ee79e84a1e73881fa60af8eed7b90d60884675a8be804198df5256c"
+  },
+  "swebench": {
+   "questions": 489,
+   "before": 345,
+   "after": 345,
+   "gained": 0,
+   "lost": 0,
+   "answers_sha256": "8f37dad0333f1a0f64fed0fd6cb44ecff0ce83fbefce0851a724c92a36d0e911"
+  }
+ },
+ "unseen_beds": {
+  "coir_apps": {
+   "questions": 1500,
+   "before": 68,
+   "after": 52,
+   "gained": 18,
+   "lost": 34,
+   "answers_sha256": "d8689055a6ad07fb7946bd269a4fb153f2e2600f5166064ec7f7ad37ddd08e6f"
+  },
+  "coir_codefeedback_mt": {
+   "questions": 1500,
+   "before": 979,
+   "after": 1080,
+   "gained": 151,
+   "lost": 50,
+   "answers_sha256": "7b97192eaac6b217e72a42b9bc127c1612474bb4cfd0aede479a5f39f153ca2d"
+  },
+  "coir_codefeedback_st": {
+   "questions": 1409,
+   "before": 1200,
+   "after": 1281,
+   "gained": 99,
+   "lost": 18,
+   "answers_sha256": "e59629ba8cd76c77b13b0e2184fb403f194703ad93f77b6a24817253b0c1e5e9"
+  },
+  "coir_stackoverflow_qa": {
+   "questions": 1255,
+   "before": 935,
+   "after": 934,
+   "gained": 64,
+   "lost": 65,
+   "answers_sha256": "fd5e629783286bfe15aed2dacee8e731c4d0dfe344cefe3f52574c6470f8f8a4"
+  }
+ },
+ "unseen_note": "only affected test questions, a fixed random sample of up to 1,500 per bed; 91 of CodeFeedback single-turn left out, their answer document is stored under another name"
+}

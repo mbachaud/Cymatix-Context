@@ -364,6 +364,8 @@ const SEARCH_STOP_WORDS: &[&str] = &[
 
 const MIN_TITLE_TERMS: usize = 3;
 const MAX_TITLE_TERMS: usize = 16;
+const MAX_TITLE_WORDS: usize = 20;
+const SPEAKING: &[&str] = &["i", "we", "you", "please", "hi", "hello"];
 
 /// Distinct words of three or more ASCII letters, digits or underscores.
 fn plain_words(text: &str) -> IndexSet<String> {
@@ -396,6 +398,22 @@ pub fn fts_terms(text: Option<&str>, query_terms: &[String]) -> Vec<String> {
     unique.into_iter().collect()
 }
 
+/// False for a paragraph and for a sentence spoken to the reader, as prompts
+/// open with. A spoken line must also end in a full stop: "I keep getting
+/// TypeError" is an issue title.
+fn reads_like_a_title(line: &str) -> bool {
+    let words = pytext::split_ws(line);
+    let (Some(first), Some(last)) = (words.first(), words.last()) else {
+        return false;
+    };
+    let first = pytext::lower(first);
+    let opener = pytext::strip_chars(&first, ",!")
+        .split(['\'', '\u{2019}'])
+        .next()
+        .unwrap_or_default();
+    words.len() <= MAX_TITLE_WORDS && !(SPEAKING.contains(&opener) && last.ends_with('.'))
+}
+
 /// The terms in the first line of a long query with several lines, such as a
 /// bug report; empty for any other query.
 pub fn title_terms(text: &str, terms: &[String], min_terms: i64) -> Vec<String> {
@@ -405,7 +423,7 @@ pub fn title_terms(text: &str, terms: &[String], min_terms: i64) -> Vec<String> 
     let (Some(first), Some(_)) = (lines.next(), lines.next()) else {
         return Vec::new();
     };
-    if (terms.len() as i64) < min_terms {
+    if (terms.len() as i64) < min_terms || !reads_like_a_title(first) {
         return Vec::new();
     }
     let allowed: HashSet<&String> = terms.iter().collect();

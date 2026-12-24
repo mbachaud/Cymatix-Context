@@ -967,7 +967,8 @@ class RetrievalConfig:
     long_query_fts5_fallback: bool = False
     # Long multi-line queries (bug reports): the first line's BM25 score is
     # added again, times this, so the body does not drown the title out
-    # (#620). 0 = off. One-line and short queries are never affected.
+    # (#620). 0 = off. One-line and short queries are never affected, nor is
+    # a first line over 20 words or one spoken to the reader ("I will ...").
     query_title_weight: float = 3.0
     # Distinct search terms a query needs before its first line counts as a
     # title for query_title_weight.

@@ -15,7 +15,7 @@ import pytest
 from cymatix_context import native
 from cymatix_context.config import RetrievalConfig, load_config
 from cymatix_context.knowledge_store import KnowledgeStore
-from cymatix_context.retrieval.query_title import fuse_title_hits, query_title_terms
+from cymatix_context.retrieval.query_title import fuse_title_hits, query_title_terms, search_terms
 from tests.conftest import make_gene
 from tests.test_native_authority import _need_native
 
@@ -45,6 +45,42 @@ def test_title_terms_of_a_long_report():
 ])
 def test_gate_leaves_other_queries_alone(query):
     assert query_title_terms(query, _terms(query), min_terms=24) == []
+
+
+def _title(first_line: str) -> list[str]:
+    q = first_line + "\n" + " ".join(f"bodyword{i:02d}" for i in range(60))
+    return query_title_terms(q, search_terms(q), min_terms=24)
+
+
+@pytest.mark.parametrize("first_line", [
+    "I will use the programming language pony.",       # the same on every question of a set
+    "  You are an experienced database engineer.  ",
+    "I'm trying to write a parser class.",
+    "I\u2019ve got the following dataframe problem.",
+    "PLEASE write a program that sorts numbers.",
+    "Hi, the walrus hydrator crashes today.",
+])
+def test_a_sentence_spoken_to_the_reader_is_no_title(first_line):
+    assert _title(first_line) == []
+
+
+@pytest.mark.parametrize("first_line", [
+    "utils.numberformat renders small decimals in exponential notation.",  # issue titles may end in a full stop
+    "I keep getting TypeError: Invalid file: WindowsPath",                  # or start with I
+    "Please support header rows in RestructuredText output",
+    "I/O error while reading walrus files.",
+    "i18n strings missing from walrus menu.",
+    "Your walrus hydrator config breaks startup.",
+])
+def test_issue_titles_still_count(first_line):
+    assert len(_title(first_line)) >= 3
+
+
+def test_a_first_line_over_twenty_words_is_a_paragraph():
+    # Short words are no search terms, but they count towards the length.
+    line = "zebrafish hydrator rejects walrus" + " a" * 16
+    assert _title(line) == TITLE_TERMS
+    assert _title(line + " a") == []
 
 
 def test_title_terms_are_a_subset_of_the_search_terms():

@@ -6,7 +6,9 @@ the same, so documents that match the body win. For a query with a title line
 and a long body, the Tier-3 fetch adds the title's own BM25 score, times
 ``[retrieval] query_title_weight``, to the full query's score.
 
-Model-free. One-line and short queries never pass the gate.
+Model-free. One-line and short queries never pass the gate, nor does a first
+line that is no title: an opening paragraph, or a sentence spoken to the
+reader, as prompts open with ("I will use the programming language pony.").
 """
 from __future__ import annotations
 
@@ -18,6 +20,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 TITLE_FETCH_DEPTH = 3000
 MIN_TITLE_TERMS = 3
 MAX_TITLE_TERMS = 16
+MAX_TITLE_WORDS = 20
+_SPEAKING = frozenset({"i", "we", "you", "please", "hi", "hello"})
 
 Hits = List[Tuple[str, float]]
 
@@ -37,16 +41,28 @@ def search_terms(query_text: Optional[str]) -> List[str]:
     return list(dict.fromkeys(w for w in words if w not in _STOP))
 
 
+def _reads_like_a_title(line: str) -> bool:
+    """False for a paragraph and for a sentence spoken to the reader.
+
+    A spoken line must also end in a full stop: "I keep getting TypeError" is
+    an issue title.
+    """
+    words = line.split()
+    opener = words[0].lower().strip(",!").replace("\u2019", "'").split("'")[0]
+    return len(words) <= MAX_TITLE_WORDS and not (opener in _SPEAKING and words[-1].endswith("."))
+
+
 def query_title_terms(query_text: str, terms: Sequence[str], min_terms: int) -> List[str]:
     """The search terms in the query's title line, or ``[]`` if it has none.
 
     ``terms`` are the deduplicated lower-case terms the search will use; title
     terms are drawn only from them. A title counts when the query has a second
-    non-empty line, the title holds at least three terms, and the query holds
-    at least ``min_terms`` terms and twice as many as the title.
+    non-empty line, the first one reads like a title and holds at least three
+    terms, and the query holds at least ``min_terms`` terms and twice as many
+    as the title.
     """
     lines = [ln for ln in (query_text or "").splitlines() if ln.strip()]
-    if len(lines) < 2 or len(terms) < min_terms:
+    if len(lines) < 2 or len(terms) < min_terms or not _reads_like_a_title(lines[0]):
         return []
     allowed = set(terms)
     title = [
