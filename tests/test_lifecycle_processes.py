@@ -243,8 +243,12 @@ def test_real_kill_stops_a_child_we_started(monkeypatch, with_psutil):
     else:
         monkeypatch.setattr(processes, "_psutil", lambda: None)
     monkeypatch.setattr(processes, "kill", real_kill)
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+    child = subprocess.Popen([sys.executable, "-c", "import time; print(1, flush=True); time.sleep(60)"],
+                             stdout=subprocess.PIPE,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # macOS framework Python re-executes itself while starting, which changes
+    # its command line; stop() would then take it for a reused pid.
+    child.stdout.readline()
     threading.Thread(target=child.wait, daemon=True).start()  # reap it, as a shell would
     try:
         cmdline = processes.command_line(child.pid)
@@ -254,6 +258,7 @@ def test_real_kill_stops_a_child_we_started(monkeypatch, with_psutil):
     finally:
         if child.poll() is None:
             child.kill()
+        child.stdout.close()
 
 
 def test_kill_spares_programs_the_launcher_opened(tmp_path, monkeypatch):
