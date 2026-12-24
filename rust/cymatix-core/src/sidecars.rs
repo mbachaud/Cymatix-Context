@@ -10,7 +10,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
@@ -51,6 +52,10 @@ pub struct SidecarState {
     /// A new snapshot is being taken.
     is_looking: AtomicBool,
     text: Mutex<TextState>,
+    /// A thread looks out for a new full-text index.
+    is_watching: AtomicBool,
+    /// It found one being built: no file of the old one may stay open.
+    must_give_way: AtomicBool,
 }
 
 #[derive(Default)]
@@ -66,6 +71,62 @@ struct CachedOverlay {
     /// The last `sidecar_delta` row it holds.
     seq: i64,
     overlay: Arc<Overlay>,
+}
+
+// -- Letting Python replace the full-text index -----------------------------
+
+/// A build folder nobody wrote to for this long was left by a crash.
+const BUILD_IS_ALIVE: Duration = Duration::from_secs(3600);
+
+/// How soon a build is noticed. Python tries for two seconds to move the
+/// finished index into place.
+const WATCH_EVERY: Duration = Duration::from_millis(250);
+
+/// Closes the index while a new one is being built. Windows does not let a
+/// folder with open files be replaced, so without this a running engine would
+/// stop the Python server from ever renewing its index. Ends with the store.
+fn watch(state: &Arc<SidecarState>, index: String) {
+    if state.is_watching.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let weak: Weak<SidecarState> = Arc::downgrade(state);
+    let look = move || {
+        while let Some(state) = weak.upgrade() {
+            let must = is_being_replaced(&index, BUILD_IS_ALIVE);
+            state.must_give_way.store(must, Ordering::Release);
+            if must {
+                bm25::clear_pool(Some(&index));
+            }
+            drop(state);
+            std::thread::sleep(WATCH_EVERY);
+        }
+    };
+    let name = "cymatix-index-watch".to_string();
+    if let Err(e) = std::thread::Builder::new().name(name).spawn(look) {
+        log::warn!("the full-text index cannot be replaced while this runs: {e}");
+        state.is_watching.store(false, Ordering::Release);
+    }
+}
+
+/// Whether another process is building a new index at `<index>.tmp-<pid>`,
+/// which it will move to `index`.
+pub fn is_being_replaced(index: &str, alive: Duration) -> bool {
+    let index = Path::new(index);
+    let (Some(folder), Some(name)) = (index.parent(), index.file_name()) else {
+        return false;
+    };
+    let prefix = format!("{}.tmp-", name.to_string_lossy());
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    files
+        .flatten()
+        .filter(|file| file.file_name().to_string_lossy().starts_with(&prefix))
+        .any(|file| {
+            let changed = file.metadata().and_then(|m| m.modified());
+            // A time in the future counts as just now.
+            changed.is_ok_and(|at| at.elapsed().unwrap_or_default() < alive)
+        })
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -158,15 +219,29 @@ fn tag_snapshot(reader: &Reader<'_>) -> Result<Option<TagSnapshot>, StoreError> 
         return Ok(Some(snapshot));
     }
     if !state.is_looking.swap(true, Ordering::AcqRel) {
-        let (path, shared) = (reader.store_path().to_path_buf(), state.clone());
-        std::thread::spawn(move || {
-            if let Err(e) = look_again(&path, &shared) {
+        let path = reader.store_path().to_path_buf();
+        // Dropped with the thread, or right here if there can be none.
+        let looking = Looking(state.clone());
+        let look = move || {
+            if let Err(e) = look_again(&path, &looking.0) {
                 log::warn!("could not look at the tags again: {e}");
             }
-            shared.is_looking.store(false, Ordering::Release);
-        });
+        };
+        let name = "cymatix-tag-look".to_string();
+        if let Err(e) = std::thread::Builder::new().name(name).spawn(look) {
+            log::warn!("could not look at the tags again: {e}");
+        }
     }
     Ok(None)
+}
+
+/// Says that nobody is looking any more, however the look ended.
+struct Looking(Arc<SidecarState>);
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.0.is_looking.store(false, Ordering::Release);
+    }
 }
 
 fn look_again(path: &Path, state: &SidecarState) -> rusqlite::Result<()> {
@@ -261,6 +336,7 @@ fn tagidx_state(reader: &Reader<'_>) -> Result<(i64, bool), StoreError> {
 pub struct TextIndex {
     dir: String,
     overlay: Option<Arc<Overlay>>,
+    state: Arc<SidecarState>,
 }
 
 impl TextIndex {
@@ -276,10 +352,14 @@ impl TextIndex {
             stem: config.retrieval.tantivy_stem_boost as f32,
             meta: config.retrieval.tantivy_meta_boost as f32,
         };
-        match &self.overlay {
+        let found = match &self.overlay {
             None => bm25::search(&self.dir, terms, limit, boosts),
             Some(overlay) => overlay.search(terms, limit, boosts),
+        };
+        if self.state.must_give_way.load(Ordering::Acquire) {
+            bm25::clear_pool(Some(&self.dir));
         }
+        found
     }
 }
 
@@ -289,7 +369,17 @@ pub fn text_index(reader: &Reader<'_>, config: &Config) -> Result<Option<TextInd
     if !config.sidecars.tantivy || !Path::new(&dir).is_dir() {
         return Ok(None);
     }
-    let whole = |dir| Ok(Some(TextIndex { dir, overlay: None }));
+    let shared = reader.sidecar_state();
+    watch(shared, dir.clone());
+    let index = |dir, overlay| {
+        let state = shared.clone();
+        Ok(Some(TextIndex {
+            dir,
+            overlay,
+            state,
+        }))
+    };
+    let whole = |dir| index(dir, None);
     let stamp = Path::new(&dir).join(".cymatix_gen");
     if !stamp.is_file() {
         // Built before builds were numbered: used as it is, as in Python.
@@ -324,7 +414,7 @@ pub fn text_index(reader: &Reader<'_>, config: &Config) -> Result<Option<TextInd
     }
     match overlay_at(reader, &mut state, &dir, built, seq) {
         Ok(None) => Ok(None),
-        Ok(overlay) => Ok(Some(TextIndex { dir, overlay })),
+        Ok(overlay) => index(dir, overlay),
         Err(e) => {
             log::warn!("full-text overlay failed, searching with SQLite: {e}");
             state.overlay = None;

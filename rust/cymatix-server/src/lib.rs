@@ -238,8 +238,14 @@ async fn answer(
     };
     // Python also skips this mark, which some Windows tools write first.
     let json = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
-    let Ok(Value::Object(fields)) = serde_json::from_slice(json) else {
-        return error(StatusCode::BAD_REQUEST, "the body must be a JSON object");
+    let parsed = serde_json::from_slice(json);
+    let fields = match parsed.or_else(|_| serde_json::from_slice(&whole_characters(json))) {
+        Ok(Value::Object(fields)) => fields,
+        Ok(_) => return error(StatusCode::BAD_REQUEST, "the body must be a JSON object"),
+        Err(e) => {
+            let text = format!("the body must be a JSON object: {e}");
+            return error(StatusCode::BAD_REQUEST, &text);
+        }
     };
     let work = move || ask(&shared.engine, &fields, shared.may_dump);
     let answer = match tokio::task::spawn_blocking(work).await {
@@ -265,6 +271,40 @@ async fn answer(
         }
     }
     response
+}
+
+/// JSON text with `\ufffd` for every half of a character. JavaScript writes
+/// one when it cut a text in the middle of an emoji; Python reads it.
+fn whole_characters(json: &[u8]) -> Vec<u8> {
+    let escape_at = |at: usize| -> Option<u32> {
+        let hex = json.get(at..at + 6)?.strip_prefix(b"\\u")?;
+        let hex = std::str::from_utf8(hex).ok()?;
+        u32::from_str_radix(hex, 16).ok()
+    };
+    let mut out = Vec::with_capacity(json.len());
+    let mut at = 0;
+    while at < json.len() {
+        let length = match (json[at], escape_at(at)) {
+            (b'\\', Some(0xd800..=0xdbff)) => match escape_at(at + 6) {
+                Some(0xdc00..=0xdfff) => 12,
+                _ => 0,
+            },
+            (b'\\', Some(0xdc00..=0xdfff)) => 0,
+            (b'\\', Some(_)) => 6,
+            // The next character is escaped, so it starts nothing itself.
+            (b'\\', None) => 2,
+            _ => 1,
+        };
+        if length == 0 {
+            out.extend_from_slice(b"\\ufffd");
+            at += 6;
+        } else {
+            let end = (at + length).min(json.len());
+            out.extend_from_slice(&json[at..end]);
+            at = end;
+        }
+    }
+    out
 }
 
 // -- About the server --------------------------------------------------------

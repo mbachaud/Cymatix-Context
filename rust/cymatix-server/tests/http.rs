@@ -178,8 +178,15 @@ fn refused_requests_say_why() {
         for bad in [&b"{bad"[..], b"", b"\xff\xfe", b"[1]", b"\"x\"", b"null"] {
             let reply = server.post(path, bad);
             assert_eq!(reply.status, 400, "{bad:?}");
-            assert_eq!(reply.body, r#"{"error":"the body must be a JSON object"}"#);
+            let error = reply.json()["error"].as_str().unwrap().to_string();
+            assert!(
+                error.starts_with("the body must be a JSON object"),
+                "{error}"
+            );
         }
+        // Broken JSON is told apart from JSON of another kind.
+        let broken = server.post(path, b"{\"query\": \"a\" \"b\"}").body;
+        assert!(broken.contains("line 1 column 15"), "{broken}");
         let marked = [b"\xef\xbb\xbf", &br#"{"query": ""}"#[..]].concat();
         assert_eq!(server.post(path, &marked).body, empty.body);
     }
@@ -191,6 +198,35 @@ fn refused_requests_say_why() {
     let method = server.get("/context", "");
     assert_eq!(method.status, 405);
     assert_eq!(method.body, r#"{"detail":"Method Not Allowed"}"#);
+}
+
+/// JavaScript sends this for a text that was cut in the middle of an emoji.
+/// Python takes it.
+#[test]
+fn half_an_emoji_is_no_reason_to_refuse() {
+    let server = start();
+    let whole = server
+        .post("/context", r#"{"query": "cache eviction"}"#.as_bytes())
+        .json();
+    for half in [
+        r"\ud83d",
+        r"\uDE00",
+        r"\ud83d\ud83d",
+        r"\\\ud83d",
+        r"\ud83d\n",
+    ] {
+        let body = format!(r#"{{"query": "cache eviction {half}"}}"#);
+        let reply = server.post("/context", body.as_bytes());
+        assert_eq!(reply.status, 200, "{half}: {}", reply.body);
+        let delivery = |v: &Value| v[0]["delivery"]["delivered_gene_ids"].clone();
+        assert_eq!(delivery(&reply.json()), delivery(&whole), "{half}");
+    }
+    // A whole emoji and an escaped backslash stay what they are.
+    let body =
+        r#"{"query": "cache \ud83d\ude00 \\ud83d", "task_type": "\ud83d\ude00 \\ud83d \ud83d"}"#;
+    let packet = server.post("/context/packet", body.as_bytes()).json();
+    assert_eq!(packet["query"], "cache 😀 \\ud83d");
+    assert_eq!(packet["task_type"], "😀 \\ud83d \u{fffd}");
 }
 
 #[test]
