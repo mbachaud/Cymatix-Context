@@ -1331,7 +1331,8 @@ class CymatixContextManager:
         # Pending persistence buffer -- documents from background persistence
         # that haven't committed to SQLite yet. Checked during Step 2
         # so follow-up queries don't lose context from the previous turn.
-        self._pending: List[Gene] = []
+        # Each with its owner, as the store does not know it yet.
+        self._pending: List[Tuple[Gene, Optional[str]]] = []
         self._pending_lock = threading.Lock()
 
         # Cymatics (frequency-domain re_rank + splice, replaces LLM calls)
@@ -1375,8 +1376,8 @@ class CymatixContextManager:
         # ``cymatix_context.freshness.DEFAULT_CACHE_TTL_S``.
         self._mtime_cache: Dict[str, Tuple[float, float]] = {}
 
-        # Session buffer -- accumulates query+response pairs for consolidation
-        self._session_buffer: List[Tuple[str, str]] = []
+        # Session buffer -- (query, response, party_id) for consolidation
+        self._session_buffer: List[Tuple[str, str, Optional[str]]] = []
         self._session_buffer_lock = threading.Lock()
         self._session_learn_count = 0
         self._consolidation_threshold = 10  # auto-consolidate every N learns
@@ -2894,7 +2895,27 @@ class CymatixContextManager:
 
     # -- Learn: persist exchange back to knowledge store (Step 6) -------------
 
-    def learn(self, query: str, response: str, timeout_s: float = 15.0) -> Optional[str]:
+    def _record_owner(self, gene: Gene, party_id: Optional[str]) -> None:
+        """File ``gene`` under ``party_id``. Call it BEFORE storing the document.
+
+        In that order no search can see the document as unowned, and a failure
+        here stops it from being stored. The id is made from the party and the
+        text: from the text alone, the same exchange in two parties would be
+        one document, which the second party would take from the first. A frozen store, and a sharded one
+        (no ``read_only``; its ``upsert_doc`` is a no-op), take no owner row.
+        """
+        if party_id is None or getattr(self.genome, "read_only", True):
+            return
+        from .identity.registry import Registry
+        gene.gene_id = Genome.make_gene_id(f"{party_id}\0{gene.content}")
+        registry = Registry(self.genome)
+        registry.ensure_party(party_id)
+        registry.attribute_gene(gene.gene_id, party_id=party_id)
+
+    def learn(
+        self, query: str, response: str, timeout_s: float = 15.0,
+        party_id: Optional[str] = None,
+    ) -> Optional[str]:
         """
         Buffer a query+response exchange for later consolidation.
 
@@ -2906,6 +2927,10 @@ class CymatixContextManager:
         slow/overloaded backend can never hang the background task forever.
         On timeout, a minimal document is synthesized from the raw exchange
         (same fallback path used by ``Ribosome.replicate`` on error).
+
+        The exchange, and the facts consolidated from it, belong to
+        ``party_id``: other parties' searches do not find them. ``None``
+        stores it unowned, visible to every party.
 
         Returns gene_id or None on failure.
         """
@@ -2921,15 +2946,16 @@ class CymatixContextManager:
         # launcher pipeline panel charts in-request stages only).
         _pipeline_request_id.set("")
         with _pipeline_stage_span("persist"), _stage_timer("persist"):
-            return self._learn_impl(query, response, timeout_s)
+            return self._learn_impl(query, response, timeout_s, party_id)
 
     def _learn_impl(
         self, query: str, response: str, timeout_s: float,
+        party_id: Optional[str] = None,
     ) -> Optional[str]:
         """``learn`` body — see ``learn`` for the contract."""
         # Buffer the exchange for consolidation
         with self._session_buffer_lock:
-            self._session_buffer.append((query, response))
+            self._session_buffer.append((query, response, party_id))
             # Keep only last 10 exchanges
             if len(self._session_buffer) > 10:
                 self._session_buffer = self._session_buffer[-10:]
@@ -2963,15 +2989,17 @@ class CymatixContextManager:
                         epigenetics=_EM(),
                     )
 
+            self._record_owner(gene, party_id)
+
             # Add to pending buffer immediately (before SQLite commit)
             with self._pending_lock:
-                self._pending.append(gene)
+                self._pending.append((gene, party_id))
 
             gid = self.genome.upsert_doc(gene)
 
             # Remove from pending now that it's committed
             with self._pending_lock:
-                self._pending = [g for g in self._pending if g.gene_id != gid]
+                self._pending = [p for p in self._pending if p[0].gene_id != gid]
 
             log.info("Replicated exchange into gene %s", gid)
 
@@ -3003,6 +3031,9 @@ class CymatixContextManager:
         Extracts only new knowledge -- facts, config changes, decisions, discoveries.
         Skips greetings, acknowledgments, and trivial exchanges.
 
+        Each party's exchanges are distilled on their own, and the facts
+        belong to that party, so no fact mixes what two parties said.
+
         Returns list of gene_ids created from distilled facts.
         """
         with self._session_buffer_lock:
@@ -3014,6 +3045,19 @@ class CymatixContextManager:
             self._session_buffer.clear()
             self._session_learn_count = 0
 
+        by_party: Dict[Optional[str], List[Tuple[str, str]]] = {}
+        for query, response, party_id in exchanges:
+            by_party.setdefault(party_id, []).append((query, response))
+        return [
+            gid
+            for party_id, own in by_party.items()
+            for gid in self._consolidate_exchanges(own, party_id)
+        ]
+
+    def _consolidate_exchanges(
+        self, exchanges: List[Tuple[str, str]], party_id: Optional[str],
+    ) -> List[str]:
+        """Distill one party's exchanges into documents that party owns."""
         # Format exchanges for the distillation prompt
         formatted = []
         for i, (q, r) in enumerate(exchanges, 1):
@@ -3065,6 +3109,7 @@ class CymatixContextManager:
                 existing_domains.update(["session_memory", "chat_context"])
                 gene.promoter.domains = list(existing_domains)
 
+                self._record_owner(gene, party_id)
                 gid = self.genome.upsert_doc(gene)
                 gene_ids.append(gid)
             except Exception:
@@ -3357,7 +3402,9 @@ class CymatixContextManager:
         _scope_restricted = query_scope is not None and not getattr(query_scope, "is_unrestricted", True)
         if not _scope_restricted:
             with self._pending_lock:
-                for doc in self._pending:
+                for doc, owner in self._pending:
+                    if party_id is not None and owner not in (None, party_id):
+                        continue
                     doc_domains = set(d.lower() for d in doc.promoter.domains)
                     doc_entities = set(e.lower() for e in doc.promoter.entities)
                     query_terms = set(d.lower() for d in domains + entities)

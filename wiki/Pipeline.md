@@ -225,6 +225,9 @@
 
 - The query-and-response exchange is packed back into the knowledge store in
   the background, off the response path. **Algorithmic** (the CPU tagger path).
+- It belongs to the party the chat acted as, so other parties' searches do not
+  find it. Exchanges saved up to 0.14.2 have no owner and stay visible to every
+  party.
 - This is what makes the store grow with use, and why co-activation edges
   strengthen between documents that keep getting retrieved together.
 - **Not on the per-turn path:** `[sync]` (0.11.0, default off) runs its own
