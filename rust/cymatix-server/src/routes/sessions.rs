@@ -103,20 +103,16 @@ pub async fn announce(State(shared): App, Path(id): Path<String>, body: Body) ->
 pub async fn heartbeat(State(shared): App, Path(id): Path<String>, body: Body) -> Response {
     // Anything that is not an object counts as no note.
     let note = json_object(body).unwrap_or_default();
-    if !note.is_empty() {
-        let text = "presence notes are not supported yet";
-        return error(StatusCode::NOT_IMPLEMENTED, text);
-    }
     answer_with(shared, "a heartbeat", move |engine| {
-        if !engine.write(move |tx, now| registry::heartbeat(tx, &id, now))? {
+        let Some(note) = engine.heartbeat(&id, &note)? else {
             let text = "Unknown participant_id -- please re-register";
             return Ok((StatusCode::NOT_FOUND, json!({ "error": text })));
-        }
+        };
         let body = json!({
             "ok": true,
             "ttl_remaining_s": registry::TTL_S,
             "status": "active",
-            "presence_gene_id": null,
+            "presence_gene_id": note,
         });
         Ok((StatusCode::OK, body))
     })

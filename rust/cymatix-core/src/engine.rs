@@ -27,6 +27,7 @@ use crate::registry;
 use crate::signals::{is_true, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
 use crate::tcm::Sessions;
+use crate::upsert::{upsert, Gate, GateRules, NewDocument};
 use crate::window::{build_window, Window, WindowRequest};
 use crate::wire::to_canonical;
 use crate::writer::Writer;
@@ -90,6 +91,7 @@ pub struct Engine {
     local_party: Option<String>,
     modified: MtimeCache,
     sessions: Sessions,
+    gate: Arc<GateRules>,
 }
 
 impl Engine {
@@ -109,6 +111,7 @@ impl Engine {
             }
         };
         Ok(Self {
+            gate: Arc::new(GateRules::new(&config)?),
             store: Store::open(store, &config)?,
             writer,
             local_party: local_party(&config, env),
@@ -144,6 +147,34 @@ impl Engine {
         let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
         let now = self.clock.now();
         writer.write(move |tx| job(tx, now))
+    }
+
+    /// Stores a document, or replaces the one with its id. Returns the id.
+    pub fn store_document(&self, new: NewDocument, gate: Gate) -> Result<String, StoreError> {
+        let (rules, config) = (self.gate.clone(), self.config.clone());
+        self.write(move |tx, now| upsert(tx, new, gate, &rules, &config, now))
+    }
+
+    /// `POST /sessions/{id}/heartbeat`. With a note about what somebody is
+    /// doing, others can find it. `None` for somebody unknown; else the id of
+    /// the note, if there is one.
+    pub fn heartbeat(
+        &self,
+        participant: &str,
+        note: &Fields,
+    ) -> Result<Option<Option<String>>, StoreError> {
+        let id = participant.to_string();
+        if !self.write(move |tx, now| registry::heartbeat(tx, &id, now))? {
+            return Ok(None);
+        }
+        if note.is_empty() {
+            return Ok(Some(None));
+        }
+        let note = registry::presence_note(participant, note, self.clock.now());
+        let stored = self.store_document(note, Gate::Bypass);
+        // The heartbeat itself has worked.
+        let stored = stored.map_err(|e| log::warn!("a presence note was not stored: {e}"));
+        Ok(Some(stored.ok()))
     }
 
     /// Whether this engine writes to its store.

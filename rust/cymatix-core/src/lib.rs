@@ -31,6 +31,7 @@ pub mod store;
 pub mod symbols;
 pub mod tcm;
 pub mod tiers;
+pub mod upsert;
 pub mod window;
 pub mod wire;
 pub mod writer;

@@ -157,12 +157,29 @@ fn events_are_listed_newest_first() {
 }
 
 #[test]
-fn a_presence_note_has_to_wait() {
+fn a_presence_note_can_be_found() {
     let server = start();
     let id = register(&server, "ada");
-    let note = json!({"current_focus": "writing"});
-    let (status, _) = server.tell(&format!("/sessions/{id}/heartbeat"), note);
-    assert_eq!(status, 501);
+    let beat = format!("/sessions/{id}/heartbeat");
+    for focus in ["taming the quokka", "feeding the numbat"] {
+        let note = json!({"handle": "ada", "current_focus": focus});
+        let (status, body) = server.tell(&beat, note);
+        assert_eq!(status, 200);
+        assert_eq!(body["presence_gene_id"], format!("presence:{id}"));
+    }
+    let ask = |query: &str| {
+        let (_, body) = server.tell("/context", json!({ "query": query }));
+        body[0]["content"].to_string()
+    };
+    let found = ask("feeding numbat");
+    assert!(
+        found.contains("Last heartbeat: 2026-12-23 04:26:40 UTC"),
+        "{found}"
+    );
+    assert!(
+        !ask("taming quokka").contains("quokka"),
+        "the old note is gone"
+    );
 }
 
 #[test]

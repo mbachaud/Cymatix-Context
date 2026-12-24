@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 cymatix-native.workspace = true
+# Python's patterns look ahead, which `regex` does not do.
+fancy-regex = "0.16"
 gethostname = "1"
 getrandom = "0.3"
 indexmap = { version = "2", features = ["serde"] }

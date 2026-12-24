@@ -7,8 +7,11 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, ToSql, T
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::pytext::{char_prefix, round_to};
+use crate::document::Tags;
+use crate::pytext::{char_prefix, round_to, split_ws};
+use crate::signals::{is_true, py_str};
 use crate::store::StoreError;
+use crate::upsert::NewDocument;
 
 pub const HEARTBEAT_INTERVAL_S: f64 = 30.0;
 /// Active for this long after a heartbeat, idle for as long again.
@@ -109,7 +112,7 @@ impl ToSql for Loose<'_> {
 
 /// JSON text, or nothing when there is nothing to say.
 fn filled(value: &Value) -> Option<String> {
-    crate::signals::is_true(value).then(|| value.to_string())
+    is_true(value).then(|| value.to_string())
 }
 
 // -- Parties and participants ------------------------------------------------
@@ -193,6 +196,88 @@ pub fn announce(
         params![model, ide, participant],
     )?;
     Ok(())
+}
+
+/// `upsert_presence_gene`: what somebody is doing, as a document that others
+/// can find. Each participant has one, which every new note replaces.
+pub fn presence_note(participant: &str, note: &Map<String, Value>, now: f64) -> NewDocument {
+    let text = |name: &str| {
+        let value = note.get(name).filter(|value| is_true(value))?;
+        Some(py_str(value))
+    };
+    let list = |name: &str| -> Vec<String> {
+        let items = note.get(name).and_then(Value::as_array);
+        items.into_iter().flatten().map(py_str).collect()
+    };
+    let handle = text("handle").unwrap_or_else(|| participant.to_string());
+    let party = text("party_id").unwrap_or_else(|| "unknown-party".into());
+    let focus = text("current_focus");
+    let commit = text("last_commit_hash");
+
+    let mut lines = vec![
+        format!("# Participant presence: {handle} ({party})"),
+        String::new(),
+        format!("Last heartbeat: {} UTC", utc(now)),
+    ];
+    lines.extend(focus.iter().map(|focus| format!("Current focus: {focus}")));
+    for (label, name) in [("Blocked on", "blocked_on"), ("In flight", "in_flight")] {
+        let items = list(name);
+        if !items.is_empty() {
+            lines.push(format!("{label}: {}", items.join(", ")));
+        }
+    }
+    lines.extend(commit.iter().map(|commit| format!("Last commit: {commit}")));
+    if let Some(notes) = text("notes") {
+        lines.extend([String::new(), notes]);
+    }
+    let content = lines.join("\n");
+
+    let mut codons = vec!["presence".into(), "participant".into(), handle.clone()];
+    let words = split_ws(focus.as_deref().unwrap_or_default());
+    codons.extend(words.into_iter().take(5).map(String::from));
+    let mut facts = vec![
+        "presence=true".into(),
+        format!("participant={participant}"),
+        format!("handle={handle}"),
+        format!("party={party}"),
+    ];
+    facts.extend(commit.map(|commit| format!("last_commit={commit}")));
+    NewDocument {
+        gene_id: Some(format!("presence:{participant}")),
+        complement: content.clone(),
+        codons,
+        tags: Tags {
+            domains: vec!["cymatix:team".into(), "cymatix:presence".into()],
+            intent: "participant heartbeat".into(),
+            summary: focus.unwrap_or_else(|| format!("{handle} is present")),
+            entities: vec![handle, party],
+            ..Tags::default()
+        },
+        key_values: facts,
+        ..NewDocument::new(content, now)
+    }
+}
+
+/// `2026-12-23 04:26:40`
+fn utc(now: f64) -> String {
+    let seconds = now.floor() as i64;
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Years that start in March put the leap day last.
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day = days.rem_euclid(146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    let year = year + era * 400 + next;
+    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
 }
 
 /// Records who a document belongs to. Another party's searches leave it out.
