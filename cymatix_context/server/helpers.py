@@ -399,8 +399,10 @@ def _compute_know_or_miss_block(
       * ``health.freshness_min`` plumbed through to ``compute_confidence``
         for the beta5 contribution.
 
-    ``party_id`` is the asking party: a miss names a newer document only if
-    that party may see it.
+    ``party_id`` is the asking party and ``query_scope`` the request's limit:
+    a miss names a newer document only if both allow it. Everything else read
+    here is a document already delivered, or scores the search already
+    filtered.
     """
     # Pull retrieval scores. Issue #350 (W1.6b): prefer the request-scoped
     # snapshot the pipeline attached to the window — the genome-global
@@ -561,7 +563,8 @@ def _compute_know_or_miss_block(
 
                 try:
                     successor_source_id = check_superseded(
-                        cymatix.genome, top_proxy, party_id=party_id,
+                        cymatix.genome, top_proxy,
+                        party_id=party_id, query_scope=query_scope,
                     )
                 except Exception:
                     log.debug("Stage-7 supersession check failed", exc_info=True)

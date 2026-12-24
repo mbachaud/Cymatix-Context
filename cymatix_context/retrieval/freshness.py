@@ -31,7 +31,7 @@ import logging
 import os
 import sys
 import threading
-from typing import TYPE_CHECKING, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .schemas import Gene
@@ -277,6 +277,7 @@ def revalidate_and_mark(
 
 def check_superseded(
     genome, gene: "Gene", *, party_id: Optional[str] = None,
+    query_scope: Optional[Any] = None,
 ) -> Optional[str]:
     """Return the successor's source_id when ``gene`` has been replaced.
 
@@ -291,8 +292,10 @@ def check_superseded(
 
     With ``party_id``, a successor another party owns is passed over: its
     source would tell the caller about a document they may not see. ``None``
-    applies no party check. In a sharded store the lookup finds nothing,
-    because the router's database holds no documents.
+    applies no party check. A successor outside ``query_scope`` is passed over
+    the same way; ``None`` or an unrestricted scope applies no scope check. In
+    a sharded store the lookup finds nothing, because the router's database
+    holds no documents.
 
     Returns:
       The successor document's ``source_id`` (a string), or ``None`` when
@@ -307,13 +310,19 @@ def check_superseded(
         conn = getattr(genome, "read_conn", None) or genome.conn
         cur = conn.cursor()
         sql = "SELECT gene_id, source_id FROM genes WHERE supersedes = ?"
-        if party_id is None:
+        scoped = query_scope is not None and not query_scope.is_unrestricted
+        if party_id is None and not scoped:
             row = cur.execute(sql + " LIMIT 1", (gene_id,)).fetchone()
         else:
             # Filter before picking one: a hidden successor must not mask a
             # visible one.
             rows = cur.execute(sql, (gene_id,)).fetchall()
-            visible = genome._party_visible_ids(cur, [r[0] for r in rows], party_id)
+            visible = {r[0] for r in rows}
+            if party_id is not None:
+                visible = genome._party_visible_ids(cur, visible, party_id)
+            if scoped:
+                from ..knowledge_store import filter_gene_ids_by_scope
+                visible = filter_gene_ids_by_scope(cur, visible, query_scope)
             row = next((r for r in rows if r[0] in visible), None)
     except Exception:
         log.warning(
