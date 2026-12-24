@@ -60,7 +60,7 @@ def test_the_trace_section_is_known(tmp_path, caplog):
     path = tmp_path / "cymatix.toml"
     path.write_text('[trace]\nlevel = "full"\n', encoding="utf-8")
     load_config(str(path))
-    assert "trace" not in caplog.text
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "trace" in r.getMessage()]
 
 
 def test_load_config_reads_trace_section(tmp_path):

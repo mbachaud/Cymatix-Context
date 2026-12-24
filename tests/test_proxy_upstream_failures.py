@@ -31,6 +31,8 @@ def _free_port() -> int:
 @pytest.fixture
 def proxy(tmp_path, monkeypatch):
     """``proxy(upstream_url)`` starts a server and returns ``ask`` and its store."""
+    # Bench modules that other tests import set it for the whole process.
+    monkeypatch.delenv("CYMATIX_DISABLE_LEARN", raising=False)
     running = []
 
     def start(upstream: str):

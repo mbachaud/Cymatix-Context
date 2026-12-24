@@ -26,7 +26,9 @@ if str(REPO) not in sys.path:
 
 from scripts.parity.build_fixture import NOW  # noqa: E402
 
-os.environ.update(CYMATIX_TEST_NOW=str(int(NOW)), CYMATIX_COVER_INDEX_AUTOBUILD="0")
+os.environ["CYMATIX_TEST_NOW"] = str(int(NOW))
+# bench-pin: cover-index autobuild
+os.environ["CYMATIX_COVER_INDEX_AUTOBUILD"] = "0"
 
 from cymatix_context.config import load_config  # noqa: E402
 from cymatix_context.filename_anchor import filename_stem  # noqa: E402
