@@ -129,6 +129,15 @@ def test_goldens_cover_every_question(variant):
     assert sum(r["status"] == 200 for r in rows) > 0.9 * len(ids)
 
 
+@pytest.mark.parametrize("variant", goldens.VARIANTS)
+def test_answers_that_found_nothing_hold_no_scores(variant):
+    """Otherwise the scores are an earlier question's, and depend on thread timing."""
+    stages = {a["id"]: goldens.normalise(a)["stages"] for a in goldens.load_goldens(variant)}
+    empty = {qid: s["know"] for qid, s in stages.items() if "know" in s and not s.get("ranked")}
+    assert empty
+    assert {qid: k["top_score"] for qid, k in empty.items() if k["top_score"]} == {}
+
+
 def texts(variant):
     return {a["id"]: str(goldens.normalise(a)["body"].get("content", "")) for a in goldens.load_goldens(variant)}
 

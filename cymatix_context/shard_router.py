@@ -853,6 +853,14 @@ class ShardRouter:
         correction multiplier collapses to identity and the routing
         behaves as if scores came directly from that shard.
         """
+        # First, so a query that leaves early never reports the previous
+        # query's values.
+        with self._last_query_scores_lock:
+            self.last_query_scores = {}
+            self.last_tier_contributions = {}
+            self.last_score_breakdown = {}
+            self.last_shard_multipliers = {}
+
         from .retrieval.measurement import current_capture
         _measurement = current_capture()
         if _measurement is not None:
@@ -865,9 +873,6 @@ class ShardRouter:
         query_type = kwargs.pop("query_type", None)
         query_scope = kwargs.pop("query_scope", None)
         if query_scope is not None and getattr(query_scope, "deny_all", False):
-            with self._last_query_scores_lock:
-                self.last_query_scores = {}
-                self.last_tier_contributions = {}
             return []
         routed = self._route_probe(domains, entities)
         shard_names = [name for name, _dfs in routed]
@@ -891,9 +896,6 @@ class ShardRouter:
         except Exception:
             pass
         if not shard_names:
-            with self._last_query_scores_lock:
-                self.last_query_scores = {}
-                self.last_tier_contributions = {}
             return []
 
         from .retrieval.fusion import Fuser, DEFAULT_RRF_K

@@ -48,6 +48,12 @@
   client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
   verified caller without a party that sends none now sees only unowned
   documents and those of `[session] default_party_id`.
+- **Fixed: a query that found nothing reported the previous query's scores.**
+  When a query had no usable terms ("the and of") or matched no document, the
+  `miss` block of `/context` could show `top_score` and `ratio` from an earlier
+  question answered on the same server thread. Both are now 0. The answer text
+  and the documents found do not change. A sharded store whose search fails no
+  longer keeps old scores either.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable

@@ -181,6 +181,9 @@ ADAPTER_ONLY_DIFFERENCES_WHITELIST = frozenset({
     "_apply_access_rate_boosts",
     # query_docs-internal shortlist-scope helpers (per-shard Genomes own them).
     "_shortlist_scope_set", "_backfill_scoped_contribs", "_compact_tiers_possible",
+    # query_docs-internal: blanks the store's own published maps. The adapter
+    # and the router blank theirs inline.
+    "_forget_last_query",
     # query_docs-internal party-filter helpers; read each shard's own gene_attribution.
     "_party_filter_scope", "_party_visible_ids",
     "_auto_link_by_entity", "_bm25_candidate_set", "_compact_row_to_gene",
