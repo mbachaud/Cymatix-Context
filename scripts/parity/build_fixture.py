@@ -23,6 +23,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
@@ -423,7 +424,81 @@ def queries() -> List[dict]:
     ask("", endpoint="/context/packet")
     ask("   ", endpoint="/context/packet")
     ask("cache", endpoint="/context/packet", retrieval_profile="no-such-profile")
+    _other_endpoints(out, ask)
     return out
+
+
+def _other_endpoints(out: List[dict], ask) -> None:
+    def look(path: str, store: str = "store", **params) -> None:
+        params = {k: v for k, v in params.items() if v is not None}
+        out.append({"id": f"q{len(out) + 1:03d}", "store": store, "body": None,
+                    "endpoint": path + (f"?{urlencode(params)}" if params else "")})
+
+    fingerprint, plan = "/fingerprint", "/context/refresh-plan"
+    for profile in ("fast", "balanced", "quality"):
+        for q in ("cache eviction policy", "walkchain resonance path", "beacon summary", "oddjson record", "zzzz-no-match"):
+            ask(q, endpoint=fingerprint, profile=profile)
+        ask("handbook travel policy", store="store-parties", endpoint=fingerprint, profile=profile)
+        ask("handbook travel policy", store="store-parties", endpoint=fingerprint, profile=profile, party_id="party-b")
+    for floor in (0.2, 0.5, 2, 1000, "0.5", None):
+        ask("walkchain resonance", endpoint=fingerprint, score_floor=floor, max_results=3)
+    for n in (1, 0, 999, "5", "many", None):
+        ask("longform chapter", endpoint=fingerprint, max_results=n)
+    ask("deploy", endpoint=fingerprint, profile=" Quality ",
+        session_context={"active_project": "orbit", "active_files": ["cache/ttl.md"]})
+    ask("cache", endpoint=fingerprint, session_context="not a dict", include_cold=True, query_type="semantic")
+    ask("", endpoint=fingerprint)
+    ask("cache", endpoint=fingerprint, profile="slow")
+    ask("cache", endpoint=fingerprint, score_floor="high")
+    ask("cache", endpoint=fingerprint, score_floor=-1)
+
+    for q in ("cache eviction policy", "lifecycle retention window", "zzzz-no-match", "", "  "):
+        ask(q, endpoint=plan)
+    ask("lifecycle retention window", endpoint=plan, task_type="explain", max_genes=3)
+    ask("lifecycle retention window", endpoint=plan, task_type="", max_genes="many")
+    ask("handbook travel policy", store="store-parties", endpoint=plan, party_id="party-b")
+
+    docs, owned = main_documents(), party_documents()
+    kinds: Dict[str, List[str]] = {}
+    for d in docs:
+        kinds.setdefault(d.kind, []).append(d.gene_id)
+    chain, cache = kinds["chain"], kinds["general"][0]
+    for direction in ("forward", "backward", "sideways", "up"):
+        for gene_id in (chain[0], chain[2], chain[8], cache, "0000000000000000"):
+            look("/context/expand", gene_id=gene_id, direction=direction)
+    look("/context/expand", gene_id=chain[0])
+    look("/context/expand", gene_id=chain[0], k=2)
+    look("/context/expand", gene_id=chain[0], k=-1, session_id="nobody")
+    look("/context/expand", gene_id=chain[0], k="two")
+    look("/context/expand")
+    look("/context/expand", store="store-parties", gene_id=owned[1].gene_id)
+
+    for kind in ("general", "unicode", "odd-json", "lifecycle", "cold", "chain", "busy", "forged", "config"):
+        for gene_id in kinds[kind][:None if kind == "odd-json" else 1]:
+            look(f"/genes/{gene_id}")
+    look(f"/documents/{chain[1]}")
+    look("/genes/0000000000000000")
+    for doc in owned[:4]:
+        look(f"/genes/{doc.gene_id}", store="store-parties")
+        look(f"/genes/{doc.gene_id}", store="store-parties", party_id="party-b")
+
+    preview = "/debug/preview"
+    for profile in (None, "fast", "quality", "slow"):
+        look(preview, query="walkchain resonance path", profile=profile)
+    look(preview, query="beacon summary", max_genes=2)
+    look(preview, query="beacon summary", max_genes=0)
+    look(preview, query="beacon summary", score_floor=0.5)
+    look(preview, query="beacon summary", score_floor=1000)
+    look(preview, query="beacon summary", score_floor=-1)
+    look(preview, query="beacon summary", score_floor="high")
+    look(preview, query="")
+    look(preview)
+    look(preview, store="store-parties", query="handbook travel policy", party_id="party-b")
+    for size in (None, 7, 256, 300):
+        look("/debug/resonance", query="cache eviction policy", downsample=size)
+    look("/debug/resonance", query="the and of", k=3)
+    look("/debug/neighbors", query="cache", k=3)
+    look("/debug/neighbors", query="cache")
 
 
 def build(out_dir: Path) -> None:

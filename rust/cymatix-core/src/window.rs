@@ -7,16 +7,20 @@ use serde_json::{json, Value};
 use crate::assemble::{assemble, decoder_prompt, no_match, sha256_hex, wants_slate, AssembleInput};
 use crate::budget::{apply_budget, Budgeted};
 use crate::config::Config;
+use crate::delivery;
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::Health;
+use crate::learning::{harmonic_weights, Weight};
 use crate::pytext::{self, char_len, estimate_tokens};
-use crate::refine::refine;
+use crate::refine::{follow_topic, peak_width, refine};
 use crate::retrieve::{retrieve, RetrieveRequest};
 use crate::signals;
 use crate::store::{Reader, StoreError};
-use crate::tiers::Contributions;
+use crate::tcm::{topic_of, Snapshot, Topic};
+use crate::tiers::{Contributions, Links};
 
+#[derive(Default)]
 pub struct WindowRequest<'a> {
     pub query: &'a str,
     /// The caller's open project and files.
@@ -28,6 +32,14 @@ pub struct WindowRequest<'a> {
     pub decoder: Option<&'a str>,
     /// The model that will read the answer.
     pub model: Option<&'a str>,
+    /// The store may learn from this question.
+    pub learns: bool,
+    /// What the session has been about so far.
+    pub topic: Option<&'a Snapshot>,
+    /// There is a session that will move on with this question.
+    pub has_session: bool,
+    /// The session whose earlier documents are left out.
+    pub delivery_session: Option<&'a str>,
 }
 
 /// What was delivered out of how much, and what set the limit.
@@ -53,6 +65,21 @@ pub struct Window {
     /// The final score of everything that was ranked.
     pub scores: IndexMap<String, f64>,
     pub contrib: Contributions,
+    /// How many documents the searches found; `None` when they found none.
+    pub pool_total: Option<usize>,
+    /// What the store learns from; `None` when it may not, or when there is
+    /// nothing to learn.
+    pub lesson: Option<Lesson>,
+    /// What each candidate is about, when there is a session to follow it.
+    pub topics: Vec<Topic>,
+    /// The documents this answer sends to its session for the first time.
+    pub new_deliveries: Vec<delivery::Delivery>,
+}
+
+/// Every candidate for the answer, delivered or not, best first.
+pub struct Lesson {
+    pub gene_ids: Vec<String>,
+    pub weights: Vec<Weight>,
 }
 
 pub fn build_window(
@@ -129,9 +156,11 @@ fn build(
             let switches = &r.rerank_enabled_by_class;
             switches.get(c).or_else(|| switches.get("default")).copied()
         }),
+        links: Links::Direct,
     };
     let found = retrieve(reader, &retrieval, config, now, dump.as_deref_mut())?;
     let (mut scores, contrib) = (found.scores, found.contrib);
+    let pool_total = Some(found.pool_total).filter(|n| *n > 0);
     let bare = |text: String, health: Health, tier, scores, contrib| Window {
         text,
         decoder_prompt: prompt.to_string(),
@@ -146,6 +175,10 @@ fn build(
         delivery: None,
         scores,
         contrib,
+        pool_total,
+        lesson: None,
+        topics: Vec::new(),
+        new_deliveries: Vec::new(),
     };
     if found.documents.is_empty() {
         let total = reader.corpus_size()?;
@@ -166,6 +199,10 @@ fn build(
         max_genes,
         config,
     )?;
+    let documents = match request.topic {
+        Some(topic) => follow_topic(documents, &scores, topic, config),
+        None => documents,
+    };
     if let Some(dump) = dump.as_deref_mut() {
         let pairs = documents.iter().map(|d| {
             let score = scores.get(&d.gene_id).copied().unwrap_or(0.0);
@@ -204,6 +241,18 @@ fn build(
         dump.put("budget", value);
     }
 
+    let lesson = request.learns.then(|| Lesson {
+        gene_ids: kept.documents.iter().map(|d| d.gene_id.clone()).collect(),
+        weights: match config.cymatics.enabled && config.cymatics.harmonic_links {
+            true => harmonic_weights(&kept.documents, peak_width(config)),
+            false => Vec::new(),
+        },
+    });
+    let topics = match request.has_session {
+        true => kept.documents.iter().map(topic_of).collect(),
+        false => Vec::new(),
+    };
+
     let use_slate = match request.caller_class {
         "small_moe" => true,
         "frontier" => false,
@@ -220,6 +269,8 @@ fn build(
         prompt,
         use_slate,
         party: request.party,
+        session: request.delivery_session,
+        now,
     };
     let done = assemble(reader, input, config, dump)?;
     let count = done.documents.len();
@@ -247,6 +298,10 @@ fn build(
         }),
         scores,
         contrib,
+        pool_total,
+        lesson,
+        topics,
+        new_deliveries: done.new_deliveries,
     })
 }
 

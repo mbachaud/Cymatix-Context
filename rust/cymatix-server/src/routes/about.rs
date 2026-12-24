@@ -1,0 +1,99 @@
+//! What this server is, and whether it works.
+
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use cymatix_core::engine::Access;
+use serde_json::{json, Value};
+
+use super::{detail, seated};
+use crate::Shared;
+
+/// How many documents the store holds; `None` when it cannot be read.
+async fn corpus_size(shared: Arc<Shared>) -> Option<i64> {
+    let seat = shared.seats.health.clone();
+    let count = move || shared.engine.store().reader()?.corpus_size();
+    match seated(&seat, count).await {
+        Ok(Ok(count)) => Some(count),
+        Ok(Err(e)) => {
+            log::warn!("could not count the documents: {e}");
+            None
+        }
+        Err(e) => {
+            log::warn!("counting the documents crashed: {e}");
+            None
+        }
+    }
+}
+
+pub async fn health(State(shared): State<Arc<Shared>>) -> Response {
+    let genes = corpus_size(shared.clone()).await;
+    let (status, message) = match genes {
+        Some(_) => ("ok", "Cymatix answered readiness checks."),
+        None => (
+            "degraded",
+            "Genome stats failed; inspect the local knowledge store.",
+        ),
+    };
+    let body = json!({
+        "status": status,
+        "message": message,
+        "ribosome": "disabled",
+        "genes": genes.unwrap_or(0),
+        "engine": engine(),
+    });
+    Json(body).into_response()
+}
+
+fn engine() -> Value {
+    json!({
+        "name": "cymatix-rs",
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": option_env!("CYMATIX_BUILD_COMMIT"),
+    })
+}
+
+/// What this process runs with, for the receipt of a measurement.
+pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if let Some(refused) = refuse_stranger(&shared, &headers) {
+        return refused;
+    }
+    let config = shared.engine.config();
+    let mut shown = json!(config);
+    if !config.server.admin_token.is_empty() {
+        shown["server"]["admin_token"] = "<redacted>".into();
+    }
+    let path = shared.engine.store().path();
+    let body = json!({
+        "engine": engine(),
+        "genome": {
+            "path": path.to_string_lossy(),
+            "total_genes": corpus_size(shared.clone()).await,
+            "bytes": std::fs::metadata(path).map(|m| m.len()).ok(),
+            "read_only": shared.engine.access() == Access::ReadOnly,
+        },
+        "config": shown,
+        "config_source": config.source,
+        "test_settings": {"test_now": shared.frozen_at, "math": "loops"},
+    });
+    Json(body).into_response()
+}
+
+/// Only the admin may go on, if there is one.
+pub fn refuse_stranger(shared: &Shared, headers: &HeaderMap) -> Option<Response> {
+    let token = &shared.engine.config().server.admin_token;
+    let given = headers.get(header::AUTHORIZATION);
+    let given = given.map(HeaderValue::as_bytes).unwrap_or_default();
+    let wanted = format!("Bearer {token}");
+    let is_fine = token.is_empty() || same_bytes(given, wanted.as_bytes());
+    (!is_fine).then(|| detail(StatusCode::UNAUTHORIZED, "admin token required"))
+}
+
+/// Takes the same time wherever the two differ, so a token cannot be guessed
+/// one character at a time.
+pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |all, (x, y)| all | (x ^ y)) == 0
+}

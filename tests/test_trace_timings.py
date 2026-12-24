@@ -160,3 +160,11 @@ def test_stage_timings_are_per_request_dicts():
     a = mgr.build_context(QUERIES[0], read_only=True, ignore_delivered=True, max_genes=4)
     b = mgr.build_context(QUERIES[1], read_only=True, ignore_delivered=True, max_genes=4)
     assert a.stage_ms is not b.stage_ms
+
+
+def test_nothing_found_reports_nothing_of_the_query_before():
+    mgr = _manager()
+    assert mgr.build_context(QUERIES[0], read_only=True).pool_total
+    window = mgr.build_context("xyzzyplugh", read_only=True)
+    assert not window.expressed_gene_ids
+    assert window.pool_total is None and not window.signal_ms

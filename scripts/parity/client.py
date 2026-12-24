@@ -27,11 +27,14 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def request(url: str, body: Optional[dict] = None, timeout: float = 60.0) -> Dict[str, Any]:
-    """``{"status": int, "body": parsed JSON or text}``; HTTP errors are answers too."""
+def request(url: str, body: Optional[dict] = None, timeout: float = 60.0,
+            method: Optional[str] = None) -> Dict[str, Any]:
+    """``{"status": int, "body": parsed JSON or text}``; HTTP errors are answers too.
+
+    Without ``method`` it is a POST if there is a body, else a GET."""
     req = urllib.request.Request(
         url, data=None if body is None else json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"})
+        headers={"Content-Type": "application/json"}, method=method)
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
             status, raw = resp.status, resp.read()
@@ -109,12 +112,13 @@ def start_python_server(store: Path, config: Path, env: Mapping[str, str],
 
 
 def start_rust_server(binary: Path, store: Path, config: Path, env: Mapping[str, str],
-                      port: Optional[int] = None, log: Optional[Path] = None) -> Server:
-    """``cymatix-rs serve``. It only reads ``store``."""
+                      port: Optional[int] = None, log: Optional[Path] = None, read_only: bool = True) -> Server:
+    """``cymatix-rs serve``. With ``read_only=False`` it writes to ``store``: pass a copy."""
     port = port or free_port()
     if log is None:
         log = Path(tempfile.gettempdir()) / f"cymatix-parity-{port}.log"
-    command = [str(binary), "serve", "--config", str(config), "--store", str(store), "--port", str(port)]
+    command = [str(binary), "serve", "--config", str(config), "--store", str(store), "--port", str(port),
+               *(["--read-only"] if read_only else [])]
     return _start(command, clean_env(env), port, log)
 
 

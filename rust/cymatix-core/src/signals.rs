@@ -284,7 +284,7 @@ fn hint_words(hint: &Value) -> Option<BTreeSet<String>> {
 }
 
 /// `bool(value)`
-pub(crate) fn is_true(value: &Value) -> bool {
+pub fn is_true(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -295,9 +295,20 @@ pub(crate) fn is_true(value: &Value) -> bool {
     }
 }
 
+/// `int(value)`; `None` where Python raises. Beyond 64 bits it stays at the
+/// end of the range, and every caller has a smaller limit.
+pub fn py_int(value: &Value) -> Option<i64> {
+    match value {
+        Value::Bool(b) => Some(i64::from(*b)),
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|x| x as i64)),
+        Value::String(s) => pytext::parse_int(s),
+        _ => None,
+    }
+}
+
 /// `str(value)`. Close enough for lists and mappings, of which only the words
 /// are used.
-pub(crate) fn py_str(value: &Value) -> String {
+pub fn py_str(value: &Value) -> String {
     match value {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),

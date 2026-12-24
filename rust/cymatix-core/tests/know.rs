@@ -41,6 +41,7 @@ fn every_recorded_context_answer_gets_its_verdict() {
                 caller_class: field("caller_model_class").unwrap_or("generic"),
                 decoder: field("decoder_mode"),
                 model: field("model"),
+                ..WindowRequest::default()
             };
             let window = build_window(&reader, &request, &config, NOW, None).unwrap();
             let verdict = decide_for_window(
@@ -223,11 +224,9 @@ fn verdict_for(party: Option<&str>, basis: &str, change: impl FnOnce(&Connection
     let reader = store.reader().unwrap();
     let request = WindowRequest {
         query: "How long does the retention period for lifecycle logs last?",
-        session_context: None,
         party,
         caller_class: "generic",
-        decoder: None,
-        model: None,
+        ..WindowRequest::default()
     };
     let window = build_window(&reader, &request, &config, NOW, None).unwrap();
     assert!(!window.documents.is_empty());

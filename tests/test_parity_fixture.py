@@ -75,8 +75,8 @@ def test_queries_are_well_formed():
     assert len(queries) >= 120
     assert len({q["id"] for q in queries}) == len(queries)
     for q in queries:
-        assert q["store"] in STORES and q["endpoint"] in ("/context", "/context/packet")
-        assert q["body"]["clean"] and q["body"]["ignore_delivered"] and q["body"]["stage_dump"]
+        assert q["store"] in STORES and q["endpoint"].startswith("/")
+        assert q["body"] is None or q["body"]["clean"] and q["body"]["ignore_delivered"] and q["body"]["stage_dump"]
 
 
 @pytest.fixture(scope="module")
@@ -101,7 +101,7 @@ def answers(tmp_path_factory):
             app = create_app(load_config(str(config)), plugins=[])
             with TestClient(app) as client:
                 for q in load_queries():
-                    if q["store"] == store:
+                    if q["store"] == store and q["endpoint"] in ("/context", "/context/packet"):
                         r = client.post(q["endpoint"], json=q["body"])
                         body = r.json()
                         out[q["id"], config.stem] = (r.status_code, body[0] if isinstance(body, list) else body, q)

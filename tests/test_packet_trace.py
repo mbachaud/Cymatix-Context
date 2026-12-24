@@ -56,6 +56,13 @@ def test_trace_config_defaults():
     assert t.rotate_bytes == 64 * 1024 * 1024
 
 
+def test_the_trace_section_is_known(tmp_path, caplog):
+    path = tmp_path / "cymatix.toml"
+    path.write_text('[trace]\nlevel = "full"\n', encoding="utf-8")
+    load_config(str(path))
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "trace" in r.getMessage()]
+
+
 def test_load_config_reads_trace_section(tmp_path):
     p = tmp_path / "cymatix.toml"
     p.write_text('[trace]\nenabled = true\nlevel = "full"\nhash_chain = true\n', encoding="utf-8")

@@ -1,9 +1,8 @@
 //! Two small corrections to the order retrieval returned (`scoring/blend.py`):
 //! how alike the query and each document sound as frequency spectra, and how
 //! often a random walk over used-together links comes past a document. Each
-//! multiplies a document's score by a little over 1 at most.
-//!
-//! The third refiner, session context, needs sessions and comes in phase 2.
+//! multiplies a document's score by a little over 1 at most. The third one,
+//! [`follow_topic`], only changes the order.
 
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
@@ -20,14 +19,17 @@ use crate::pyrandom::PyRandom;
 use crate::pytext;
 use crate::signals::SynonymMap;
 use crate::store::{Reader, StoreError};
+use crate::tcm::Snapshot;
+use crate::tiers::Contributions;
 
-const BINS: usize = 256;
-type Spectrum = [f64; BINS];
+pub(crate) const BINS: usize = 256;
+pub(crate) type Spectrum = [f64; BINS];
 
 /// A bonus counts in proportion to a typical score of this size.
 const SCALE_REF: f64 = 10.0;
 const SPECTRUM_CAP: f64 = 0.5;
 const WALK_CAP: f64 = 1.5;
+const TOPIC_CAP: f64 = 0.3;
 
 const RAYS: usize = 100;
 const BOUNCES: usize = 2;
@@ -35,20 +37,36 @@ const BOUNCES: usize = 2;
 pub fn refine(
     reader: &Reader<'_>,
     query: &str,
-    mut documents: Vec<Document>,
+    documents: Vec<Document>,
     scores: &mut IndexMap<String, f64>,
     max_genes: usize,
     config: &Config,
 ) -> Result<Vec<Document>, StoreError> {
+    let notes = &mut Contributions::new();
+    refine_with_notes(reader, query, documents, scores, notes, max_genes, config)
+}
+
+/// Like [`refine`], and adds both bonuses to what the tiers gave.
+pub fn refine_with_notes(
+    reader: &Reader<'_>,
+    query: &str,
+    mut documents: Vec<Document>,
+    scores: &mut IndexMap<String, f64>,
+    notes: &mut Contributions,
+    max_genes: usize,
+    config: &Config,
+) -> Result<Vec<Document>, StoreError> {
+    let mut note = |id: &str, name: &'static str, bonus: f64| {
+        if bonus != 0.0 {
+            notes.entry(id.into()).or_default().insert(name, bonus);
+        }
+    };
     let blends = config.retrieval.blend_mode != "off";
     if blends && config.cymatics.enabled && documents.len() > 1 {
-        let width = config
-            .cymatics
-            .peak_width
-            .unwrap_or_else(|| (2.0 - 1.5 * config.budget.splice_aggressiveness).max(0.5));
-        let tuned = TunedQuery::new(query, &config.synonym_map, width);
+        let tuned = TunedQuery::new(query, &config.synonym_map, peak_width(config));
         for document in &documents {
             let bonus = tuned.likeness(document) * 0.5;
+            note(&document.gene_id, "cymatics", bonus);
             // A linked document may have no score yet; it gets one, zero.
             *scores.entry(document.gene_id.clone()).or_insert(0.0) *=
                 multiplier(bonus, SPECTRUM_CAP);
@@ -62,6 +80,7 @@ pub fn refine(
         if !boosts.is_empty() {
             for document in &documents {
                 if let Some(bonus) = boosts.get(&document.gene_id) {
+                    note(&document.gene_id, "harmonic_bin", *bonus);
                     *scores.entry(document.gene_id.clone()).or_insert(0.0) *=
                         multiplier(*bonus, WALK_CAP);
                 }
@@ -70,6 +89,25 @@ pub fn refine(
         }
     }
     Ok(documents)
+}
+
+/// Moves documents up that fit what the session has been about.
+pub fn follow_topic(
+    documents: Vec<Document>,
+    scores: &IndexMap<String, f64>,
+    topic: &Snapshot,
+    config: &Config,
+) -> Vec<Document> {
+    if config.retrieval.blend_mode == "off" {
+        return documents;
+    }
+    let weigh = |d: Document| {
+        let score = scores.get(&d.gene_id).copied().unwrap_or(0.0);
+        (score * multiplier(topic.bonus(&d), TOPIC_CAP), d)
+    };
+    let mut weighed: Vec<(f64, Document)> = documents.into_iter().map(weigh).collect();
+    weighed.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+    weighed.into_iter().map(|(_, d)| d).collect()
 }
 
 /// Best first; equal scores keep their order.
@@ -124,32 +162,56 @@ impl TunedQuery {
 
     /// Weighted cosine similarity, 0 to 1.
     fn likeness(&self, document: &Document) -> f64 {
-        let decay = pytext::round_to(document.decay_score, 2);
-        let mut spectrum = [0.0; BINS];
-        for tags in [&document.domains, &document.entities] {
-            let mut tags = tags.clone();
-            tags.sort();
-            // Python joins the tags with a bar for its cache and splits them
-            // again, so a tag with a bar in it is two.
-            for tag in tags.iter().flat_map(|t| t.split('|')) {
-                if !tag.is_empty() {
-                    add_peak(&mut spectrum, tag, decay, self.width);
-                }
+        let weighted = |spectrum: &Spectrum| {
+            let mut out = *spectrum;
+            for (value, weight) in out.iter_mut().zip(&self.weights) {
+                *value *= weight;
+            }
+            out
+        };
+        let document = spectrum_of(document, self.width);
+        likeness(&weighted(&self.spectrum), &weighted(&document))
+    }
+}
+
+/// Every tag of a document as a peak.
+pub(crate) fn spectrum_of(document: &Document, width: f64) -> Spectrum {
+    let decay = pytext::round_to(document.decay_score, 2);
+    let mut spectrum = [0.0; BINS];
+    for tags in [&document.domains, &document.entities] {
+        let mut tags = tags.clone();
+        tags.sort();
+        // Python joins the tags with a bar for its cache and splits them
+        // again, so a tag with a bar in it is two.
+        for tag in tags.iter().flat_map(|t| t.split('|')) {
+            if !tag.is_empty() {
+                add_peak(&mut spectrum, tag, decay, width);
             }
         }
-        // Added one by one, not with `py_sum`.
-        let (mut dot, mut a2, mut b2) = (0.0, 0.0, 0.0);
-        for ((a, b), weight) in self.spectrum.iter().zip(&spectrum).zip(&self.weights) {
-            let (a, b) = (a * weight, b * weight);
-            dot += a * b;
-            a2 += a * a;
-            b2 += b * b;
-        }
-        if a2 == 0.0 || b2 == 0.0 {
-            return 0.0;
-        }
-        dot / (a2.sqrt() * b2.sqrt())
     }
+    spectrum
+}
+
+/// Cosine similarity, 0 to 1.
+pub(crate) fn likeness(a: &Spectrum, b: &Spectrum) -> f64 {
+    // Added one by one, not with `py_sum`.
+    let (mut dot, mut a2, mut b2) = (0.0, 0.0, 0.0);
+    for (a, b) in a.iter().zip(b) {
+        dot += a * b;
+        a2 += a * a;
+        b2 += b * b;
+    }
+    if a2 == 0.0 || b2 == 0.0 {
+        return 0.0;
+    }
+    dot / (a2.sqrt() * b2.sqrt())
+}
+
+/// How wide a peak is, in bins.
+pub(crate) fn peak_width(config: &Config) -> f64 {
+    let narrower = 1.5 * config.budget.splice_aggressiveness;
+    let set = config.cymatics.peak_width;
+    set.unwrap_or_else(|| (2.0 - narrower).max(0.5))
 }
 
 /// How high a bell curve around `center` stands at `bin`.
@@ -159,7 +221,7 @@ fn bell(bin: usize, center: usize, width: f64) -> f64 {
 }
 
 /// A peak over all bins, never cut off.
-fn add_peak(spectrum: &mut Spectrum, term: &str, height: f64, width: f64) {
+pub(crate) fn add_peak(spectrum: &mut Spectrum, term: &str, height: f64, width: f64) {
     let center = spectrum_bin(term);
     for (bin, value) in spectrum.iter_mut().enumerate() {
         *value += height * bell(bin, center, width);
@@ -286,7 +348,7 @@ pub fn walk_boosts(
 
 /// The raw link list, in stored order. Unlike `Document` this does not care
 /// whether the rest of the column is valid.
-fn used_together(reader: &Reader<'_>, id: &str) -> Result<Vec<String>, StoreError> {
+pub(crate) fn used_together(reader: &Reader<'_>, id: &str) -> Result<Vec<String>, StoreError> {
     let signals: Option<Option<String>> = reader
         .connection()
         .prepare_cached("SELECT epigenetics FROM genes WHERE gene_id = ?")?

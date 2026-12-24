@@ -1,9 +1,10 @@
 """The query path's wall clock.
 
 ``CYMATIX_TEST_NOW`` (Unix seconds) freezes it, so two engines, or two runs,
-can answer the same question at the same moment. Test use only: a value that
-is not a positive finite number is ignored. Elapsed-time measurements keep
-using ``time`` directly.
+can answer the same question at the same moment. ``@FILE`` reads the moment
+from that file at every call, so a test can move the clock. Test use only: a
+value that is not a positive finite number is ignored. Elapsed-time
+measurements keep using ``time`` directly.
 """
 from __future__ import annotations
 
@@ -20,8 +21,11 @@ def frozen_at() -> Optional[float]:
     raw = os.environ.get(ENV)
     if raw:
         try:
+            if raw.startswith("@"):
+                with open(raw[1:], encoding="utf-8") as fh:
+                    raw = fh.read()
             value = float(raw)
-        except ValueError:
+        except (OSError, ValueError):
             value = 0.0
         if value > 0 and math.isfinite(value):
             return value
