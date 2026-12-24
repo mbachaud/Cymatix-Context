@@ -98,8 +98,7 @@ def place(
                 # the caller only confirms that the text is current.
                 if source == gene.source_id:
                     conn.execute(
-                        "UPDATE genes SET last_verified_at = ?, mtime = COALESCE(?, mtime) WHERE gene_id = ?",
-                        (clock.now(), gene.mtime, gene.gene_id))
+                        "UPDATE genes SET last_verified_at = ? WHERE gene_id = ?", (clock.now(), gene.gene_id))
                 return KEEP
             gene.gene_id = mine
 

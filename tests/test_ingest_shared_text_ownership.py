@@ -145,12 +145,12 @@ def test_ingesting_an_unowned_file_again_refreshes_it(client, manager):
 
 def test_a_party_cannot_change_the_tags_of_an_unowned_document(client, manager):
     _ingest(client, "/shared/ledger.md", local_federation=False)
-    read = "SELECT promoter, key_values, chromatin, source_kind FROM genes"
+    read = "SELECT promoter, key_values, chromatin, source_kind, mtime FROM genes"
     before = tuple(manager.genome.conn.execute(read).fetchone())
 
     resp = client.post("/ingest", json={
         "content": _DOC, "content_type": "text", "party_id": "bob",
-        "metadata": {"path": "/shared/ledger.md", "domains": ["planted"], "source_kind": "log"}})
+        "metadata": {"path": "/shared/ledger.md", "domains": ["planted"], "source_kind": "log", "mtime": 9e9}})
 
     assert resp.json()["gene_ids"] == [_PLAIN]
     assert tuple(manager.genome.conn.execute(read).fetchone()) == before
