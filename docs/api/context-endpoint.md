@@ -563,6 +563,9 @@ Thin wrapper over `get_refresh_targets`; returns
 the content cached and only needs to decide which sources to reread.
 Honors `party_id` / `clean` / `read_only` identically to `/context`.
 
+`GET /debug/preview` (a dry run of candidate selection) takes `party_id` as a
+query parameter, resolved the same way.
+
 ### 9.3 `POST /fingerprint` — navigation-first payload
 
 Handler: [`server/routes_context.py`](../../cymatix_context/server/routes_context.py).

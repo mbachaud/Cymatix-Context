@@ -14,6 +14,20 @@
   read the store directly and are unchanged. Packets also rely on the
   linked-documents fix below, which makes the search itself apply the rule to
   documents reached through a link.
+- **Security fix: the retrieval preview could cross parties, and most MCP
+  searches did not say who was asking.** `GET /debug/preview` never told the
+  search which party was asking, so it listed other parties' documents with
+  their scores and a text preview. It now takes `party_id` as a query parameter,
+  picks the party as `/context` does, and lists only documents that belong to it
+  or to nobody. The MCP tools `cymatix_context`, `cymatix_document_query`,
+  `cymatix_fingerprint`, `cymatix_document_fingerprint`,
+  `cymatix_splice_preview` and `cymatix_document_preview` now send the party
+  named by `X-Cymatix-Party` or `CYMATIX_PARTY_ID`. Without it they were
+  answered as the server's own party and could miss what they had ingested.
+  **What changes for you:** if you set a party for an MCP client and the
+  server's own party is a different one, these tools now find that client's
+  documents and no longer find the server party's. With no party set, only the
+  preview changes.
 - **Security fix: linked documents could cross parties.** A search for one
   party skips documents another party owns, but documents added afterwards
   because a hit links to them were not checked. A shared or unowned document
@@ -23,6 +37,17 @@
   `CYMATIX_LAYERED_FINGERPRINTS`). Linked documents now come back only if they
   belong to the asking party or to nobody. Searches without a party are
   unchanged.
+- **Security fix: chat requests could cross parties.**
+  `POST /v1/chat/completions` limited its search only for a verified caller with
+  a party, so any other chat could get another party's documents in its prompt.
+  It now picks the party as `/context` does, and uses only documents that belong
+  to it or to nobody. An optional `party_id` in the body names the party; it is
+  removed before the request is forwarded to the model. **What changes for
+  you:** a chat client that names no party now acts as the server's own party,
+  and no longer sees documents filed under another one, for example by an MCP
+  client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
+  verified caller without a party that sends none now sees only unowned
+  documents and those of `[session] default_party_id`.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable

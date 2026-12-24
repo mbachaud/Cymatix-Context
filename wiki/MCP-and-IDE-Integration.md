@@ -218,7 +218,7 @@ falls back to a default that erodes attribution: badges read `unknown` and the
 | `CYMATIX_MCP_URL` | Backend base URL. Default `http://127.0.0.1:11437` |
 | `CYMATIX_MCP_TIMEOUT` | Per-request timeout in seconds. Default 30 |
 | `CYMATIX_MCP_HANDLE` | This session's handle in the registry. Default `mcp-<pid>` |
-| `CYMATIX_PARTY_ID` | Party this participant belongs to, for presence, context calls and ingest attribution alike. Falls back to `CYMATIX_DEVICE` (unless it holds a hardware device name such as `cpu`), then `CYMATIX_PARTY`, then the hostname. Trimmed and lowercased |
+| `CYMATIX_PARTY_ID` | Party this participant belongs to, for presence, every search tool (context, packet, refresh targets, fingerprint, preview) and ingest attribution alike. Falls back to `CYMATIX_DEVICE` (unless it holds a hardware device name such as `cpu`), then `CYMATIX_PARTY`. With none set, presence uses the hostname, and searches and ingest leave the party to the server. Trimmed and lowercased |
 | `CYMATIX_MCP_HOST` | Which IDE spawned the process — becomes a capability tag. **Optional since 2026-05-06:** the adapter auto-detects the host from `VSCODE_PID` / `CURSOR_TRACE_ID`. Set it only to override the detection |
 | `CYMATIX_AGENT_KIND` | The vendor/family axis (`claude-code`, `gemini-cli`, `codex`) — orthogonal to host |
 | `CYMATIX_ORG` / `CYMATIX_USER` / `CYMATIX_AGENT` / `CYMATIX_PARTY_ID` | The four attribution layers stamped on ingested content. `CYMATIX_DEVICE` is the legacy name for the party layer, kept in the snippet for older servers |
@@ -321,7 +321,9 @@ OPENAI_BASE_URL=http://localhost:11437/v1 your-app
 
 Zero code changes. Cymatix intercepts the messages, runs the retrieval
 pipeline, injects the assembled window into the system message, and forwards to
-`[server] upstream`. Details: [HTTP API](HTTP-API).
+`[server] upstream`. A chat request acts as the server's own party unless the
+body carries a `party_id`, so documents an MCP client filed under a different
+`CYMATIX_PARTY_ID` stay out of its context. Details: [HTTP API](HTTP-API).
 
 ## Which surface to pick
 
