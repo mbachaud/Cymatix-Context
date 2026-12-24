@@ -385,6 +385,7 @@ def _compute_know_or_miss_block(
     window,  # ContextWindow
     query: str,
     query_scope=None,
+    party_id: Optional[str] = None,
 ):
     """Run the Stage 6 know/miss discriminator for a finished /context turn.
 
@@ -399,6 +400,9 @@ def _compute_know_or_miss_block(
       * Path-A supersession check via ``freshness.check_superseded``
       * ``health.freshness_min`` plumbed through to ``compute_confidence``
         for the beta5 contribution.
+
+    ``party_id`` is the asking party: a miss names a newer document only if
+    that party may see it.
     """
     # Pull retrieval scores. Issue #350 (W1.6b): prefer the request-scoped
     # snapshot the pipeline attached to the window — the genome-global
@@ -559,7 +563,7 @@ def _compute_know_or_miss_block(
 
                 try:
                     successor_source_id = check_superseded(
-                        cymatix.genome, top_proxy,
+                        cymatix.genome, top_proxy, party_id=party_id,
                     )
                 except Exception:
                     log.debug("Stage-7 supersession check failed", exc_info=True)

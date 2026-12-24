@@ -489,6 +489,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
                 window=window,
                 query=str(query),
                 query_scope=query_scope,
+                party_id=cwola_party_id,
             )
         except Exception:
             log.warning("Stage-6 know/miss decision failed", exc_info=True)

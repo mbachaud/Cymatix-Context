@@ -854,7 +854,15 @@ impl Engine {
                 top_gene_id: window.gene_ids.first().cloned(),
             }),
         };
-        let verdict = decide_for_window(&reader, &window, query, &config, now, &self.modified);
+        let verdict = decide_for_window(
+            &reader,
+            &window,
+            query,
+            party.as_deref(),
+            &config,
+            now,
+            &self.modified,
+        );
         if let Some(dump) = dump {
             dump.put("know", json!(verdict));
         }

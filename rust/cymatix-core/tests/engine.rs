@@ -372,6 +372,30 @@ fn a_packet_holds_no_documents_of_another_party() {
     }
 }
 
+/// Nor does a miss name the replacement another party wrote.
+#[test]
+fn a_miss_names_no_document_of_another_party() {
+    let dir = TempDir::new("superseded-party");
+    let path = dir.copy_fixture("store");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO parties (party_id, display_name, created_at) VALUES ('bob', 'b', 0);
+             INSERT INTO gene_attribution (gene_id, party_id, authored_at)
+               SELECT gene_id, 'bob', 0 FROM genes WHERE supersedes IS NOT NULL;",
+        )
+        .unwrap();
+    let engine = open(&path, config());
+    let reason = |party: &str| {
+        let query = "How long does the retention period for lifecycle logs last?";
+        let fields = request(json!({"query": query, "party_id": party}));
+        let body = engine.context(&fields, false).unwrap().body;
+        body[0]["miss"]["reason"].clone()
+    };
+    assert_eq!(reason("bob"), "superseded");
+    assert_ne!(reason("alice"), "superseded");
+}
+
 #[test]
 fn the_authors_of_a_document_are_named() {
     let dir = TempDir::new("authors");
