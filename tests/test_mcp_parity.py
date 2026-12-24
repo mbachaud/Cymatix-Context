@@ -90,10 +90,15 @@ def _reply(method, path, body):
     return 200, {"path": path, "ok": True}
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # Five by default; Windows refuses the connections beyond that.
+    request_queue_size = 128
+
+
 @contextmanager
 def recording(port: int = 0, reply=_reply):
-    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
-    server.daemon_threads = True
+    server = _Server(("127.0.0.1", port), _Handler)
     server.seen, server.reply = [], reply
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -437,7 +442,9 @@ def test_http_identity_and_sessions(engine, tmp_path):
 def test_two_callers_do_not_mix_identity(engine, tmp_path):
     with recording() as server, Http(engine, server, tmp_path) as mcp, ThreadPoolExecutor(16) as pool:
         def one(n):
-            mcp.call("cymatix_context", {"query": f"q{n}"}, X_Cymatix_Party=f"party-{n % 2}", X_Cymatix_Agent=f"a{n}")
+            answer = mcp.call("cymatix_context", {"query": f"q{n}"},
+                              X_Cymatix_Party=f"party-{n % 2}", X_Cymatix_Agent=f"a{n}")
+            assert "_error" not in str(answer), answer
 
         list(pool.map(one, range(100)))
         bodies = [s[2] for s in server.seen if s[1] == "/context"]

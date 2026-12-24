@@ -91,14 +91,18 @@
   saved by earlier versions stay unowned and visible to every party, and so do
   those saved through the Python API or `cymatix query --learn`, which name no
   party.
-- **Added, in development: `cymatix-rs serve`, the Rust query server.** It
-  answers `POST /context` and `POST /context/packet` from an existing store and
-  never writes to it. Its answers match the Python server's on all 7,039 board
-  questions, text included (`docs/benchmarks/BASELINES.md`, row
-  `2026-12-23-rust-query-path`). It has no sign-in, so it only serves the local
-  machine; sessions get a 501, and it refuses to start on settings it does not
-  support yet. It is built from source and is not in the package; keep using
-  the Python `cymatix`.
+- **Added, in development: `cymatix-rs`, the Rust server.** `cymatix-rs serve`
+  answers questions from an existing store like the Python server: the same
+  documents, order and text on all 7,039 board questions
+  (`docs/benchmarks/BASELINES.md`, rows `2026-12-23-rust-query-path` and
+  `2026-12-23-rust-daily-use`). It also learns from use, keeps sessions,
+  proxies chats and saves them, and writes packet traces, and it leaves the same
+  rows in the store as Python does. `cymatix-rs mcp serve` offers the MCP tools
+  over stdio or, with `--http`, on this computer only. With `serve --read-only`
+  it writes nothing. It cannot ingest, create or upgrade a store, has no
+  sign-in, only serves the local machine, and refuses to start on settings it
+  does not support yet. It is built from source and is not in the package; keep
+  using the Python `cymatix`.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable
