@@ -470,7 +470,7 @@ impl Engine {
 
 `ContextAnswer` and `PacketAnswer` serialise to the response bodies Python sends, with keys in the same order. `Engine` holds no per-request state.
 
-A `/context` request without `party_id` acts as the local party: port `_anonymous_party_id` and `_local_attribution_defaults`, host name included. `/context/packet` passes no party.
+A `/context` request without `party_id` acts as the local party: port `_anonymous_party_id` and `_local_attribution_defaults`, host name included. `/context/packet` does the same (it passed no party until #660, merged during this phase).
 
 `/context/packet` also passes no `query_text` to `query_docs`. So on that endpoint there is no coverage rerank and no
 title weighting, and the full-text terms come from the expanded query terms instead of the raw question.

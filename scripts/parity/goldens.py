@@ -2,6 +2,7 @@
 
     python scripts/parity/goldens.py record
     python scripts/parity/goldens.py check                      # this Python tree
+    python scripts/parity/goldens.py check --rust rust/target/release/cymatix-rs
     python scripts/parity/goldens.py check --url http://127.0.0.1:11442 --store store --variant fts
 
 Variants: ``fts`` has no sidecars and searches with SQLite; ``tantivy`` builds
@@ -26,14 +27,15 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Any, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Iterable, List, Optional, Tuple
 
 if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.parity.build_fixture import ENV, OUT, REPO
-from scripts.parity.client import ask, start_python_server
+from scripts.parity.client import Server, ask, start_python_server, start_rust_server
 
 STORES = ("store", "store-parties")
 VARIANTS = ("fts", "tantivy", "tight", "canonical", "fulltext")
@@ -176,11 +178,20 @@ def answers_from_url(url: str, store: str, variant: str) -> List[dict]:
 
 
 def answers_from_python(variant: str, workdir: Path, extra_env: Optional[dict] = None) -> List[dict]:
+    return _answers_from(start_python_server, variant, workdir, extra_env)
+
+
+def answers_from_rust(binary: Path, variant: str, workdir: Path) -> List[dict]:
+    return _answers_from(partial(start_rust_server, binary), variant, workdir)
+
+
+def _answers_from(start: Callable[..., Server], variant: str, workdir: Path,
+                  extra_env: Optional[dict] = None) -> List[dict]:
     """Every question, one server per store, in ``queries.jsonl`` order."""
     def run(store: str) -> List[dict]:
         copy = prepare(store, variant, workdir)
-        with start_python_server(copy, config_for(variant), {**ENV, **(extra_env or {})},
-                                 log=workdir / f"{store}-{variant}.log") as server:
+        with start(copy, config_for(variant), {**ENV, **(extra_env or {})},
+                   log=workdir / f"{store}-{variant}.log") as server:
             return answers_from_url(server.url, store, variant)
 
     with ThreadPoolExecutor(len(STORES)) as pool:
@@ -218,17 +229,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("action", choices=("record", "check"))
     parser.add_argument("--variant", choices=VARIANTS, action="append", help="default: all")
     parser.add_argument("--url", help="check an engine that is already running")
+    parser.add_argument("--rust", type=Path, metavar="BINARY", help="check this cymatix-rs instead of the Python tree")
     parser.add_argument("--store", choices=STORES, help="the store the engine at --url has open")
     parser.add_argument("--show", type=int, default=20, help="differences to print")
     args = parser.parse_args(argv)
     if bool(args.url) != bool(args.store) or (args.url and (args.action == "record" or len(args.variant or ()) != 1)):
         parser.error("--url needs check, --store and exactly one --variant")
+    if args.rust and (args.url or args.action == "record"):
+        parser.error("--rust is for check, without --url")
 
     failed = 0
     with tempfile.TemporaryDirectory(prefix="cymatix-parity-", ignore_cleanup_errors=True) as tmp:
         for variant in args.variant or VARIANTS:
             if args.url:
                 answers = answers_from_url(args.url, args.store, variant)
+            elif args.rust:
+                answers = answers_from_rust(args.rust.resolve(), variant, Path(tmp))
             else:
                 answers = answers_from_python(variant, Path(tmp))
             if args.action == "record":

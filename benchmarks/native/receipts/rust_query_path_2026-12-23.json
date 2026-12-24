@@ -1,0 +1,444 @@
+{
+ "row": "2026-12-23-rust-query-path",
+ "what": "cymatix-rs answers /context like Python: same documents, order and text on every question.",
+ "comparator": "2026-12-23-rust-answer-key-python",
+ "compared": [
+  "status",
+  "final_rank_of_first_gold",
+  "delivered_gene_ids",
+  "delivered_chars",
+  "delivered_gold",
+  "text_sha256"
+ ],
+ "questions": 7039,
+ "verdict": "EXACT",
+ "beds": {
+  "coderag_docs": {
+   "questions": 709,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    220,
+    220
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\coderag_docs\\coderag_docs.db",
+    "bytes": 743251968,
+    "sha256_edges": "40524a42049420cb3df54dbc836af46ce2ba86304dbba735a82eb3a49522bcb6"
+   },
+   "total_genes": 31201,
+   "store_files_unchanged": true,
+   "questions_sha256": "d9392bc04cd96e8e663614e775dd465a4349ef3c24a14d092b4205b581420ffa",
+   "gold_sha256": "6291c3c10ebe04bb485ac786be94bc2e9a33cfffc352e1a619ffd536d2477b5d",
+   "answers_sha256": "02fd0d524d40011c4131fbf010c79a39a76a60882ebb815cb733ddb3b7f62780"
+  },
+  "coderag_solutions": {
+   "questions": 663,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    663,
+    663
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\coderag_solutions\\coderag_solutions.db",
+    "bytes": 24735744,
+    "sha256_edges": "5a4a5f95d7196025a5de213f3cc6cd87be121e85270db978eec239e0ffa52aea"
+   },
+   "total_genes": 1127,
+   "store_files_unchanged": true,
+   "questions_sha256": "201ca21879d073a8ae60cfeb9b7c4b849276e4e848967a5d468e04d60d751bef",
+   "gold_sha256": "ef961291ab2fac7c71e87abead53f6530095359b5a334b5db90876211b2e774f",
+   "answers_sha256": "c8c0e7c8598f038b2468b69c3e7609abd326e2d76286258a22d63b33817b34bf"
+  },
+  "cosqa": {
+   "questions": 500,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    248,
+    248
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\cosqa\\cosqa.db",
+    "bytes": 111738880,
+    "sha256_edges": "cfdc5306311359b06a034984ca5c8719dc72144ac0779c2528e9541713c9823f"
+   },
+   "total_genes": 6271,
+   "store_files_unchanged": true,
+   "questions_sha256": "9d5e595fdcb35f7f9ef10436c7b27ddff274edac283c5ae50664b14de8e7afe5",
+   "gold_sha256": "01ab8953cfd6c50a51319a02f35f1876b0f42853ea0a6bce97dfcc93cbb399b7",
+   "answers_sha256": "943932b327c3f95b83ecc8f78cc9e70793d1f776f0d134a462d55c353a684562"
+  },
+  "enronqa_padded": {
+   "questions": 500,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    443,
+    443
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\enronqa_padded\\enronqa_padded.db",
+    "bytes": 9730187264,
+    "sha256_edges": "b7ec9dd30dded84d2fd8d1e750b4a7acfac399bb495fe8c46926cc187a08b6fb"
+   },
+   "total_genes": 596707,
+   "store_files_unchanged": true,
+   "questions_sha256": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+   "gold_sha256": "7261442e90bb56ae9a5ce4d490be99e7693e3db8b38df0574efccd864911795d",
+   "answers_sha256": "af1ab54688368134dfcecc626067f8f92804e7c57ac5acb797fdbb8303740451"
+  },
+  "enronqa_v2": {
+   "questions": 500,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    474,
+    474
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\enronqa_v2\\enronqa.db",
+    "bytes": 1217933312,
+    "sha256_edges": "ef2be8d69d7648b1e2d51598e35228e295acf552a228b79bdf050c2f75c41bad"
+   },
+   "total_genes": 84677,
+   "store_files_unchanged": true,
+   "questions_sha256": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+   "gold_sha256": "2b2878e50bd3fa481b8cef6489897cdc0851fa6bf5eadc3f449ff609a70572c6",
+   "answers_sha256": "cc86f1dcf315fefb7cd6a376d97a7b63908b465e2afd54cb543b54f6f05e980d"
+  },
+  "erb947k_lean": {
+   "questions": 470,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    362,
+    362
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\erb947k_lean\\erb_947k_lean_spacy_oct.db",
+    "bytes": 13572059136,
+    "sha256_edges": "a5ad710555a7e930f8ce8e42c6dc4aace33248d9ae1996e51388f01eb777c84e"
+   },
+   "total_genes": 947532,
+   "store_files_unchanged": true,
+   "questions_sha256": "c09b630613cb18d317195148254f3e3cd68980add29e3d79dc09c88a2e850cae",
+   "gold_sha256": "d0d203b88281fecf4b86948b0f86b37c6878f48ce5f7d7506088e4546f2b223a",
+   "answers_sha256": "cc9b6413e42b95b800e1e64b37c14f629e8695ec1890d46cc440d2eec706aeea"
+  },
+  "financebench": {
+   "questions": 150,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    24,
+    24
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\financebench\\financebench.db",
+    "bytes": 939397120,
+    "sha256_edges": "2d646fd38bca1b8cd4ff14f917187ad17b09e18f2ae62f59c541d990f118de0e"
+   },
+   "total_genes": 73759,
+   "store_files_unchanged": true,
+   "questions_sha256": "458abcff6efe2448798a1bd50c49357d8ffb36b6b0985baa0e7c5a4a4760d138",
+   "gold_sha256": "0c9d626f28621ce34488f341e707b8868562e96d8a4af17761c8e39f5cb72874",
+   "answers_sha256": "760f9691f9042e26fb4e4f3a51472f7993a89674f2c545ce08d2f959ef3ca818"
+  },
+  "locomo": {
+   "questions": 2378,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    1339,
+    1339
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\locomo\\locomo.db",
+    "bytes": 38973440,
+    "sha256_edges": "15cda3854a0745401c168aeae1bfae7079c59943e12c54d5d15e6dd7e29173b4"
+   },
+   "total_genes": 6276,
+   "store_files_unchanged": true,
+   "questions_sha256": "008aa5d1365d2bb7d1c9aff36bf7b5d014b9f6c7d905fef7940565c1da9aab23",
+   "gold_sha256": "f0670a0762230bc9a266e9da2cb16ee369bfedb214995e8122c59f9bbdc34881",
+   "answers_sha256": "c087e93b0c2705ce7e3508dcc3b9b66565b9ca6bcc59c11e46389721501833a7"
+  },
+  "muloc": {
+   "questions": 680,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    340,
+    340
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\muloc\\muloc.db",
+    "bytes": 1832423424,
+    "sha256_edges": "1a495d245a89d8a43123ca44f2ec3c44779b6fab1b1ad6470724cedf7f0b3396"
+   },
+   "total_genes": 108375,
+   "store_files_unchanged": true,
+   "questions_sha256": "f3459e28eb1b30d0aca4d5584ba611629d86576df376898a36d37956497ed26c",
+   "gold_sha256": "0c0c036455814629d91c050b50b2be34c69a17f1674bdc0aedbc4e912d1a0848",
+   "answers_sha256": "3b6e08ae05d4296863271b5d94d44c0a87952cfd5125865d2b5d0c631f40330e"
+  },
+  "swebench": {
+   "questions": 489,
+   "different": 0,
+   "exact": true,
+   "delivered_gold": [
+    345,
+    345
+   ],
+   "engine": {
+    "name": "cymatix-rs",
+    "version": "0.0.1",
+    "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+   },
+   "python_engine_commit": "656c281f6acc55cdaeebdeac5a0a855663723405",
+   "config_source": "file",
+   "config_sha256": "780c1f78cca4309f2476b41e8bb97a6e8cc3c2c9ec20fef81fc20843f6a72ffe",
+   "test_settings": {
+    "test_now": 1798000000.0,
+    "math": "loops"
+   },
+   "store": {
+    "path": "F:\\tmp\\rust-parity-2026-12-23\\beds\\swebench\\swebench.db",
+    "bytes": 1081171968,
+    "sha256_edges": "6262e49e4ca1ac47d8e3f239f75c14742c32d5eb9e2a3ad34d88625d62df15c0"
+   },
+   "total_genes": 33309,
+   "store_files_unchanged": true,
+   "questions_sha256": "b964ddf4d48eb490e9dc54dc2e6faf765de69d30a2f45174bfc63264faf001fb",
+   "gold_sha256": "13760f33520ce2086d6f5336c30aa09a8bacc84ce26abb67386380a60029d9f4",
+   "answers_sha256": "17368e4802d90663838fda4e13950d125a0aeb68c70b303d873a487e352be489"
+  }
+ },
+ "binary": {
+  "sha256": "9eb06e59c4b4813ccf3da98e941dd9e8bfcfe4961a18b3f49ca6f9c540a9be20",
+  "profile": "release, lto=fat, codegen-units=1",
+  "build": "cargo build --release --locked -p cymatix"
+ },
+ "speed": {
+  "bed": "erb947k_lean",
+  "how": "All 470 questions over HTTP, one at a time, no stage dumps, in the order Python, Rust, Python, Rust; a fresh process each. Python as shipped: numpy, native kernels ABI 10, real clock.",
+  "caveats": "A desktop in normal use, not an idle machine: CPU load before each pass is in cpu_load_before. The bed has no .tagidx sidecar, so both engines searched tags with SQL.",
+  "env": {
+   "CYMATIX_PARTY_ID": "parity-caller",
+   "CYMATIX_DISABLE_LEARN": "1",
+   "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
+   "CYMATIX_TANTIVY": "1",
+   "PYTHONHASHSEED": "0",
+   "PYTHONUTF8": "1"
+  },
+  "passes": [
+   {
+    "engine": "python",
+    "identity": {
+     "version": "0.14.2",
+     "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9",
+     "native": {
+      "available": true,
+      "reason": "loaded",
+      "abi_version": 10,
+      "extension_version": "0.1.0"
+     }
+    },
+    "test_settings": {
+     "test_now": null,
+     "math": "numpy",
+     "hash_seed": "0"
+    },
+    "questions": 470,
+    "ready_s": 18.07,
+    "first_ms": 2251.9,
+    "p50_ms": 403.9,
+    "p95_ms": 1414.9,
+    "max_ms": 3762.8,
+    "total_s": 257.3,
+    "private_mb": 1755,
+    "cpu_load_before": 13.4
+   },
+   {
+    "engine": "rust",
+    "identity": {
+     "name": "cymatix-rs",
+     "version": "0.0.1",
+     "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+    },
+    "test_settings": {
+     "test_now": null,
+     "math": "loops"
+    },
+    "questions": 470,
+    "ready_s": 2.47,
+    "first_ms": 668.0,
+    "p50_ms": 246.2,
+    "p95_ms": 589.3,
+    "max_ms": 1133.2,
+    "total_s": 132.1,
+    "private_mb": 114,
+    "cpu_load_before": 39.2
+   },
+   {
+    "engine": "python",
+    "identity": {
+     "version": "0.14.2",
+     "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9",
+     "native": {
+      "available": true,
+      "reason": "loaded",
+      "abi_version": 10,
+      "extension_version": "0.1.0"
+     }
+    },
+    "test_settings": {
+     "test_now": null,
+     "math": "numpy",
+     "hash_seed": "0"
+    },
+    "questions": 470,
+    "ready_s": 27.24,
+    "first_ms": 3435.2,
+    "p50_ms": 489.3,
+    "p95_ms": 1379.3,
+    "max_ms": 3435.2,
+    "total_s": 280.5,
+    "private_mb": 1774,
+    "cpu_load_before": 46.2
+   },
+   {
+    "engine": "rust",
+    "identity": {
+     "name": "cymatix-rs",
+     "version": "0.0.1",
+     "commit": "d247aa9978ff5464e74868e1b6a6f54f079a24a9"
+    },
+    "test_settings": {
+     "test_now": null,
+     "math": "loops"
+    },
+    "questions": 470,
+    "ready_s": 2.09,
+    "first_ms": 184.8,
+    "p50_ms": 161.1,
+    "p95_ms": 432.3,
+    "max_ms": 842.8,
+    "total_s": 90.2,
+    "private_mb": 114,
+    "cpu_load_before": 28.3
+   }
+  ]
+ },
+ "run_folder": "F:\\tmp\\rust-parity-2026-12-23"
+}

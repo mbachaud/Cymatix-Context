@@ -84,6 +84,14 @@
   this version, ingest it again to have your own copy. `/ingest` now fails with
   422 if the owner cannot be recorded, instead of storing the text without one.
   In a store where no document has an owner, ids and contents are unchanged.
+- **Added, in development: `cymatix-rs serve`, the Rust query server.** It
+  answers `POST /context` and `POST /context/packet` from an existing store and
+  never writes to it. Its answers match the Python server's on all 7,039 board
+  questions, text included (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-23-rust-query-path`). It has no sign-in, so it only serves the local
+  machine; sessions get a 501, and it refuses to start on settings it does not
+  support yet. It is built from source and is not in the package; keep using
+  the Python `cymatix`.
 - **Added: tools for comparing engines, off by default.** Groundwork for the
   Rust version (`docs/specs/2026-12-23-rust-rewrite-design.md`). Three test-only
   environment variables freeze the query clock, swap numpy for portable
@@ -105,6 +113,13 @@
   said deleting `~/.cymatix` loses no documents, but the default vault export
   is `~/.cymatix/vault`.
 - **Fixed: store sizes in the launcher left out the `.tagidx` index.**
+- **Fixed: a `/context` question that matched nothing reported the scores of the
+  question before it.** Only `top_score` and `ratio` in the `miss` block were
+  wrong; the answer was a miss either way.
+- **Security: checking whether a source changed no longer contacts other hosts
+  on Windows.** A stored source such as `\\host\share\file` made the server
+  connect to that host, which offers it the Windows login. Such a source now
+  has unknown freshness. Mapped drive letters work as before.
 
 - **Added: desktop plugins, and one-command setup for more AI apps.** The repo
   now carries plugin manifests for Claude Code, Codex / ChatGPT Desktop, Gemini

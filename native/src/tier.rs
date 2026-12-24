@@ -33,6 +33,12 @@ pub type Pairs = Arc<Vec<(String, f64)>>;
 pub enum Tier {
     Str(Pairs),
     Ord { idx: Arc<TagIdx>, pairs: Arc<Vec<(u32, f64)>> },
+    /// Positions in `ids`, which are sorted and distinct (one SQL scan).
+    Pos { ids: Arc<Vec<String>>, pairs: Arc<Vec<(u32, f64)>> },
+}
+
+fn position(ids: &[String], id: &str) -> Option<u32> {
+    ids.binary_search_by(|x| x.as_str().cmp(id)).ok().map(|i| i as u32)
 }
 
 impl std::fmt::Debug for Tier {
@@ -46,13 +52,14 @@ impl Tier {
         match self {
             Tier::Str(_) => "str",
             Tier::Ord { .. } => "ord",
+            Tier::Pos { .. } => "pos",
         }
     }
 
     pub fn len(&self) -> usize {
         match self {
             Tier::Str(p) => p.len(),
-            Tier::Ord { pairs, .. } => pairs.len(),
+            Tier::Ord { pairs, .. } | Tier::Pos { pairs, .. } => pairs.len(),
         }
     }
 
@@ -63,7 +70,7 @@ impl Tier {
     fn has_nan(&self) -> bool {
         match self {
             Tier::Str(p) => p.iter().any(|(_, s)| s.is_nan()),
-            Tier::Ord { pairs, .. } => pairs.iter().any(|(_, s)| s.is_nan()),
+            Tier::Ord { pairs, .. } | Tier::Pos { pairs, .. } => pairs.iter().any(|(_, s)| s.is_nan()),
         }
     }
 
@@ -74,6 +81,9 @@ impl Tier {
             Tier::Ord { idx, pairs } => Arc::new(
                 pairs.iter().map(|&(o, s)| (idx.doc(o as usize).to_string(), s)).collect(),
             ),
+            Tier::Pos { ids, pairs } => {
+                Arc::new(pairs.iter().map(|&(o, s)| (ids[o as usize].clone(), s)).collect())
+            }
         }
     }
 
@@ -83,6 +93,10 @@ impl Tier {
             Tier::Str(p) => lookup(p, ids),
             Tier::Ord { idx, pairs } => {
                 let keys: Vec<Option<u32>> = ids.iter().map(|g| idx.find_doc(g)).collect();
+                lookup_by(pairs.len(), |i| pairs[i], &keys)
+            }
+            Tier::Pos { ids: names, pairs } => {
+                let keys: Vec<Option<u32>> = ids.iter().map(|g| position(names, g)).collect();
                 lookup_by(pairs.len(), |i| pairs[i], &keys)
             }
         }
@@ -96,6 +110,10 @@ impl Tier {
             }
             Tier::Ord { idx, pairs } => {
                 let keys: Vec<Option<u32>> = targets.iter().map(|t| idx.find_doc(t)).collect();
+                target_ranks_by(pairs.len(), |i| pairs[i], &keys)
+            }
+            Tier::Pos { ids, pairs } => {
+                let keys: Vec<Option<u32>> = targets.iter().map(|t| position(ids, t)).collect();
                 target_ranks_by(pairs.len(), |i| pairs[i], &keys)
             }
         }
@@ -300,7 +318,7 @@ pub fn union_len(lists: &[Pairs]) -> usize {
 pub fn union_len_tiers(tiers: &[Tier]) -> usize {
     let base: Option<Arc<TagIdx>> = tiers.iter().find_map(|t| match t {
         Tier::Ord { idx, .. } => Some(idx.clone()),
-        Tier::Str(_) => None,
+        Tier::Str(_) | Tier::Pos { .. } => None,
     });
     let mut bits: Vec<bool> = vec![false; base.as_ref().map_or(0, |b| b.n_docs)];
     let mut n_bits = 0usize;
@@ -340,6 +358,11 @@ pub fn union_len_tiers(tiers: &[Tier]) -> usize {
                     add_str(g, &mut bits, &mut n_bits);
                 }
             }
+            Tier::Pos { ids, pairs } => {
+                for &(o, _) in pairs.iter() {
+                    add_str(&ids[o as usize], &mut bits, &mut n_bits);
+                }
+            }
         }
     }
     n_bits + strings.len()
@@ -348,6 +371,19 @@ pub fn union_len_tiers(tiers: &[Tier]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn positions_answer_as_strings_do() {
+        let names: Vec<String> = (0..40).map(|i| format!("g{i:02}")).collect();
+        let pairs: Vec<(u32, f64)> = (0..40).filter(|i| i % 3 != 0).map(|i| (i, f64::from(i * 7 % 5))).collect();
+        let pos = Tier::Pos { ids: Arc::new(names), pairs: Arc::new(pairs) };
+        let text = Tier::Str(pos.to_pairs());
+        let ask = ids(&["g01", "g03", "g38", "nope", "g01", "g20"]);
+        assert_eq!(pos.lookup(&ask), text.lookup(&ask));
+        assert_eq!(pos.target_ranks(&ask), text.target_ranks(&ask));
+        assert_eq!((pos.len(), pos.is_empty(), pos.has_nan()), (text.len(), false, false));
+        assert_eq!(union_len_tiers(&[pos.clone(), text.clone()]), text.len());
+    }
 
     fn p(v: &[(&str, f64)]) -> Pairs {
         Arc::new(v.iter().map(|(g, s)| (g.to_string(), *s)).collect())

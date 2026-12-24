@@ -326,6 +326,24 @@ class TestPostTrimHealth:
             mgr.close()
 
 
+class TestNoMatchReportsNoScores:
+    """A query that matches nothing used to keep the previous query's scores
+    in place, so ``/context`` reported another question's top_score."""
+
+    @pytest.mark.parametrize("nothing", ["zzzz qqqq", "??"])  # no hit; no usable term
+    def test_scores_of_the_previous_query_are_gone(self, nothing):
+        mgr = _make_manager()
+        try:
+            mgr.genome.upsert_doc(make_gene("The cache drops old entries.", domains=["cache"]))
+            assert mgr.build_context("cache entries").retrieval_scores
+            window = mgr.build_context(nothing)
+            assert window.expressed_gene_ids == []
+            assert window.retrieval_scores == {}
+            assert window.tier_contributions == {}
+        finally:
+            mgr.close()
+
+
 # ─────────────────────────────────────────────────────────────────────
 # W1.6b (issue #350): the know/miss builder reads the WINDOW snapshot
 # ─────────────────────────────────────────────────────────────────────

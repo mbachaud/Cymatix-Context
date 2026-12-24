@@ -4,6 +4,32 @@
 //! engine is the specification until the cutover: see
 //! `docs/specs/2026-12-23-rust-phase-1-query-plan.md`.
 
+pub mod assemble;
+pub mod boosts;
+pub mod budget;
+pub mod clock;
+pub mod companions;
+pub mod config;
+pub mod document;
+pub mod dump;
+pub mod engine;
+pub mod health;
+pub mod know;
+pub mod packet;
+pub mod paths;
+pub mod pyrandom;
+pub mod pytext;
+pub mod rank;
+pub mod refine;
+pub mod retrieve;
+pub mod sidecars;
+pub mod signals;
+pub mod store;
+pub mod symbols;
+pub mod tiers;
+pub mod window;
+pub mod wire;
+
 /// The search kernels, shared with the Python engine until the cutover.
 pub use cymatix_native as kernels;
 
