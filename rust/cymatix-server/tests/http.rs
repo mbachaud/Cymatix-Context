@@ -182,13 +182,6 @@ fn refused_requests_say_why() {
         assert_eq!(empty.status, 400);
         assert_eq!(empty.body, r#"{"error":"No query provided"}"#);
 
-        let session = server.post(path, br#"{"query": "cache", "session_id": "s"}"#);
-        assert_eq!(session.status, 501);
-        assert_eq!(
-            session.body,
-            r#"{"error":"sessions are not supported yet"}"#
-        );
-
         // Python crashes on these and answers 500.
         for bad in [&b"{bad"[..], b"", b"\xff\xfe", b"[1]", b"\"x\"", b"null"] {
             let reply = server.post(path, bad);
@@ -301,6 +294,53 @@ fn only_this_computer_is_served() {
             server.get("/health", &format!("Host: {host}\r\n")).status,
             200
         );
+    }
+}
+
+#[test]
+fn a_session_can_be_listed() {
+    let server = start();
+    server.post("/context", br#"{"query": "cache", "session_id": "a b"}"#);
+    let all = server.get("/session/a%20b/manifest", "").json();
+    assert_eq!(all["session_id"], "a b");
+    let count = all["count"].as_u64().unwrap();
+    assert!(count > 1 && all["deliveries"].as_array().unwrap().len() as u64 == count);
+    let one = server.get("/session/a%20b/manifest?limit=5&limit=1", "");
+    assert_eq!(one.json()["count"], 1);
+    let refused = server.get("/session/s/manifest?limit=many", "");
+    assert_eq!(refused.status, 422);
+    let problem = &refused.json()["detail"][0];
+    assert_eq!(problem["loc"], json!(["query", "limit"]));
+    assert_eq!(problem["input"], "many");
+}
+
+/// A browser lets any page post here without asking first, and names the page.
+#[test]
+fn a_web_page_from_elsewhere_cannot_write() {
+    let server = start();
+    let ask = |origin: &str| {
+        let headers = format!("Origin: {origin}\r\nContent-Type: text/plain\r\n");
+        server.send("POST /context", &headers, br#"{"query": "cache"}"#)
+    };
+    for origin in [
+        "https://example.com",
+        "http://localhost.example.com",
+        "http://127.0.0.1.example.com:80",
+        "http://example.com:127",
+        "null",
+        "file://",
+        "",
+    ] {
+        let reply = ask(origin);
+        assert_eq!(reply.status, 403, "{origin}");
+        assert_eq!(reply.body, r#"{"error":"Invalid origin"}"#);
+    }
+    for origin in [
+        "http://localhost:3000",
+        "https://127.0.0.1",
+        "http://[::1]:8080",
+    ] {
+        assert_eq!(ask(origin).status, 200, "{origin}");
     }
 }
 

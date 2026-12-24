@@ -1,0 +1,64 @@
+//! Questions to the store.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use cymatix_core::engine::{Answer, Engine, EngineError};
+
+use super::{error, fields_of, Body, Fields};
+use crate::Shared;
+
+pub async fn context(
+    State(shared): State<Arc<Shared>>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    body: Body,
+) -> Response {
+    let client = client.ip().to_string();
+    let ask = move |engine: &Engine, fields: &Fields, may_dump: bool| {
+        engine.context_from(fields, &client, may_dump)
+    };
+    answer(shared, body, ask).await
+}
+
+pub async fn packet(State(shared): State<Arc<Shared>>, body: Body) -> Response {
+    answer(shared, body, Engine::packet).await
+}
+
+async fn answer(
+    shared: Arc<Shared>,
+    body: Body,
+    ask: impl FnOnce(&Engine, &Fields, bool) -> Result<Answer, EngineError> + Send + 'static,
+) -> Response {
+    let fields = match fields_of(body) {
+        Ok(fields) => fields,
+        Err(refused) => return refused,
+    };
+    let work = move || ask(&shared.engine, &fields, shared.may_dump);
+    let answer = match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(e @ EngineError::PacketTooSmall)) => {
+            return error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())
+        }
+        // The cause may name paths, so it goes to the log only.
+        Ok(Err(e)) => {
+            log::error!("a question failed: {e}");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+        }
+        Err(e) => {
+            log::error!("a question crashed: {e}");
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+        }
+    };
+    let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = (status, Json(answer.body)).into_response();
+    if let Some(id) = answer.packet_id {
+        if let Ok(id) = HeaderValue::from_str(&id) {
+            response.headers_mut().insert("x-cymatix-packet-id", id);
+        }
+    }
+    response
+}

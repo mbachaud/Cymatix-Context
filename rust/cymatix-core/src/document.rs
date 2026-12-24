@@ -23,6 +23,8 @@ pub struct Document {
     pub complement: String,
     pub codons: Vec<String>,
     pub key_values: Vec<String>,
+    /// Only old stores have them; nothing makes new ones.
+    pub embedding: Option<Vec<f64>>,
 
     // From the `promoter` column.
     pub domains: Vec<String>,
@@ -89,7 +91,7 @@ impl Document {
         } else {
             Vec::new()
         };
-        check_embedding(row)?;
+        let embedding = embedding(row)?;
         if let ValueRef::Text(_) = row.get_ref("version")? {
             return Err(Unreadable("version is not a number".into()));
         }
@@ -100,6 +102,7 @@ impl Document {
             complement: text(row, "complement")?.unwrap_or_default(),
             codons,
             key_values,
+            embedding,
             domains: tags.domains,
             entities: tags.entities,
             summary: tags.summary,
@@ -184,24 +187,22 @@ fn string_list(row: &Row<'_>, name: &str) -> Result<Vec<String>, Unreadable> {
     }
 }
 
-/// Nothing reads the old embeddings any more, but one that is broken still
-/// makes Python drop the document.
-fn check_embedding(row: &Row<'_>) -> Result<(), Unreadable> {
-    let fine = match row.get_ref("embedding")? {
-        ValueRef::Null => true,
-        ValueRef::Blob(bytes) => bytes.len() % 4 == 0,
-        ValueRef::Text([]) => true,
+/// Packed 32-bit numbers, or a list as JSON in the oldest stores. A broken one
+/// costs the row, as in Python.
+fn embedding(row: &Row<'_>) -> Result<Option<Vec<f64>>, Unreadable> {
+    let malformed = || Unreadable("embedding is malformed".into());
+    match row.get_ref("embedding")? {
+        ValueRef::Null | ValueRef::Blob([]) | ValueRef::Text([]) => Ok(None),
+        ValueRef::Blob(bytes) if bytes.len() % 4 == 0 => {
+            let number = |b: &[u8]| f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+            Ok(Some(bytes.chunks_exact(4).map(number).collect()))
+        }
         ValueRef::Text(bytes) => match serde_json::from_slice(bytes) {
-            Ok(Value::Null) => true,
-            Ok(Value::Array(items)) => items.iter().all(|x| float(x).is_some()),
-            _ => false,
+            Ok(Value::Null) => Ok(None),
+            Ok(list_or_other) => list(&list_or_other, float).map(Some).ok_or_else(malformed),
+            Err(_) => Err(malformed()),
         },
-        _ => false,
-    };
-    if fine {
-        Ok(())
-    } else {
-        Err(Unreadable("embedding is malformed".into()))
+        _ => Err(malformed()),
     }
 }
 

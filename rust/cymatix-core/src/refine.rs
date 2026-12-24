@@ -1,9 +1,8 @@
 //! Two small corrections to the order retrieval returned (`scoring/blend.py`):
 //! how alike the query and each document sound as frequency spectra, and how
 //! often a random walk over used-together links comes past a document. Each
-//! multiplies a document's score by a little over 1 at most.
-//!
-//! The third refiner, session context, needs sessions and comes in phase 2.
+//! multiplies a document's score by a little over 1 at most. The third one,
+//! [`follow_topic`], only changes the order.
 
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
@@ -20,6 +19,7 @@ use crate::pyrandom::PyRandom;
 use crate::pytext;
 use crate::signals::SynonymMap;
 use crate::store::{Reader, StoreError};
+use crate::tcm::Snapshot;
 
 const BINS: usize = 256;
 pub(crate) type Spectrum = [f64; BINS];
@@ -28,6 +28,7 @@ pub(crate) type Spectrum = [f64; BINS];
 const SCALE_REF: f64 = 10.0;
 const SPECTRUM_CAP: f64 = 0.5;
 const WALK_CAP: f64 = 1.5;
+const TOPIC_CAP: f64 = 0.3;
 
 const RAYS: usize = 100;
 const BOUNCES: usize = 2;
@@ -66,6 +67,25 @@ pub fn refine(
         }
     }
     Ok(documents)
+}
+
+/// Moves documents up that fit what the session has been about.
+pub fn follow_topic(
+    documents: Vec<Document>,
+    scores: &IndexMap<String, f64>,
+    topic: &Snapshot,
+    config: &Config,
+) -> Vec<Document> {
+    if config.retrieval.blend_mode == "off" {
+        return documents;
+    }
+    let weigh = |d: Document| {
+        let score = scores.get(&d.gene_id).copied().unwrap_or(0.0);
+        (score * multiplier(topic.bonus(&d), TOPIC_CAP), d)
+    };
+    let mut weighed: Vec<(f64, Document)> = documents.into_iter().map(weigh).collect();
+    weighed.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
+    weighed.into_iter().map(|(_, d)| d).collect()
 }
 
 /// Best first; equal scores keep their order.

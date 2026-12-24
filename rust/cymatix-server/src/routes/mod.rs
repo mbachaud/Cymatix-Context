@@ -1,0 +1,175 @@
+//! What each address answers: one file per group, and here what they share.
+
+mod about;
+mod context;
+mod params;
+mod sessions;
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use cymatix_core::engine::Engine;
+use cymatix_core::wire::to_canonical;
+use serde_json::{json, Map, Value};
+
+use crate::{loopback, Shared};
+
+type Fields = Map<String, Value>;
+type Body = Result<Bytes, BytesRejection>;
+
+pub(crate) fn router(shared: Arc<Shared>) -> Router {
+    let limit = match shared.engine.config().server.max_request_bytes {
+        bytes if bytes > 0 => DefaultBodyLimit::max(bytes as usize),
+        _ => DefaultBodyLimit::disable(),
+    };
+    Router::new()
+        .route("/context", post(context::context))
+        .route("/context/packet", post(context::packet))
+        .route("/session/{id}/manifest", get(sessions::manifest))
+        .route("/health", get(about::health))
+        .route("/admin/config-dump", get(about::config_dump))
+        .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
+        .method_not_allowed_fallback(|| async {
+            detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
+        })
+        .layer(limit)
+        .layer(middleware::from_fn(only_this_computer))
+        .with_state(shared)
+}
+
+/// Two ways a web page could reach this server through the browser of whoever
+/// runs it. A page can give its own name this computer's address, and would
+/// then be allowed to read answers; its name still shows as the host. And any
+/// page may post without reading the reply, which is enough to write to the
+/// store; the browser then says which page it was.
+async fn only_this_computer(request: Request, next: Next) -> Response {
+    let is_local = |value: &HeaderValue| {
+        let host = value.to_str().unwrap_or_default();
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+            _ => host,
+        };
+        let name = name.trim_start_matches('[').trim_end_matches(']');
+        loopback(&name.to_ascii_lowercase()).is_ok()
+    };
+    let headers = request.headers();
+    if !headers.get(header::HOST).is_none_or(is_local) {
+        return error(StatusCode::BAD_REQUEST, "Invalid host header");
+    }
+    let is_local_page = |origin: &HeaderValue| {
+        let origin = origin.to_str().unwrap_or_default();
+        let host = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"));
+        host.and_then(|host| HeaderValue::from_str(host).ok())
+            .is_some_and(|host| is_local(&host))
+    };
+    if !headers.get(header::ORIGIN).is_none_or(is_local_page) {
+        return error(StatusCode::FORBIDDEN, "Invalid origin");
+    }
+    next.run(request).await
+}
+
+// -- Answers -----------------------------------------------------------------
+
+fn detail(status: StatusCode, text: &str) -> Response {
+    (status, Json(json!({ "detail": text }))).into_response()
+}
+
+fn error(status: StatusCode, text: &str) -> Response {
+    (status, Json(json!({ "error": text }))).into_response()
+}
+
+/// Runs `work` on a thread for questions, and sends what it returns in the
+/// configured vocabulary. A failure's cause may name paths, so it goes to the
+/// log only.
+async fn answer_with<E: std::fmt::Display + Send + 'static>(
+    shared: Arc<Shared>,
+    what: &'static str,
+    work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), E> + Send + 'static,
+) -> Response {
+    let canonical = shared.engine.config().budget.wire_format == "canonical";
+    let done = tokio::task::spawn_blocking(move || work(&shared.engine)).await;
+    let failed = |cause: &dyn std::fmt::Display| {
+        log::error!("{what} failed: {cause}");
+        error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+    };
+    match done {
+        Ok(Ok((status, body))) if canonical => match to_canonical(body) {
+            Ok(body) => (status, Json(body)).into_response(),
+            Err(e) => failed(&e),
+        },
+        Ok(Ok((status, body))) => (status, Json(body)).into_response(),
+        Ok(Err(e)) => failed(&e),
+        Err(e) => failed(&e),
+    }
+}
+
+// -- Requests ----------------------------------------------------------------
+
+/// The fields of a JSON body, or the answer that refuses it.
+#[allow(clippy::result_large_err)]
+fn fields_of(body: Body) -> Result<Fields, Response> {
+    let body = match body {
+        Ok(body) => body,
+        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return Err(error(e.status(), "Request body too large"))
+        }
+        Err(e) => return Err(error(e.status(), "the body could not be read")),
+    };
+    // Python also skips this mark, which some Windows tools write first.
+    let json = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
+    let parsed = serde_json::from_slice(json);
+    match parsed.or_else(|_| serde_json::from_slice(&whole_characters(json))) {
+        Ok(Value::Object(fields)) => Ok(fields),
+        Ok(_) => Err(error(
+            StatusCode::BAD_REQUEST,
+            "the body must be a JSON object",
+        )),
+        Err(e) => {
+            let text = format!("the body must be a JSON object: {e}");
+            Err(error(StatusCode::BAD_REQUEST, &text))
+        }
+    }
+}
+
+/// JSON text with `\ufffd` for every half of a character. JavaScript writes
+/// one when it cut a text in the middle of an emoji; Python reads it.
+fn whole_characters(json: &[u8]) -> Vec<u8> {
+    let escape_at = |at: usize| -> Option<u32> {
+        let hex = json.get(at..at + 6)?.strip_prefix(b"\\u")?;
+        let hex = std::str::from_utf8(hex).ok()?;
+        u32::from_str_radix(hex, 16).ok()
+    };
+    let mut out = Vec::with_capacity(json.len());
+    let mut at = 0;
+    while at < json.len() {
+        let length = match (json[at], escape_at(at)) {
+            (b'\\', Some(0xd800..=0xdbff)) => match escape_at(at + 6) {
+                Some(0xdc00..=0xdfff) => 12,
+                _ => 0,
+            },
+            (b'\\', Some(0xdc00..=0xdfff)) => 0,
+            (b'\\', Some(_)) => 6,
+            // The next character is escaped, so it starts nothing itself.
+            (b'\\', None) => 2,
+            _ => 1,
+        };
+        if length == 0 {
+            out.extend_from_slice(b"\\ufffd");
+            at += 6;
+        } else {
+            let end = (at + length).min(json.len());
+            out.extend_from_slice(&json[at..end]);
+            at = end;
+        }
+    }
+    out
+}

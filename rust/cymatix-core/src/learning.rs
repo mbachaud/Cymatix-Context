@@ -1,10 +1,12 @@
 //! What a question changes in the store: which documents were used, which were
-//! used together, and a row about the question in each of two logs.
+//! used together, which were sent to its session, and a row about the question
+//! in each of two logs.
 
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 use sha1::{Digest, Sha1};
 
 use crate::config::Config;
+use crate::delivery::{log_deliveries, Delivery};
 use crate::document::{Document, Signals};
 use crate::health::Health;
 use crate::refine::{likeness, spectrum_of, Spectrum};
@@ -32,6 +34,8 @@ pub struct TailWrites {
     /// `None` when no document was chosen.
     pub health: Option<Health>,
     pub label: Option<Label>,
+    /// The session these documents go to for the first time.
+    pub deliveries: Option<(String, Vec<Delivery>)>,
 }
 
 /// A row for `cwola_log`. The "delivered N queries ago" note counts them.
@@ -44,6 +48,9 @@ pub struct Label {
 }
 
 pub fn write_tail(tx: &Transaction<'_>, tail: &TailWrites) -> Result<(), StoreError> {
+    if let Some((session, deliveries)) = &tail.deliveries {
+        log_deliveries(tx, session, deliveries, tail.now)?;
+    }
     if let Some(ids) = &tail.used {
         learn(tx, ids, tail.now)?;
         store_weights(tx, &tail.weights, tail.now)?;

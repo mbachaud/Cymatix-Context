@@ -14,6 +14,7 @@ use serde_json::{json, Map, Value};
 
 use crate::clock::Clock;
 use crate::config::{Config, ProfileError};
+use crate::delivery::{delivery_session, manifest};
 use crate::dump::StageDump;
 use crate::know::{
     calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale,
@@ -24,6 +25,7 @@ use crate::packet::{build_packet, PacketRequest};
 use crate::pytext::{self, char_prefix, fmt_fixed, round_to};
 use crate::signals::{is_true, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
+use crate::tcm::Sessions;
 use crate::window::{build_window, Window, WindowRequest};
 use crate::wire::to_canonical;
 use crate::writer::Writer;
@@ -86,6 +88,7 @@ pub struct Engine {
     /// Who an anonymous caller is.
     local_party: Option<String>,
     modified: MtimeCache,
+    sessions: Sessions,
 }
 
 impl Engine {
@@ -107,6 +110,7 @@ impl Engine {
             config,
             clock,
             modified: MtimeCache::default(),
+            sessions: Sessions::default(),
         })
     }
 
@@ -147,6 +151,7 @@ impl Engine {
     /// `POST /context/packet`
     pub fn packet(&self, fields: &Fields, may_dump: bool) -> Result<Answer, EngineError> {
         self.answered(fields, may_dump, |dump| {
+            self.clean(fields);
             let query = match fields.get("query") {
                 Some(query) if is_true(query) => py_str(query),
                 _ => String::new(),
@@ -155,7 +160,6 @@ impl Engine {
                 return Err(Refusal::new(400, "No query provided").into());
             }
             let (config, profile) = self.profiled(fields)?;
-            refuse_session(fields)?;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
             let party = self.party(fields);
             let request = PacketRequest {
@@ -267,6 +271,21 @@ impl Engine {
         Ok((know, fields, packet_id))
     }
 
+    /// `"clean": true` forgets what the session was about, or every session
+    /// when the request names none. This comes before the request is checked.
+    fn clean(&self, fields: &Fields) {
+        if flag(fields, "clean") {
+            self.sessions.reset(session(fields));
+        }
+    }
+
+    /// `GET /session/{id}/manifest`
+    pub fn manifest(&self, session: &str, limit: i64) -> Result<Value, StoreError> {
+        let reader = self.store.reader()?;
+        let rows = manifest(reader.connection(), session, limit.clamp(1, 5000))?;
+        Ok(json!({"session_id": session, "count": rows.len(), "deliveries": rows}))
+    }
+
     /// Stores what a question left behind, before its answer goes out. The
     /// caller gets the answer even when that fails.
     fn record(&self, tail: TailWrites) {
@@ -283,6 +302,7 @@ impl Engine {
         dump: Option<&mut StageDump>,
     ) -> Result<(Value, String), Failure> {
         let started = Instant::now();
+        self.clean(fields);
         let query = match fields.get("query") {
             Some(Value::String(query)) if !query.is_empty() => query,
             // Python fails on these with a server error.
@@ -304,7 +324,6 @@ impl Engine {
             if pytext::strip(query).is_empty() {
                 return Err(Refusal::new(400, "No query provided").into());
             }
-            refuse_session(fields)?;
             let default = config.budget.max_genes_per_turn;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(default);
             let party = self.party(fields);
@@ -330,7 +349,12 @@ impl Engine {
                     .ok_or_else(|| Refusal::with_allowed("Invalid caller_model_class", &classes))?
             }
         };
-        refuse_session(fields)?;
+        let session = session(fields);
+        let topic = self.sessions.context(session);
+        let tracks = config.budget.session_delivery_enabled && !flag(fields, "ignore_delivered");
+        let delivery_session = session
+            .filter(|_| tracks)
+            .map(|session| delivery_session(session, profile));
         let decoder = fields.get("decoder_mode").and_then(Value::as_str);
         let model = fields.get("model").or(match fields.contains_key("model") {
             true => None,
@@ -345,6 +369,9 @@ impl Engine {
             decoder: decoder.filter(|d| ["full", "condensed", "minimal", "none"].contains(d)),
             model: model.and_then(Value::as_str),
             learns: self.writer.is_some() && !is_read_only(fields),
+            topic: topic.as_ref(),
+            has_session: session.is_some(),
+            delivery_session: delivery_session.as_deref(),
         };
 
         let reader = self.store.reader().map_err(EngineError::from)?;
@@ -356,14 +383,21 @@ impl Engine {
             Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
             None => (None, Vec::new()),
         };
+        if let Some(session) = session {
+            self.sessions.drift(session, &window.topics);
+        }
+        let new = std::mem::take(&mut window.new_deliveries);
         self.record(TailWrites {
+            deliveries: delivery_session.map(|session| (session, new)),
             now,
             query: query.clone(),
             used,
             weights,
             health: window.delivery.is_some().then(|| window.health.clone()),
             label: Some(Label {
-                session: synthetic_session(client, now, &config),
+                session: session
+                    .map(String::from)
+                    .or_else(|| synthetic_session(client, now, &config)),
                 party: party.clone(),
                 tier_totals: tier_totals(&window.contrib),
                 top_gene_id: window.gene_ids.first().cloned(),
@@ -526,15 +560,11 @@ fn identity(value: &Value) -> Option<String> {
     Some(char_prefix(&name, 64).to_string()).filter(|n| !n.is_empty())
 }
 
-/// What a session was already sent is not remembered yet, so an answer would
-/// repeat it. Better none than a wrong one.
-fn refuse_session(fields: &Fields) -> Result<(), Refusal> {
-    match fields.get("session_id") {
-        Some(Value::String(id)) if !pytext::strip(id).is_empty() => {
-            Err(Refusal::new(501, "sessions are not supported yet"))
-        }
-        _ => Ok(()),
-    }
+/// The session a request names. Anything but a text that says something is
+/// no session.
+fn session(fields: &Fields) -> Option<&str> {
+    let named = fields.get("session_id")?.as_str()?;
+    Some(pytext::strip(named)).filter(|id| !id.is_empty())
 }
 
 /// `"stage_dump": true`, or a list of stage names.

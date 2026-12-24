@@ -219,20 +219,6 @@ fn answer(endpoint: &str, fields: Value) -> (u16, Value) {
 }
 
 #[test]
-fn a_session_is_refused() {
-    for endpoint in ["/context", "/context/packet"] {
-        let (status, body) = answer(endpoint, json!({"query": "cache", "session_id": "s1"}));
-        assert_eq!(status, 501);
-        assert_eq!(body, json!({"error": "sessions are not supported yet"}));
-        // Python takes these for no session.
-        for none in [json!(null), json!(""), json!("  "), json!(7)] {
-            let fields = json!({"query": "cache", "session_id": none});
-            assert_eq!(answer(endpoint, fields).0, 200);
-        }
-    }
-}
-
-#[test]
 fn a_query_of_the_wrong_type_is_refused() {
     let (status, _) = answer("/context", json!({"query": ["cache"]}));
     assert_eq!(status, 400);
