@@ -516,15 +516,108 @@ impl From<StoreError> for TraceError {
     }
 }
 
-/// The secret of this folder, made when there is none.
-fn secret(folder: &Path) -> io::Result<[u8; 32]> {
-    fs::create_dir_all(folder)?;
-    let path = folder.join(KEY_FILE);
+// -- Files ------------------------------------------------------------------
+//
+// Traces tell who asked for what, and at level `full` hold questions and
+// texts, so on Unix only their owner may read them. On Windows they inherit
+// the permissions of the folder they are in.
+
+/// Makes the trace folder. One that exists keeps its permissions: it may be
+/// shared with other programs.
+fn make_folder(folder: &Path) -> io::Result<()> {
+    if folder.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = folder.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut new = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    match new.create(folder) {
+        // Somebody else was faster.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && folder.is_dir() => Ok(()),
+        made => made,
+    }
+}
+
+/// How to open a file that, when new, only its owner may read.
+fn owner_only() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    match options.open(&path) {
+    options
+}
+
+/// Whether this account may write to a trace file of `file_owner`. An
+/// administrator may run the server on somebody's folder, but in a shared one a
+/// file may be anybody's.
+#[cfg(unix)]
+fn is_ours(account: u32, file_owner: u32, folder_owner: u32) -> bool {
+    file_owner == account || (account == 0 && file_owner == folder_owner)
+}
+
+/// Opens a file only its owner may read. On Unix it takes other accounts'
+/// access away, and refuses what somebody who may write to the folder could
+/// have planted there: a link, or a file of their own.
+#[cfg(unix)]
+fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+
+    use rustix::fs::OFlags;
+
+    // Without NONBLOCK, opening a pipe would wait for its other end.
+    let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = options.custom_flags(flags.bits() as i32).open(path)?;
+    let found = file.metadata()?;
+    if !found.is_file() {
+        return Err(io::Error::other("it is not a regular file"));
+    }
+    if found.nlink() != 1 {
+        return Err(io::Error::other("it has another name as well"));
+    }
+    let folder = path.parent().filter(|folder| *folder != Path::new(""));
+    let folder = fs::metadata(folder.unwrap_or(Path::new(".")))?;
+    let account = rustix::process::geteuid().as_raw();
+    if !is_ours(account, found.uid(), folder.uid()) {
+        return Err(io::Error::other("it belongs to another account"));
+    }
+    if found.mode() & 0o077 != 0 {
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    options.open(path)
+}
+
+/// Takes other accounts' access to files that earlier versions wrote.
+#[cfg(unix)]
+fn close_old_files(folder: &Path) {
+    let live = folder.join(FILE);
+    for path in files_newest_first(folder) {
+        // The one that is written to is checked at every write.
+        if path == live {
+            continue;
+        }
+        if let Err(e) = open_private(&path, owner_only().read(true)) {
+            log::warn!("other accounts may be able to read {}: {e}", path.display());
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn close_old_files(_folder: &Path) {}
+
+/// The secret of this folder, made when there is none.
+fn secret(folder: &Path) -> io::Result<[u8; 32]> {
+    make_folder(folder)?;
+    let path = folder.join(KEY_FILE);
+    match owner_only().write(true).create_new(true).open(&path) {
         Ok(mut file) => {
             let mut key = [0; 32];
             getrandom::fill(&mut key).map_err(|e| io::Error::other(e.to_string()))?;
@@ -548,6 +641,7 @@ struct Journal {
     has_chain: bool,
     /// The hash of the line before.
     last: Option<String>,
+    has_closed_old_files: bool,
 }
 
 impl Journal {
@@ -557,6 +651,7 @@ impl Journal {
             rotate_bytes: settings.rotate_bytes,
             has_chain: settings.hash_chain,
             last: None,
+            has_closed_old_files: false,
         }
     }
 
@@ -569,7 +664,11 @@ impl Journal {
     }
 
     fn write(&mut self, mut record: Map<String, Value>) -> io::Result<()> {
-        fs::create_dir_all(&self.folder)?;
+        make_folder(&self.folder)?;
+        if !self.has_closed_old_files {
+            close_old_files(&self.folder);
+            self.has_closed_old_files = true;
+        }
         let path = self.folder.join(FILE);
         if self.has_chain {
             if self.last.is_none() {
@@ -581,7 +680,7 @@ impl Journal {
         if fs::metadata(&path).is_ok_and(|m| m.len() >= self.rotate_bytes) {
             fs::rename(&path, self.name_for_old())?;
         }
-        let mut file = OpenOptions::new().append(true).create(true).open(&path)?;
+        let mut file = open_private(&path, owner_only().append(true).create(true))?;
         file.write_all(format!("{line}\n").as_bytes())?;
         if self.has_chain {
             self.last = Some(hex(&Sha256::digest(line)));
@@ -702,6 +801,114 @@ mod tests {
         let text = ascii_json(&value);
         assert_eq!(text, r#"{"\u00e9":"\u2028\ud83d\ude80\"\n"}"#);
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+    }
+
+    #[cfg(unix)]
+    mod modes {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::*;
+
+        fn mode(path: &Path) -> u32 {
+            fs::metadata(path).unwrap().permissions().mode() & 0o777
+        }
+
+        /// A new folder that others may read.
+        fn open_folder(name: &str) -> PathBuf {
+            let name = format!("cymatix-trace-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir(&folder).unwrap();
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+            folder
+        }
+
+        fn journal(folder: &Path, rotate_bytes: u64) -> Journal {
+            Journal {
+                folder: folder.into(),
+                rotate_bytes,
+                has_chain: false,
+                last: None,
+                has_closed_old_files: false,
+            }
+        }
+
+        #[test]
+        fn only_the_owner_can_read_new_traces() {
+            for makes_key_first in [true, false] {
+                let store = open_folder("new");
+                let folder = store.join("traces");
+                if makes_key_first {
+                    secret(&folder).unwrap();
+                }
+                let mut journal = journal(&folder, 1);
+                for n in 0..3 {
+                    journal.write(object(json!({ "n": n }))).unwrap();
+                }
+                let files = files_newest_first(&folder);
+                assert_eq!(files.len(), 3);
+                assert!(files.iter().all(|file| mode(file) == 0o600));
+                assert_eq!(mode(&folder), 0o700);
+                assert_eq!(mode(&store), 0o755);
+                fs::remove_dir_all(store).unwrap();
+            }
+        }
+
+        #[test]
+        fn traces_of_earlier_versions_become_private() {
+            let folder = open_folder("old");
+            let names = [
+                "packets.jsonl",
+                "packets-20261001T000000.jsonl",
+                "notes.jsonl",
+            ];
+            let files = names.map(|name| folder.join(name));
+            for file in &files {
+                fs::write(file, "{}\n").unwrap();
+                fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            let mut journal = journal(&folder, 1 << 20);
+            journal.write(object(json!({}))).unwrap();
+            // Neither of the last two is ours: a file of another name, and a
+            // folder that was there.
+            assert_eq!(files.map(|file| mode(&file)), [0o600, 0o600, 0o644]);
+            assert_eq!(mode(&folder), 0o755);
+            fs::remove_dir_all(folder).unwrap();
+        }
+
+        /// Others may be able to write to the folder `[trace] path` names.
+        #[test]
+        fn a_planted_link_is_not_followed() {
+            for is_hard in [false, true] {
+                let folder = open_folder("link");
+                let mine = folder.join("mine.txt");
+                fs::write(&mine, "keep\n").unwrap();
+                fs::set_permissions(&mine, fs::Permissions::from_mode(0o644)).unwrap();
+                for name in ["packets.jsonl", "packets-20261001T000000.jsonl"] {
+                    let at = folder.join(name);
+                    match is_hard {
+                        true => fs::hard_link(&mine, at).unwrap(),
+                        false => std::os::unix::fs::symlink(&mine, at).unwrap(),
+                    }
+                }
+                let mut journal = journal(&folder, 1 << 20);
+                assert!(journal.write(object(json!({}))).is_err());
+                assert_eq!(fs::read_to_string(&mine).unwrap(), "keep\n");
+                assert_eq!(mode(&mine), 0o644);
+                fs::remove_dir_all(folder).unwrap();
+            }
+        }
+
+        #[test]
+        fn whose_trace_files_are_written() {
+            assert!(is_ours(7, 7, 0));
+            assert!(!is_ours(7, 8, 7));
+            assert!(!is_ours(7, 8, 8));
+            assert!(is_ours(0, 0, 8));
+            assert!(is_ours(0, 8, 8));
+            assert!(!is_ours(0, 8, 0));
+            assert!(!is_ours(0, 8, 9));
+        }
     }
 
     #[test]

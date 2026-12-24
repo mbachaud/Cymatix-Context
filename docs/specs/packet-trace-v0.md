@@ -32,6 +32,9 @@ env > toml > default, resolved at use time (same split as `[telemetry]`).
   so it is never used.
 - `full`: additionally the raw `query` and per-chunk `text`. Local only.
 
+On POSIX the journal and its rotated files have mode 0600, and a trace
+directory the server creates has mode 0700.
+
 ## packet_id and propagation
 
 Every `/context` and `/context/packet` response carries a `packet_id`
