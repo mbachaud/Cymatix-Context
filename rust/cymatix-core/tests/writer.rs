@@ -214,3 +214,81 @@ fn a_checkpoint_empties_the_log() {
     writer.checkpoint(Checkpoint::Truncate).unwrap();
     assert_eq!(std::fs::metadata(&log).unwrap().len(), 0);
 }
+
+#[test]
+fn a_routine_checkpoint_leaves_a_short_log_alone() {
+    let dir = TempDir::new("writer");
+    let path = dir.copy_fixture("store");
+    let writer = Writer::open(&path, &config()).unwrap();
+    writer.write(|tx| note(tx, "x")).unwrap();
+    let log = dir.path("store.db-wal");
+    let before = std::fs::metadata(&log).unwrap().len();
+    writer.checkpoint(Checkpoint::Routine).unwrap();
+    assert_eq!(std::fs::metadata(&log).unwrap().len(), before);
+}
+
+/// Under steady questions there is never a moment without a reader, and SQLite
+/// starts the log over only in such a moment unless it is made to wait.
+#[test]
+fn a_routine_checkpoint_empties_a_long_log_between_overlapping_readers() {
+    let dir = TempDir::new("writer");
+    let path = dir.copy_fixture("store");
+    let writer = Writer::open(&path, &config()).unwrap();
+    let (stop, stopped) = mpsc::channel::<()>();
+    let (started, reading) = mpsc::channel();
+    let readers = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let read = |conn: &Connection| {
+                let sql = "BEGIN; SELECT COUNT(*) FROM health_log;";
+                conn.execute_batch(sql).unwrap();
+            };
+            let pair = [(); 2].map(|()| Connection::open(&path).unwrap());
+            read(&pair[0]);
+            started.send(()).unwrap();
+            for turn in 0.. {
+                let (old, new) = (&pair[turn % 2], &pair[(turn + 1) % 2]);
+                read(new);
+                old.execute_batch("COMMIT").unwrap();
+                match stopped.recv_timeout(Duration::from_millis(20)) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => break,
+                }
+            }
+        })
+    };
+    reading.recv().unwrap();
+    let text = "x".repeat(1 << 20);
+    for _ in 0..70 {
+        let text = text.clone();
+        writer.write(move |tx| note(tx, &text)).unwrap();
+    }
+    let log = dir.path("store.db-wal");
+    assert!(std::fs::metadata(&log).unwrap().len() > 70 << 20);
+    writer.checkpoint(Checkpoint::Routine).unwrap();
+    let left = std::fs::metadata(&log).unwrap().len();
+    stop.send(()).unwrap();
+    readers.join().unwrap();
+    assert_eq!(left, 0);
+}
+
+/// A reader that stays is waited for only briefly: questions that learn wait
+/// for this thread.
+#[test]
+fn a_routine_checkpoint_gives_up_on_a_reader_that_stays() {
+    let dir = TempDir::new("writer");
+    let path = dir.copy_fixture("store");
+    let writer = Writer::open(&path, &config()).unwrap();
+    writer.write(|tx| note(tx, "first")).unwrap();
+    let reader = Connection::open(&path).unwrap();
+    let sql = "BEGIN; SELECT COUNT(*) FROM health_log;";
+    reader.execute_batch(sql).unwrap();
+    let text = "x".repeat(70 << 20);
+    writer.write(move |tx| note(tx, &text)).unwrap();
+    let started = Instant::now();
+    writer.checkpoint(Checkpoint::Routine).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(8));
+    writer.write(|tx| note(tx, "next")).unwrap();
+    reader.execute_batch("COMMIT").unwrap();
+    assert_eq!(notes(&path).last().unwrap(), "next");
+}

@@ -18,6 +18,12 @@ use crate::store::StoreError;
 
 /// `helpers._CHECKPOINT_INTERVAL`
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(60);
+/// The size (64 MB) from which the log is started over, and that SQLite cuts
+/// it to by itself.
+const LOG_LIMIT: i64 = 67_108_864;
+/// How long starting it over waits for open questions. Those that learn wait
+/// for the writer meanwhile.
+const LOG_WAIT: Duration = Duration::from_secs(2);
 /// Whoever stops the server waits about ten seconds before they kill it.
 const CLOSE_WITHIN: Duration = Duration::from_secs(8);
 
@@ -108,6 +114,8 @@ const TRIGGERS: [&str; 15] = [
 pub enum Checkpoint {
     /// Moves what it can without waiting for anyone.
     Passive,
+    /// The one made every minute: as `Passive`, and starts a long log over.
+    Routine,
     /// Moves everything and empties the log.
     Truncate,
 }
@@ -258,7 +266,7 @@ fn work(mut conn: Connection, jobs: &mpsc::Receiver<Job>, upkeep: &Upkeep) {
             if let Err(e) = in_transaction(&mut conn, |tx| upkeep(tx)) {
                 log::warn!("the upkeep of the store failed: {e}");
             }
-            if let Err(e) = checkpoint(&mut conn, Checkpoint::Passive) {
+            if let Err(e) = checkpoint(&mut conn, Checkpoint::Routine) {
                 log::warn!("a checkpoint failed: {e}");
             }
             last = Instant::now();
@@ -282,15 +290,36 @@ fn in_transaction<T>(
 }
 
 fn checkpoint(conn: &mut Connection, mode: Checkpoint) -> Result<(), StoreError> {
-    let sql = match mode {
-        Checkpoint::Passive => "PRAGMA wal_checkpoint(PASSIVE)",
-        Checkpoint::Truncate => "PRAGMA wal_checkpoint(TRUNCATE)",
-    };
-    let is_blocked: bool = conn.query_row(sql, [], |row| row.get(0))?;
-    if is_blocked {
-        log::warn!("a checkpoint ({mode:?}) was cut short by someone reading the store");
+    match mode {
+        Checkpoint::Passive => run_checkpoint(conn, "PASSIVE").map(drop),
+        Checkpoint::Truncate => run_checkpoint(conn, "TRUNCATE").map(drop),
+        Checkpoint::Routine => {
+            let pages = run_checkpoint(conn, "PASSIVE")?;
+            let page_size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+            if pages * page_size < LOG_LIMIT {
+                return Ok(());
+            }
+            // SQLite starts the log over only while nobody reads it. Under
+            // steady questions that never happens by itself, and the log
+            // would grow for as long as they last.
+            let usual: i64 = conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+            conn.busy_timeout(LOG_WAIT)?;
+            let done = run_checkpoint(conn, "TRUNCATE");
+            conn.pragma_update(None, "busy_timeout", usual)?;
+            done.map(drop)
+        }
     }
-    Ok(())
+}
+
+/// Returns how many pages the log holds.
+fn run_checkpoint(conn: &Connection, mode: &str) -> Result<i64, StoreError> {
+    let sql = format!("PRAGMA wal_checkpoint({mode})");
+    let (is_blocked, pages): (bool, i64) =
+        conn.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    if is_blocked {
+        log::warn!("a checkpoint ({mode}) was cut short by someone reading the store");
+    }
+    Ok(pages)
 }
 
 fn connect(path: &Path, config: &Config) -> rusqlite::Result<Connection> {
@@ -313,7 +342,11 @@ fn settings(conn: &Connection, config: &Config) -> rusqlite::Result<()> {
     };
     conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     conn.pragma_update(None, "synchronous", synchronous)?;
-    conn.query_row("PRAGMA journal_size_limit = 67108864", [], |_| Ok(()))?;
+    conn.query_row(
+        &format!("PRAGMA journal_size_limit = {LOG_LIMIT}"),
+        [],
+        |_| Ok(()),
+    )?;
     conn.pragma_update(None, "cache_size", config.sqlite_memory.cache_size)?;
     conn.pragma_update(None, "mmap_size", config.sqlite_memory.mmap_size)?;
     // This build of SQLite enforces them unless told otherwise. Python's does
