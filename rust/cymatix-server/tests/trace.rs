@@ -99,8 +99,10 @@ fn a_packet_can_be_looked_up_and_acted_on() {
         assert_eq!(act(wrong).0, 422);
     }
 
+    let commit = server.read("/health").1["engine"]["commit"].clone();
     let records = records(&mut server);
     assert_eq!(records.len(), 5);
+    assert_eq!(records[0]["replay"]["git_sha"], commit);
     assert_eq!(records[1]["query"], "straße 🚀");
     assert_eq!(records[2]["args_keys"], json!(["a", "b"]));
 

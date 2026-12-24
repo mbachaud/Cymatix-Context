@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+build = "../build_commit.rs"
 
 [dependencies]
 cymatix-native.workspace = true
