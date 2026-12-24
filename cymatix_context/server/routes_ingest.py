@@ -24,6 +24,11 @@ from .security import _PayloadTooLarge
 
 log = logging.getLogger("cymatix.server")
 
+#: Body fields that say who is ingesting.
+_IDENTITY_FIELDS = (
+    "party_id", "org_id", "participant_id", "participant_handle", "agent_id", "agent_handle",
+)
+
 
 def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
     """Register ingest routes on *app*."""
@@ -196,6 +201,8 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
 
             def _federate(org_id, party_id, participant_id, agent_id):
                 """Find or create the 4-layer identity; returns the four ids."""
+                # Set first: the party owns the documents even if a step below fails.
+                party_id = party_id or effective_party
                 try:
                     # 4-layer find-or-create chain.
                     if effective_org:
@@ -207,8 +214,6 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                             org_id=org_id,
                             timezone=authored_tz,
                         )
-                        if not party_id:
-                            party_id = effective_party
                     # Agent layer is optional
                     if effective_agent and participant_id and not agent_id:
                         agent_id = registry.local_agent(
@@ -228,9 +233,21 @@ def setup_ingest_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None:
                 _federate, org_id, party_id, participant_id, agent_id,
             )
 
-        attr_party = party_id or (f"org:{org_id}" if org_id and not participant_id else None)
+        attr_party = party_id
         if participant_id and not attr_party:
-            attr_party = await run_store_call(registry.party_of_participant, participant_id)
+            attr_party = await run_store_call(registry.party_of_participant, str(participant_id))
+        if not attr_party and org_id:
+            attr_party = f"org:{org_id}"
+        if not attr_party:
+            # Without an owner every party finds the documents. Only a caller
+            # that says nothing about who it is may ask for that.
+            verified = is_authed and "admin" not in set(getattr(principal, "roles", ()) or ())
+            if verified or any(data.get(field) for field in _IDENTITY_FIELDS):
+                return JSONResponse(
+                    {"error": "The caller's identity does not lead to a party, so nothing was stored. "
+                              "Send party_id, or the participant_id that /sessions/register returned."},
+                    status_code=400,
+                )
         owner = None
         if attr_party:
             owner = Owner(
