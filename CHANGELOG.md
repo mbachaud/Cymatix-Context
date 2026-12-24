@@ -48,6 +48,16 @@
   client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
   verified caller without a party that sends none now sees only unowned
   documents and those of `[session] default_party_id`.
+- **Security fix: anyone who knew a document's id could read it.**
+  `GET /genes/{id}` (alias `/documents/{id}`) returned any party's document in
+  full, and `GET /context/expand` listed the summaries and tags of any party's
+  linked documents. Both now take `party_id` as a query parameter and pick the
+  party as `/context` does. Another party's document answers 404, the same as one
+  that does not exist, and expand lists only documents that belong to the caller's
+  party or to nobody. The MCP tools `cymatix_document_get` and
+  `cymatix_gene_get` send the configured party. **What changes for you:** an id
+  you saved for a document filed under another party no longer opens it; send that
+  party's `party_id`. The CLI and the Python API are unchanged.
 - **Security fix: saved chat exchanges had no owner.** After a chat the server
   stores the question and answer as a document. It was stored unowned, so an
   answer written from one party's documents could be found by every other party.

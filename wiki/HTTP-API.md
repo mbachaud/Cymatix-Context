@@ -23,7 +23,7 @@
 | `POST /context/packet` | The **agent-safe** surface. Pointers and a verdict, no assembled content: `verified` / `stale_risk` / `contradictions` items plus a `refresh_targets` reread plan. Model-free end to end |
 | `POST /context/refresh-plan` | `refresh_targets` only. Cheaper than a full packet when the caller already has content cached and just needs to know what to reread |
 | `POST /fingerprint` | Navigation-first. Scored document pointers, tier contributions, and honest floor accounting (`evaluated_total` / `above_floor_total` / `returned` / `filtered_by_floor` / `truncated_by_cap`) — no content |
-| `GET /context/expand` | 1-hop neighborhood from a document id. Query params: `gene_id` (required), `direction` (`forward` default), `k` (default 5, clamped to `[1, 100]`), `session_id` |
+| `GET /context/expand` | 1-hop neighborhood from a document id. Query params: `gene_id` (required), `direction` (`forward` default), `k` (default 5, clamped to `[1, 100]`), `session_id`, `party_id` |
 | `POST /v1/chat/completions` | OpenAI-compatible proxy. Intercepts the messages, builds the context window, injects it into the system message, forwards to the configured upstream. An optional `party_id` in the body picks the party and is not forwarded |
 
 - `/context` and `/context/packet` take the same body. `query` is the only
@@ -46,11 +46,12 @@
   legacy `max_genes_per_turn`, default **12**). All three clamp to `[1, 32]`.
 - **Party filter.** `/context` (its packet shortcut included),
   `/context/packet`, `/context/refresh-plan`, `/fingerprint`,
-  `/v1/chat/completions` and `GET /debug/preview` use only documents that belong
-  to the caller's party or to nobody. That party is a verified caller's own party, else `party_id` in the
-  body (a query parameter on `/debug/preview`), else the anonymous party (see
+  `/v1/chat/completions`, `GET /debug/preview`, `GET /context/expand` and
+  `GET /genes/{gene_id}` use only documents that belong to the caller's party or
+  to nobody. That party is a verified caller's own party, else `party_id` in the
+  body (a query parameter on the `GET` routes), else the anonymous party (see
   `[session]` in [Configuration](Configuration)). Up to 0.14.2 the packet,
-  refresh-plan and preview routes ignored `party_id` and returned every party's
+  refresh-plan and `GET` routes ignored `party_id` and returned every party's
   documents, and so did `/v1/chat/completions` except for a verified caller with a
   party.
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
@@ -115,7 +116,7 @@
 |---|---|
 | `GET /health` | Readiness and provenance: `status` (`ok` / `degraded`), package `version`, `pid`, compressor model and backend, cost class, document count, upstream URL with `upstream_reachable` and `upstream_state` (`ok` / `unreachable` / `inactive` — not probed while the compressor is off), a `hardware` block, a `calibration` block (`ann_threshold_mode` — always `"absolute"` from 0.14.0, deprecated, #593 — `abstain_mode`, `abstain_classes`), and a `know_calibration` block (`calibrated_at`, `calibrated_on_n`, `stale`) |
 | `GET /stats` | Corpus metrics — see the key list below. Cheap synchronous read; safe to poll |
-| `GET /genes/{gene_id}` | Single document detail |
+| `GET /genes/{gene_id}` | Single document detail. Query param: `party_id`. **404** if the document is missing or belongs to another party |
 | `GET /documents/{gene_id}` | **Canonical alias of the route above.** Same handler, same response, its own OpenAPI operation id. Added by [#419](https://github.com/mbachaud/Cymatix-Context/pull/419) after the 0.9.1 tag — not on a 0.9.1 wheel |
 | `GET /debug/neighbors` | Kept for compatibility: always `{neighbors: [], count: 0}` from 0.14.0 (it was a SEMA vector search; SEMA was removed, [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression. Query parameters: `query` (required), `max_genes`, `profile`, `score_floor`, `party_id` |

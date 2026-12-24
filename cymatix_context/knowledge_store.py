@@ -5827,7 +5827,10 @@ class KnowledgeStore:
         gene_id: str,
         *,
         query_scope: Optional[QueryScope] = None,
+        party_id: Optional[str] = None,
     ) -> Optional[Gene]:
+        """The document, or None if it is missing, out of scope, or owned by a
+        party other than ``party_id`` (``None``: no party check)."""
         # read_conn, not the shared writer: /context calls this while another
         # request's touch_genes holds _write_lock mid-UPDATE on conn, and two
         # threads on one connection hard-deadlock on py3.14 sqlite3.
@@ -5836,6 +5839,10 @@ class KnowledgeStore:
                 self.read_conn.cursor(), [gene_id], query_scope,
             ):
                 return None
+        if party_id is not None and not self._party_visible_ids(
+            self.read_conn.cursor(), [gene_id], party_id,
+        ):
+            return None
         row = self.read_conn.execute(
             "SELECT * FROM genes WHERE gene_id = ?", (gene_id,)
         ).fetchone()
