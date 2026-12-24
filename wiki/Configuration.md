@@ -381,7 +381,7 @@ autostart = false
 - Validation rejects duplicate names or ports, shared store directories, and
   the reserved ports 11438 (launcher UI), 11440 (encoder daemon) and 8787
   (Headroom).
-- `program = "path/to/cymatix-rs"` *(experimental, after 0.14.2)* runs the lane
+- `program = "path/to/cymatix-rs"` *(experimental, 0.15.0)* runs the lane
   with another server program instead of Python: `<program> serve --store ...
   --host ... --port ...`, plus `--config` when `config_path` is set. It is there
   to try the Rust version, which cannot ingest yet, on a copy of a store. It

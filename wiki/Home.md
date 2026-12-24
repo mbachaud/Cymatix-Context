@@ -4,12 +4,16 @@ Coordinate-index engine for LLM agents. It retrieves, weighs, and compresses
 a corpus into a context window — without a single LLM call on the retrieval
 path.
 
-- **Version:** this wiki documents **v0.14.2**, released 2026-12-22
-  (PyPI `0.14.2`). It fixes a server deadlock ([#640](https://github.com/mbachaud/Cymatix-Context/pull/640)) and
-  freezes during folder sync ([#643](https://github.com/mbachaud/Cymatix-Context/pull/643)), stops sync from hiding
-  a file when its copy is deleted ([#644](https://github.com/mbachaud/Cymatix-Context/pull/644)), and gives the
+- **Version:** this wiki documents **v0.15.0**, released 2026-12-24
+  (PyPI `0.15.0`). It closes several gaps through which one party could see
+  another party's documents in a shared store, adds `cymatix uninstall`
+  ([#657](https://github.com/mbachaud/Cymatix-Context/pull/657)), and contains the Rust server in development, which is to
+  replace the Python engine: see [The move to Rust](#the-move-to-rust).
+  **0.14.2** (2026-12-22) fixed a server deadlock ([#640](https://github.com/mbachaud/Cymatix-Context/pull/640)) and
+  freezes during folder sync ([#643](https://github.com/mbachaud/Cymatix-Context/pull/643)), stopped sync from hiding
+  a file when its copy is deleted ([#644](https://github.com/mbachaud/Cymatix-Context/pull/644)), and gave the
   title of a long query its weight back ([#634](https://github.com/mbachaud/Cymatix-Context/pull/634)), which
-  brings SWE-bench and MULoc above 0.13.1.
+  brought SWE-bench and MULoc above 0.13.1.
   **0.14.1** (2026-12-22) was mostly fixes: a document write no longer turns off
   the native search path ([#645](https://github.com/mbachaud/Cymatix-Context/pull/645)),
   server memory no longer grows with every question
@@ -40,6 +44,22 @@ path.
 - **Install:** `pip install cymatix-context` (Python 3.11+). Start at
   [Getting Started](Getting-Started).
 - **License:** Apache-2.0.
+
+## The move to Rust
+
+- **The Python engine is pending deprecation** (from 0.15.0). A Rust program,
+  `cymatix-rs`, is to replace it, so that installing Cymatix no longer needs
+  Python.
+- **Nothing changes for you now.** The Python package stays the supported way to
+  run Cymatix. It gets fixes, but no new features.
+- **No removal date is set.** Python goes only when the Rust program can do
+  everything it does, and a release will announce it first. Your stores stay
+  usable: both engines read the same files.
+- **Where Rust stands:** it answers questions, learns from use, keeps sessions,
+  proxies chats and serves MCP. It cannot ingest or create a store yet, has no
+  launcher and no sign-in, and is not in the package. It can be built from source
+  and tried on a copy of a store:
+  [`[[lanes]] program`](Configuration#lanes-several-stores-and-engine-builds-at-once-0110).
 
 ## What it is
 

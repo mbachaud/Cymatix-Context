@@ -35,8 +35,8 @@
 | `cymatix mcp install --host H [--lane L] [--with-skill]` | Point a chat host's MCP config at a lane (0.11.0), optionally with the shared skill |
 | `cymatix mcp install-skill --host H` | Install only the shared `SKILL.md` for a host |
 | `cymatix mcp install-plugin --host antigravity` | Install a self-contained Antigravity plugin (MCP entry and skill) |
-| `cymatix mcp remove (--host H \| --all) [--lane L]` | Take Cymatix entries out of a chat host's MCP config (after 0.14.2) |
-| `cymatix uninstall [--dry-run] [--delete-data]` | Remove Cymatix from this machine; stores are kept unless you ask (after 0.14.2) |
+| `cymatix mcp remove (--host H \| --all) [--lane L]` | Take Cymatix entries out of a chat host's MCP config (0.15.0) |
+| `cymatix uninstall [--dry-run] [--delete-data]` | Remove Cymatix from this machine; stores are kept unless you ask (0.15.0) |
 | `cymatix compare --lanes A,B --queries FILE` | Run the same queries against two lanes and write a diff receipt (0.11.0) |
 | `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
@@ -136,7 +136,7 @@ machine-readable summary.
 - `--server-command` / `--server-arg` (repeatable) override the launch
   command; the desktop app passes its bundled engine here.
 
-**`cymatix mcp remove (--host H | --all) [--lane L] [--scope workspace|user] [--workspace PATH] [--dry-run]`** (after 0.14.2)
+**`cymatix mcp remove (--host H | --all) [--lane L] [--scope workspace|user] [--workspace PATH] [--dry-run]`** (0.15.0)
 
 - Removes every `cymatix-context` and `cymatix-context-<lane>` entry, in the
   user config and in the project (`--workspace`, default the current folder).
@@ -148,7 +148,7 @@ machine-readable summary.
   `cymatix uninstall` removes them.
 - Exit **0** removed or nothing found, **1** a file could not be edited.
 
-**`cymatix uninstall [--dry-run] [--yes] [--delete-data] [--workspace PATH]... [--json]`** (after 0.14.2)
+**`cymatix uninstall [--dry-run] [--yes] [--delete-data] [--workspace PATH]... [--json]`** (0.15.0)
 
 - Lists processes, MCP entries, skills, shortcuts, the login service, add-ons,
   the account token, telemetry and launcher state, asks once, removes them,

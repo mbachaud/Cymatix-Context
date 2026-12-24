@@ -12,12 +12,32 @@
   [`docs/ROADMAP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROADMAP.md)** —
   the sequencing layer that says which track a piece of work sits under.
 - **Install from PyPI:** `pip install cymatix-context`. Released versions are
-  git-tagged (`v0.14.2`, `v0.14.1`, `v0.14.0`, `v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
+  git-tagged (`v0.15.0`, `v0.14.2`, `v0.14.1`, `v0.14.0`, `v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
   `v0.11.3`, …) on the repository; pre-releases (`vX.Y.ZbN`, cut from
   `beta`) install with `pip install --pre cymatix-context`.
-- This wiki documents **v0.14.2** (2026-12-22), the newest published
+- This wiki documents **v0.15.0** (2026-12-24), the newest published
   release. Each item below carries its PR or issue number. Sections run
   newest first.
+
+## 0.15.0 (2026-12-24) — release contents
+
+Published on PyPI and GitHub, tag `v0.15.0`. **Privacy fixes for stores that
+several parties share, a clean uninstall, and the start of the move to Rust.**
+The native extension is unchanged in what it builds and finds (ABI 10);
+upgrading from 0.14.0 or earlier still needs a rebuild.
+
+| Thread | What it is | Default impact |
+|---|---|---|
+| Release gate | 24 beds, 13,095 questions at shipped defaults. The 10 release beds (7,039 questions) are **per-question EXACT** against 0.14.2. The other 14 (BRIGHT, MultiHop-RAG, MuSiQue) were last measured on 0.13.1. BASELINES row `2026-12-24-v0150-release-board` | None |
+| Python is pending deprecation | A Rust program, `cymatix-rs`, is to replace the Python engine. It gave the same documents, order and text on all 13,095 questions. No removal date is set: see [The move to Rust](Home#the-move-to-rust) | None now. Python gets fixes, but no new features |
+| One party could get another's documents ([#659](https://github.com/mbachaud/Cymatix-Context/pull/659), [#660](https://github.com/mbachaud/Cymatix-Context/pull/660), [#661](https://github.com/mbachaud/Cymatix-Context/pull/661), [#662](https://github.com/mbachaud/Cymatix-Context/pull/662), [#663](https://github.com/mbachaud/Cymatix-Context/pull/663), [#669](https://github.com/mbachaud/Cymatix-Context/pull/669), [#670](https://github.com/mbachaud/Cymatix-Context/pull/670)) | Linked documents, packets, refresh plans, the preview, chats, saved exchanges, reads by id and "superseded" hints did not all check who owns a document. They do now | Only stores that hold documents of several parties. A chat client that names no party acts as the server's own party. An id you saved for another party's document answers 404 unless you send its `party_id` |
+| Who owns an ingested text ([#667](https://github.com/mbachaud/Cymatix-Context/pull/667), [#671](https://github.com/mbachaud/Cymatix-Context/pull/671)) | The same text ingested by two parties was stored once, for the last one. Each now keeps its own copy. `/ingest` answers 400 instead of storing for everyone when it cannot tell who is asking | Ids of documents a party owns change for new texts. A client with an old `participant_id` must register again |
+| Trace files ([#672](https://github.com/mbachaud/Cymatix-Context/pull/672), [#674](https://github.com/mbachaud/Cymatix-Context/pull/674)) | On Linux and macOS other accounts could read the packet traces | Traces are readable by their owner only |
+| Uninstall ([#657](https://github.com/mbachaud/Cymatix-Context/pull/657)) | `cymatix uninstall` lists what Cymatix put on the machine, asks, removes it and checks again. Stores stay unless you ask. `cymatix mcp remove` only disconnects chat hosts | New commands |
+| More AI apps ([#636](https://github.com/mbachaud/Cymatix-Context/pull/636)) | Plugin manifests for Claude Code, Codex, Gemini CLI and Antigravity, more hosts for `cymatix mcp install`, and `--with-skill` | New options |
+| Text search and shortened documents ([#673](https://github.com/mbachaud/Cymatix-Context/pull/673)) | Ingesting or deleting such a document again left old words in the index, and a search for one could fail | None until it happens; `KnowledgeStore.rebuild_fts()` cleans an affected store |
+| Scores of an empty search ([#665](https://github.com/mbachaud/Cymatix-Context/pull/665)) | A question that found nothing could show the scores of the question before it | Corrected `miss` blocks |
+| Rust server, in development ([#658](https://github.com/mbachaud/Cymatix-Context/pull/658), [#664](https://github.com/mbachaud/Cymatix-Context/pull/664), [#668](https://github.com/mbachaud/Cymatix-Context/pull/668)) | Answers questions, learns from use, keeps sessions, proxies chats and serves MCP on an existing store. No ingest, no sign-in, built from source. `[[lanes]] program` runs it next to the Python server | None |
 
 ## 0.14.2 (2026-12-22) — release contents
 

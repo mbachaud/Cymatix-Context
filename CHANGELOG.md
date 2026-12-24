@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The Python engine is pending deprecation.** The Rust program `cymatix-rs`
+  is to replace it, so that Cymatix can be installed without Python. Nothing
+  changes for now: the Python package stays supported and gets fixes, but no
+  new features. No removal date is set; a release will announce it first.
+  Existing stores stay usable. On this release's board both engines gave the
+  same documents, order and text for all 13,095 questions on 24 stores, and for
+  8,409 questions on six stores newly built by this version. Rust cannot ingest
+  yet, so Python is still needed (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-24-v0150-release-board`).
 - **Ingesting or deleting a shortened document again no longer breaks text
   search.** Ingest keeps only a pointer line of low-density documents, while the
   full-text index keeps their full text. Ingesting or deleting such a document
@@ -11,6 +20,10 @@
   and the rebuild at open keep the full text of these documents. Nothing changes
   in a store until then. In a store that already has such leftovers,
   `rebuild_fts()` removes them.
+- **Fixed: `cymatix query` crashed on Windows when its output went to a file or
+  another program.** The old Windows code page has no `◇`, which the document
+  headers use. The CLI now writes UTF-8 there. A console window, and an encoding
+  chosen with `PYTHONIOENCODING`, are unchanged.
 - **Security fix: other accounts on a Linux or macOS computer could read packet
   traces.** The files got the system's default permissions, which usually let
   every account read them. By default they hold document ids and keyed hashes;
