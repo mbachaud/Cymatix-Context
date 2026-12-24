@@ -180,7 +180,8 @@ OPENAI_BASE_URL=http://localhost:11437/v1 your-app
 
 An optional `party_id` in the body picks the party as on `/context`: the
 injected context uses only that party's and unowned documents. It is removed
-before the request is forwarded.
+before the request is forwarded. The saved question and answer belong to that
+party too.
 
 (Cymatix does not register a `/v1/messages` route, so pointing
 `ANTHROPIC_BASE_URL` at it will not work — the proxy is

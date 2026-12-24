@@ -48,6 +48,16 @@
   client with its own `CYMATIX_PARTY_ID`. Send `party_id` to reach them. A
   verified caller without a party that sends none now sees only unowned
   documents and those of `[session] default_party_id`.
+- **Security fix: saved chat exchanges had no owner.** After a chat the server
+  stores the question and answer as a document. It was stored unowned, so an
+  answer written from one party's documents could be found by every other party.
+  An exchange now belongs to the party the chat acted as, also while it is still
+  being written, and it is not stored if its owner cannot be recorded.
+  `POST /consolidate` now distills each party's exchanges separately and files
+  the facts under that party; it used to mix them. **Not changed:** exchanges
+  saved by earlier versions stay unowned and visible to every party, and so do
+  those saved through the Python API or `cymatix query --learn`, which name no
+  party.
 - **Fixed: a query that found nothing reported the previous query's scores.**
   When a query had no usable terms ("the and of") or matched no document, the
   `miss` block of `/context` could show `top_score` and `ratio` from an earlier
