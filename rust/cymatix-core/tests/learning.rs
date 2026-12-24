@@ -4,7 +4,7 @@
 mod common;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use cymatix_core::clock::FixedClock;
@@ -13,6 +13,7 @@ use cymatix_core::document::{Signals, Tags};
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::learning::{harmonic_weights, learn, synthetic_session};
 use cymatix_core::store::Store;
+use cymatix_core::writer::Checkpoint;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -181,6 +182,44 @@ fn a_locked_store_still_answers() {
 }
 
 /// `"syn_" + sha1("127.0.0.1:1797999900")[:12]`
+/// A question that waits for the writer with the store still open for reading
+/// would keep the writer from starting the log over, and both would wait.
+#[test]
+fn questions_that_learn_do_not_keep_the_log_from_being_emptied() {
+    let dir = TempDir::new("learning");
+    let path = dir.copy_fixture("store");
+    let engine = open(&path, config());
+    let text = "x".repeat(70 << 20);
+    let query = "how does the cache expire entries";
+    let (go, wait) = mpsc::channel::<()>();
+    let pause = || std::thread::sleep(Duration::from_millis(500));
+    std::thread::scope(|scope| {
+        // The writer is busy, then makes a checkpoint, then stores what the
+        // questions left behind.
+        let busy = scope.spawn(|| {
+            engine.write(move |tx, _| {
+                tx.execute("INSERT INTO health_log (query) VALUES (?)", [text])?;
+                wait.recv().unwrap();
+                Ok(())
+            })
+        });
+        pause();
+        let checkpoint = scope.spawn(|| engine.checkpoint(Checkpoint::Routine));
+        pause();
+        let questions = [
+            scope.spawn(|| drop(ask(&engine, json!({ "query": query })))),
+            scope.spawn(|| drop(engine.context_window(query, "", None, None).unwrap())),
+        ];
+        pause();
+        assert!(questions.iter().all(|question| !question.is_finished()));
+        go.send(()).unwrap();
+        busy.join().unwrap().unwrap();
+        checkpoint.join().unwrap().unwrap();
+    });
+    let size = std::fs::metadata(dir.path("store.db-wal")).unwrap().len();
+    assert!(size < 16 << 20, "{size}");
+}
+
 #[test]
 fn a_caller_without_a_session_gets_one_by_address_and_time() {
     let mut config = config();

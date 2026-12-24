@@ -35,7 +35,7 @@ use crate::trace::{self, Chunk, Parent, Settings, Tracer};
 use crate::upsert::{upsert, Gate, GateRules, NewDocument};
 use crate::window::{build_window, Window, WindowRequest};
 use crate::wire::to_canonical;
-use crate::writer::Writer;
+use crate::writer::{Checkpoint, Writer};
 
 #[derive(Debug)]
 pub enum EngineError {
@@ -216,6 +216,12 @@ impl Engine {
         let (rules, config) = (self.gate.clone(), self.config.clone());
         let clock = self.clock.clone();
         writer.submit(move |tx| exchange::save(tx, &exchange, &rules, &config, clock.now()));
+    }
+
+    /// Moves what was written from the log into the store.
+    pub fn checkpoint(&self, mode: Checkpoint) -> Result<(), StoreError> {
+        let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
+        writer.checkpoint(mode)
     }
 
     /// Stores what is still waiting, for a few seconds at most, and stops
@@ -677,7 +683,11 @@ impl Engine {
 
     /// Stores what a question left behind, before its answer goes out. The
     /// caller gets the answer even when that fails.
-    fn record(&self, tail: TailWrites) {
+    ///
+    /// Takes the question's view of the store and gives it up first: the
+    /// writer may be waiting for the last reader to leave.
+    fn record(&self, reader: Reader<'_>, tail: TailWrites) {
+        drop(reader);
         let Some(writer) = &self.writer else { return };
         if let Err(e) = writer.write(move |tx| write_tail(tx, &tail)) {
             log::warn!("what a question left behind was not stored: {e}");
@@ -712,7 +722,7 @@ impl Engine {
             Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
             None => (None, Vec::new()),
         };
-        self.record(TailWrites {
+        let tail = TailWrites {
             deliveries: None,
             now,
             query: query.to_string(),
@@ -720,12 +730,14 @@ impl Engine {
             weights,
             health: window.delivery.is_some().then_some(window.health),
             label: None,
-        });
+        };
+        let is_new_store = reader.corpus_size()? < self.config.genome.cold_start_threshold;
+        self.record(reader, tail);
         Ok(ChatContext {
             text: window.text,
             prompt: window.decoder_prompt,
             has_slate: window.has_slate,
-            is_new_store: reader.corpus_size()? < self.config.genome.cold_start_threshold,
+            is_new_store,
             party,
         })
     }
@@ -828,7 +840,7 @@ impl Engine {
         }
         let new = std::mem::take(&mut window.new_deliveries);
         let labelled = self.label_session(fields, caller);
-        self.record(TailWrites {
+        let tail = TailWrites {
             deliveries: delivery_session.map(|session| (session, new)),
             now,
             query: query.clone(),
@@ -841,7 +853,7 @@ impl Engine {
                 tier_totals: tier_totals(&window.contrib),
                 top_gene_id: window.gene_ids.first().cloned(),
             }),
-        });
+        };
         let verdict = decide_for_window(&reader, &window, query, &config, now, &self.modified);
         if let Some(dump) = dump {
             dump.put("know", json!(verdict));
@@ -939,6 +951,7 @@ impl Engine {
             };
             self.tracer.emit(&traced, &reader);
         }
+        self.record(reader, tail);
         Ok((json!([body]), packet_id))
     }
 }
