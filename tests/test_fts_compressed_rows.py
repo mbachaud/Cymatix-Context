@@ -182,3 +182,18 @@ def test_row_whose_pointer_line_was_indexed(store, how):
     else:
         assert store.delete_gene(LOW)
     _assert_like_rebuilt(store)
+
+
+@pytest.mark.parametrize("how", ["ingest", "delete"])
+@pytest.mark.parametrize("text, source", [
+    ("zanzibar [COMPRESSED:euchromatin] source=unknown ferry", None),
+    (TEXT, "docs/a\x00b.md"),
+], ids=["text quotes the pointer line", "NUL in the source"])
+def test_odd_text_and_source(store, how, text, source):
+    _compressed(store, text=text, source=source)
+    if how == "ingest":
+        store.upsert_gene(_low(text, source=source))
+    else:
+        assert store.delete_gene(LOW)
+    assert _find(store, "zanzibar") == ([LOW] if how == "ingest" else [])
+    _assert_like_rebuilt(store)

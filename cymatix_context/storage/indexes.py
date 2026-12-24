@@ -116,14 +116,18 @@ def fetch_indexed_fts_row(
     ).fetchone()
     if not stored.startswith(COMPRESSED_PREFIX) or not fts_index_has_rowid(cur, row[0]):
         return row
-    # An imported or rebuilt row can have the pointer line itself indexed.
+    # An imported or rebuilt row can have the pointer line itself indexed, and
+    # a text can quote one: only a miss proves that the full text is indexed.
+    # A NUL would cut the query short, so it counts as a hit.
     pointer = stored.replace('"', '""')
-    if cur.execute(
+    maybe_pointer = "\x00" in stored or cur.execute(
         "SELECT 1 FROM genes_fts WHERE genes_fts MATCH ? AND rowid = ?",
         (f'content : "{pointer}"', row[0]),
-    ).fetchone():
-        return row
-    if incoming and hashlib.sha256(incoming.encode("utf-8")).hexdigest() == digest:
+    ).fetchone() is not None
+    if (
+        not maybe_pointer and incoming
+        and hashlib.sha256(incoming.encode("utf-8")).hexdigest() == digest
+    ):
         text = row[2][: -len(stored)] + incoming
     else:
         _ensure_fts_vocab(cur)
