@@ -209,8 +209,9 @@ class GenomeWriter:
                         # change what the view reproduces.
                         prior_fts_row = None
                         if fts_values and self._fts_external:
-                            from .storage.indexes import fetch_fts_source_row
-                            prior_fts_row = fetch_fts_source_row(cur, gene_id)
+                            from .storage.indexes import fetch_indexed_fts_row
+                            prior_fts_row = fetch_indexed_fts_row(
+                                cur, gene_id, incoming=values[1])
 
                         # INSERT OR REPLACE document
                         placeholders = ",".join("?" * len(values))

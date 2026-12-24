@@ -14,6 +14,7 @@ Covers:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 from typing import Dict, List, Optional
@@ -71,9 +72,8 @@ def fetch_fts_source_row(
 
     Issue #338: on an external-content table the FTS index stores no text
     of its own, so a delete must re-supply the EXACT token stream that was
-    indexed. Callers capture this row BEFORE mutating ``genes`` /
-    ``promoter_index`` (both feed the view) and hand it to
-    :func:`fts_delete_row` afterwards.
+    indexed. For that, use :func:`fetch_indexed_fts_row` BEFORE mutating
+    ``genes`` / ``promoter_index`` (both feed the view).
     """
     try:
         row = cur.execute(
@@ -87,6 +87,94 @@ def fetch_fts_source_row(
         )
         return None
     return tuple(row) if row is not None else None
+
+
+# What ``compress_to_euchromatin`` leaves in ``genes.content``, before the
+# source. The index keeps the full text of such a document, so for it the
+# view does NOT say what was indexed.
+COMPRESSED_PREFIX = "[COMPRESSED:euchromatin] source="
+
+
+def fetch_indexed_fts_row(
+    cur: sqlite3.Cursor, gene_id: str, incoming: Optional[str] = None,
+) -> Optional[tuple]:
+    """The row to hand to :func:`fts_delete_row`: like
+    :func:`fetch_fts_source_row`, but with the text that was really indexed
+    when *gene_id* is a compressed document.
+
+    *incoming* is the text about to replace it. If it hashes to the stored
+    ``content_hash`` it is the text that was compressed (a file ingested
+    again). Otherwise the text is read back from the index, which takes one
+    pass over all of it. Errors there propagate: a delete with other text
+    damages the index.
+    """
+    row = fetch_fts_source_row(cur, gene_id)
+    if row is None:
+        return None
+    stored, digest = cur.execute(
+        "SELECT content, content_hash FROM genes WHERE gene_id = ?", (gene_id,),
+    ).fetchone()
+    if not stored.startswith(COMPRESSED_PREFIX) or not fts_index_has_rowid(cur, row[0]):
+        return row
+    # An imported or rebuilt row can have the pointer line itself indexed.
+    pointer = stored.replace('"', '""')
+    if cur.execute(
+        "SELECT 1 FROM genes_fts WHERE genes_fts MATCH ? AND rowid = ?",
+        (f'content : "{pointer}"', row[0]),
+    ).fetchone():
+        return row
+    if incoming and hashlib.sha256(incoming.encode("utf-8")).hexdigest() == digest:
+        text = row[2][: -len(stored)] + incoming
+    else:
+        _ensure_fts_vocab(cur)
+        text = " ".join(r[0] for r in cur.execute(
+            "SELECT term FROM genes_fts_vocab WHERE doc = ? AND col = 'content' "
+            "ORDER BY offset", (row[0],)))
+    return (row[0], row[1], text, row[3])
+
+
+def _ensure_fts_vocab(cur: sqlite3.Cursor) -> None:
+    cur.execute(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS genes_fts_vocab "
+        "USING fts5vocab(genes_fts, instance)"
+    )
+
+
+def rebuild_external_fts(cur: sqlite3.Cursor) -> None:
+    """FTS5 'rebuild' that keeps the full text of compressed documents.
+
+    'rebuild' reads the view, which has only their pointer lines. The index
+    is the one place that still has their words, so they are read from it
+    first and put back after. All or nothing; the caller commits.
+    """
+    _ensure_fts_vocab(cur)
+    cur.execute("SAVEPOINT rebuild_fts")
+    try:
+        cur.execute(
+            "CREATE TEMP TABLE compressed_fts_text AS "
+            "SELECT doc, GROUP_CONCAT(term, ' ') AS content FROM ("
+            "  SELECT doc, term FROM genes_fts_vocab WHERE col = 'content' AND doc IN ("
+            "    SELECT g.rowid FROM genes g JOIN genes_fts_docsize d ON d.id = g.rowid "
+            "    WHERE substr(g.content, 1, ?) = ?) "
+            "  ORDER BY doc, offset) GROUP BY doc",
+            (len(COMPRESSED_PREFIX), COMPRESSED_PREFIX),
+        )
+        cur.execute("INSERT INTO genes_fts(genes_fts) VALUES ('rebuild')")
+        kept = "FROM temp.compressed_fts_text t JOIN genes_fts_source v ON v.rowid = t.doc"
+        cur.execute(
+            "INSERT INTO genes_fts(genes_fts, rowid, gene_id, content, complement) "
+            f"SELECT 'delete', v.rowid, v.gene_id, v.content, v.complement {kept}"
+        )
+        cur.execute(
+            "INSERT INTO genes_fts(rowid, gene_id, content, complement) "
+            f"SELECT v.rowid, v.gene_id, t.content, v.complement {kept}"
+        )
+        cur.execute("DROP TABLE temp.compressed_fts_text")
+    except BaseException:
+        cur.execute("ROLLBACK TO rebuild_fts")
+        cur.execute("RELEASE rebuild_fts")
+        raise
+    cur.execute("RELEASE rebuild_fts")
 
 
 def fts_index_has_rowid(cur: sqlite3.Cursor, rowid: int) -> bool:
@@ -118,7 +206,7 @@ def fts_delete_row(cur: sqlite3.Cursor, prior_row: tuple) -> None:
     table — the index must be handed the prior row's indexed values via
     the special 'delete' insert so it can locate and remove the postings.
     *prior_row* is the ``(rowid, gene_id, content, complement)`` tuple
-    captured by :func:`fetch_fts_source_row` before the mutation.
+    captured by :func:`fetch_indexed_fts_row` before the mutation.
     """
     if not fts_index_has_rowid(cur, prior_row[0]):
         # Drift (a soft-failed insert whose gene row committed): nothing
@@ -209,7 +297,7 @@ def sync_fts5(
     External-content form (issue #338, ``fts_external=True``): the index
     stores no text, so the delete must re-supply the PRIOR row's indexed
     values — the caller captures ``prior_fts_row`` via
-    :func:`fetch_fts_source_row` BEFORE writing ``genes`` /
+    :func:`fetch_indexed_fts_row` BEFORE writing ``genes`` /
     ``promoter_index`` (an INSERT OR REPLACE changes the genes rowid and
     the new tag/content text, so a post-write view read cannot reproduce
     what was indexed). The new row is then read back from the view so the

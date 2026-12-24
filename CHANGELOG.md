@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Ingesting or deleting a shortened document again no longer breaks text
+  search.** Ingest keeps only a pointer line of low-density documents, while the
+  full-text index keeps their full text. Ingesting or deleting such a document
+  again left its old words in the index: a search for one of them then failed
+  inside SQLite ("database disk image is malformed") or found an unrelated
+  document. The old words are now removed, and `KnowledgeStore.rebuild_fts()`
+  and the rebuild at open keep the full text of these documents. Nothing changes
+  in a store until then. In a store that already has such leftovers,
+  `rebuild_fts()` removes them.
 - **Security fix: other accounts on a Linux or macOS computer could read packet
   traces.** The files got the system's default permissions, which usually let
   every account read them. By default they hold document ids and keyed hashes;
