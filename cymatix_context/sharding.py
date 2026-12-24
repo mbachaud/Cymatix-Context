@@ -258,6 +258,10 @@ class ShardedGenomeAdapter:
         # fan-out (every per-shard store reads it), not forwarded.
         from .retrieval.profiles import use_retrieval_profile
 
+        # The copy below is skipped when the router raises.
+        with self._last_query_scores_lock:
+            self.last_query_scores = {}
+            self.last_tier_contributions = {}
         with use_retrieval_profile(kwargs.pop("retrieval_profile", None)):
             genes = self._router.query_genes(*args, **kwargs)
         # Snapshot router state under both locks (router's writes are

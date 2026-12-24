@@ -2145,15 +2145,6 @@ class KnowledgeStore:
 
         return gene_id
 
-    def _publish_no_match(self) -> None:
-        """Replace the previous query's scores: this one matched nothing."""
-        with self._last_query_scores_lock:
-            self.last_query_scores = {}
-            self.last_tier_contributions = {}
-            self.last_ranked_ids = []
-            self.last_signal_timings = {}
-            self.last_pool_total = None
-
     # ── Fix 1: synonym expansion ────────────────────────────────────
 
     def _expand_terms(self, terms: List[str]) -> List[str]:
@@ -3546,6 +3537,18 @@ class KnowledgeStore:
             )
             return None
 
+    def _forget_last_query(self) -> None:
+        """Blank everything a query publishes. Runs first in every query, so
+        one that leaves early never reports the previous query's values."""
+        with self._last_query_scores_lock:
+            self.last_query_scores = {}
+            self.last_tier_contributions = {}
+            self.last_signal_timings = {}
+            self.last_pool_total = None
+            self.last_ranked_ids = []
+            self.last_fused_scores = {}
+            self.last_rerank_additive = {}
+
     @trace_retrieval
     def query_docs(
         self,
@@ -3629,6 +3632,7 @@ class KnowledgeStore:
                     query_text=query_text, rerank_override=rerank_override,
                     query_scope=query_scope,
                 )
+        self._forget_last_query()
         _measurement = current_retrieval()
         _dump = current_dump()
         domains = self._expand_terms(domains)
@@ -3638,19 +3642,14 @@ class KnowledgeStore:
         if _dump is not None:
             _dump.put("query_terms", list(query_terms))
         if not query_terms:
-            self._publish_no_match()
             raise PromoterMismatch("No query terms after expansion")
 
         # Perf slice 1 (W0.2): per-signal wall-time collector. Every
         # genome-signal histogram observation is mirrored into a per-query
         # {signal: ms} map, published as self.last_signal_timings on return
         # so the pipeline ring / bench receipts can read sub-stage detail
-        # over HTTP without an OTel collector. Cleared up front so a query
-        # that raises (e.g. zero tier matches) never leaves the previous
-        # query's map behind.
+        # over HTTP without an OTel collector.
         _sig_ms: Dict[str, float] = {}
-        with self._last_query_scores_lock:
-            self.last_signal_timings = {}
 
         def _sig(name: str, t0: float) -> None:
             _dt = time.monotonic() - t0
@@ -3663,11 +3662,6 @@ class KnowledgeStore:
 
         self._refresh_snapshot()  # See latest WAL state (external thinning, deletes)
         if query_scope is not None and query_scope.deny_all:
-            with self._last_query_scores_lock:
-                self.last_query_scores = {}
-                self.last_tier_contributions = {}
-                self.last_ranked_ids = []
-                self.last_signal_timings = {}
             return []
         cur = self.read_conn.cursor()  # Read path — avoids WAL lock contention
         # A party filter that can exclude nothing is dropped here so it does not
@@ -4406,7 +4400,6 @@ class KnowledgeStore:
                     _sig("fts5", _fts5_t0)
 
         if not gene_scores:
-            self._publish_no_match()
             raise PromoterMismatch("Zero genes matched across all tiers")
 
         # ── Lexical anchoring: IDF-weighted rare-term boost ────────
@@ -4750,9 +4743,6 @@ class KnowledgeStore:
             }
             if not gene_scores:
                 with self._last_query_scores_lock:
-                    self.last_query_scores = {}
-                    self.last_tier_contributions = {}
-                    self.last_ranked_ids = []
                     self.last_signal_timings = dict(_sig_ms)
                 return []
 

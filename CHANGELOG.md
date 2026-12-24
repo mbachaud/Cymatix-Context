@@ -107,6 +107,12 @@
   saved by earlier versions stay unowned and visible to every party, and so do
   those saved through the Python API or `cymatix query --learn`, which name no
   party.
+- **Fixed: a query that found nothing reported the previous query's scores.**
+  When a query had no usable terms ("the and of") or matched no document, the
+  `miss` block of `/context` could show `top_score` and `ratio` from an earlier
+  question answered on the same server thread. Both are now 0. The answer text
+  and the documents found do not change. A sharded store whose search fails no
+  longer keeps old scores either.
 - **Security fix: ingesting a text no longer changes who owns it.** The same text was
   stored once, for whoever ingested it last. Two parties that ingest the same
   text now each keep their own copy, with their own path. A text nobody owns
@@ -156,9 +162,6 @@
   said deleting `~/.cymatix` loses no documents, but the default vault export
   is `~/.cymatix/vault`.
 - **Fixed: store sizes in the launcher left out the `.tagidx` index.**
-- **Fixed: a `/context` question that matched nothing reported the scores of the
-  question before it.** Only `top_score` and `ratio` in the `miss` block were
-  wrong; the answer was a miss either way.
 - **Security: checking whether a source changed no longer contacts other hosts
   on Windows.** A stored source such as `\\host\share\file` made the server
   connect to that host, which offers it the Windows login. Such a source now
