@@ -21,9 +21,10 @@ pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
 
 ADMIN = {"Authorization": "Bearer s3cret"}
 QUERY = {"query": "how does the cache eviction policy work", "session_id": "chat-1"}
-#: Headers that say something about protection.
-SHOWN = ("www-authenticate", "vary", "location", "access-control-allow-origin", "access-control-allow-credentials",
-         "access-control-allow-methods", "access-control-allow-headers", "access-control-max-age")
+#: Headers that say something about protection. Not Vary and the allowed
+#: methods: those differ between versions of Python's web library.
+SHOWN = ("www-authenticate", "location", "access-control-allow-origin", "access-control-allow-credentials",
+         "access-control-allow-headers", "access-control-max-age")
 
 
 class Asked:
@@ -204,6 +205,9 @@ def test_origins(tmp_path):
     with both(tmp_path, settings) as servers:
         asks = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,x-other"}
         assert same(servers, "OPTIONS", "/context", headers={"Origin": "https://app.example", **asks})[0] == 200
+        for ask in servers:
+            ask("OPTIONS", "/context", headers={"Origin": "https://app.example", **asks})
+            assert "Origin" in ask.last["Vary"] and "POST" in ask.last["Access-Control-Allow-Methods"]
         assert same(servers, "OPTIONS", "/context", headers={"Origin": "https://evil.example", **asks})[0] == 400
         assert same(servers, "OPTIONS", "/context", headers={
             "Origin": "https://app.example", "Access-Control-Request-Method": "BREW"})[0] == 400
