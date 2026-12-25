@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 pub use tools::Profile;
 
 use crate::{Env, ServerError};
-use client::{CymatixClient, Request};
+use client::{CymatixClient, Request, Token};
 use identity::{Identity, Settings};
 use tools::{Args, Step};
 
@@ -55,7 +55,8 @@ pub fn serve(
         true => Profile::Full,
         false => Profile::Lean,
     });
-    let lends_a_token = settings.api_token.is_some();
+    let forwards = settings.forwards_sign_in;
+    let lends_a_token = settings.api_token.is_some() && !forwards;
     let registry = CymatixClient::new(&settings, None, REGISTRY_TIMEOUT).map_err(|e| failed(&e))?;
     let server = Cymatix(Arc::new(Shared {
         client: CymatixClient::new(&settings, settings.api_token.clone(), settings.timeout)
@@ -66,7 +67,12 @@ pub fn serve(
         settings,
     }));
     let http = match &options.http {
-        Some((host, port)) => Some(http::Listener::open(host, *port, lends_a_token, env)?),
+        Some((host, port)) => Some(http::Listener::open(
+            host,
+            *port,
+            (lends_a_token, forwards),
+            env,
+        )?),
         None => None,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -181,7 +187,12 @@ impl Shared {
             .map_err(|problem| format!("{failed}: {problem}"))?;
         match tools::step(name, &args, who, &self.settings) {
             Step::Ask(request) => {
-                let reply = self.client.send(&request).await.map_err(|_| failed)?;
+                let token = match who.is_remote && self.settings.forwards_sign_in {
+                    true => Token::Callers(who.authorization.as_ref()),
+                    false => Token::Own,
+                };
+                let reply = self.client.send(&request, token).await;
+                let reply = reply.map_err(|_| failed)?;
                 Ok(tools::shown(name, reply))
             }
             Step::Announce(body) => Ok(self.announce(body).await),

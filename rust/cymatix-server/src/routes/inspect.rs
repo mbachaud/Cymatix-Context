@@ -11,10 +11,11 @@ use cymatix_core::engine::Engine;
 use cymatix_core::inspect::{resonance, DIRECTIONS, PROFILES};
 use cymatix_core::pytext::{lower, strip};
 use cymatix_core::recent::KEPT;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::params::{Params, RawParams, Refused};
-use super::{answer_from, answer_with, error, Who};
+use super::{answer_from, answer_with, error};
+use crate::caller::Caller;
 use crate::Shared;
 
 type App = State<Arc<Shared>>;
@@ -28,9 +29,14 @@ fn sent(answer: Answered) -> Response {
     answer.unwrap_or_else(|refused| *refused)
 }
 
-pub async fn document(State(shared): App, Path(id): Path<String>, params: RawParams) -> Response {
+pub async fn document(
+    State(shared): App,
+    who: Caller,
+    Path(id): Path<String>,
+    params: RawParams,
+) -> Response {
     let party = Params::from(params).owned("party_id");
-    answer_with(shared, "reading a document", move |engine| {
+    answer_with(shared, who, "reading a document", move |engine| {
         Ok(match engine.document(&id, party.as_deref())? {
             Some(document) => (OK, document),
             None => {
@@ -42,11 +48,11 @@ pub async fn document(State(shared): App, Path(id): Path<String>, params: RawPar
     .await
 }
 
-pub async fn expand(State(shared): App, who: Who, params: RawParams) -> Response {
+pub async fn expand(State(shared): App, who: Caller, params: RawParams) -> Response {
     sent(expanded(shared, who, params.into()).await)
 }
 
-async fn expanded(shared: Arc<Shared>, who: Who, params: Params) -> Answered {
+async fn expanded(shared: Arc<Shared>, who: Caller, params: Params) -> Answered {
     let id = params.required("gene_id")?;
     let k = params.whole("k", 5)?;
     let direction = params.text("direction").unwrap_or("forward").to_string();
@@ -57,22 +63,19 @@ async fn expanded(shared: Arc<Shared>, who: Who, params: Params) -> Answered {
         return Ok(error(BAD, &problem));
     }
     let (session, party) = (params.owned("session_id"), params.owned("party_id"));
-    let session = session.map(|named| match &who {
-        Some(who) => who.session(&named),
-        None => named,
-    });
+    let session = session.map(|named| who.session(&named));
     let work = move |engine: &Engine| {
         let (session, party) = (session.as_deref(), party.as_deref());
         Ok((OK, engine.expand(&id, &direction, k, session, party)?))
     };
-    Ok(answer_with(shared, "following links", work).await)
+    Ok(answer_with(shared, who, "following links", work).await)
 }
 
-pub async fn preview(State(shared): App, params: RawParams) -> Response {
-    sent(previewed(shared, params.into()).await)
+pub async fn preview(State(shared): App, who: Caller, params: RawParams) -> Response {
+    sent(previewed(shared, who, params.into()).await)
 }
 
-async fn previewed(shared: Arc<Shared>, params: Params) -> Answered {
+async fn previewed(shared: Arc<Shared>, who: Caller, params: Params) -> Answered {
     let query = params.required("query")?;
     let max_genes = params.whole("max_genes", 12)?;
     let score_floor = params.number("score_floor")?.unwrap_or(0.0);
@@ -94,7 +97,7 @@ async fn previewed(shared: Arc<Shared>, params: Params) -> Answered {
         let found = engine.preview(&query, &profile, max_genes, score_floor, party)?;
         Ok((OK, found))
     };
-    Ok(answer_with(shared, "a preview", work).await)
+    Ok(answer_with(shared, who, "a preview", work).await)
 }
 
 pub async fn spectrum(params: RawParams) -> Response {
@@ -139,31 +142,41 @@ pub async fn neighbors(params: RawParams) -> Response {
 }
 
 /// Reads every document, which takes long on a large store.
-pub async fn stats(State(shared): App) -> Response {
+pub async fn stats(State(shared): App, who: Caller) -> Response {
+    if let Some(refused) = who.refuse_limited() {
+        return refused;
+    }
     let count = |engine: &Engine| Ok((OK, engine.stats()?));
     let seat = shared.seats.stats.clone();
-    answer_from(seat, shared, "counting", count).await
+    answer_from(seat, shared, who, "counting", count).await
 }
 
-pub async fn health_history(State(shared): App, params: RawParams) -> Response {
+pub async fn health_history(State(shared): App, who: Caller, params: RawParams) -> Response {
     match Params::from(params).whole("limit", 50) {
         Ok(limit) => {
             let read = move |engine: &Engine| Ok((OK, engine.health_history(limit)?));
-            answer_with(shared, "reading the health log", read).await
+            answer_with(shared, who, "reading the health log", read).await
         }
         Err(refused) => *refused,
     }
 }
 
-pub async fn tokens(State(shared): App) -> Json<Value> {
-    Json(shared.tokens.snapshot())
+pub async fn tokens(State(shared): App, who: Caller) -> Response {
+    let refused = who.refuse_limited();
+    refused.unwrap_or_else(|| Json(shared.tokens.snapshot()).into_response())
 }
 
 /// How long the parts of the last answers took.
-pub async fn stages(State(shared): App, params: RawParams) -> Response {
+pub async fn stages(State(shared): App, who: Caller, params: RawParams) -> Response {
+    if let Some(refused) = who.refuse_limited() {
+        return refused;
+    }
     match Params::from(params).whole("limit", 32) {
         Ok(limit) => {
-            let events = shared.engine().recent().last(limit.clamp(1, 200) as usize);
+            let events = shared
+                .whole_engine()
+                .recent()
+                .last(limit.clamp(1, 200) as usize);
             Json(json!({"events": events, "ring_max": KEPT})).into_response()
         }
         Err(refused) => *refused,

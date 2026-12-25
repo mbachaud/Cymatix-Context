@@ -166,16 +166,21 @@ class _Translate:
 
     def __init__(self, a: sqlite3.Connection, b: sqlite3.Connection) -> None:
         self.ids: Dict[str, str] = {}
+        people: List[Tuple[str, str]] = []
         for table, column in RANDOM_IDS:
             both = [[r[0] for r in c.execute(f"SELECT {column} FROM {table} ORDER BY rowid")] if table in _tables(c)
                     else [] for c in (a, b)]
             self.ids.update(zip(*both))
+            if table == "participants":
+                people = list(zip(*both))
         # Answers show the first 12 characters of a document id, which for a
-        # presence note end inside the participant's id.
-        self._short = {f"presence:{x[:3]}": f"presence:{y[:3]}" for x, y in self.ids.items()}
+        # presence note end inside the participant's id. Another id can begin
+        # with the same three.
+        self._short = {f"presence:{x[:3]}": f"presence:{y[:3]}" for x, y in people}
         whole = "|".join(map(re.escape, self.ids))
         short = "|".join(map(re.escape, self._short))
-        self._pattern = re.compile(f"{whole}|(?:{short})(?![0-9a-f])") if self.ids else None
+        short = f"|(?:{short})(?![0-9a-f])" if short else ""
+        self._pattern = re.compile(whole + short) if self.ids else None
 
     def __call__(self, value: Any) -> Any:
         if self._pattern is None or not isinstance(value, str):

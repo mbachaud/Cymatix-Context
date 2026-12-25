@@ -478,9 +478,51 @@ def test_the_token_is_asked_for(engine, tmp_path):
     assert statuses == [401, 401, 401, 200]
 
 
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_caller_signs_in_as_themselves(engine, tmp_path):
+    """The server gets the caller's proof, and never this program's own."""
+    call = {"name": "cymatix_context", "arguments": {"query": "x"}}
+    with recording() as server, Http(engine, server, tmp_path, CYMATIX_MCP_FORWARD_AUTH="1", CYMATIX_API_TOKEN="ours") as mcp:
+        assert mcp.post("tools/call", call, Authorization="Bearer theirs")[0] == 200
+        def sent():
+            return [proof for _, path, _, proof in list(server.seen) if path == "/context"]
+        assert sent() == ["Bearer theirs"]
+        for nothing in ({}, {"Authorization": "Basic eHg="}, {"Authorization": "Bearer "}):
+            try:
+                assert mcp.post("tools/call", call, **nothing)[0] == 401
+            except (ConnectionAbortedError, ConnectionResetError):
+                pass  # Python refuses before it has read the body
+        assert sent() == ["Bearer theirs"]
+        assert not any(proof == "Bearer ours" for _, path, _, proof in server.seen if path == "/context")
+
+
+def test_it_can_end_with_the_program_that_started_it():
+    port = free_port()
+    process = subprocess.Popen([str(BINARY), "mcp", "serve", "--http", "--port", str(port), "--until-stdin-closes"],
+                               env=_env("http://127.0.0.1:9"), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                assert time.monotonic() < deadline and process.poll() is None
+                time.sleep(0.05)
+        time.sleep(0.3)
+        assert process.poll() is None
+        process.stdin.close()
+        assert process.wait(10) == 0
+    finally:
+        process.kill()
+
+
 @pytest.mark.parametrize("options,env,problem", [
     (["--http", "--host", "0.0.0.0"], {}, "loopback"),
-    (["--http"], {"CYMATIX_MCP_FORWARD_AUTH": "1"}, "CYMATIX_MCP_FORWARD_AUTH"),
+    (["--http"], {"CYMATIX_MCP_ALLOW_NON_LOOPBACK": "1"}, "CYMATIX_MCP_ALLOW_NON_LOOPBACK"),
+    # Both would read the same header.
+    (["--http"], {"CYMATIX_MCP_FORWARD_AUTH": "1", "CYMATIX_MCP_HTTP_TOKEN": "t"}, "CYMATIX_MCP_FORWARD_AUTH"),
     (["--http"], {"CYMATIX_MCP_ALLOWED_HOSTS": "a.example"}, "CYMATIX_MCP_ALLOWED_HOSTS"),
     # Callers without a token would act with this program's own.
     (["--http"], {"CYMATIX_API_TOKEN": "t"}, "CYMATIX_MCP_HTTP_TOKEN"),

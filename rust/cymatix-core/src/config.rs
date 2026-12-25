@@ -502,6 +502,7 @@ section!(Trace {
 section!(Plugins {
     enabled: bool = true,
     disabled: Vec<String> = Vec::new(),
+    required: Vec<String> = Vec::new(),
     dir: String = String::new(),
     account_base: String = "https://cymatix.tech".into(),
 });

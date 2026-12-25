@@ -112,7 +112,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[plr]` | The PLR query-confidence head that decorates `/context/packet`. | `enabled = true`, `model_path = "training/models/stacked_plr.joblib"`, `expected_sha256 = ""` (empty trusts the trainer's `.sha256` sidecar), `high_risk_threshold = 0.5` |
 | `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `calibrated_at` / `calibrated_on_n` written by `scripts/calibrate_know_confidence.py`, `stale_after_days = 30`. Opt-in since 0.11.1/0.11.2: `model = "legacy"` (or `"lanes"`), `lanes_intercept`, `lanes_betas`, `lanes_platt_a = 1.0`, `lanes_platt_b = 0.0`, `lanes_ce_model = ""`, `neutral` / `fitted_inputs` (unset) |
 | `[sync]` | In-process delta sync of tracked folders (0.11.0). | `enabled = false`, `roots = []`, `include` (same extension set as `cymatix ingest`), `exclude` (`.git`, `node_modules`, `.venv`, …), `interval_s = 30`, `max_delete_fraction = 0.2`, `max_files_per_pass = 200`, `max_file_bytes = 2000000` |
-| `[plugins]` | Optional add-ons found through the `cymatix.plugins` entry-point group or the plugin directory (0.12.0). Core works the same with none installed. | `enabled = true` (`false` = no discovery, nothing imported), `disabled = []` (names to skip), `dir = ""` (= `<user data dir>/cymatix/plugins`), `account_base = "https://cymatix.tech"` (from 0.14.1: account service for the launcher's Plugins page) |
+| `[plugins]` | Optional add-ons found through the `cymatix.plugins` entry-point group or the plugin directory (0.12.0). Core works the same with none installed. | `enabled = true` (`false` = no discovery, nothing imported), `disabled = []` (names to skip), `required = []` (after 0.15.0: names the server does not start without), `dir = ""` (= `<user data dir>/cymatix/plugins`), `account_base = "https://cymatix.tech"` (from 0.14.1: account service for the launcher's Plugins page) |
 | `[mem_sync]` | Auto-sync of a watched notes directory into the store. Consumed by `scripts/run_mem_sync.py`, not by the server. | `enabled = false`, `watch_dirs = []`, `sync_interval_s = 60`, `agent_kind = "claude-code"` |
 | `[synonyms]` | Query-keyword → tag expansion. Flat `key = [values]` map; read once at start. | Ships ~40 rows (`cache`, `auth`, `db`, `api`, …). **Add your own project vocabulary here** — see the note below |
 | `[abstain]` | Confidence floors for the ABSTAIN tier. | `mode = "global"` (legacy hard-coded floors, byte-for-byte), `ratio_threshold = 1.8` (additive), `ratio_threshold_rrf_norm = 1.5` (RRF). `"per_classifier"` requires an `[abstain.default]` sub-table |
@@ -654,6 +654,7 @@ are not a default-flip receipt, are on
 [plugins]
 enabled = true     # false = no discovery at all; nothing is imported
 disabled = []      # plugin names to skip (reported as skipped)
+required = []      # after 0.15.0: the server does not start without these
 dir = ""           # "" = <user data dir>/cymatix/plugins
 account_base = "https://cymatix.tech"   # from 0.14.1: Plugins page account service
 ```
@@ -666,6 +667,9 @@ account_base = "https://cymatix.tech"   # from 0.14.1: Plugins page account serv
 - **Directory plugins load only when signed.** Set
   `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1` to load unsigned ones. An exception in a
   plugin hook disables that plugin for the process and never affects core.
+- **`required` is for plugins that control access.** Without it, deleting
+  such a plugin's folder leaves a server that lets everybody in. With it, the
+  server stops with an error that names the plugin and why it does not run.
 - `cymatix plugins list` shows each plugin's source, signature check and
   status (see [CLI](CLI)). The launcher serves `GET /api/plugins` and
   `POST /api/plugins/{name}/actions/{id}`; the action route requires the

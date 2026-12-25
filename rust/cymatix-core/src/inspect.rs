@@ -190,16 +190,59 @@ pub fn document(
     let found = find
         .query_row([id], |row| Ok(whole_document(row, now)))
         .optional()?;
-    found
+    let mut found = found
         .transpose()
-        .map_err(|e| StoreError::Unreadable(format!("document {id}: {}", e.0)))
+        .map_err(|e| StoreError::Unreadable(format!("document {id}: {}", e.0)))?;
+    if let Some(document) = found.as_mut().filter(|_| reader.is_limited()) {
+        forget_hidden(reader, document, party)?;
+    }
+    Ok(found)
+}
+
+/// Takes out of a document what it says about others the caller may not see,
+/// and about when it was used.
+fn forget_hidden(
+    reader: &Reader<'_>,
+    document: &mut Value,
+    party: Option<&str>,
+) -> Result<(), StoreError> {
+    let sees = |id: &Value| match id.as_str() {
+        Some(id) => may_see(reader, id, party),
+        None => Ok(false),
+    };
+    let signals = &mut document["epigenetics"];
+    for (list, name) in [
+        ("co_activated_with", None),
+        ("typed_co_activated", Some("gene_id")),
+    ] {
+        let mut kept = Vec::new();
+        for item in signals[list].as_array().into_iter().flatten() {
+            if sees(name.map_or(item, |name| &item[name]))? {
+                kept.push(item.clone());
+            }
+        }
+        signals[list] = kept.into();
+    }
+    signals["recent_accesses"] = json!([]);
+    if !sees(&document["supersedes"])? {
+        document["supersedes"] = Value::Null;
+    }
+    Ok(())
 }
 
 fn may_see(reader: &Reader<'_>, id: &str, party: Option<&str>) -> Result<bool, StoreError> {
+    if !is_in_scope(reader, id)? {
+        return Ok(false);
+    }
     Ok(match party {
         Some(party) => hidden_from(reader, party, &[id.to_string()])?.is_empty(),
         None => true,
     })
+}
+
+fn is_in_scope(reader: &Reader<'_>, id: &str) -> Result<bool, StoreError> {
+    let visible = reader.visible(&[id.to_string()])?;
+    Ok(visible.is_none_or(|visible| visible.contains(id)))
 }
 
 pub const DIRECTIONS: [&str; 3] = ["forward", "backward", "sideways"];
@@ -221,8 +264,13 @@ pub fn expand(reader: &Reader<'_>, request: &Expand<'_>, now: f64) -> Result<Val
     let mut neighbors = Vec::new();
     let mut skipped = 0;
     // An id that is not stored can still have links. Only a document that is
-    // there and somebody else's ends here.
-    let is_closed = !may_see(reader, id, request.party)? && exists(reader, id)?;
+    // there and somebody else's ends here. With a limit on what may be seen,
+    // both end here, or the links would tell which it is.
+    let is_there = exists(reader, id)?;
+    let is_closed = match may_see(reader, id, request.party)? {
+        true => reader.is_limited() && !is_there,
+        false => reader.is_limited() || is_there,
+    };
     // Some will be left out, so more are read, and if documents the caller
     // may not see use those up, more again.
     let mut limit = if is_closed { 0 } else { (k * 3).max(k + 5) };

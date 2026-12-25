@@ -8,9 +8,7 @@ use std::time::{Duration, Instant};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use cymatix_core::config::Config;
-use cymatix_plugins::{
-    discover, folder_of, may_be_unsigned, Belongs, Found, Host, Part, Problem, Rules, TRUSTED,
-};
+use cymatix_plugins::{Belongs, Found, Host, Page, Part, Problem};
 use serde_json::{json, Value};
 
 use crate::commands::Env;
@@ -30,22 +28,9 @@ pub struct Plugins {
 
 /// Everything in the plugin folder.
 pub fn find(config: &Config, env: Env<'_>) -> Vec<Found> {
-    let mut allows_unsigned = env("CYMATIX_ALLOW_UNSIGNED_PLUGINS").as_deref() == Some("1");
-    if allows_unsigned && !may_be_unsigned(config) {
-        log::warn!(
-            "[plugins] dir leads to signed plugins only here; give CYMATIX_CONFIG the full path of \
-             the settings file to allow others"
-        );
-        allows_unsigned = false;
-    }
-    let rules = Rules {
-        keys: TRUSTED,
-        allows_unsigned,
-        core: env!("CARGO_PKG_VERSION"),
-    };
-    let folder = folder_of(config, &env);
-    folder.map_or_else(Vec::new, |folder| {
-        discover(&config.plugins, &folder, &rules)
+    cymatix_plugins::find(config, &env, env!("CARGO_PKG_VERSION")).unwrap_or_else(|e| {
+        log::warn!("{e}");
+        Vec::new()
     })
 }
 
@@ -55,12 +40,8 @@ pub fn data(roots: &Roots) -> PathBuf {
 }
 
 impl Plugins {
-    pub fn start(found: Vec<Found>, url: String, roots: &Roots) -> Self {
-        let belongs = Belongs {
-            role: "launcher",
-            url,
-            data: data(roots),
-        };
+    pub fn start(found: Vec<Found>, url: String, config: &Config, roots: &Roots) -> Self {
+        let belongs = Belongs::new("launcher", url, data(roots), config);
         Self {
             host: Host::start(found.clone(), belongs),
             found,
@@ -151,7 +132,7 @@ impl Plugins {
                 let id = panel["id"].as_str().filter(|id| is_word(id))?;
                 let items = panel["items"].as_array()?.iter().take(MOST_ITEMS);
                 Some(json!({
-                    "id": format!("plugin-{name}-{id}"),
+                    "id": panel_id(name, id),
                     "title": panel["title"].as_str()?,
                     "plugin": name,
                     "rows": items.filter_map(item).collect::<Vec<_>>(),
@@ -171,43 +152,21 @@ impl Plugins {
         if let Some(url) = answer["open"].as_str().filter(|url| is_https(url)) {
             shown["open"] = url.into();
         }
+        if let Some(panel) = answer["show"].as_str().filter(|panel| is_word(panel)) {
+            shown["show"] = panel_id(name, panel).into();
+        }
         Ok(shown)
     }
 
     /// Hands a request for one of its pages to the plugin.
     pub fn page(&self, name: &str, request: &Value) -> Result<Page, Problem> {
-        let answer = self.host.call(name, Part::Pages, request)?;
-        let bad = |why: &str| Problem::BadAnswer(why.into());
-        let status = answer["status"].as_u64().unwrap_or(200);
-        let body = match (answer["body"].as_str(), answer["body_base64"].as_str()) {
-            (Some(text), _) => text.as_bytes().to_vec(),
-            (None, Some(coded)) => {
-                let bytes = BASE64_STANDARD.decode(coded);
-                bytes.map_err(|_| bad("its body is no base64"))?
-            }
-            (None, None) => Vec::new(),
-        };
-        let kind = answer["content_type"]
-            .as_str()
-            .unwrap_or("text/plain; charset=utf-8");
-        let is_plain = kind.bytes().all(|b| (b' '..=b'~').contains(&b));
-        Ok(Page {
-            status: u16::try_from(status)
-                .ok()
-                .filter(|s| (200..600).contains(s))
-                .ok_or_else(|| bad("its status"))?,
-            kind: is_plain
-                .then(|| kind.to_string())
-                .ok_or_else(|| bad("its content type"))?,
-            body,
-        })
+        Page::read(&self.host.call(name, Part::Pages, request)?)
     }
 }
 
-pub struct Page {
-    pub status: u16,
-    pub kind: String,
-    pub body: Vec<u8>,
+/// The element of the page that is this panel.
+fn panel_id(plugin: &str, panel: &str) -> String {
+    format!("plugin-{plugin}-{panel}")
 }
 
 /// It becomes a part of an address or of an element's name.

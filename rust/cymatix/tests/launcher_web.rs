@@ -431,7 +431,7 @@ fn a_plugin_is_shown_and_its_buttons_work() {
     };
     assert_eq!(
         press("press").1,
-        json!({"ok": true, "result": {"message": "thanks"}})
+        json!({"ok": true, "result": {"message": "thanks", "show": "plugin-demo-main"}})
     );
     let (_, all) = it.ask("GET", "/api/plugins", Value::Null);
     assert_eq!(all["plugins"][0]["status_info"]["text"], "pressed 1");

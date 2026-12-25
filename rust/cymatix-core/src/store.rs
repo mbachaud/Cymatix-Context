@@ -14,6 +14,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::config::Config;
 use crate::document::Document;
+use crate::scope::Scope;
 use crate::sidecars::{self, SidecarState};
 use crate::SQLITE_VARIABLE_LIMIT;
 
@@ -154,6 +155,11 @@ impl Store {
 
     /// A connection of its own for one request, with its transaction open.
     pub fn reader(&self) -> Result<Reader<'_>, StoreError> {
+        self.reader_for(None)
+    }
+
+    /// The same for somebody who may not see everything.
+    pub fn reader_for(&self, scope: Option<Arc<Scope>>) -> Result<Reader<'_>, StoreError> {
         let idle = self
             .idle
             .lock()
@@ -173,6 +179,7 @@ impl Store {
             store: self,
             pooled: Some(pooled),
             features,
+            scope: scope.filter(|scope| !scope.is_unrestricted()),
         })
     }
 
@@ -194,6 +201,8 @@ pub struct Reader<'s> {
     /// Always there until the drop hands it back.
     pooled: Option<Pooled>,
     features: Features,
+    /// What may be seen, when that is not everything.
+    scope: Option<Arc<Scope>>,
 }
 
 impl Reader<'_> {
@@ -215,6 +224,37 @@ impl Reader<'_> {
 
     pub fn features(&self) -> &Features {
         &self.features
+    }
+
+    /// Whether some documents must not be seen.
+    pub fn is_limited(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    /// Those of `ids` that may be seen; `None` for all of them. What is read
+    /// by [`Reader::documents`] is limited already.
+    pub fn visible(&self, ids: &[String]) -> Result<Option<HashSet<String>>, StoreError> {
+        let Some(scope) = &self.scope else {
+            return Ok(None);
+        };
+        let has_owners = self.features.has_table("gene_attribution");
+        scope.visible(self.connection(), has_owners, ids).map(Some)
+    }
+
+    /// Leaves out of `items` what must not be seen.
+    pub fn keep_visible<T>(
+        &self,
+        items: &mut Vec<T>,
+        id: impl Fn(&T) -> &str,
+    ) -> Result<(), StoreError> {
+        let ids: Vec<String> = match self.is_limited() {
+            true => items.iter().map(|item| id(item).to_string()).collect(),
+            false => return Ok(()),
+        };
+        if let Some(visible) = self.visible(&ids)? {
+            items.retain(|item| visible.contains(id(item)));
+        }
+        Ok(())
     }
 
     /// How many documents the store holds. Counting takes about 25 ms per
@@ -243,8 +283,13 @@ impl Reader<'_> {
         ids: &[String],
         now: f64,
     ) -> Result<IndexMap<String, Document>, StoreError> {
+        let visible = self.visible(ids)?;
+        let ids: Vec<&String> = ids
+            .iter()
+            .filter(|id| visible.as_ref().is_none_or(|v| v.contains(*id)))
+            .collect();
         let mut found: IndexMap<String, Option<Document>> =
-            ids.iter().map(|id| (id.clone(), None)).collect();
+            ids.iter().map(|id| (id.to_string(), None)).collect();
         for part in ids.chunks(SQLITE_VARIABLE_LIMIT) {
             let sql = format!(
                 "SELECT * FROM genes WHERE gene_id IN ({})",

@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::ownership::Owner;
 use crate::party;
+use crate::principal::{Bound, Viewer};
 use crate::pytext::{char_prefix, strip};
 use crate::registry::{self, Attribution};
 use crate::signals::{is_true, py_str};
@@ -29,12 +30,24 @@ const IDENTITY: [&str; 6] = [
 pub struct Local {
     org: Option<String>,
     party: Option<String>,
+    /// The party of somebody a plugin signed in, if it did not say.
+    device: Option<String>,
     user: Option<String>,
     agent: Option<String>,
     timezone: Option<String>,
 }
 
+/// The party of those in an organisation who have none of their own.
+pub fn party_of_org(org: &str) -> String {
+    format!("org:{org}")
+}
+
 impl Local {
+    /// Those that callers act as who name none.
+    pub fn parties(&self) -> impl Iterator<Item = &String> {
+        self.party.iter().chain(&self.device)
+    }
+
     /// `party` is who an anonymous caller is.
     pub fn new(party: Option<String>, env: &dyn Fn(&str) -> Option<String>) -> Self {
         let set = |name: &str| env(name).filter(|value| !value.is_empty());
@@ -48,6 +61,7 @@ impl Local {
         Self {
             org: party::name(&set("CYMATIX_ORG").unwrap_or_else(|| "local".into())),
             party,
+            device: party::from_env(env).or_else(party::host),
             user: user.and_then(|user| party::name(&user)),
             agent: set("CYMATIX_AGENT").and_then(|agent| party::name(&agent)),
             timezone: timezone.filter(|zone| !zone.is_empty()),
@@ -85,6 +99,10 @@ pub struct Who {
     /// Fill in what is not said, and create who is not known.
     is_completed: bool,
     says_who: bool,
+    /// Signed in by a plugin.
+    is_verified: bool,
+    /// Finds what nobody owns.
+    reads_unowned: bool,
 }
 
 /// The names it is filed under.
@@ -112,7 +130,79 @@ impl Who {
             timezone: given("authored_tz"),
             is_completed: fields.get("local_federation").is_none_or(is_true),
             says_who: IDENTITY.iter().any(|name| given(name).is_some()),
+            is_verified: false,
+            reads_unowned: true,
         }
+    }
+
+    /// The same for somebody who signed in: what they are decides, and not
+    /// what they say. `org_of` finds the organisation of a party.
+    pub fn read_for(
+        fields: &Map<String, Value>,
+        viewer: &Viewer,
+        org_of: impl FnOnce(&str) -> Result<Option<String>, StoreError>,
+    ) -> Result<Self, Refused> {
+        let mut who = Self::read(fields);
+        who.reads_unowned = !viewer.has_scopes;
+        let Some(principal) = viewer.principal.as_deref() else {
+            return Ok(who);
+        };
+        let named = |id: &Option<String>| id.as_deref().and_then(party::name);
+        let (org, own_party) = (named(&principal.org_id), named(&principal.party_id));
+        who.is_verified = !principal.is_operator();
+        if principal.has_role("admin") {
+            who.org = who.org.or(org);
+            who.party = who.party.or(own_party);
+            who.says_who |= who.org.is_some() || who.party.is_some();
+        } else {
+            let asked = who.party.take().filter(|_| principal.has_role("org_admin"));
+            if let (Some(org), true) = (&org, principal.has_role("org_admin")) {
+                let asked_org = who.org.as_deref().and_then(party::name);
+                if asked_org.is_some_and(|asked| asked != *org) {
+                    return Err(Refused("org_admin may only ingest into its own org"));
+                }
+                if let Some(asked) = asked
+                    .as_ref()
+                    .filter(|asked| Some(*asked) != own_party.as_ref())
+                {
+                    // One that belongs to no organisation would be taken over.
+                    if org_of(asked).map_err(Refused::from)?.as_ref() != Some(org) {
+                        return Err(Refused("party_id is not a party of the caller's org"));
+                    }
+                }
+            }
+            who.party = asked.filter(|_| org.is_some()).or(own_party);
+            who.org = org;
+            who.participant = principal.participant_id.clone();
+            who.agent = principal.agent_id.clone();
+            who.user = who.user.or_else(|| party::name(&principal.subject));
+            who.says_who = true;
+        }
+        if viewer.has_scopes && who.org.is_none() {
+            return Err(Refused(
+                "Authenticated principal lacks org_id for scoped ingest",
+            ));
+        }
+        if viewer.bound() == Bound::NoOrg {
+            return Err(Refused("Authenticated principal lacks org_id"));
+        }
+        who.is_completed |= viewer.has_scopes;
+        // The party of this computer would be one for all organisations.
+        let is_open = who.party.is_none() && who.participant.is_none();
+        if is_open && (viewer.has_scopes || !principal.has_role("admin")) {
+            who.party = who.org.as_deref().map(party_of_org);
+        }
+        Ok(who)
+    }
+
+    /// The party of somebody who names none.
+    fn default_party(&self, local: &Local) -> Option<String> {
+        let party = if self.is_verified {
+            &local.device
+        } else {
+            &local.party
+        };
+        party.clone()
     }
 
     /// Whether [`Who::complete`] has something to do.
@@ -133,7 +223,7 @@ impl Who {
         if let Some(org) = &filing.org {
             registry::local_org(tx, org, now)?;
         }
-        filing.party = self.party.clone().or_else(|| local.party.clone());
+        filing.party = self.party.clone().or_else(|| self.default_party(local));
         let user = self.user.as_ref().or(local.user.as_ref());
         if let (Some(user), Some(party)) = (user, &filing.party) {
             let (org, zone) = (filing.org.as_deref(), filing.timezone.as_deref());
@@ -162,7 +252,7 @@ impl Who {
     /// The same, for the party that an anonymous caller is.
     pub fn as_said_here(&self, local: &Local) -> Filing {
         let mut filing = self.as_said(local);
-        filing.party = filing.party.or_else(|| local.party.clone());
+        filing.party = filing.party.or_else(|| self.default_party(local));
         filing
     }
 
@@ -171,16 +261,27 @@ impl Who {
     pub fn owner(&self, filing: &Filing, conn: &Connection) -> Result<Option<Owner>, Unknown> {
         let party = filing.party.clone();
         let party = party.or_else(|| party_of(conn, filing.participant.as_deref()?));
-        let party = party.or_else(|| Some(format!("org:{}", filing.org.as_ref()?)));
+        let party = party.or_else(|| Some(party_of_org(filing.org.as_ref()?)));
         match party {
             Some(party) => Ok(Some(Owner {
                 party,
                 org: filing.org.clone(),
-                reads_unowned: true,
+                reads_unowned: self.reads_unowned,
             })),
             None if self.says_who => Err(Unknown),
             None => Ok(None),
         }
+    }
+}
+
+/// Somebody who signed in may not store this.
+#[derive(Debug)]
+pub struct Refused(pub &'static str);
+
+impl From<StoreError> for Refused {
+    fn from(e: StoreError) -> Self {
+        log::warn!("could not look up a party: {e}");
+        Self("the party could not be looked up")
     }
 }
 

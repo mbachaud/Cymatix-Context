@@ -30,6 +30,7 @@ use crate::config::SyncSettings;
 use crate::files::{resolved, seconds};
 use crate::ingest::{self, Ingestor, Item};
 use crate::ownership;
+use crate::policy::{Incoming, Policy, Verdict};
 use crate::store::{placeholders, StoreError};
 use crate::upkeep::{live_documents, tombstone};
 use crate::writer::Writer;
@@ -123,6 +124,7 @@ struct Pass<'a> {
     sync: &'a Sync,
     writer: &'a Writer,
     ingestor: &'a Ingestor,
+    policy: Option<&'a dyn Policy>,
     clock: &'a dyn Fn() -> f64,
     report: PassReport,
     /// Files it may still ingest.
@@ -186,6 +188,7 @@ impl Sync {
         &self,
         writer: &Writer,
         ingestor: &Ingestor,
+        policy: Option<&dyn Policy>,
         clock: &dyn Fn() -> f64,
         allow_mass_delete: bool,
     ) -> Result<PassReport, StoreError> {
@@ -195,6 +198,7 @@ impl Sync {
             sync: self,
             writer,
             ingestor,
+            policy,
             clock,
             report: PassReport {
                 started_at: since_1970.map_or(0.0, |d| d.as_secs_f64()),
@@ -466,14 +470,39 @@ impl Pass<'_> {
         let text = decode(bytes, Newlines::Keep);
         let mut metadata = serde_json::Map::new();
         metadata.insert("path".into(), found.name.clone().into());
-        let tagged = self.ingestor.prepare(&Item {
-            text: &text,
-            content_type: match Kind::of_file(&found.path) {
-                Kind::Code => "code",
-                Kind::Text => "text",
-            },
-            metadata: Some(&metadata),
-        })?;
+        let content_type = match Kind::of_file(&found.path) {
+            Kind::Code => "code",
+            Kind::Text => "text",
+        };
+        let decided = self.policy.map(|policy| {
+            policy.decide(&Incoming {
+                principal: None,
+                content: &text,
+                content_type,
+                metadata: Some(&metadata),
+            })
+        });
+        let text = match decided {
+            None => Some(text),
+            Some(Verdict::Allowed(changes)) => {
+                metadata.extend(changes.metadata);
+                Some(changes.content.unwrap_or(text))
+            }
+            Some(Verdict::Denied(why)) => {
+                // Then what it held before must go, too.
+                log::info!("{} is not stored: {why}", found.name);
+                None
+            }
+            Some(Verdict::Unknown) => return Err("nobody could say whether it may be".into()),
+        };
+        let prepare = |text: String| {
+            self.ingestor.prepare(&Item {
+                text: &text,
+                content_type,
+                metadata: Some(&metadata),
+            })
+        };
+        let tagged = text.map(prepare).transpose()?;
         let (rules, config) = (self.ingestor.rules.clone(), self.ingestor.config.clone());
         let (root, gone, now) = (root.to_string(), self.gone.clone(), (self.clock)());
         let asked = Instant::now();
@@ -481,7 +510,10 @@ impl Pass<'_> {
             let started = Instant::now();
             let mut before: BTreeSet<String> = held_by(tx, &found.name)?.into_iter().collect();
             before.extend(live_documents(tx, &found.name)?);
-            let ids = ingest::store(tx, tagged, None, &rules, &config, now)?;
+            let ids = match tagged {
+                Some(tagged) => ingest::store(tx, tagged, None, &rules, &config, now)?,
+                None => Vec::new(),
+            };
             let mut keep: BTreeSet<String> = ids.iter().cloned().collect();
             if ids.len() >= 2 {
                 keep.insert(ownership::unowned_parent_id(tx, &found.name)?);

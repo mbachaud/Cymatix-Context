@@ -5,6 +5,7 @@ mod admin;
 mod context;
 mod ingest;
 mod inspect;
+mod pages;
 mod params;
 mod sessions;
 mod sync;
@@ -18,8 +19,8 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::routing::{any, get, post};
+use axum::{Json, Router};
 use cymatix_core::engine::Engine;
 use cymatix_core::store::StoreError;
 use cymatix_core::wire::to_canonical;
@@ -27,17 +28,16 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 use tokio::task::JoinError;
 
+use crate::caller::{resource_ids, Caller, Note};
 use crate::late_body::read_the_rest;
-use crate::protect::{guard, Principal};
+use crate::protect::guard;
 use crate::{loopback, proxy, Shared};
 
 pub(crate) type Fields = Map<String, Value>;
-/// The caller, when they signed in.
-pub(crate) type Who = Option<Extension<Principal>>;
 pub(crate) type Body = Result<Bytes, BytesRejection>;
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
-    let limit = match shared.engine().config().server.max_request_bytes {
+    let limit = match shared.whole_engine().config().server.max_request_bytes {
         bytes if bytes > 0 => DefaultBodyLimit::max(bytes as usize),
         _ => DefaultBodyLimit::disable(),
     };
@@ -85,6 +85,9 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/admin/compact", post(admin::compact))
         .route("/admin/kv-backfill", post(admin::backfill_facts))
         .route("/admin/swap-db", post(admin::swap))
+        .route("/admin/documents/delete", post(admin::erase))
+        .route("/plugins/{name}", any(pages::root))
+        .route("/plugins/{name}/{*path}", any(pages::page))
         .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
         .method_not_allowed_fallback(|| async {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -175,35 +178,55 @@ pub(crate) async fn seated<T: Send + 'static>(
 /// vocabulary. A failure's cause may name paths, so it goes to the log only.
 async fn answer_with(
     shared: Arc<Shared>,
+    who: Caller,
     what: &'static str,
     work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
 ) -> Response {
     let seat = shared.seats.questions.clone();
-    answer_from(seat, shared, what, work).await
+    answer_from(seat, shared, who, what, work).await
 }
 
 async fn answer_from(
     seat: Arc<Semaphore>,
     shared: Arc<Shared>,
+    who: Caller,
     what: &'static str,
     work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
 ) -> Response {
-    let canonical = shared.engine().config().budget.wire_format == "canonical";
-    let done = seated(&seat, move || work(&shared.engine())).await;
+    let canonical = shared.whole_engine().config().budget.wire_format == "canonical";
+    let is_recorded = shared.protections.plugins().is_some();
+    let done = seated(&seat, move || work(&who.engine(&shared))).await;
     let failed = |cause: &dyn std::fmt::Display| {
         log::error!("{what} failed: {cause}");
         error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
     };
     match done {
-        Ok(Ok((status, body))) if canonical => match to_canonical(body) {
-            Ok(body) => (status, Json(body)).into_response(),
-            Err(e) => failed(&e),
-        },
-        Ok(Ok((status, body))) => (status, Json(body)).into_response(),
+        Ok(Ok((status, body))) => {
+            let note = is_recorded.then(|| Note {
+                resource_ids: resource_ids(&body),
+                ..Note::default()
+            });
+            let body = match canonical {
+                true => to_canonical(body),
+                false => Ok(body),
+            };
+            match body {
+                Ok(body) => noted((status, Json(body)).into_response(), note),
+                Err(e) => failed(&e),
+            }
+        }
         Ok(Err(e @ StoreError::ReadOnly)) => error(StatusCode::FORBIDDEN, &e.to_string()),
         Ok(Err(e)) => failed(&e),
         Err(e) => failed(&e),
     }
+}
+
+/// Adds what is to be recorded.
+pub(crate) fn noted(mut answer: Response, note: Option<Note>) -> Response {
+    if let Some(note) = note {
+        answer.extensions_mut().insert(note);
+    }
+    answer
 }
 
 // -- Requests ----------------------------------------------------------------

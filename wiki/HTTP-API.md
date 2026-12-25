@@ -87,6 +87,7 @@
 | `GET /admin/components` | Per-component load state — `idle (not loaded)` vs loaded, which is how you confirm `[hardware] lazy_encoders` is doing its job |
 | `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`), `genome` (`path`, `total_genes`) and `config_source` (`path`, `via`, `status`: `file`, or `missing` / `malformed` when the built-in defaults are in use). From 0.15.0: `test_settings` (`test_now`, `math`, `hash_seed`) shows whether the test-only clock and arithmetic are on. What a benchmark or `cymatix compare` receipt cites (0.11.0) |
 | `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, demoted out of default retrieval) |
+| `POST /admin/documents/delete` | Erases documents for good (Rust server, not released yet). Body: one or more of `gene_ids`, `org_id`, `participant_id`, `source_id`, `before` (seconds since 1970); all must match. `"dry_run": true` only counts. Unknown fields are refused |
 | `POST /sync/rescan` | Run one delta-sync pass now and return its report. Body `{"allow_mass_delete": true}` confirms a bulk delete the mass-delete guard held back. `{"enabled": false}` when `[sync]` is off (0.11.0) |
 
 - Every route in this group is behind the admin dependency: with

@@ -163,3 +163,11 @@ def test_two_python_runs_with_other_hash_seeds_agree(tmp_path, name):
         saved = conn.execute("SELECT COUNT(*) FROM genes WHERE content LIKE 'User query: %'").fetchone()[0]
     assert all(count.values()), count
     assert saved >= 3
+
+
+def test_a_short_id_is_not_taken_for_that_of_something_else(pair):
+    add_event(pair[0], "abc" + "1" * 29, "abc" + "2" * 29)
+    add_event(pair[1], "def" + "3" * 29, "063" + "4" * 29)
+    with closing(sqlite3.connect(pair[0])) as a, closing(sqlite3.connect(pair[1])) as b:
+        translate = wc._Translate(a, b)
+    assert translate("[gene=presence:abc x]") == "[gene=presence:063 x]"
