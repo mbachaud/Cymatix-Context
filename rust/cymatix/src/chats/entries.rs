@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -315,8 +315,7 @@ pub fn write_file(path: &Path, content: &str) -> io::Result<Option<PathBuf>> {
         .unwrap_or_default();
     let mut backup = None;
     if path.exists() {
-        let time = crate::commands::local_time().map_err(io::Error::other)?;
-        let copy = folder.join(format!("{name}.bak-{time}-{:06}", now.subsec_micros()));
+        let copy = folder.join(format!("{name}.bak-{}", stamp(now)?));
         fs::copy(path, &copy)?;
         backup = Some(copy);
     }
@@ -328,6 +327,13 @@ pub fn write_file(path: &Path, content: &str) -> io::Result<Option<PathBuf>> {
         return Err(e);
     }
     Ok(backup)
+}
+
+/// `20261224-231500-123456`. All of it is from one moment, so that the names of
+/// backups are in the order they were made.
+fn stamp(now: Duration) -> io::Result<String> {
+    let time = crate::commands::local_time(now).map_err(io::Error::other)?;
+    Ok(format!("{time}-{:06}", now.subsec_micros()))
 }
 
 /// A file only its owner can read, or whoever could read `like`.
@@ -651,6 +657,13 @@ mod tests {
 
     fn starts(entry: Value) -> Starts {
         Starts::of(entry.as_object().unwrap())
+    }
+
+    #[test]
+    fn backups_are_in_order_when_the_second_changes() {
+        let at = |millis: u64| stamp(Duration::from_millis(1_798_000_000_000 + millis)).unwrap();
+        assert!(at(999) < at(1_000), "{} {}", at(999), at(1_000));
+        assert!(at(59_999) < at(60_001));
     }
 
     #[test]

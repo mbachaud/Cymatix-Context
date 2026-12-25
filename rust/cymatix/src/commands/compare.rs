@@ -148,7 +148,8 @@ fn compare(options: &Options, env: Env<'_>) -> Result<(), Refusal> {
     let to = match options.out.as_deref() {
         Some(out) => plain(out),
         None => {
-            let at = local_time().map_err(failed)?;
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let at = local_time(now.unwrap_or_default()).map_err(failed)?;
             format!("compare-{one}-vs-{two}-{at}.json").into()
         }
     };
