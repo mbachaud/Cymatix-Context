@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use commands::{compare, config, diag, document, packet, query, status, trace};
+use cymatix_core::config::Config;
 use cymatix_server::{mcp, Options, Server, ServerError};
 
 use commands::mcp as chats_mcp;
@@ -82,6 +83,9 @@ enum Command {
     Neighbors(Gone),
     #[command(hide = true, disable_help_flag = true)]
     Bench(Gone),
+    /// The name of a plugin that offers a command, and words for it.
+    #[command(external_subcommand)]
+    Plugin(Vec<String>),
     /// Offer Cymatix to chat programs as tools.
     Mcp {
         #[command(subcommand)]
@@ -193,6 +197,7 @@ pub fn main() -> ExitCode {
                 }
             }
         }
+        Command::Plugin(words) => return plugin(&words),
         Command::Neighbors(_) => {
             return gone("neighbors", "the search behind it was removed (#593)")
         }
@@ -232,6 +237,61 @@ pub fn main() -> ExitCode {
 fn ask_for_more(command: &mut clap::Command) -> ExitCode {
     eprintln!("{}", command.render_help());
     ExitCode::FAILURE
+}
+
+/// Runs the command of a plugin.
+fn plugin(words: &[String]) -> ExitCode {
+    let (name, words) = words.split_first().expect("clap found a word");
+    let wrong = |problem: &str| {
+        eprintln!("cymatix-rs {name}: {problem}");
+        output::BAD_ARGUMENTS.into()
+    };
+    let found = Config::load(None, &env).map_err(|e| e.to_string());
+    let found = found.and_then(|(config, _)| {
+        let roots = roots::Roots::real(&env)?;
+        let mut all = launcher::plugins::find(&config.plugins, &roots, &env).into_iter();
+        let url = format!("http://127.0.0.1:{}", config.server.port);
+        Ok(all
+            .find(|one| one.name == *name)
+            .map(|one| (one, roots, url)))
+    });
+    let (found, roots, url) = match found {
+        Ok(Some(found)) => found,
+        Err(e) => return wrong(&e),
+        Ok(None) => {
+            // Most likely a slip, so clap says what there is.
+            let kind = clap::error::ErrorKind::InvalidSubcommand;
+            let mut all = Cli::command();
+            let names = all
+                .get_subcommands()
+                .filter(|command| !command.is_hide_set());
+            let names: Vec<&str> = names.map(clap::Command::get_name).collect();
+            let text = format!(
+                "unrecognized subcommand '{name}'\n\nThere are: {}, and the commands of plugins",
+                names.join(", ")
+            );
+            all.error(kind, text).exit()
+        }
+    };
+    let plugin = match found.plugin {
+        Ok(plugin) => plugin,
+        Err(why) => return wrong(&format!("the plugin does not run: {why}")),
+    };
+    let belongs = cymatix_plugins::Belongs {
+        role: "command",
+        url,
+        data: launcher::plugins::data(&roots),
+    };
+    let Some(mut command) = cymatix_plugins::command(&plugin, &belongs, words) else {
+        return wrong("the plugin offers no command");
+    };
+    match command.status() {
+        Ok(status) => {
+            let code = status.code().and_then(|code| u8::try_from(code).ok());
+            code.map_or(ExitCode::FAILURE, ExitCode::from)
+        }
+        Err(e) => wrong(&format!("it cannot be started: {e}")),
+    }
 }
 
 fn gone(command: &str, why: &str) -> ExitCode {

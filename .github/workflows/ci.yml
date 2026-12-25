@@ -317,7 +317,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Formatting
-        run: cargo fmt -p cymatix-core -p cymatix-server -p cymatix -- --check
+        run: cargo fmt -p cymatix-core -p cymatix-plugins -p cymatix-server -p cymatix -- --check
 
       - name: Lints
         run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings

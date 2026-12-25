@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`cymatix-rs launcher` runs plugins as programs of their own,** in any
+  language, and shows their panels, buttons, menu and state. A plugin that
+  crashes or hangs cannot take Cymatix with it, and is started again. Python
+  plugins need a new version for it. The guide is `docs/plugins.md`, with a
+  working example in `examples/plugin/`.
 - **`cymatix-rs launcher` shows the dashboard and looks after the servers
   without Python.** It looks and works as before: 112 answers, pages and files
   of both launchers were compared without a difference. The panels for the

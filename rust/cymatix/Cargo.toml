@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 cymatix-core.workspace = true
+cymatix-plugins.workspace = true
 cymatix-server.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 env_logger = { version = "0.11", default-features = false }
@@ -28,8 +29,14 @@ toml_edit = "0.25"
 tokio = { version = "1", default-features = false, features = ["macros", "signal"] }
 fs4 = "1.1.1"
 open = "5.4.5"
+base64 = "0.22"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
 minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "json", "macros", "multi_template", "std_collections", "adjacent_loop_items", "preserve_order", "serde"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
+
+# A plugin for the tests, which `cargo test` builds with them.
+[[example]]
+name = "demo-plugin"
+path = "tests/programs/plugin.rs"

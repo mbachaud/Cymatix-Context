@@ -115,7 +115,28 @@
 
 {# Plugin panels: render() output is trusted plugin HTML; ids and titles are escaped. #}
 {% for p in plugin_panels or [] %}
+{% if p.rows is defined %}
+{# A plugin of the Rust launcher sends data, never HTML (docs/plugins.md). #}
+<section class="panel plugin-panel" id="{{ p.id }}">
+  <h2 class="panel-title">{{ p.title }}</h2>
+  {% for row in p.rows %}
+    {% if row.text is defined %}
+      <p class="plugin-line plugin-line--{{ row.tone }}">{{ row.text }}</p>
+    {% elif row.label is defined %}
+      <dl class="panel-kv"><dt>{{ row.label }}</dt><dd>{{ row.value }}</dd></dl>
+    {% elif row.button is defined %}
+      <button type="button" class="btn btn--mini" data-plugin="{{ p.plugin }}" data-plugin-action="{{ row.action }}"
+              {% if row.confirm %}data-confirm="{{ row.confirm }}"{% endif %}>{{ row.button }}</button>
+    {% elif row.image is defined %}
+      <img class="plugin-image" src="data:image/png;base64,{{ row.image }}" alt="{{ row.alt }}">
+    {% elif row.link is defined %}
+      <p class="plugin-line"><a href="{{ row.url }}" target="_blank" rel="noopener noreferrer">{{ row.link }}</a></p>
+    {% endif %}
+  {% endfor %}
+</section>
+{% else %}
 <section class="panel plugin-panel" id="{{ p.id }}"><h2>{{ p.title }}</h2>{{ p.html | safe }}</section>
+{% endif %}
 {% endfor %}
 
 {# Observability renders whenever the launcher owns (or expects) the

@@ -1,6 +1,8 @@
 # Plugins for the Rust version
 
-**Proposed contract, protocol 1.** Nothing runs plugins this way yet; the Python version still loads Python plugins.
+**Protocol 1.** The launcher of the Rust version runs plugins this way. The parts that control access and `server_pages`
+are not built yet: the server does not start beside a plugin that controls access. The Python version still loads Python
+plugins.
 
 A plugin is a program of its own, in any language. Cymatix starts it, asks it questions over HTTP on this computer, and
 ends it. A plugin that crashes or hangs cannot take Cymatix with it. A working one is in
@@ -37,6 +39,7 @@ ends it. A plugin that crashes or hangs cannot take Cymatix with it. A working o
   leads out of the folder means the plugin is not started.
 - Unsigned plugins run only with `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`.
 - A plugin without `"protocol": 1` is listed as "needs a new version".
+- Everything is checked again whenever the plugin is started.
 
 ## Starting and ending
 
@@ -80,11 +83,22 @@ A panel is data, not HTML. The dashboard asks again every 2 seconds, so a plugin
 | `{"image": "<base64 PNG>", "alt": "Pairing code"}` | a picture, such as a QR code; up to 256 KB |
 | `{"link": "Your account", "url": "https://…"}` | a link; `https` only |
 
+Everything is shown as text. An item that breaks these rules is left out. A plugin that gives a bad answer is not asked
+for the same part again for 30 seconds.
+
 `command` has no question. `cymatix <name> …` starts the program with the words that follow, role `command`, in the
 user's terminal, and ends with its exit code.
 
 `pages` and `server_pages` pass requests to `/plugins/<name>/…` of the launcher or the server on to the plugin, for
-webhooks and the like. The plugin gets method, path, query, body and content type, never a sign-in token.
+webhooks and the like. The plugin gets no sign-in token. A page is kept apart from the dashboard: it cannot use the
+dashboard's cookies or read from it.
+
+```
+POST /v1/pages  {"method": "GET", "path": "/a", "query": "b=c", "content_type": null, "body": ""}
+             →  {"status": 200, "content_type": "text/html; charset=utf-8", "body": "…"}
+```
+
+A body that is no text is in `body_base64` instead, both ways.
 
 ### Parts that control access
 
@@ -106,7 +120,7 @@ They run for the server only. If the plugin does not answer, answers nonsense or
 
 ## What a plugin may do
 
-It runs with the rights of the user. The signature says who made it, not that it is harmless. Cymatix gives it no
+It runs with the rights of the user, but gets none of the `CYMATIX_…` variables that hold a token or key. The signature says who made it, not that it is harmless. Cymatix gives it no
 password: a plugin keeps its own secrets in the keyring of the system.
 
 ## From Python plugins

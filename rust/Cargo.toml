@@ -1,7 +1,7 @@
 # The Rust version of Cymatix. Design: docs/specs/2026-12-23-rust-rewrite-design.md
 [workspace]
 resolver = "2"
-members = ["cymatix-core", "cymatix-server", "cymatix"]
+members = ["cymatix-core", "cymatix-plugins", "cymatix-server", "cymatix"]
 
 [workspace.package]
 version = "0.0.1"
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 cymatix-core = { path = "cymatix-core" }
+cymatix-plugins = { path = "cymatix-plugins" }
 cymatix-server = { path = "cymatix-server" }
 # The search kernels, without their Python binding.
 cymatix-native = { path = "../native" }
