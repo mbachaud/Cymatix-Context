@@ -25,6 +25,8 @@
   the uninstaller on Windows, from the tray on macOS and Linux. Your stores stay
   unless you say otherwise. Python plugins do not run in it. No version of the app
   has been released yet.
+- On Windows the launcher of `cymatix-rs` has its server running two seconds
+  sooner. It waited for an answer from a port where nobody listens.
 - `cymatix-rs` starts on a system without root certificates, such as a small
   container. Before, neither the server, the launcher nor a chat did. Only
   addresses with `https` need them.
