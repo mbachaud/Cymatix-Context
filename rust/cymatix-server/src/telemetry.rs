@@ -90,12 +90,14 @@ impl Settings {
         let set = |name: &str| env(name).filter(|value| !value.trim().is_empty());
         let switch = |name: &str, file: bool| set(name).map_or(file, |value| value == "1");
         let endpoint = set("CYMATIX_OTEL_ENDPOINT").unwrap_or_else(|| config.endpoint.clone());
-        // Python looks at neither the scheme nor what comes after the port.
-        let place = endpoint
-            .split_once("://")
-            .map_or(&*endpoint, |(_, rest)| rest);
-        let place = place.split('/').next().unwrap_or_default();
-        let is_encrypted = !switch("CYMATIX_OTEL_INSECURE", config.insecure);
+        let (scheme, place) = endpoint.split_once("://").unwrap_or(("", &endpoint));
+        // Only the computer and the port count. What else an address can
+        // hold, such as a password, would end up in the log.
+        let place = place.split(['/', '?', '#']).next().unwrap_or_default();
+        let place = place.rsplit('@').next().unwrap_or_default();
+        // Who writes `https` gets it, whatever the switch says.
+        let is_encrypted = scheme.eq_ignore_ascii_case("https")
+            || !switch("CYMATIX_OTEL_INSECURE", config.insecure);
         let scheme = if is_encrypted { "https" } else { "http" };
         Self {
             enabled: switch("CYMATIX_OTEL_ENABLED", config.enabled),
@@ -332,11 +334,26 @@ mod tests {
 
         let env = [
             ("CYMATIX_OTEL_ENABLED", "0"),
-            ("CYMATIX_OTEL_ENDPOINT", "https://other:2/v1"),
+            ("CYMATIX_OTEL_ENDPOINT", "http://other:2/v1"),
             ("CYMATIX_OTEL_INSECURE", "1"),
         ];
         let from_env = settings(&file, &env);
         assert!(!from_env.enabled);
         assert_eq!(from_env.endpoint, "http://other:2");
+    }
+
+    #[test]
+    fn an_encrypted_address_stays_encrypted_and_holds_no_password() {
+        let file = config::Telemetry::default();
+        assert!(file.insecure);
+        for address in ["https://me:s3cret@far:4317/v1?key=1", "HTTPS://far:4317#x"] {
+            let env = [
+                ("CYMATIX_OTEL_ENDPOINT", address),
+                ("CYMATIX_OTEL_INSECURE", "1"),
+            ];
+            let found = settings(&file, &env);
+            assert!(found.is_encrypted);
+            assert_eq!(found.endpoint, "https://far:4317");
+        }
     }
 }

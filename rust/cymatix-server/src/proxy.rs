@@ -13,11 +13,11 @@ use axum::Json;
 use cymatix_core::chat::{is_easily_lost, question, quiet, with_context};
 use cymatix_core::config::Config;
 use cymatix_core::pytext::{char_len, char_prefix};
-use cymatix_core::signals::{is_true, py_str};
+use cymatix_core::signals::is_true;
 use futures_util::stream;
 use serde_json::{Map, Value};
 
-use crate::model_calls::{self, Call};
+use crate::model_calls::{self, label, Call};
 use crate::routes::{detail, error, fields_of, seated, Body};
 use crate::Shared;
 
@@ -294,12 +294,11 @@ impl Listener {
                 self.first_after = self.since.map(|since| since.elapsed());
             }
         }
-        let finish = &event["choices"][0]["finish_reason"];
-        if is_true(finish) {
-            self.finish = Some(py_str(finish));
+        if let Some(finish) = label(&event["choices"][0]["finish_reason"]) {
+            self.finish = Some(finish);
         }
-        if self.model.is_none() && is_true(&event["model"]) {
-            self.model = Some(py_str(&event["model"]));
+        if self.model.is_none() {
+            self.model = label(&event["model"]);
         }
         if event["usage"].is_object() {
             self.usage = Some(event["usage"].take());

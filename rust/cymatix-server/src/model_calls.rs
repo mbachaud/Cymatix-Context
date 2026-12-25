@@ -2,6 +2,7 @@
 //! (`telemetry/genai_telemetry.py`).
 
 use cymatix_core::metrics;
+use cymatix_core::pytext::char_prefix;
 use cymatix_core::signals::{is_true, py_int, py_str};
 use serde_json::{Map, Value};
 
@@ -40,6 +41,13 @@ const PRICES: [Price; 12] = [
     price("gemma4:e2b", 0.0, 0.0, 0.0),
 ];
 
+/// A name from a request or a reply, as a label: not longer than any real
+/// one. How many there can be is limited where they are counted.
+pub fn label(value: &Value) -> Option<String> {
+    let text = is_true(value).then(|| py_str(value))?;
+    Some(char_prefix(&text, 128).to_string())
+}
+
 /// Who is at this address, by its looks.
 pub fn provider(url: &str) -> &'static str {
     let url = url.to_lowercase();
@@ -70,18 +78,17 @@ pub struct Call {
 
 impl Call {
     pub fn new(shared: &Shared, chat: &Map<String, Value>) -> Self {
-        let model = chat.get("model").filter(|model| is_true(model));
+        let model = chat.get("model").and_then(label);
         Self {
             provider: shared.upstream.provider(),
-            model: model.map_or_else(|| "unknown".into(), py_str),
+            model: model.unwrap_or_else(|| "unknown".into()),
         }
     }
 
     pub fn answered(&self, reply: &Value) {
         if metrics::is_on() {
-            let text = |value: &Value| is_true(value).then(|| py_str(value));
-            let finish = text(&reply["choices"][0]["finish_reason"]);
-            self.report(&reply["usage"], text(&reply["model"]), finish);
+            let finish = label(&reply["choices"][0]["finish_reason"]);
+            self.report(&reply["usage"], label(&reply["model"]), finish);
         }
     }
 
