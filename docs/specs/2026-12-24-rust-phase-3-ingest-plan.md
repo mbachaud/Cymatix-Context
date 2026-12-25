@@ -358,7 +358,7 @@ The lease in `sync_lock` is shared with Python, so a store synced by a Python se
 - Test: `rust/cymatix-server/tests/admin.rs`
 
 **Interfaces:**
-- Produces: `POST /admin/{refresh,vacuum,compact,checkpoint,kv-backfill,swap-db}`, the MCP tool `cymatix_swap_db`, `Engine::swap(&self, store: &Path, access: Access) -> Result<Swapped, EngineError>`.
+- Produces: `POST /admin/{refresh,vacuum,compact,checkpoint,kv-backfill,swap-db}`, the MCP tool `cymatix_swap_db`, `Engine::with_store(&self, store: &Path, access: Access) -> Result<Engine, StoreError>`, which the server puts in the place of its engine; `Access::Frozen`; `store_settings.rs` for `<store>.cymatix.json`, which phase 2 had missed.
 
 `/admin/compact-pki` and the `ribosome` endpoints are not ported: they serve tables and features the design drops.
 

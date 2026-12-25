@@ -68,7 +68,7 @@ async fn answer(
         Err(refused) => return refused,
     };
     let seat = shared.seats.questions.clone();
-    let work = move || ask(&shared.engine, &fields, shared.may_dump);
+    let work = move || ask(&shared.engine(), &fields, shared.may_dump);
     let answer = match seated(&seat, work).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(e @ EngineError::PacketTooSmall)) => {

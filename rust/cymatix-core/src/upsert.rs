@@ -259,6 +259,16 @@ pub(crate) fn shrink(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// The same for a document in any tier.
+pub(crate) fn shorten(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "UPDATE genes SET content = ?1 || COALESCE(NULLIF(source_id, ''), 'unknown'), \
+         compression_tier = 1 WHERE gene_id = ?2 AND complement != ''",
+    )?
+    .execute([SHRUNK, id])?;
+    Ok(())
+}
+
 fn write_row(
     tx: &Transaction<'_>,
     id: &str,

@@ -15,7 +15,6 @@
 //! like that.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::Metadata;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +27,7 @@ use sha2::{Digest, Sha256};
 
 use crate::chunk::{decode, Kind, Newlines};
 use crate::config::SyncSettings;
+use crate::files::{resolved, seconds};
 use crate::ingest::{self, Ingestor, Item};
 use crate::ownership;
 use crate::store::{placeholders, StoreError};
@@ -693,7 +693,7 @@ impl Found {
         Ok(Self {
             name: name_of(&path),
             size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
-            mtime: mtime(&metadata),
+            mtime: metadata.modified().map_or(0.0, seconds),
             path,
         })
     }
@@ -711,25 +711,6 @@ impl Found {
     }
 }
 
-/// `os.stat(path).st_mtime`: the same number to the last bit, so that a store
-/// goes from one engine to the other without reading every file again.
-fn mtime(metadata: &Metadata) -> f64 {
-    let Ok(modified) = metadata.modified() else {
-        return 0.0;
-    };
-    match modified.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as f64 + 1e-9 * f64::from(d.subsec_nanos()),
-        // Python counts whole seconds down and the rest up.
-        Err(e) => {
-            let before = e.duration();
-            match before.subsec_nanos() {
-                0 => -(before.as_secs() as f64),
-                rest => -(before.as_secs() as f64 + 1.0) + 1e-9 * f64::from(1_000_000_000 - rest),
-            }
-        }
-    }
-}
-
 fn sha256(bytes: &[u8]) -> String {
     let hash = Sha256::digest(bytes);
     hash.iter().map(|b| format!("{b:02x}")).collect()
@@ -737,51 +718,4 @@ fn sha256(bytes: &[u8]) -> String {
 
 fn name_of(path: &Path) -> String {
     path.to_string_lossy().into_owned()
-}
-
-/// `Path(root).expanduser().resolve()`: absolute, without links, and spelled
-/// as the disk spells it. Works for a folder that is not there.
-fn resolved(root: &str) -> PathBuf {
-    let home = || {
-        let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        std::env::var_os(variable).map(PathBuf::from)
-    };
-    let root = match root.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => match home() {
-            Some(home) => home.join(rest.trim_start_matches(['/', '\\'])),
-            None => root.into(),
-        },
-        _ => PathBuf::from(root),
-    };
-    let root = std::path::absolute(&root).unwrap_or(root);
-    let mut missing = Vec::new();
-    let mut there = root.as_path();
-    loop {
-        if let Ok(real) = std::fs::canonicalize(there) {
-            let real = plain(&real);
-            return missing
-                .into_iter()
-                .rev()
-                .fold(real, |path, part| path.join(part));
-        }
-        match (there.parent(), there.file_name()) {
-            (Some(parent), Some(name)) => {
-                missing.push(name.to_os_string());
-                there = parent;
-            }
-            _ => return root,
-        }
-    }
-}
-
-/// Without the `\\?\` Windows puts before a resolved path.
-fn plain(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{share}").into();
-    }
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) => rest.into(),
-        None => path.to_path_buf(),
-    }
 }

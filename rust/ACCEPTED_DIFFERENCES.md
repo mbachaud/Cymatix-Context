@@ -31,8 +31,8 @@ Refused where Python answers 500 or lets it pass:
 
 Not there:
 
-- Ingest, `/admin/*` other than `config-dump`, and everything in the plan's phases 3 and 4. The MCP tools
-  `cymatix_ingest` and `cymatix_swap_db` answer with an error. `cymatix_neighbors`, `cymatix_document_neighbors`,
+- Everything in the plan's phase 4, `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
+  `/admin/*` for tables and features the design drops (`compact-pki`, `ribosome/*`). The MCP tools `cymatix_neighbors`, `cymatix_document_neighbors`,
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
 - Timings per stage in packet traces. `replay.config_hash` compares records of one engine only.
 
@@ -40,6 +40,11 @@ Other:
 
 - Who ingests from where: the time zone is always recorded by its IANA name (`Europe/Berlin`). Python writes that only
   when the `tzlocal` package is installed, else the system's own name. `CYMATIX_TZ` wins in both.
+- Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
+  the first question after that time, which then waits for it.
+- After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.
+- `/admin/kv-backfill` is refused for a frozen store. Python changes the store.
+- Opening a store does not search all of it for damaged rows, as a document is stored completely or not at all.
 
 Copied from Python although it looks wrong, until Max decides:
 

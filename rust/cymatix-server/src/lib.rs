@@ -13,13 +13,15 @@ use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use cymatix_core::build_sidecars::Refresher;
 use cymatix_core::clock;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
+use cymatix_core::store_settings::StoreSettings;
 
 use proxy::Upstream;
 use routes::Seats;
@@ -63,7 +65,7 @@ impl std::error::Error for ServerError {}
 
 /// What every request can use.
 pub(crate) struct Shared {
-    pub engine: Engine,
+    engine: RwLock<Arc<Engine>>,
     pub tokens: TokenCounter,
     pub upstream: Upstream,
     /// Chats are saved.
@@ -73,6 +75,19 @@ pub(crate) struct Shared {
     pub may_dump: bool,
     /// The moment `CYMATIX_TEST_NOW` froze the clock at.
     pub frozen_at: Option<f64>,
+}
+
+impl Shared {
+    /// The engine on the current store. A request keeps the one it began with.
+    pub fn engine(&self) -> Arc<Engine> {
+        let engine = self.engine.read();
+        engine.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub fn go_on_with(&self, engine: Arc<Engine>) {
+        let current = self.engine.write();
+        *current.unwrap_or_else(PoisonError::into_inner) = engine;
+    }
 }
 
 /// A server that has its store open and its port taken.
@@ -86,7 +101,7 @@ impl Server {
     pub fn open(options: &Options, env: Env<'_>) -> Result<Self, ServerError> {
         let host = loopback(&options.host)?;
         let failed = |e: &dyn fmt::Display| ServerError(e.to_string());
-        let (config, warnings) =
+        let (mut config, warnings) =
             Config::load(options.config.as_deref(), env).map_err(|e| failed(&e))?;
         for warning in warnings {
             log::warn!("{warning}");
@@ -108,8 +123,11 @@ impl Server {
             .then(|| (clock.now(), clock.now()))
             .filter(|(a, b)| a == b)
             .map(|(at, _)| at);
+        let settings = StoreSettings::load(&store);
+        settings.apply_to(&mut config.sync);
         let access = match options.read_only {
             true => Access::ReadOnly,
+            false if settings.is_frozen => Access::Frozen,
             false => Access::ReadWrite,
         };
         let upstream = Upstream::new(&config).map_err(|e| failed(&e))?;
@@ -123,7 +141,7 @@ impl Server {
             address: listener.local_addr().map_err(|e| failed(&e))?,
             listener,
             shared: Arc::new(Shared {
-                engine,
+                engine: RwLock::new(Arc::new(engine)),
                 upstream,
                 learns: !env("CYMATIX_DISABLE_LEARN").is_some_and(|v| {
                     let v = v.trim().to_lowercase();
@@ -150,6 +168,7 @@ impl Server {
     pub fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> Result<(), ServerError> {
         let refreshing = refresh_indexes(&self.shared);
         let syncing = sync_folders(&self.shared);
+        let checking = check_sources(&self.shared);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .max_blocking_threads(WORKERS + Seats::OTHERS)
@@ -187,8 +206,8 @@ impl Server {
         });
         shared.tokens.flush();
         // A build that has begun may go on; it ends with the program.
-        drop((refreshing, syncing));
-        shared.engine.close();
+        drop((refreshing, syncing, checking));
+        shared.engine().close();
         served.map_err(|e| ServerError(format!("the server failed: {e}")))
     }
 }
@@ -196,17 +215,17 @@ impl Server {
 /// Looks every few seconds whether the search indexes beside the store are
 /// due to be built again, until what it returns is dropped.
 fn refresh_indexes(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
-    if shared.engine.access() == Access::ReadOnly {
+    if shared.engine().access() == Access::ReadOnly {
         return None;
     }
-    let mut refresher = Refresher::new(shared.engine.config())?;
+    let mut refresher = Refresher::new(shared.engine().config())?;
     let (stop, stopped) = mpsc::channel::<()>();
     let shared = shared.clone();
     let look = move || {
         let started = Instant::now();
-        while stopped.recv_timeout(refresher.pause()) == Err(mpsc::RecvTimeoutError::Timeout) {
+        while stopped.recv_timeout(refresher.pause()) == Err(RecvTimeoutError::Timeout) {
             let now = started.elapsed().as_secs_f64();
-            shared.engine.refresh_indexes(&mut refresher, now);
+            shared.engine().refresh_indexes(&mut refresher, now);
         }
     };
     in_background("cymatix-refresh", look).then_some(stop)
@@ -215,20 +234,41 @@ fn refresh_indexes(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
 /// Keeps the store in step with its folders, when that is on, until what it
 /// returns is dropped.
 fn sync_folders(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
-    let interval = shared.engine.sync_interval_s()?;
+    let interval = shared.engine().sync_interval_s()?;
     let interval = Duration::try_from_secs_f64(interval).unwrap_or(Duration::MAX);
     let (stop, stopped) = mpsc::channel::<()>();
     let shared = shared.clone();
     let sync = move || {
         let mut pause = SYNC_AFTER.min(interval);
-        while stopped.recv_timeout(pause) == Err(mpsc::RecvTimeoutError::Timeout) {
-            if let Err(e) = shared.engine.sync_folders(false) {
+        while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
+            if let Err(e) = shared.engine().sync_folders(false) {
                 log::warn!("the folder sync failed and is tried again: {e}");
             }
             pause = interval;
         }
     };
     in_background("cymatix-sync", sync).then_some(stop)
+}
+
+/// Looks for source files that have changed, every `[genome] compact_interval`
+/// seconds. Python does it before the first question after that time.
+fn check_sources(shared: &Arc<Shared>) -> mpsc::Sender<()> {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let shared = shared.clone();
+    let check = move || {
+        let mut last = shared.engine().now();
+        while stopped.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
+            let engine = shared.engine();
+            if engine.now() - last > engine.config().genome.compact_interval {
+                last = engine.now();
+                if let Err(e) = engine.mark_changed_sources() {
+                    log::warn!("looking for changed source files failed: {e}");
+                }
+            }
+        }
+    };
+    in_background("cymatix-sources", check);
+    stop
 }
 
 fn in_background(name: &str, work: impl FnOnce() + Send + 'static) -> bool {

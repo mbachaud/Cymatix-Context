@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::UNIX_EPOCH;
 
 use indexmap::IndexMap;
 use regex::Regex;
@@ -15,6 +14,7 @@ use toml::value::Datetime;
 
 use crate::config::{Config, Know};
 use crate::document::Document;
+use crate::files::{is_network_path, seconds};
 use crate::health::source_coverage;
 use crate::paths::{file_tokens, path_tokens};
 use crate::pytext;
@@ -335,6 +335,11 @@ pub enum Freshness {
 pub struct MtimeCache(Mutex<HashMap<String, (Option<f64>, f64)>>);
 
 impl MtimeCache {
+    pub fn clear(&self) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.clear();
+    }
+
     const SECONDS: f64 = 60.0;
     const MOST: usize = 4096;
 
@@ -371,20 +376,6 @@ fn is_missing(e: &std::io::Error) -> bool {
     let windows = [Some(BAD_PATHNAME), Some(FILENAME_EXCED_RANGE)];
     e.kind() == std::io::ErrorKind::NotFound
         || (cfg!(windows) && windows.contains(&e.raw_os_error()))
-}
-
-fn seconds(at: std::time::SystemTime) -> f64 {
-    match at.duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as f64 + 1e-9 * f64::from(d.subsec_nanos()),
-        Err(e) => -e.duration().as_secs_f64(),
-    }
-}
-
-/// Whether Windows would connect to another host for this path, and offer it
-/// the user's login. Whoever wrote the document chose the path.
-fn is_network_path(path: &str) -> bool {
-    let start = pytext::char_prefix(path, 4).replace('/', "\\");
-    cfg!(windows) && (start.starts_with(r"\\") || start == r"\??\")
 }
 
 /// `revalidate_source`

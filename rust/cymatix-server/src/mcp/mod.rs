@@ -185,7 +185,6 @@ impl Shared {
                 Ok(tools::shown(name, reply))
             }
             Step::Announce(body) => Ok(self.announce(body).await),
-            Step::Cannot(reason) => Err(reason.into()),
         }
     }
 

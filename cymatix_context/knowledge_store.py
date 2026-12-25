@@ -5691,6 +5691,7 @@ class KnowledgeStore:
            is newer than last_accessed, decay_score drops to 0.5 (AGING)
            and lifecycle tier moves to EUCHROMATIN. The document is still queryable
            but the system knows it's outdated. Re-ingesting resets it.
+           A document that is already hidden (HETEROCHROMATIN) stays so.
 
         2. EXPLICIT SPLICE: the compressor's splice operation cuts introns
            per-query (irrelevant fragments). This is the RNA splicing analog —
@@ -5716,7 +5717,9 @@ class KnowledgeStore:
         # is final-intent with no rollback path).
         with self._write_lock:
             rows = cur.execute(
-                "SELECT gene_id, epigenetics, chromatin, source_id FROM genes"
+                "SELECT gene_id, epigenetics, chromatin, source_id FROM genes "
+                "WHERE chromatin < ?",
+                (int(ChromatinState.HETEROCHROMATIN),),
             ).fetchall()
 
         for row in rows:
@@ -5735,13 +5738,16 @@ class KnowledgeStore:
                 # Source changed — document is outdated but NOT removed
                 epi.decay_score = min(epi.decay_score, 0.5)
                 new_chromatin = int(ChromatinState.EUCHROMATIN)
-                change_detected += 1
 
+                # Folder sync may have hidden it since the rows were read.
                 with self._write_lock:
                     cur.execute(
-                        "UPDATE genes SET epigenetics = ?, chromatin = ? WHERE gene_id = ?",
-                        (epi.model_dump_json(), new_chromatin, row["gene_id"]),
+                        "UPDATE genes SET epigenetics = ?, chromatin = ? "
+                        "WHERE gene_id = ? AND chromatin < ?",
+                        (epi.model_dump_json(), new_chromatin, row["gene_id"],
+                         int(ChromatinState.HETEROCHROMATIN)),
                     )
+                    change_detected += cur.rowcount
 
         # WS2 review FIX-2: orphaned symbol rows (genes removed out-of-band)
         # are swept as part of the same compaction commit.

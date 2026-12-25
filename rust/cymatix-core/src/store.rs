@@ -138,6 +138,14 @@ impl Store {
         &self.path
     }
 
+    /// Closes every file of the store that no question is using.
+    pub fn close_idle(&self) {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        idle.clear();
+        drop(idle);
+        release(&self.path);
+    }
+
     /// A connection of its own for one request, with its transaction open.
     pub fn reader(&self) -> Result<Reader<'_>, StoreError> {
         let idle = self
@@ -296,4 +304,13 @@ pub(crate) fn placeholders(n: usize) -> String {
     let mut marks = "?,".repeat(n);
     marks.pop();
     marks
+}
+
+/// Closes the files of a store that the search kernels keep open between
+/// questions.
+pub fn release(store: &Path) {
+    let beside = |suffix: &str| format!("{}{suffix}", store.display());
+    crate::kernels::scan::clear_pool_path(&beside(""));
+    crate::kernels::bm25::clear_pool(Some(&beside(".tantivy")));
+    crate::kernels::tagidx::release(Some(&beside(".tagidx")));
 }

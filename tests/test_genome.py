@@ -442,6 +442,20 @@ class TestCompaction:
         assert retrieved.chromatin == ChromatinState.EUCHROMATIN
         assert retrieved.epigenetics.decay_score == 0.5
 
+    def test_a_hidden_document_stays_hidden(self, genome, tmp_path):
+        """Folder sync hides the old chunks of a file that changed. The check
+        must not make them findable again."""
+        src_file = tmp_path / "synced.md"
+        src_file.write_text("new text")
+        gene = make_gene("old text", domains=["test"])
+        gene.source_id = str(src_file)
+        gene.epigenetics.last_accessed = time.time() - 10
+        gene.chromatin = ChromatinState.HETEROCHROMATIN
+        genome.upsert_gene(gene, apply_gate=False)
+
+        assert genome.compact() == 0
+        assert genome.get_gene(gene.gene_id).chromatin == ChromatinState.HETEROCHROMATIN
+
     def test_unchanged_source_not_affected(self, genome, tmp_path):
         """Gene with source_id pointing to unchanged file stays OPEN."""
         src_file = tmp_path / "stable.py"

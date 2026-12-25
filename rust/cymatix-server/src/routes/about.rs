@@ -15,7 +15,7 @@ use crate::Shared;
 /// How many documents the store holds; `None` when it cannot be read.
 async fn corpus_size(shared: Arc<Shared>) -> Option<i64> {
     let seat = shared.seats.health.clone();
-    let count = move || shared.engine.store().reader()?.corpus_size();
+    let count = move || shared.engine().store().reader()?.corpus_size();
     match seated(&seat, count).await {
         Ok(Ok(count)) => Some(count),
         Ok(Err(e)) => {
@@ -61,19 +61,20 @@ pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) 
     if let Some(refused) = refuse_stranger(&shared, &headers) {
         return refused;
     }
-    let config = shared.engine.config();
+    let engine_now = shared.engine();
+    let config = engine_now.config();
     let mut shown = json!(config);
     if !config.server.admin_token.is_empty() {
         shown["server"]["admin_token"] = "<redacted>".into();
     }
-    let path = shared.engine.store().path();
+    let path = engine_now.store().path();
     let body = json!({
         "engine": engine(),
         "genome": {
             "path": path.to_string_lossy(),
             "total_genes": corpus_size(shared.clone()).await,
             "bytes": std::fs::metadata(path).map(|m| m.len()).ok(),
-            "read_only": shared.engine.access() == Access::ReadOnly,
+            "read_only": engine_now.access() != Access::ReadWrite,
         },
         "config": shown,
         "config_source": config.source,
@@ -84,7 +85,8 @@ pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) 
 
 /// Only the admin may go on, if there is one.
 pub fn refuse_stranger(shared: &Shared, headers: &HeaderMap) -> Option<Response> {
-    let token = &shared.engine.config().server.admin_token;
+    let engine = shared.engine();
+    let token = &engine.config().server.admin_token;
     let given = headers.get(header::AUTHORIZATION);
     let given = given.map(HeaderValue::as_bytes).unwrap_or_default();
     let wanted = format!("Bearer {token}");

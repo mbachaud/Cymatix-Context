@@ -35,6 +35,10 @@ pub enum Checkpoint {
     Passive,
     /// The one made every minute: as `Passive`, and starts a long log over.
     Routine,
+    /// Waits for questions that hold it up, and moves everything.
+    Full,
+    /// The same, and starts the log over.
+    Restart,
     /// Moves everything and empties the log.
     Truncate,
 }
@@ -126,6 +130,23 @@ impl Writer {
 
     pub fn checkpoint(&self, mode: Checkpoint) -> Result<(), StoreError> {
         self.ask(move |conn| checkpoint(conn, mode))
+    }
+
+    /// Writes the whole file anew without its free pages. That takes as much
+    /// space again while it runs.
+    pub fn vacuum(&self) -> Result<(), StoreError> {
+        self.ask(|conn| {
+            // Windows does not let a file shrink while it is mapped.
+            let usual: i64 = conn.query_row("PRAGMA mmap_size", [], |row| row.get(0))?;
+            let map = |conn: &Connection, bytes: i64| {
+                conn.query_row(&format!("PRAGMA mmap_size = {bytes}"), [], |_| Ok(()))
+            };
+            map(conn, 0)?;
+            let vacuumed = conn.execute_batch("VACUUM").map_err(StoreError::from);
+            let done = vacuumed.and_then(|()| run_checkpoint(conn, "TRUNCATE").map(drop));
+            map(conn, usual)?;
+            done
+        })
     }
 
     /// Finishes the queued jobs, moves everything into the store and stops,
@@ -231,6 +252,8 @@ fn in_transaction<T>(
 fn checkpoint(conn: &mut Connection, mode: Checkpoint) -> Result<(), StoreError> {
     match mode {
         Checkpoint::Passive => run_checkpoint(conn, "PASSIVE").map(drop),
+        Checkpoint::Full => run_checkpoint(conn, "FULL").map(drop),
+        Checkpoint::Restart => run_checkpoint(conn, "RESTART").map(drop),
         Checkpoint::Truncate => run_checkpoint(conn, "TRUNCATE").map(drop),
         Checkpoint::Routine => {
             let pages = run_checkpoint(conn, "PASSIVE")?;
