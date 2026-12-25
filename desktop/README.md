@@ -1,14 +1,14 @@
 # Cymatix desktop
 
-> **Experimental.** A first desktop shell around the existing launcher.
-> Signing and auto-update are wired but not yet exercised end to end.
+> **Experimental, not released yet.** `scripts/smoke_desktop.py` tests installing,
+> updating and removing. Signing is wired but not set up.
 
-An Electron window and tray around the Cymatix launcher. Nothing in the
-engine is rewritten: the app runs the Python launcher as a child process
-(the *sidecar*) and shows the launcher's own dashboard.
+An Electron window and tray around the Cymatix launcher. The app runs
+`cymatix-rs launcher` as a child process (the *sidecar*) and shows the
+launcher's own dashboard. Nothing in it needs Python.
 
 ```
-Electron main ──spawn──▶ cymatix-engine launcher --headless --port 0
+Electron main ──spawn──▶ cymatix-rs launcher --headless --port 0
      │                     │  prints CYMATIX_LAUNCHER_READY {"port": …}
      │                     └─ supervises the lanes (stable 11437, bench, staging…)
      ├─ BrowserWindow ──▶ http://127.0.0.1:<port>/?embedded=1   (token cookie)
@@ -50,32 +50,35 @@ Electron main ──spawn──▶ cymatix-engine launcher --headless --port 0
 
   The state is shown as the tray icon, the Windows taskbar overlay, the
   macOS dock badge, or the Linux badge count.
-- **Connect a chat**: runs `cymatix mcp install --host … --lane …`. In
-  packaged builds the written entry starts the bundled engine
-  (`cymatix-engine mcp`), so chats work without Python.
+- **Connect a chat**: runs `cymatix-rs mcp install --host … --lane …`. The
+  entry starts the engine of the app (`cymatix-rs mcp serve`).
 - **Data**: packaged builds keep `cymatix.toml` and every store in the app's
   user-data folder, never inside the app bundle, so updates cannot wipe them.
+  An AppImage also keeps a copy of its engine there: the image itself is only
+  mounted while the app runs, and chats start the engine by its path.
+- **Updates**: downloaded in the background from the release `desktop-latest`,
+  and installed when you say so, at once or later from the tray. "Copy
+  diagnostics" says how the last check went. macOS updates only signed apps, so
+  there is no update there yet (#477).
+- **Removing**: the Windows uninstaller disconnects chats, removes what Cymatix
+  noted for itself and asks whether to delete your stores; silent, it keeps
+  them. On macOS and Linux the tray has "Remove Cymatix from this computer…",
+  which shows what goes and what stays before it does anything.
 
 ## Develop
 
-Requirements:
-
-- **Node.js 22.12 or newer.** Electron 44 sets this as its minimum
-  (`engines` in `package.json`).
-- **Python 3.11 or newer** with the launcher extra installed:
-  `pip install -e ".[launcher]"` (jinja2, psutil, platformdirs, py-cpuinfo).
-  The desktop app runs the launcher headless, so it does not need the
-  `launcher-tray` or `launcher-native` extras.
+You need **Node.js 22.12 or newer** (the minimum of Electron 44, see `engines`
+in `package.json`) and **Rust**.
 
 ```bash
-cd desktop
+cargo build -p cymatix --manifest-path ../rust/Cargo.toml
 npm install
 npm test
 npm start
 ```
 
-`npm start` runs the repo's launcher through `python` (set `CYMATIX_PYTHON`
-to use another interpreter).
+`npm start` runs the newest `cymatix-rs` in `rust/target/`, in the checkout;
+`CYMATIX_PROGRAM` names another one.
 
 `npm install` does not download the Electron binary. Since Electron 44 the
 `electron` package has no install script: the binary (about 100 MB) is
@@ -87,15 +90,18 @@ directly skips that step. Fetch the binary first with
 ## Package
 
 ```bash
-pip install pyinstaller
 npm run build:engine
 npm run dist
 ```
 
+`python scripts/smoke_desktop.py --only-start desktop/dist/win-unpacked` starts an
+unpacked app with folders and ports of its own. Without the option it installs,
+updates and removes the app for real, so that is for throwaway machines.
+
 CI (`.github/workflows/desktop.yml`) builds win-x64, mac-arm64, mac-x64,
-linux-x64 and linux-arm64 on a `desktop-v*` tag. Signing (Azure Trusted
-Signing, Apple Developer ID + notarization) runs only when its secrets are
-configured. Updates use `electron-updater` with GitHub Releases.
+linux-x64 and linux-arm64 on a `desktop-v*` tag, tries them out, and publishes
+them. Signing (Azure Trusted Signing, Apple Developer ID + notarization) runs
+only when its secrets are configured.
 
 Icons come from `assets/brand/` (see its README). They are rendered by
 `scripts/build_brand_icons.py` and never edited by hand.

@@ -1,0 +1,76 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+
+const { Updates } = require('../src/updates');
+
+function harness({ answer = false, check = async () => {} } = {}) {
+  const updater = Object.assign(new EventEmitter(), {
+    checkForUpdates: check,
+    quitAndInstall: (...args) => calls.push(['install', ...args]),
+  });
+  const calls = [];
+  const updates = new Updates({
+    updater,
+    ask: async (version) => { calls.push(['ask', version]); return answer; },
+    beforeInstall: async () => calls.push(['stop']),
+    changed: () => calls.push(['changed', updates.state]),
+    log: () => {},
+  });
+  return { updater, updates, calls };
+}
+
+const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+
+test('an update is downloaded, and installed only on a yes', async () => {
+  const { updater, updates, calls } = harness();
+  await updates.check();
+  assert.equal(updater.autoDownload, true);
+  assert.equal(updater.autoInstallOnAppQuit, false, 'quitting is not agreeing');
+  updater.emit('update-available', { version: '2.0.0' });
+  assert.equal(updates.state, 'downloading');
+  updater.emit('update-downloaded', { version: '2.0.0' });
+  await settle();
+  assert.deepEqual(calls.filter(([what]) => what !== 'changed'), [['ask', '2.0.0']]);
+  assert.equal(updates.ready, '2.0.0');
+
+  // Later, from the menu of the tray.
+  await updates.install();
+  assert.deepEqual(calls.filter(([what]) => what !== 'changed').slice(1), [['stop'], ['install', true, true]]);
+});
+
+test('a yes stops the engine first, then installs, once', async () => {
+  const { updater, updates, calls } = harness({ answer: true });
+  await updates.check();
+  updater.emit('update-downloaded', { version: '2.0.0' });
+  updater.emit('update-downloaded', { version: '2.0.0' });
+  await settle();
+  await updates.install();
+  const steps = calls.filter(([what]) => what !== 'changed').map(([what]) => what);
+  assert.deepEqual(steps, ['ask', 'stop', 'install']);
+});
+
+test('nothing is installed before it was downloaded', async () => {
+  const { updates, calls } = harness();
+  await updates.install();
+  assert.deepEqual(calls, []);
+});
+
+test('a check that fails is kept for the diagnostics', async () => {
+  const { updater, updates } = harness({ check: async () => { throw new Error('no network\n  at x'); } });
+  await updates.check();
+  const { state, error, checked_at: at } = updates.report();
+  assert.deepEqual([state, error], ['failed', 'no network']);
+  assert.ok(!Number.isNaN(Date.parse(at)));
+  updater.emit('update-not-available');
+  assert.equal(updates.report().state, 'current');
+  assert.equal(updates.report().error, undefined);
+});
+
+test('without an updater it says why', async () => {
+  const updates = new Updates({ why: 'macOS updates need a signed app' });
+  await updates.check();
+  assert.deepEqual(updates.report(), { state: 'off', error: 'macOS updates need a signed app' });
+});

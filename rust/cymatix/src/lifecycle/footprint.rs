@@ -144,8 +144,9 @@ impl Places {
                 "/Applications/Cymatix.app".into(),
                 roots.home.join("Applications").join("Cymatix.app"),
             ],
-            // An AppImage runs from wherever the user put it.
-            _ => Vec::new(),
+            // An AppImage runs from wherever the user put it, but keeps a copy
+            // of its engine with its data.
+            _ => vec![under(&roots.home, ".config/Cymatix")],
         };
         Self {
             choice: set("CYMATIX_LAUNCHER_STATE_DIR").unwrap_or_else(|| launcher.clone()),
@@ -156,7 +157,8 @@ impl Places {
             telemetry: data.join("cymatix-context").join("observability"),
             desktop_apps,
             scripted: match roots.platform {
-                "win32" => local.join("Programs").join("Cymatix"),
+                // `Programs\Cymatix` is the desktop app's, which deletes all of it.
+                "win32" => local.join("Programs").join("cymatix-cli"),
                 _ => shared.join("cymatix").join("bin"),
             },
             roots,
@@ -1074,7 +1076,11 @@ impl<'a> Collector<'a> {
         let shown = program.display();
         let by_hand = match self.look.kind {
             Kind::Script => return self.scripted(&folder),
-            Kind::Desktop => "Uninstall Cymatix from your system's app settings".into(),
+            Kind::Desktop => match self.roots().platform {
+                "win32" => "Uninstall Cymatix from your system's app settings".into(),
+                "darwin" => "Move Cymatix from Applications to the Trash".into(),
+                _ => "Delete the AppImage of Cymatix".into(),
+            },
             Kind::Pipx => "pipx uninstall cymatix-context".into(),
             Kind::Uv => "uv tool uninstall cymatix-context".into(),
             Kind::Pip => {

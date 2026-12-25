@@ -4,7 +4,7 @@ Installs the Rust version of Cymatix (cymatix-rs) for this user.
 
 .DESCRIPTION
 Downloads the program, checks its hash, puts it into
-%LOCALAPPDATA%\Programs\Cymatix and adds that folder to the PATH of the user.
+%LOCALAPPDATA%\Programs\cymatix-cli and adds that folder to the PATH of the user.
 It never asks for admin rights. "cymatix-rs update" updates it.
 #>
 param(
@@ -58,7 +58,7 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
     }
     $from = if ($Version) { "$base/download/v$Version" } else { "$base/latest/download" }
 
-    if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA "Programs\Cymatix" }
+    if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA "Programs\cymatix-cli" }
     $null = New-Item -ItemType Directory -Force -Path $Dir
     $Dir = (Resolve-Path -LiteralPath $Dir).ProviderPath
     # On the same disk, so that the last step is only a new name.

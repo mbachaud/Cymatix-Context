@@ -1,11 +1,13 @@
 # Packaging for the Cymatix desktop app.
-# The Python engine is built separately (engine/build_engine.py → dist-engine/)
+# The engine, cymatix-rs, is built separately (npm run build:engine → dist-engine/)
 # and shipped under resources/engine; brand icons under resources/brand.
 appId: com.cymatixcontext.desktop
 productName: Cymatix
 directories:
   output: dist
   buildResources: ../assets/brand/generated
+# Without spaces, which GitHub changes in the names of files.
+artifactName: Cymatix-${version}-${os}-${arch}.${ext}
 files:
   - src/**/*
   - package.json
@@ -26,6 +28,7 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  include: installer.nsh
 mac:
   target: dmg
   icon: ../assets/brand/generated/icon.icns
@@ -36,8 +39,8 @@ linux:
   target: AppImage
   icon: ../assets/brand/generated/icon-512.png
   category: Development
+# A feed of its own: a release of the engine must not hide that of the app.
+# The workflow fills this fixed release from the one of the version.
 publish:
-  provider: github
-  owner: mbachaud
-  repo: Cymatix-Context
-  releaseType: draft
+  provider: generic
+  url: https://github.com/mbachaud/Cymatix-Context/releases/download/desktop-latest

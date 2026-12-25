@@ -1,6 +1,6 @@
 'use strict';
 
-// Cymatix desktop: an Electron window + tray around the Python launcher,
+// Cymatix desktop: an Electron window + tray around the launcher,
 // which runs as a headless sidecar (see sidecar.js). The window shows the
 // launcher's own dashboard (?embedded=1) from 127.0.0.1, authenticated by a
 // per-launch token set as a cookie; native actions go through preload.js.
@@ -9,16 +9,20 @@ const {
   app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, session, shell,
 } = require('electron');
 const { execFile } = require('node:child_process');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const { buildDiagnostics } = require('./diagnostics');
+const { findEngine } = require('./engine');
 const { HEALTH_LABEL, laneHealth } = require('./health');
 const { buildInstallCommand, validateInstall } = require('./mcp');
 const { pluginTrayItems, pluginsKey } = require('./plugins');
 const { DEFAULT_PREFS, loadPrefs, savePrefs, shouldStartHidden } = require('./prefs');
+const { clearBrowserFilesAfter, removeCymatix } = require('./remove');
 const { LauncherSidecar, engineCommand } = require('./sidecar');
+const { Updates } = require('./updates');
 const { ensureUserConfig } = require('./userconfig');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -26,15 +30,20 @@ const BRAND_DIR = app.isPackaged
   ? path.join(process.resourcesPath, 'brand')
   : path.join(REPO_ROOT, 'assets', 'brand');
 const ICONS = path.join(BRAND_DIR, 'generated');
-const ENGINE_EXE = path.join(process.resourcesPath || '', 'engine',
-  process.platform === 'win32' ? 'cymatix-engine.exe' : 'cymatix-engine');
 const LAUNCHER_LOGS = path.join(os.homedir(), '.cymatix', 'launcher');
 const TOKEN_COOKIE = 'cymatix_launcher_token';
 const POLL_MS = 5000;
+const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
+// For the test of the packaged app (scripts/smoke_desktop.py), which nobody
+// watches: questions are answered with yes, except the one about the stores,
+// and `--remove` is the menu item of that name.
+const SAYS_YES = process.env.CYMATIX_DESKTOP_SAYS_YES === '1';
 
 let win = null;
 let tray = null;
 let sidecar = null;
+let engine = null;
+let updates = null;
 let health = null;
 let lanes = [];
 let lanesKey = '';
@@ -175,16 +184,28 @@ function openPlugins() {
   }
 }
 
+function engineFolder() {
+  return app.isPackaged ? app.getPath('userData') : REPO_ROOT;
+}
+
 async function startEngine() {
   const userData = app.getPath('userData');
-  if (app.isPackaged) ensureUserConfig(userData);
+  try {
+    if (app.isPackaged) ensureUserConfig(userData);
+    engine = findEngine({
+      packaged: app.isPackaged,
+      platform: process.platform,
+      resourcesPath: process.resourcesPath,
+      userData,
+      repoRoot: REPO_ROOT,
+      env: process.env,
+    });
+  } catch (err) {
+    showLoading('Cymatix could not start.', String(err.message || err));
+    return;
+  }
   sidecar = new LauncherSidecar(engineCommand({
-    packaged: app.isPackaged,
-    repoRoot: REPO_ROOT,
-    python: process.env.CYMATIX_PYTHON,
-    resourcesPath: process.resourcesPath,
-    userData,
-    platform: process.platform,
+    engine, cwd: engineFolder(), serverPort: process.env.CYMATIX_DESKTOP_SERVER_PORT,
   }));
   sidecar.on('ready', () => onEngineReady().catch((err) => log('ready handling failed', err)));
   sidecar.on('restarting', ({ delay }) => {
@@ -301,7 +322,16 @@ function buildTrayMenu() {
     { type: 'separator' },
     { label: 'Copy diagnostics', click: () => copyDiagnostics().catch((e) => log(e)) },
     { label: 'Open logs folder', click: () => shell.openPath(LAUNCHER_LOGS) },
+    ...(updates && updates.ready ? [{
+      label: `Restart to update to ${updates.ready}`,
+      click: () => updates.install().catch((e) => log(e)),
+    }] : []),
     { type: 'separator' },
+    // Windows has its own place for that, and an uninstaller.
+    ...(app.isPackaged && process.platform !== 'win32' ? [{
+      label: 'Remove Cymatix from this computer…',
+      click: () => remove().catch((e) => log('remove failed', e.message)),
+    }] : []),
     { label: 'Quit Cymatix', click: () => { quitting = true; app.quit(); } },
   ]));
 }
@@ -316,6 +346,7 @@ function createTray() {
 // ── native actions (preload bridge) ───────────────────────────────────
 
 async function copyDiagnostics() {
+  if (!sidecar) throw new Error('the engine did not start');
   const [state, lanesBody] = await Promise.all([
     sidecar.request('GET', '/api/state').catch((err) => ({ error: err.message })),
     sidecar.request('GET', '/api/lanes').catch((err) => ({ error: err.message })),
@@ -328,6 +359,7 @@ async function copyDiagnostics() {
       platform: `${process.platform}-${process.arch}`,
       packaged: app.isPackaged,
     },
+    updates: updates ? updates.report() : undefined,
     state,
     lanes: lanesBody.lanes || lanesBody,
     stderrTail: sidecar.stderrTail(),
@@ -339,16 +371,10 @@ async function copyDiagnostics() {
 function installMcp(req) {
   const problem = validateInstall(req);
   if (problem) return Promise.reject(new Error(problem));
-  const cmd = buildInstallCommand(req, {
-    packaged: app.isPackaged,
-    python: process.env.CYMATIX_PYTHON,
-    repoRoot: REPO_ROOT,
-    engine: ENGINE_EXE,
-  });
+  const cmd = buildInstallCommand(req, engine);
   return new Promise((resolve, reject) => {
     execFile(cmd.command, cmd.args, {
-      cwd: app.isPackaged ? app.getPath('userData') : REPO_ROOT,
-      env: { ...process.env, ...cmd.env },
+      cwd: engineFolder(),
       windowsHide: true,
       timeout: 60000,
     }, (err, stdout, stderr) => {
@@ -357,6 +383,97 @@ function installMcp(req) {
       return resolve({ message: lines.slice(0, 1).concat(lines.slice(-1)).join(' ') });
     });
   });
+}
+
+// ── updates and removing ──────────────────────────────────────────────
+
+async function askToUpdate(version) {
+  if (SAYS_YES) return true;
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    message: `Cymatix ${version} is ready`,
+    detail: 'Restart to update. Your stores and settings stay. Chats keep using the version from before until you '
+      + 'start their program again.',
+    buttons: ['Restart to update', 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return response === 0;
+}
+
+// The servers have to end before their program is replaced.
+async function stopForGood() {
+  quitting = true;
+  if (pollTimer) clearInterval(pollTimer);
+  if (sidecar) await sidecar.stop().catch((err) => log('shutdown failed', err.message));
+  shutdownDone = true;
+}
+
+function startUpdates() {
+  const from = { ask: askToUpdate, beforeInstall: stopForGood, changed: buildTrayMenu, log };
+  if (!app.isPackaged) return;
+  if (process.platform === 'darwin') {
+    updates = new Updates({ ...from, why: 'macOS updates only apps that are signed' });
+    return;
+  }
+  try {
+    updates = new Updates({ ...from, updater: require('electron-updater').autoUpdater });
+  } catch (err) {
+    updates = new Updates({ ...from, why: `electron-updater is not there: ${err.message}` });
+  }
+  updates.check();
+  setInterval(() => updates.check(), UPDATE_CHECK_MS);
+}
+
+// Runs the engine and reads its JSON. It ends with 1 when something is left,
+// and says what in the same JSON.
+function runEngine(args) {
+  return new Promise((resolve, reject) => {
+    execFile(engine, args, { cwd: engineFolder(), timeout: 300000, maxBuffer: 1 << 26 }, (err, stdout, stderr) => {
+      try {
+        resolve(JSON.parse(stdout));
+      } catch {
+        reject(new Error((stderr || (err && err.message) || 'no answer').trim().split('\n').slice(-3).join(' ')));
+      }
+    });
+  });
+}
+
+async function askInWindow({ message, detail, checkbox, button }) {
+  if (SAYS_YES) return { yes: true, checked: false };
+  const { response, checkboxChecked } = await dialog.showMessageBox({
+    type: 'warning', message, detail, checkboxLabel: checkbox, buttons: [button, 'Cancel'], defaultId: 1, cancelId: 1,
+  });
+  return { yes: response === 0, checked: checkboxChecked };
+}
+
+async function remove() {
+  let report;
+  try {
+    report = await removeCymatix({
+      run: runEngine,
+      ask: askInWindow,
+      before: stopForGood,
+      after: async () => {
+        app.setLoginItemSettings({ openAtLogin: false });
+        const userData = app.getPath('userData');
+        clearBrowserFilesAfter(process.pid, userData);
+        // The copy for chats, which nothing starts any more.
+        if (process.env.APPIMAGE) fs.rmSync(path.join(userData, 'resources'), { recursive: true, force: true });
+      },
+    });
+  } catch (err) {
+    report = { failed: [err.message] };
+  }
+  if (!report) return;
+  const last = process.platform === 'darwin'
+    ? 'Move Cymatix from Applications to the Trash to finish.'
+    : `Delete ${process.env.APPIMAGE || 'the app'} to finish.`;
+  if (SAYS_YES) report.failed.forEach((line) => log(`could not be removed: ${line}`));
+  else await dialog.showMessageBox(report.failed.length
+    ? { type: 'error', message: 'Some parts could not be removed', detail: report.failed.join('\n') }
+    : { type: 'info', message: 'Cymatix is removed', detail: last });
+  if (shutdownDone) app.quit();
 }
 
 function registerIpc() {
@@ -423,15 +540,10 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     createTray();
     setHealth('error');
-    startEngine();
-    if (app.isPackaged) {
-      try {
-        require('electron-updater').autoUpdater.checkForUpdatesAndNotify()
-          .catch((err) => log('update check failed', err.message));
-      } catch (err) {
-        log('electron-updater unavailable', err.message);
-      }
-    }
+    startEngine().then(() => {
+      if (SAYS_YES && process.argv.includes('--remove')) return remove();
+      return startUpdates();
+    }).catch((err) => log(err.message));
   });
 
   app.on('activate', showWindow);
@@ -441,12 +553,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', (event) => {
     if (shutdownDone) return;
     event.preventDefault();
-    quitting = true;
-    if (pollTimer) clearInterval(pollTimer);
-    const stop = sidecar ? sidecar.stop() : Promise.resolve();
-    stop.catch((err) => log('shutdown failed', err.message)).finally(() => {
-      shutdownDone = true;
-      app.quit();
-    });
+    stopForGood().finally(() => app.quit());
   });
 }

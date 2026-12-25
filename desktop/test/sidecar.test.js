@@ -27,27 +27,20 @@ test('backoff doubles and caps', () => {
   assert.deepEqual([0, 1, 2, 3, 10].map(backoffMs), [1000, 2000, 4000, 8000, 30000]);
 });
 
-test('engineCommand: dev runs the repo through python', () => {
-  const cmd = engineCommand({ packaged: false, repoRoot: '/repo', python: 'py', platform: 'linux' });
-  assert.equal(cmd.command, 'py');
-  assert.deepEqual(cmd.args.slice(0, 3), ['-m', 'cymatix_context.desktop_entry', 'launcher']);
-  assert.ok(cmd.args.includes('--headless'));
-  assert.deepEqual(cmd.args.slice(cmd.args.indexOf('--port'), cmd.args.indexOf('--port') + 2),
-    ['--port', '0']);
-  assert.equal(cmd.cwd, '/repo');
-  assert.equal(cmd.env.PYTHONPATH, '/repo');
+test('engineCommand: the launcher, headless, on any free port', () => {
+  const cmd = engineCommand({ engine: '/e/cymatix-rs', cwd: '/data' });
+  assert.deepEqual(cmd, {
+    command: '/e/cymatix-rs',
+    args: ['launcher', '--headless', '--host', '127.0.0.1', '--port', '0'],
+    cwd: '/data',
+    env: {},
+  });
 });
 
-test('engineCommand: packaged runs the bundled engine from userData', () => {
-  const win = engineCommand({
-    packaged: true, resourcesPath: 'C:/App/resources', userData: 'C:/Users/u/AppData/Roaming/Cymatix',
-    platform: 'win32',
-  });
-  assert.equal(win.command, path.join('C:/App/resources', 'engine', 'cymatix-engine.exe'));
-  assert.equal(win.args[0], 'launcher');
-  assert.equal(win.cwd, 'C:/Users/u/AppData/Roaming/Cymatix');
-  const mac = engineCommand({ packaged: true, resourcesPath: '/App/Resources', userData: '/u', platform: 'darwin' });
-  assert.equal(mac.command, path.join('/App/Resources', 'engine', 'cymatix-engine'));
+test('engineCommand: another port for the server, only a real one', () => {
+  const ports = (serverPort) => engineCommand({ engine: 'e', cwd: '/', serverPort }).args.slice(6);
+  assert.deepEqual(ports('21437'), ['--cymatix-port', '21437']);
+  for (const odd of ['', undefined, '0', 'x', '1; rm', '70000']) assert.deepEqual(ports(odd), []);
 });
 
 function fakeChild() {
@@ -90,6 +83,8 @@ test('start passes the token by env only and resolves on READY', async () => {
   assert.equal(opts.env.CYMATIX_LAUNCHER_TOKEN, 'tok-123');
   // The launcher watches this PID and shuts down if the app dies.
   assert.equal(opts.env.CYMATIX_DESKTOP_PARENT_PID, String(process.pid));
+  // Else Windows ends it with a killed app, before it can stop its servers.
+  assert.equal(opts.detached, process.platform === 'win32');
   assert.equal(opts.env.A, '1');
   assert.equal(opts.windowsHide, true);
   child.stdout.write('INFO starting\nCYMATIX_LAUNCHER_READY {"port": 50123, "pid": 4242}\n');

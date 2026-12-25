@@ -116,7 +116,7 @@ def main() -> int:
             return run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts/install.ps1"), *more, fails=fails)
         return run("sh", str(ROOT / "scripts/install.sh"), *more, fails=fails)
 
-    program = home / ("local/Programs/Cymatix/cymatix-rs.exe" if WINDOWS else "share/cymatix/bin/cymatix-rs")
+    program = home / ("local/Programs/cymatix-cli/cymatix-rs.exe" if WINDOWS else "share/cymatix/bin/cymatix-rs")
     # A wrong hash installs nothing.
     listed = site / "latest/download/manifest.json"
     good = listed.read_bytes()  # signed as it is, line ends included

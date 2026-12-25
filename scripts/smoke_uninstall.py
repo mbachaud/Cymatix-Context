@@ -191,7 +191,7 @@ def rust_rounds(binary: Path, base: Path) -> None:
     print("\n=== where the install script puts it", flush=True)
     work = base / "rust-work"
     work.mkdir()
-    folder = home / ("AppData/Local/Programs/Cymatix" if WINDOWS else ".local/share/cymatix/bin")
+    folder = home / ("AppData/Local/Programs/cymatix-cli" if WINDOWS else ".local/share/cymatix/bin")
     folder.mkdir(parents=True)
     program = folder / f"cymatix-rs{exe}"
     shutil.copy2(binary, program)
