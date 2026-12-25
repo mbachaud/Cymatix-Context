@@ -7,6 +7,7 @@ pub mod diag;
 pub mod document;
 pub mod mcp;
 pub mod packet;
+pub mod plugins;
 pub mod query;
 pub mod report;
 pub mod status;

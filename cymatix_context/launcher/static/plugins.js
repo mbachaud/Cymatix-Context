@@ -188,6 +188,9 @@
           actions.append(externalLink("Get Pro", catalog.pricing_url || (state && state.pricing_url)));
           actions.append(button("Check again", "install", { name: p.name }));
           break;
+        case "no_program":
+          actions.append(el("span", { className: "muted" }, "Not available for this computer"));
+          break;
         case "needs_core":
           actions.append(el("span", { className: "muted" }, "Needs Cymatix " + p.min_core + " or newer"));
           break;

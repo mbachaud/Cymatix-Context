@@ -14,6 +14,11 @@
 - `cymatix-rs mcp serve --http` hands each caller's own sign-in on with
   `CYMATIX_MCP_FORWARD_AUTH=1`, and ends with the program that started it with
   `--until-stdin-closes`.
+- **The dashboard of `cymatix-rs launcher` has the Plugins page:** sign in,
+  see what there is, install, update, switch off and remove. `cymatix-rs
+  plugins list` shows what is in the plugin folder and why something does not
+  run. Bundles need a signature, and this version trusts no publisher yet, so
+  for now every download is refused.
 - **`cymatix-rs launcher` runs plugins as programs of their own,** in any
   language, and shows their panels, buttons, menu and state. A plugin that
   crashes or hangs cannot take Cymatix with it, and is started again. Python

@@ -45,8 +45,15 @@ fn folder() -> PathBuf {
 }
 
 fn command(folder: &Path, args: &[&str]) -> Command {
+    let mut command = program(folder);
+    command.arg("launcher").args(args);
+    command
+}
+
+/// The program in a home of its own.
+fn program(folder: &Path) -> Command {
     let mut command = Command::new(PROGRAM);
-    command.arg("launcher").args(args).current_dir(folder);
+    command.current_dir(folder);
     for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("CYMATIX_")) {
         command.env_remove(name);
     }
@@ -202,6 +209,24 @@ fn only_this_computer_and_only_with_the_token() {
         status(known("POST", plugin).header("X-Cymatix-Action", "1")),
         404
     );
+    let settings = std::fs::read(it.folder.join("cymatix.toml")).unwrap();
+    for action in [
+        "account/signin/start",
+        "account/signin/poll",
+        "account/signin/cancel",
+        "account/signout",
+        "plugins/x/enable",
+        "plugins/x/disable",
+        "plugins/x/install",
+        "plugins/x/update",
+        "plugins/x/uninstall",
+    ] {
+        let path = format!("/api/plugin-manager/{action}");
+        assert_eq!(status(known("POST", &path)), 403, "{action}");
+        assert_eq!(status(it.request("POST", &path)), 401, "{action}");
+    }
+    let after = std::fs::read(it.folder.join("cymatix.toml")).unwrap();
+    assert_eq!(after, settings);
 }
 
 #[test]
@@ -455,6 +480,63 @@ fn a_plugin_is_shown_and_its_buttons_work() {
     );
     let (status, _) = it.ask("GET", "/plugins/other/x", Value::Null);
     assert_eq!(status, 404);
+}
+
+#[test]
+fn the_plugins_page_works_without_a_keyring() {
+    let folder = with_plugin(&["panels"]);
+    let mut env = unsigned(&folder).to_vec();
+    env.push(("CYMATIX_NO_KEYRING", "1".into()));
+    let mut listed = program(&folder);
+    listed.args(["plugins", "list"]).envs(env.iter().cloned());
+    let listed = String::from_utf8(listed.output().unwrap().stdout).unwrap();
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines[0].split_whitespace().last(), Some("status"));
+    assert!(
+        lines[1].starts_with("demo") && lines[1].ends_with("loaded"),
+        "{listed}"
+    );
+    assert!(
+        lines[2].contains("skipped (needs a new version)"),
+        "{listed}"
+    );
+
+    let it = Launcher::start_in(folder, &["--no-autostart"], &env);
+    let act = |what: &str| {
+        let path = format!("/api/plugin-manager/{what}");
+        let request = it.request("POST", &path).bearer_auth(TOKEN);
+        let reply = request.header("X-Cymatix-Action", "1").send().unwrap();
+        let status = reply.status().as_u16();
+        let body: Value = serde_json::from_slice(&reply.bytes().unwrap()).unwrap();
+        (status, body)
+    };
+    let state = || it.ask("GET", "/api/plugin-manager/state", Value::Null).1;
+    let started = Instant::now();
+    while state()["installed"][0]["panels"] == json!([]) {
+        assert!(started.elapsed() < Duration::from_secs(20), "{:#}", state());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let now = state();
+    assert_eq!(now["installed"][1]["reason"], "needs a new version");
+    assert_eq!(now["account"]["keyring"], false);
+    assert_eq!(now["account_base"], "https://cymatix.tech");
+    let (status, said) = act("account/signin/start");
+    assert_eq!(
+        (status, &said["error"]),
+        (503, &json!("keyring_unavailable"))
+    );
+
+    let (status, done) = act("plugins/demo/disable");
+    assert_eq!((status, &done["restart_required"]), (200, &json!(true)));
+    let settings = std::fs::read_to_string(it.folder.join("cymatix.toml")).unwrap();
+    assert!(settings.contains("disabled = [\"demo\"]"), "{settings}");
+    // It runs, so its program is in use until it is ended.
+    assert_eq!(act("plugins/demo/uninstall").0, 200);
+    assert!(!it.folder.join("plugins/demo").exists());
+    assert_eq!(act("plugins/demo/dance").0, 404);
+    let page = it.request("GET", "/").bearer_auth(TOKEN).send().unwrap();
+    let page = page.text().unwrap();
+    assert!(page.contains("data-tab=\"plugins\"") && page.contains("id=\"plugins-view\""));
 }
 
 #[test]

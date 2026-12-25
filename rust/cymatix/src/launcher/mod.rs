@@ -1,11 +1,13 @@
 //! `launcher`: the dashboard, and the servers it looks after
 //! (`launcher/app.py`).
 
+pub mod account;
 pub mod host_status;
 pub mod lanes;
 mod log_file;
 pub mod pages;
 pub mod panels;
+pub mod plugin_page;
 pub mod plugins;
 pub mod processes;
 pub mod service;
@@ -24,8 +26,10 @@ use std::time::Duration;
 use clap::{Args, ValueEnum};
 use cymatix_core::config::Config;
 use cymatix_core::lanes::{resolve, PRIMARY};
+use cymatix_plugins::{folder_of, TRUSTED};
 use serde_json::json;
 
+use crate::commands::trace_switch::settings_file;
 use crate::output::BAD_ARGUMENTS;
 use crate::roots::Roots;
 use lanes::{Plan, Setting};
@@ -243,12 +247,29 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
     let asked = host_status::Asked::new(roots.clone(), &env);
     let url = format!("http://{}:{}", options.cymatix_host, options.cymatix_port);
     let found = plugins::find(&config, &env);
+    let plugins = plugins::Plugins::start(found.clone(), url, &config, &roots);
+    let plugins = Arc::new(plugins);
+    let runs = plugins.clone();
+    let plugin_page = plugin_page::PluginPage::new(plugin_page::Setup {
+        found,
+        settings: settings_file(None, &env).0,
+        root: folder_of(&config, &env),
+        plugins: config.plugins,
+        keys: TRUSTED.to_vec(),
+        core: env!("CARGO_PKG_VERSION").into(),
+        safe: Box::new(account::Keyring {
+            service: "cymatix".into(),
+            is_off: env("CYMATIX_NO_KEYRING").is_some_and(|is| is == "1"),
+        }),
+        end: Box::new(move |name| runs.end(name)),
+    });
     Launcher {
         host_status: host_status::HostStatus::new(move || host_status::report(&asked)),
         primary: Supervisor::new(web::with_choice(primary.spec, stores.is_chosen())),
         lane: primary.lane,
         lanes: plans.into_iter().map(Extra::new).collect(),
-        plugins: plugins::Plugins::start(found, url, &config, &roots),
+        plugins,
+        plugin_page,
         stores,
         ollama: options.ollama_base_url.clone(),
         token,

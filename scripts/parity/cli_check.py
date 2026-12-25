@@ -122,6 +122,7 @@ def cases() -> List[Case]:
     add("diag", "bed", "--db", "store.db", both_ways=True)
     add("diag", "bed", "--db", "stamped.db", both_ways=True)
     add("diag", "bed", "--db", "nowhere.db", both_ways=True, only_code=True)
+    add("plugins", "list")
     add("config", "show")
     add("config", "show", "--text")
     add("config", "show", config="lanes", env={"CYMATIX_ADMIN_TOKEN": "s3cret", "CYMATIX_SERVER_PORT": "4711", "CYMATIX_SERVER_UPSTREAM": "http://me:p@w@far:1/v1?key=k"})
@@ -163,7 +164,7 @@ def cases() -> List[Case]:
     for args in ((), ("query",), ("query", "x", "--nope"), ("query", "x", "--k", "many"), ("query", "x", "--tier", "broad"),
                  ("packet", "x", "--task-type", "nope"),
                  ("packet", "x", "--max-genes", "-2"), ("refresh-targets", "x", "--max-docs", "-2"), ("document",), ("document", "get"), ("document", "nope", "x"),
-                 ("diag",), ("diag", "nope"), ("config",), ("config", "nope"), ("status", "--nope"), ("compare",),
+                 ("diag",), ("diag", "nope"), ("config",), ("config", "nope"), ("plugins",), ("plugins", "nope"), ("status", "--nope"), ("compare",),
                  ("trace",), ("trace", "export"), ("nope",)):
         add(*args, only_code=True)
     return out

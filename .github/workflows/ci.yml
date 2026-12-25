@@ -325,6 +325,10 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+      # Under a name of its own; the usual tests leave the keyring alone.
+      - name: The keyring of the system
+        run: cargo test --locked -p cymatix --lib keyring_of_the_system -- --ignored
+
       # Every recorded question, asked over HTTP as a client would.
       - uses: actions/setup-python@v5
         with:

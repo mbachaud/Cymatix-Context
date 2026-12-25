@@ -25,6 +25,7 @@ use tokio::sync::Notify;
 
 use super::host_status::{utc, HostStatus};
 use super::lanes::{self, ensure_snapshot, resolved, Copied, Plan};
+use super::plugin_page::{Answer, PluginPage};
 use super::plugins::Plugins;
 use super::state::now;
 use super::stores::{change, Stores};
@@ -46,7 +47,8 @@ pub struct Launcher {
     pub lane: Lane,
     pub lanes: Vec<Extra>,
     pub stores: Stores,
-    pub plugins: Plugins,
+    pub plugins: Arc<Plugins>,
+    pub plugin_page: PluginPage,
     pub host_status: Arc<HostStatus>,
     /// Where to ask for the models that are loaded.
     pub ollama: String,
@@ -240,6 +242,7 @@ fn router(launcher: Arc<Launcher>) -> Router {
             ),
         )
         .route("/plugins/{name}/{*path}", any(plugin_page))
+        .nest("/api/plugin-manager", plugin_manager())
         .route(
             "/static/{*name}",
             get(|Part(name): Part<String>| async move {
@@ -263,6 +266,70 @@ fn router(launcher: Arc<Launcher>) -> Router {
         })
         .layer(from_fn_with_state(launcher.clone(), guard))
         .with_state(launcher)
+}
+
+/// What the Plugins page asks for and does.
+fn plugin_manager() -> Router<Arc<Launcher>> {
+    /// Each can wait for the network, the keyring or the disk.
+    fn does(
+        work: impl Fn(&Launcher) -> Answer + Clone + Send + Sync + 'static,
+    ) -> axum::routing::MethodRouter<Arc<Launcher>> {
+        post(|State(launcher): Shared| {
+            on_thread(launcher, move |launcher| {
+                let (status, body) = work(launcher);
+                answer(status, body)
+            })
+        })
+    }
+    let state = |State(launcher): Shared| {
+        on_thread(launcher, |launcher| {
+            let panels = launcher.plugins.panels();
+            let of = |name: &str| {
+                let panels = panels.iter().filter(|panel| panel["plugin"] == name);
+                let panels = panels.map(|p| json!({"id": p["id"], "title": p["title"]}));
+                panels.collect()
+            };
+            answer(200, launcher.plugin_page.state(&of))
+        })
+    };
+    let catalog = |State(launcher): Shared, query: Query<Vec<(String, String)>>| {
+        let is_anew = query
+            .iter()
+            .any(|(name, is)| name == "refresh" && is != "0");
+        on_thread(launcher, move |launcher| {
+            answer(200, launcher.plugin_page.catalog(is_anew))
+        })
+    };
+    let act = |State(launcher): Shared, Part((name, action)): Part<(String, String)>| {
+        on_thread(launcher, move |launcher| {
+            let page = &launcher.plugin_page;
+            let (status, body) = match action.as_str() {
+                "enable" => page.set_enabled(&name, true),
+                "disable" => page.set_enabled(&name, false),
+                "install" | "update" => page.install(&name),
+                "uninstall" => page.uninstall(&name),
+                _ => (404, json!({"error": "unknown action"})),
+            };
+            answer(status, body)
+        })
+    };
+    Router::new()
+        .route("/state", get(state))
+        .route("/catalog", get(catalog))
+        .route(
+            "/account/signin/start",
+            does(|it| it.plugin_page.start_sign_in()),
+        )
+        .route(
+            "/account/signin/poll",
+            does(|it| it.plugin_page.poll_sign_in()),
+        )
+        .route(
+            "/account/signin/cancel",
+            does(|it| it.plugin_page.cancel_sign_in()),
+        )
+        .route("/account/signout", does(|it| it.plugin_page.sign_out()))
+        .route("/plugins/{name}/{action}", post(act))
 }
 
 /// A page of a plugin. The browser keeps it apart from the dashboard, which has
@@ -394,10 +461,16 @@ async fn guard(State(launcher): Shared, request: Request, next: Next) -> Respons
     if !is_read && origin.is_some() && text(header::ORIGIN) != own.as_deref() {
         return refuse(StatusCode::FORBIDDEN, "request from another site");
     }
-    let is_plugin = request.uri().path().starts_with("/api/plugins");
-    if !is_read && is_plugin && headers.get("x-cymatix-action").is_none_or(|is| is != "1") {
-        let why = "plugin action requires X-Cymatix-Action header";
-        return refuse(StatusCode::FORBIDDEN, why);
+    let path = request.uri().path();
+    let what = match path {
+        path if path.starts_with("/api/plugins") => Some("plugin"),
+        path if path.starts_with("/api/plugin-manager") => Some("plugin manager"),
+        _ => None,
+    };
+    let is_meant = headers.get("x-cymatix-action").is_some_and(|is| is == "1");
+    if let Some(what) = what.filter(|_| !is_read && !is_meant) {
+        let why = format!("{what} action requires X-Cymatix-Action header");
+        return refuse(StatusCode::FORBIDDEN, &why);
     }
     next.run(request).await
 }
@@ -474,7 +547,6 @@ impl Launcher {
             "embedded": is_embedded,
             "mcp_hosts": hosts::with_config(),
             "lacks_bench": true,
-            "lacks_plugins": true,
             "plugin_panels": self.plugins.panels(),
         });
         html(pages::render("dashboard.html", &context))

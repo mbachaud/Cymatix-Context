@@ -198,7 +198,7 @@ pub fn discover(config: &Plugins, folder: &Path, rules: &Rules<'_>) -> Vec<Found
     dirs.iter().map(|dir| look(dir, config, rules)).collect()
 }
 
-fn look(dir: &Path, config: &Plugins, rules: &Rules<'_>) -> Found {
+pub(crate) fn look(dir: &Path, config: &Plugins, rules: &Rules<'_>) -> Found {
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     let mut found = Found {
         name: name.into_owned(),

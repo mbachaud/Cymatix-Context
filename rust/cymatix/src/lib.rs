@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use commands::{compare, config, diag, document, packet, query, report, status, trace};
+use commands::{compare, config, diag, document, packet, plugins, query, report, status, trace};
 use cymatix_core::config::Config;
 use cymatix_server::{mcp, Options, Server, ServerError};
 
@@ -85,6 +85,11 @@ enum Command {
     Neighbors(Gone),
     #[command(hide = true, disable_help_flag = true)]
     Bench(Gone),
+    /// Look at the plugins.
+    Plugins {
+        #[command(subcommand)]
+        action: plugins::Action,
+    },
     /// The name of a plugin that offers a command, and words for it.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
@@ -209,6 +214,7 @@ pub fn main() -> ExitCode {
                 }
             }
         }
+        Command::Plugins { action } => return plugins::run(&action, &env),
         Command::Plugin(words) => return plugin(&words),
         Command::Neighbors(_) => {
             return gone("neighbors", "the search behind it was removed (#593)")

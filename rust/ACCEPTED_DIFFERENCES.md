@@ -56,6 +56,10 @@ Plugins (`docs/plugins.md`):
   `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`.
 - Its panels are data that the dashboard renders, not HTML.
 - A relative `[plugins] dir` lies beside the settings file. Python takes it from the working folder.
+- On the Plugins page: a catalog entry without a program for this system is shown and cannot be installed. That is also
+  so for those of the Python version. The account token goes only to the service that gave it, so other settings cannot
+  send it elsewhere. A plugin that `[plugins] required` names cannot be disabled or uninstalled there. Before a running
+  plugin is replaced or removed the launcher ends it. `CYMATIX_NO_KEYRING=1` leaves the keyring alone.
 
 Where plugins control access, this version is stricter:
 
@@ -88,7 +92,7 @@ Where plugins control access, this version is stricter:
 Not there:
 
 - In the dashboard: the panels for the compressor, Headroom, Grafana and benchmarks (decision 5 of the phase 4 plan). The
-  Plugins page and the look for updates come with later tasks of that phase.
+  look for updates comes with a later task of that phase.
 - Everything in the plan's phase 4, `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
   `/admin/*` for tables and features the design drops (`compact-pki`, `ribosome/*`). The MCP tools `cymatix_neighbors`, `cymatix_document_neighbors`,
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.

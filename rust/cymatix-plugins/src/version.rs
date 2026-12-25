@@ -22,6 +22,11 @@ fn numbers(version: &str) -> Option<Vec<u64>> {
     (!is_empty).then_some(out)
 }
 
+/// Which of the two is newer; `None` if one is no version.
+pub(crate) fn order(a: &str, b: &str) -> Option<Ordering> {
+    Some(numbers(a)?.cmp(&numbers(b)?))
+}
+
 pub fn admits(rule: &str, version: &str) -> Result<bool, String> {
     let bad = || format!("invalid requires_core {rule:?}");
     let version = numbers(version).ok_or_else(bad)?;
