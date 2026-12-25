@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Plugins can control access to the Rust server:** who somebody is, what they
+  may do, which documents exist for them, what may be stored, and the record of
+  it all. If one does not answer, nobody passes. Scopes were compared with
+  Python on 289 combinations and on whole answers. See `docs/plugins.md`.
+- `[plugins] required = ["name"]` names plugins the server does not start
+  without, in both versions.
+- `POST /admin/documents/delete` of the Rust server erases documents by id,
+  organisation, participant, source or age, with a dry run.
+- `cymatix-rs mcp serve --http` hands each caller's own sign-in on with
+  `CYMATIX_MCP_FORWARD_AUTH=1`, and ends with the program that started it with
+  `--until-stdin-closes`.
 - **`cymatix-rs launcher` runs plugins as programs of their own,** in any
   language, and shows their panels, buttons, menu and state. A plugin that
   crashes or hangs cannot take Cymatix with it, and is started again. Python

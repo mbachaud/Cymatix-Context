@@ -27,8 +27,8 @@ Refused where Python answers 500 or lets it pass:
 - A body, query, message or number of the wrong type gets 400. A reply of the model server that is no JSON gets 502.
 - A request from a web page that is neither on this computer nor in `cors_allowed_origins` gets 403, as it could write to
   the store. Python answers it and leaves the browser to hide the answer.
-- `serve` does not start beside a plugin in the plugin folder that controls access. The launcher looks
-  for such plugins among installed packages.
+- `serve` does not start beside a plugin that controls access and cannot run, such as one for the Python version. Python
+  goes on without it. The launcher looks for such plugins among installed packages.
 - `serve` listens beyond this computer only with `require_auth` and an `admin_token`. Python starts anyway and logs a
   warning.
 - `serve --read-only` writes nothing, no traces and no token counts either.
@@ -56,6 +56,22 @@ Plugins (`docs/plugins.md`):
   `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`.
 - Its panels are data that the dashboard renders, not HTML.
 - A relative `[plugins] dir` lies beside the settings file. Python takes it from the working folder.
+
+Where plugins control access, this version is stricter:
+
+- An answer goes out only once its audit event has arrived, also when the caller hangs up. Python sends events once and
+  goes on when that fails.
+- Somebody of an organisation cannot name a party of another one, list what its people added, register for a party that
+  owns documents though nobody registered it, or hide its documents. Python checks this only with a scope or not at all.
+- The question log (`/health/history`) shows no questions to anybody with a scope or an organisation. It does not say who
+  asked.
+- With sign-in and no `admin_token`, `/admin/*` is for admins and those a plugin allows. Python lets in everybody who
+  signed in.
+- A note about what somebody of an organisation does belongs to their party. In Python it belongs to nobody.
+- The ingest policy is also asked for saved chats and synced folders. A note it would change is not stored.
+- `/health` tells nobody more than that the server is there until they sign in, also when only a plugin asks for that.
+- Unknown fields in a scope, `"auth_method": "bearer_admin"` or `"anonymous"`, and a sign-in plugin together with
+  `cors_allowed_origins = ["*"]` are refused.
 
 Not there:
 
