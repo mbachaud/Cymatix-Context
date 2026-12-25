@@ -1,8 +1,9 @@
 name: desktop
 
 # Desktop app: unit tests on every PR touching desktop/; the packaged build
-# matrix only on a desktop-v* tag or a manual run. Signing steps are skipped
-# until their secrets exist.
+# matrix only on a desktop-v* tag or a manual run. The signatures of Windows and
+# macOS are skipped until their secrets exist; ours is not: without its key a
+# tag makes no release (desktop/README.md, "Release").
 
 on:
   pull_request:
@@ -13,6 +14,8 @@ on:
   push:
     tags:
       - "desktop-v*"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +23,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +35,7 @@ jobs:
         run: node --test "test/**/*.test.js"
 
   build:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: test
     strategy:
       fail-fast: false
@@ -90,6 +94,8 @@ jobs:
       - name: Package
         working-directory: desktop
         env:
+          # What the app checks updates with. Without it, it looks for none.
+          RELEASE_KEY: ${{ vars.CYMATIX_RELEASE_PUBLIC_KEY }}
           VERSION: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && github.ref_name || '' }}
           # macOS signing + notarization: electron-builder skips them when unset.
           CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
@@ -109,7 +115,8 @@ jobs:
               secrets.AZURE_SIGNING_ACCOUNT, secrets.AZURE_CERT_PROFILE) || '' }}
         run: |
           npx electron-builder --config electron-builder.yml --${{ matrix.target }} --${{ matrix.arch }} --publish never \
-            ${VERSION:+-c.extraMetadata.version=${VERSION#desktop-v}} $SIGN_ARGS
+            ${VERSION:+-c.extraMetadata.version=${VERSION#desktop-v}} \
+            ${RELEASE_KEY:+-c.extraMetadata.releaseKey=$RELEASE_KEY} $SIGN_ARGS
 
       # Two versions of its own: installs, uses, updates and removes the app.
       - name: Install, use, update, remove
@@ -134,26 +141,54 @@ jobs:
             desktop/dist/latest*.yml
           if-no-files-found: error
 
-  # The app looks for updates in the release `desktop-latest`, which always
-  # holds the newest version. The one of the version itself starts as a draft.
-  publish:
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
+  # Signs the lists of updates and makes a draft. A person looks at it and
+  # publishes it. Never GitHub's "latest" release: the engine looks there.
+  draft:
+    if: startsWith(github.ref, 'refs/tags/desktop-v') && github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
-      - run: |
+      - name: Sign the lists of updates
+        env:
+          CYMATIX_RELEASE_SIGNING_KEY: ${{ secrets.CYMATIX_RELEASE_SIGNING_KEY }}
+          CYMATIX_RELEASE_KEY: ${{ vars.CYMATIX_RELEASE_PUBLIC_KEY }}
+        run: |
           rm -f out/latest-mac.yml
-          gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag --title "Cymatix desktop ${GITHUB_REF_NAME#desktop-v}"
+          node desktop/scripts/sign-updates.js out
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" out/* --draft --prerelease --verify-tag
+          --title "Cymatix desktop ${GITHUB_REF_NAME#desktop-v}"
+
+  # Once it is published, apps get it: they look in the release
+  # `desktop-latest`, which always holds the newest version.
+  offer:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - run: |
+          gh release download "$TAG" --dir out
+          grep -L '^signature: ' out/latest*.yml | { ! grep .; }
           gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --prerelease --title "Cymatix desktop, newest version" \
             --notes "The desktop app looks for its updates here. The files change with every version."
           # What the lists name comes before the lists.

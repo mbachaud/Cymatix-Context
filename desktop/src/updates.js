@@ -5,19 +5,22 @@
 
 class Updates {
   // `updater` is electron-updater's, or absent, and then `why` says why.
-  constructor({ updater, why, ask, beforeInstall, changed = () => {}, log = () => {} }) {
-    Object.assign(this, { updater, ask, beforeInstall, changed, log });
+  // `verify` throws when what it downloaded is not from us.
+  constructor({ updater, why, verify, ask, beforeInstall, changed = () => {}, log = () => {} }) {
+    if (updater && !verify) throw new Error('updates need `verify`');
+    Object.assign(this, { updater, verify, ask, beforeInstall, changed, log });
     this.state = updater ? 'unknown' : 'off';
     this.error = updater ? undefined : why;
     this.checkedAt = undefined;
     this.ready = null; // the version that waits to be installed
     this.installing = false;
+    this.seen = null; // the version that is being checked, or was
     if (!updater) return;
     updater.autoDownload = true;
     updater.autoInstallOnAppQuit = false;
     updater.on('update-not-available', () => this._set('current'));
     updater.on('update-available', () => this._set('downloading'));
-    updater.on('update-downloaded', ({ version }) => this._downloaded(version));
+    updater.on('update-downloaded', (info) => this._downloaded(info));
     updater.on('error', (err) => this._failed(err));
   }
 
@@ -34,8 +37,18 @@ class Updates {
     this._set('failed', text);
   }
 
-  async _downloaded(version) {
-    if (this.ready === version) return;
+  async _downloaded(info) {
+    const { version } = info;
+    if (this.seen === version) return;
+    this.seen = version;
+    this.ready = null;
+    try {
+      await this.verify(info);
+    } catch (err) {
+      this.seen = null;
+      this._failed(err);
+      return;
+    }
     this.ready = version;
     this._set('ready');
     try {

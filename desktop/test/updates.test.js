@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 
 const { Updates } = require('../src/updates');
 
-function harness({ answer = false, check = async () => {} } = {}) {
+function harness({ answer = false, check = async () => {}, verify = async () => {} } = {}) {
   const updater = Object.assign(new EventEmitter(), {
     checkForUpdates: check,
     quitAndInstall: (...args) => calls.push(['install', ...args]),
@@ -14,6 +14,7 @@ function harness({ answer = false, check = async () => {} } = {}) {
   const calls = [];
   const updates = new Updates({
     updater,
+    verify,
     ask: async (version) => { calls.push(['ask', version]); return answer; },
     beforeInstall: async () => calls.push(['stop']),
     changed: () => calls.push(['changed', updates.state]),
@@ -50,6 +51,22 @@ test('a yes stops the engine first, then installs, once', async () => {
   await updates.install();
   const steps = calls.filter(([what]) => what !== 'changed').map(([what]) => what);
   assert.deepEqual(steps, ['ask', 'stop', 'install']);
+});
+
+test('an update without our signature is neither offered nor installed', async () => {
+  const seen = [];
+  const { updater, updates, calls } = harness({ answer: true, verify: async (info) => { seen.push(info); throw new Error('no good signature'); } });
+  const info = { version: '2.0.0', downloadedFile: '/x' };
+  updater.emit('update-downloaded', info);
+  await settle();
+  await updates.install();
+  assert.deepEqual(calls.filter(([what]) => what !== 'changed'), []);
+  assert.deepEqual(seen, [info]);
+  assert.deepEqual([updates.state, updates.error, updates.ready], ['failed', 'no good signature', null]);
+});
+
+test('an updater needs a check of signatures', () => {
+  assert.throws(() => new Updates({ updater: new EventEmitter(), ask: async () => true }), /verify/);
 });
 
 test('nothing is installed before it was downloaded', async () => {

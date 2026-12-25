@@ -19,8 +19,10 @@ const { findEngine } = require('./engine');
 const { HEALTH_LABEL, laneHealth } = require('./health');
 const { buildInstallCommand, validateInstall } = require('./mcp');
 const { pluginTrayItems, pluginsKey } = require('./plugins');
+const { releaseKey } = require('../package.json');
 const { DEFAULT_PREFS, loadPrefs, savePrefs, shouldStartHidden } = require('./prefs');
 const { clearBrowserFilesAfter, removeCymatix } = require('./remove');
+const { checkSignature, isKey } = require('./signature');
 const { LauncherSidecar, engineCommand } = require('./sidecar');
 const { Updates } = require('./updates');
 const { ensureUserConfig } = require('./userconfig');
@@ -416,8 +418,13 @@ function startUpdates() {
     updates = new Updates({ ...from, why: 'macOS updates only apps that are signed' });
     return;
   }
+  if (!isKey(releaseKey)) {
+    updates = new Updates({ ...from, why: 'this build knows no key to check updates with' });
+    return;
+  }
+  const verify = (info) => checkSignature(releaseKey, info);
   try {
-    updates = new Updates({ ...from, updater: require('electron-updater').autoUpdater });
+    updates = new Updates({ ...from, verify, updater: require('electron-updater').autoUpdater });
   } catch (err) {
     updates = new Updates({ ...from, why: `electron-updater is not there: ${err.message}` });
   }

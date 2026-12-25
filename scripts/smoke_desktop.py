@@ -163,11 +163,22 @@ def only_start(folder: Path) -> None:
 # ── all of it ─────────────────────────────────────────────────────────
 
 
-def package(version: str, feed: str, out: Path) -> Path:
+NEW_KEYS = """const { privateKey, publicKey } = require('node:crypto').generateKeyPairSync('ed25519');
+const raw = (key, type) => key.export({ format: 'der', type }).subarray(-32).toString('hex');
+console.log(raw(privateKey, 'pkcs8'), raw(publicKey, 'spki'));"""
+
+
+def new_keys() -> dict[str, str]:
+    """A pair for this run only, in the variables of ``sign-updates.js``."""
+    done = subprocess.run(["node", "-e", NEW_KEYS], capture_output=True, text=True, check=True, timeout=60, creationflags=NO_WINDOW)
+    return dict(zip(("CYMATIX_RELEASE_SIGNING_KEY", "CYMATIX_RELEASE_KEY"), done.stdout.split(), strict=True))
+
+
+def package(version: str, feed: str, key: str, out: Path) -> Path:
     """The installer or AppImage of this version, which looks for updates at ``feed``."""
     arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}[platform.machine().lower()]
     command = ["npx.cmd" if WINDOWS else "npx", "electron-builder", "--config", "electron-builder.yml", "--win" if WINDOWS else "--linux", f"--{arch}",
-               "--publish", "never", f"-c.extraMetadata.version={version}", f"-c.publish.url={feed}", f"-c.directories.output={out}"]
+               "--publish", "never", f"-c.extraMetadata.version={version}", f"-c.extraMetadata.releaseKey={key}", f"-c.publish.url={feed}", f"-c.directories.output={out}"]
     subprocess.run(command, cwd=DESKTOP, check=True, timeout=900, creationflags=NO_WINDOW)
     return next(p for p in out.iterdir() if p.suffix == (".exe" if WINDOWS else ".AppImage"))
 
@@ -193,7 +204,8 @@ def whole_run() -> None:
     base = Path(tempfile.mkdtemp(prefix="cymatix-app-")).resolve()
     site, port = base / "site", free_port()
     site.mkdir()
-    first, second = (package(v, f"http://127.0.0.1:{port}", base / v) for v in ("0.0.1", "0.0.2"))
+    keys = new_keys()
+    first, second = (package(v, f"http://127.0.0.1:{port}", keys["CYMATIX_RELEASE_KEY"], base / v) for v in ("0.0.1", "0.0.2"))
     serve(site, port)
     offer(first.parent, site)
 
@@ -251,6 +263,15 @@ def whole_run() -> None:
         wait("the end of the server", lambda: app.health() is None)
         check(True, "the engine ends when the app is killed")
 
+        offer(second.parent, site)
+        app.start(program, CYMATIX_DESKTOP_SAYS_YES="1")
+        wait("the refusal", lambda: "no good signature" in app.log.read_text(encoding="utf-8", errors="replace"), 240)
+        time.sleep(5)
+        check(app.health() is not None and app.version() == "0.0.1", "an update without our signature is refused")
+        app.kill()
+        wait("the end of the server", lambda: app.health() is None)
+
+        subprocess.run(["node", "scripts/sign-updates.js", str(second.parent)], cwd=DESKTOP, env={**os.environ, **keys}, check=True, timeout=60, creationflags=NO_WINDOW)
         offer(second.parent, site)
         app.start(program, CYMATIX_DESKTOP_SAYS_YES="1")
         if WINDOWS:

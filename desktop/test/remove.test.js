@@ -87,6 +87,7 @@ test('only files of the browser are cleared, once the app has ended', { skip: pr
   fs.writeFileSync(path.join(data, 'cymatix.toml'), '');
   const app = spawn('sleep', ['30']);
   const cleaner = clearBrowserFilesAfter(app.pid, data);
+  cleaner.ref(); // the app does not wait for it, this test does
   await new Promise((resolve) => { setTimeout(resolve, 600); });
   assert.ok(fs.existsSync(path.join(data, 'Cache')), 'it waits');
   app.kill();

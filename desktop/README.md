@@ -58,12 +58,26 @@ Electron main ──spawn──▶ cymatix-rs launcher --headless --port 0
   mounted while the app runs, and chats start the engine by its path.
 - **Updates**: downloaded in the background from the release `desktop-latest`,
   and installed when you say so, at once or later from the tray. "Copy
-  diagnostics" says how the last check went. macOS updates only signed apps, so
+  diagnostics" says how the last check went. Only an update with our Ed25519
+  signature is used; a build without the key for it looks for none. macOS updates only signed apps, so
   there is no update there yet (#477).
 - **Removing**: the Windows uninstaller disconnects chats, removes what Cymatix
   noted for itself and asks whether to delete your stores; silent, it keeps
   them. On macOS and Linux the tray has "Remove Cymatix from this computer…",
   which shows what goes and what stays before it does anything.
+
+## Release
+
+A tag `desktop-vX.Y.Z` builds the app, signs the lists of updates and makes a
+draft release. Publishing the draft gives the version to everyone: only then do
+its files go to `desktop-latest`. Before the first one the repository needs, as
+for `cymatix-rs update`:
+
+- the environment `release`, which asks a person first and lets only release
+  tags in, with the secret `CYMATIX_RELEASE_SIGNING_KEY`;
+- the variable `CYMATIX_RELEASE_PUBLIC_KEY`, which is built into the app.
+
+Without them the tag ends in an error and makes no release.
 
 ## Develop
 
