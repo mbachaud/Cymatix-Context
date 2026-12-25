@@ -22,9 +22,16 @@ struct Launcher {
     port: u16,
 }
 
+/// Below those the system gives to connections, which another test could get.
 fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let first = 20_000 + std::process::id() as usize * 40 % 12_000;
+    loop {
+        let port = (first + NEXT.fetch_add(1, Ordering::Relaxed)) as u16;
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            return port;
+        }
+    }
 }
 
 fn folder() -> PathBuf {

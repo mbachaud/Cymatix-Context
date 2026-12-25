@@ -114,7 +114,8 @@ class World:
     url: str = ""
     #: The server that answered last.
     pid: int = 0
-    #: From the first change on, the size of what lies beside a store depends on the moment.
+    #: From the first change on, the size of what lies beside a store depends on the moment, and so does the state of the
+    #: chat program, which is looked at every five seconds.
     is_changing: bool = False
 
     @property
@@ -283,7 +284,7 @@ READ: List[Step] = [
     *[get(path, NOBODY) for path in ("/", "/api/state", "/static/launcher.js", "/api/plugins", "/nothing")],
     get("/api/lanes", {"Authorization": "Bearer wrong"}), get("/api/lanes", {"Authorization": f"bearer {TOKEN}"}),
     get("/api/lanes", {**NOBODY, "Cookie": f"a=b; cymatix_launcher_token={TOKEN}"}), get("/api/lanes", {**NOBODY, "Cookie": "cymatix_launcher_token=x"}),
-    post("/api/control/restart", None, NOBODY), get("/api/plugins", {"Host": "evil.example"}), post("/api/plugins/x/actions/y"),
+    post("/api/control/restart", None, NOBODY), *[get(path, {"Host": "evil.example"}) for path in ("/", "/api/state", "/api/plugins")], post("/api/plugins/x/actions/y"),
     post("/api/plugins/x/actions/y", None, {"X-Cymatix-Action": "1"}),
     post("/api/control/restart", None, {"Origin": "http://evil.example"}),
     # What makes no sense.
@@ -337,7 +338,7 @@ def plain(value: Any, world: World, name: str = "") -> Any:
     if value is not None and (name in PASSING or world.is_changing and name.startswith(("sidecar_", "total_disk_"))):
         return "number" if isinstance(value, (int, float)) and not isinstance(value, bool) else type(value).__name__
     if isinstance(value, dict):
-        if name in ("stages", "latency_ms"):
+        if name in ("stages", "latency_ms") or name == "host_status" and world.is_changing:
             return sorted(value)
         return {k: plain(v, world, k) for k, v in value.items() if k not in DROPPED}
     if isinstance(value, list):
@@ -351,7 +352,8 @@ def plain(value: Any, world: World, name: str = "") -> Any:
 
 def plain_html(text: str, world: World) -> str:
     text = world.shown(text)
-    sizes = ((r"(?<=Sidecars/WAL: )[^\"]+", "SIZE"), (r"(?<= documents · )[\d.]+ \w+", "SIZE")) if world.is_changing else ()
+    sizes = ((r"(?<=Sidecars/WAL: )[^\"]+", "SIZE"), (r"(?<= documents · )[\d.]+ \w+", "SIZE"),
+             (r"(?s)(?<=panel--host-status\").*?(?=</section>)", "HOST")) if world.is_changing else ()
     for pattern, name in (*PASSING_HTML, *sizes):
         text = re.sub(pattern, name, text)
     return text

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`cymatix-rs launcher` shows the dashboard and looks after the servers
+  without Python.** It looks and works as before: 112 answers, pages and files
+  of both launchers were compared without a difference. The panels for the
+  compressor, Headroom, Grafana and benchmarks are gone.
+- The dashboard refuses requests from pages of other sites, and those that
+  reach it under another name while it listens on this computer only.
+- The dashboard says that a newer version is available. The notice was never
+  shown.
+- Leaving the launcher stops the servers of all lanes it started, not only the
+  main one, and `/api/lanes` names the store that was switched to.
 - **`cymatix-rs ingest` adds files to a store without Python,** with the flags,
   report and exit codes of `cymatix ingest`. From the same files both build the
   same store: 292,882 documents from nine folders without a difference. Rust took

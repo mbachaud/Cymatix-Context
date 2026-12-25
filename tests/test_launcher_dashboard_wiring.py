@@ -157,6 +157,17 @@ def test_another_site_cannot_press_the_buttons(client, origin, status):
     assert c.get("/api/lanes", headers=headers).status_code == 200
 
 
+@pytest.mark.parametrize("host, status", [
+    ("127.0.0.1:11438", 200), ("localhost:11438", 200), ("[::1]:11438", 200), ("evil.example:11438", 403), ("127.0.0.1.evil.example", 403), ("", 403),
+])
+def test_a_name_of_another_site_that_leads_here_is_refused(host, status):
+    """DNS rebinding: the page and its requests name the same host, so the Origin check lets them through."""
+    app = create_app(store=SimpleNamespace(), supervisor=FakeSupervisor(), collector=FakeCollector(), local_only=True)
+    with TestClient(app) as c:
+        for method, path in (("GET", "/"), ("GET", "/api/state"), ("POST", "/api/control/restart")):
+            assert c.request(method, path, headers={"Host": host, "Origin": f"http://{host}"} if method == "POST" else {"Host": host}).status_code == status
+
+
 def test_leaving_the_launcher_stops_every_server_it_started():
     from cymatix_context.config import LaneConfig
     from cymatix_context.launcher.lane_supervisors import LaneRuntime
