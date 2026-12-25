@@ -40,6 +40,9 @@ minijinja = { version = "3.1.0", default-features = false, features = ["builtins
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [dev-dependencies]
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 

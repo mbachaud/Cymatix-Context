@@ -372,6 +372,7 @@ jobs:
 
       # With programs built for it, so it comes last.
       - name: Install, serve, update
+        timeout-minutes: 20
         shell: bash
         working-directory: .
         run: |

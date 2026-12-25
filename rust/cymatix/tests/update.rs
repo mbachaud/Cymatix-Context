@@ -467,6 +467,42 @@ fn servers_go_on_with_the_new_version_and_chats_with_the_old() {
     }
 }
 
+/// A script that reads what `update` says must not wait for as long as the
+/// servers run that it started again.
+#[test]
+fn what_is_started_does_not_hold_our_output_open() {
+    const PROGRAM: &str = "UPDATE_TEST_STARTS";
+    if let Some(program) = std::env::var_os(PROGRAM) {
+        // The second time, as the process that is read.
+        let mut command = Command::new(program);
+        command
+            .args(["serve", "--port", &free_port().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let started = cymatix::launcher::processes::detached(&mut command).spawn();
+        println!("started {}", started.unwrap().id());
+        return;
+    }
+    let place = Place::new();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "what_is_started_does_not_hold_our_output_open",
+            "--nocapture",
+        ])
+        .env(PROGRAM, &place.program)
+        .stdin(Stdio::null());
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(command.output()));
+    let done = receive.recv_timeout(Duration::from_secs(20));
+    let done = done.expect("its output ends when it does").unwrap();
+    assert!(done.status.success());
+    assert!(String::from_utf8_lossy(&done.stdout).contains("started "));
+    assert_eq!(cymatix::lifecycle::update::running(&place.program).len(), 1);
+}
+
 #[test]
 fn a_version_that_does_not_serve_is_taken_back() {
     let place = Place::new();
