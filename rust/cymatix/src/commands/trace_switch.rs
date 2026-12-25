@@ -1,0 +1,362 @@
+//! `trace on`, `off`, `full` and `status`: the switch of the packet trace.
+//!
+//! It changes `[trace]` in the settings and leaves all else in that file as it
+//! was written. A server that runs with the same file is then asked to read it
+//! again.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::Args;
+use cymatix_core::config::Config;
+use cymatix_core::trace::{files_newest_first, Settings};
+use serde_json::{json, Map, Value};
+
+use super::status::{ask_as, server_url, Target};
+use super::Env;
+use crate::chats::{entries, toml};
+use crate::output::print_json;
+
+/// No list of settings is longer.
+const MAX_DUMP: usize = 4 * 1024 * 1024;
+pub(super) const PATIENCE: Duration = Duration::from_secs(10);
+const VARIABLES: [&str; 2] = ["CYMATIX_TRACE_ENABLED", "CYMATIX_TRACE_LEVEL"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    Off,
+    /// Ids, keyed hashes and times. Never a question or a text.
+    On,
+    /// Questions and texts as well.
+    Full,
+}
+
+#[derive(Args)]
+pub struct Options {
+    /// The settings [default: CYMATIX_CONFIG, else ./cymatix.toml]
+    #[arg(long, value_name = "FILE")]
+    pub config: Option<PathBuf>,
+    /// The running server [default: the one `cymatix-rs status` shows]
+    #[arg(long)]
+    pub url: Option<String>,
+    /// Do not ask the server
+    #[arg(long, conflicts_with = "url")]
+    pub no_network: bool,
+}
+
+#[derive(Args)]
+pub struct StatusOptions {
+    #[command(flatten)]
+    pub options: Options,
+    /// Answer as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+// -- The file ----------------------------------------------------------------
+
+/// The settings in use, and whether somebody named them.
+fn settings_file(named: Option<&Path>, env: Env<'_>) -> (PathBuf, bool) {
+    let chosen = named.map(Path::to_path_buf);
+    let chosen = chosen.or_else(|| env("CYMATIX_CONFIG").map(PathBuf::from));
+    let is_named = chosen.is_some();
+    let path = chosen.unwrap_or_else(|| "cymatix.toml".into());
+    (std::path::absolute(&path).unwrap_or(path), is_named)
+}
+
+pub struct Changed {
+    pub path: PathBuf,
+    /// Where the file from before is; `None` when nothing had to change or
+    /// there was no file.
+    pub backup: Option<PathBuf>,
+    pub was_as_wanted: bool,
+}
+
+/// Turns the switch in the file. A file that cannot be read stays as it is.
+pub fn turn(path: &Path, is_named: bool, to: Switch) -> Result<Changed, String> {
+    let shown = path.display();
+    let text = match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map_err(|e| format!("{shown} is not readable ({e}); not changing it"))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && is_named => String::new(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(format!(
+                "there are no settings at {shown}; name the file with --config, which also makes a \
+                 new one"
+            ))
+        }
+        Err(e) => return Err(format!("{shown} cannot be read ({e}); not changing it")),
+    };
+    let unreadable = |e: String| format!("{shown} is not readable TOML ({e}); not changing it");
+    let old = match toml::read(&text).map_err(unreadable)?.get("trace") {
+        None => Map::new(),
+        Some(Value::Object(fields)) => fields.clone(),
+        Some(_) => {
+            return Err(format!(
+                "{shown}: trace is not a [trace] section; not changing it"
+            ))
+        }
+    };
+    let mut new = old.clone();
+    // Written down even where it is the default, so that the file says it.
+    new.insert("enabled".into(), (to != Switch::Off).into());
+    match to {
+        Switch::Off => {}
+        Switch::On => _ = new.insert("level".into(), "metadata".into()),
+        Switch::Full => _ = new.insert("level".into(), "full".into()),
+    }
+    if new == old {
+        return Ok(Changed {
+            path: path.into(),
+            backup: None,
+            was_as_wanted: true,
+        });
+    }
+    let changed = toml::update(&text, &["trace"], &old, &new).map_err(unreadable)?;
+    let changed = match text.is_empty() {
+        true => entries::native(&changed),
+        false => changed,
+    };
+    let written = entries::write_file(path, &changed);
+    Ok(Changed {
+        path: path.into(),
+        backup: written.map_err(|e| format!("{shown} was not changed: {e}"))?,
+        was_as_wanted: false,
+    })
+}
+
+// -- The server --------------------------------------------------------------
+
+/// What became of a running server.
+#[derive(Debug, PartialEq)]
+pub enum Told {
+    Nobody,
+    /// It records, or not, at this level.
+    Follows {
+        recording: bool,
+        level: String,
+    },
+    /// It runs with another file.
+    OtherSettings,
+    /// It reads the settings only when it starts.
+    NeedsRestart,
+    Failed(String),
+}
+
+/// The admin token goes only to a server on this computer.
+pub(super) fn token(config: Option<&Config>, target: &Target) -> Option<String> {
+    let token = config.map(|config| config.server.admin_token.clone());
+    token.filter(|token| target.is_local && !token.is_empty())
+}
+
+/// `/admin/config-dump` of a server.
+pub fn dump(url: &str, config: Option<&Config>) -> Option<Value> {
+    let target = Target::read(url);
+    let base = target.request.as_ref()?.trim_end_matches('/');
+    let token = token(config, &target);
+    let url = format!("{base}/admin/config-dump");
+    ask_as(&url, false, token.as_deref(), PATIENCE, MAX_DUMP).filter(|d| d["config"].is_object())
+}
+
+/// Whether a server runs with this file.
+pub fn uses(dump: &Value, path: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    let theirs = dump["config_source"]["path"].as_str();
+    theirs.is_some_and(|theirs| real(Path::new(theirs)) == real(path))
+}
+
+/// Asks a server that runs with this file to read it again.
+pub fn tell(url: &str, path: &Path, config: Option<&Config>) -> Told {
+    let Some(before) = dump(url, config) else {
+        return Told::Nobody;
+    };
+    if !uses(&before, path) {
+        return Told::OtherSettings;
+    }
+    if before["trace"].is_null() {
+        return Told::NeedsRestart;
+    }
+    let target = Target::read(url);
+    let base = url.trim_end_matches('/');
+    let token = token(config, &target);
+    let url_of_reload = format!("{base}/admin/reload");
+    let answer = ask_as(&url_of_reload, true, token.as_deref(), PATIENCE, MAX_DUMP);
+    let Some(answer) = answer.filter(|answer| answer["reloaded"] == true) else {
+        return Told::Failed("it did not read its settings again".into());
+    };
+    if let Some(problem) = answer["changes"]["config_error"].as_str() {
+        return Told::Failed(problem.into());
+    }
+    match dump(url, config) {
+        Some(now) => Told::Follows {
+            recording: now["trace"]["recording"] == true,
+            level: now["trace"]["level"].as_str().unwrap_or("?").into(),
+        },
+        None => Told::Failed("it does not answer any more".into()),
+    }
+}
+
+// -- The commands ------------------------------------------------------------
+
+/// The settings, also when the store of this version could not run with them.
+fn read_config(path: &Path, env: Env<'_>) -> Option<Config> {
+    let text = std::fs::read_to_string(path).ok();
+    let (config, _) = Config::parse(text.as_deref(), env).ok()?;
+    Some(config)
+}
+
+fn in_words(recording: bool, level: &str) -> &'static str {
+    match (recording, level) {
+        (false, _) => "off: nothing is recorded",
+        (true, "full") => "full: questions and texts of documents are recorded",
+        (true, _) => "on: ids, keyed hashes, ranks and times are recorded, never a text",
+    }
+}
+
+pub fn switch(to: Switch, options: &Options, env: Env<'_>) -> ExitCode {
+    let (path, is_named) = settings_file(options.config.as_deref(), env);
+    let changed = match turn(&path, is_named, to) {
+        Ok(changed) => changed,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (is_on, level) = (
+        to != Switch::Off,
+        if to == Switch::Full {
+            "full"
+        } else {
+            "metadata"
+        },
+    );
+    println!("The packet trace is {}", in_words(is_on, level));
+    match (&changed.backup, changed.was_as_wanted) {
+        (_, true) => println!("{} already said so.", path.display()),
+        (Some(backup), _) => {
+            println!("Changed {}", path.display());
+            println!("The file from before is {}", backup.display());
+        }
+        (None, _) => println!("Made {}", path.display()),
+    }
+    if to == Switch::Full {
+        eprintln!(
+            "From now on questions and the texts of documents are written to a file on this \
+             computer. `cymatix-rs trace on` ends that; what was written stays."
+        );
+    }
+    let config = read_config(&path, env);
+    if let Some(config) = &config {
+        warn_of_variables(is_on, level, config, env);
+    }
+    if options.no_network {
+        return ExitCode::SUCCESS;
+    }
+    let url = options.url.clone().unwrap_or_else(|| server_url(env));
+    match tell(&url, &path, config.as_ref()) {
+        Told::Nobody => println!("No server answers; the next one that starts goes by it."),
+        Told::OtherSettings => {
+            println!("The running server has other settings, so it goes on as before.")
+        }
+        Told::NeedsRestart => {
+            println!("The running server is the Python version. Restart it to have it follow.")
+        }
+        Told::Failed(why) => println!("The running server goes on as before: {why}. Restart it."),
+        Told::Follows {
+            recording,
+            level: now,
+        } if recording == is_on && (!is_on || now == level) => {
+            println!("The running server follows.")
+        }
+        Told::Follows { recording, .. } => {
+            let does = if recording {
+                "still records"
+            } else {
+                "still does not record"
+            };
+            println!(
+                "The running server {does} otherwise: it was started with --read-only or with a \
+                 CYMATIX_TRACE_ variable, which goes before the file. Restart it without."
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn warn_of_variables(is_on: bool, level: &str, config: &Config, env: Env<'_>) {
+    let settings = Settings::new(config, Path::new(&config.genome.path), env);
+    if settings.enabled == is_on && (!is_on || settings.level() == level) {
+        return;
+    }
+    let set = VARIABLES
+        .into_iter()
+        .filter(|name| env(name).is_some_and(|value| !value.trim().is_empty()));
+    eprintln!(
+        "But here {} is set, which goes before the file: a server started from here has the trace {}",
+        set.collect::<Vec<_>>().join(" and "),
+        in_words(settings.enabled, settings.level())
+    );
+}
+
+pub fn status(options: &StatusOptions, env: Env<'_>) -> ExitCode {
+    let (path, _) = settings_file(options.options.config.as_deref(), env);
+    let loaded = Config::load(options.options.config.as_deref(), env);
+    let config = match loaded {
+        Ok((config, _)) => config,
+        Err(e) => return crate::output::refused(&e.to_string(), options.json),
+    };
+    let settings = Settings::new(&config, Path::new(&config.genome.path), env);
+    let files = files_newest_first(&settings.folder);
+    let bytes = files.iter().filter_map(|file| std::fs::metadata(file).ok());
+    let bytes: u64 = bytes.map(|file| file.len()).sum();
+    let mut shown = json!({
+        "recording": settings.enabled,
+        "level": settings.level(),
+        "settings": path.display().to_string(),
+        "folder": settings.folder.display().to_string(),
+        "files": files.len(),
+        "bytes": bytes,
+    });
+    if !options.options.no_network {
+        let url = options.options.url.clone();
+        let url = url.unwrap_or_else(|| server_url(env));
+        shown["server"] = match dump(&url, Some(&config)) {
+            None => Value::Null,
+            Some(dump) if !uses(&dump, &path) => json!({"has_other_settings": true}),
+            Some(dump) if dump["trace"].is_null() => json!({"is_python": true}),
+            Some(dump) => dump["trace"].clone(),
+        };
+    }
+    if options.json {
+        print_json(&shown);
+        return ExitCode::SUCCESS;
+    }
+    println!(
+        "The packet trace is {}",
+        in_words(settings.enabled, settings.level())
+    );
+    println!("Settings: {}", path.display());
+    println!(
+        "Records:  {} ({} files, {bytes} bytes)",
+        settings.folder.display(),
+        files.len()
+    );
+    match shown.get("server") {
+        None => {}
+        Some(Value::Null) => println!("Server:   none answers"),
+        Some(server) if server["recording"].is_boolean() => println!(
+            "Server:   {}",
+            in_words(
+                server["recording"] == true,
+                server["level"].as_str().unwrap_or_default()
+            )
+        ),
+        Some(server) if server["is_python"] == true => {
+            println!("Server:   the Python version, which goes by its file since it was started")
+        }
+        Some(_) => println!("Server:   runs with other settings"),
+    }
+    ExitCode::SUCCESS
+}

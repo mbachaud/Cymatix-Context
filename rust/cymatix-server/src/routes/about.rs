@@ -77,6 +77,11 @@ pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) 
         },
         "config": config.shown(),
         "config_source": config.source,
+        // `[trace]` with the CYMATIX_TRACE_* variables this process has.
+        "trace": {
+            "recording": engine_now.tracer().is_enabled(),
+            "level": engine_now.tracer().level(),
+        },
         "test_settings": {"test_now": shared.frozen_at, "math": "loops"},
     });
     Json(body).into_response()

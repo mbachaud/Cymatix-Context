@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use commands::{compare, config, diag, document, packet, query, status, trace};
+use commands::{compare, config, diag, document, packet, query, report, status, trace};
 use cymatix_server::{mcp, Options, Server, ServerError};
 
 use commands::mcp as chats_mcp;
@@ -69,7 +69,9 @@ enum Command {
     },
     /// Check the store, the settings and the servers.
     Status(status::Options),
-    /// Work with packet traces.
+    /// Write one file to attach to a bug report. Nothing is sent.
+    Report(report::Options),
+    /// Turn the packet trace on or off, and work with it.
     Trace {
         #[command(subcommand)]
         action: Option<trace::Action>,
@@ -178,10 +180,11 @@ pub fn main() -> ExitCode {
         Command::Diag { target } => return diag::run(&target, &env),
         Command::Config { action } => return config::run(&action, &env),
         Command::Status(options) => return status::run(&options, &env),
+        Command::Report(options) => return report::run(&options, &env),
         Command::Compare(options) => return compare::run(&options, &env),
         Command::Trace { action } => {
             return match action {
-                Some(action) => trace::run(&action),
+                Some(action) => trace::run(&action, &env),
                 None => {
                     let mut all = Cli::command();
                     let trace = all.find_subcommand_mut("trace");

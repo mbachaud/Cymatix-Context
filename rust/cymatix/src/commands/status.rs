@@ -169,14 +169,13 @@ fn look_at_settings(config: &Result<Config, String>, shown: &str) -> Value {
 
 // -- The servers ---------------------------------------------------------------
 
-/// The Cymatix server and the launcher (`collect_status` in
-/// `cli/cymatix_status.py`).
-fn look_at_servers(env: Env<'_>) -> (Value, Value) {
-    let base = |name: &str, otherwise: &str| {
-        let url = env(name).unwrap_or_else(|| otherwise.into());
-        url.trim_end_matches('/').to_string()
-    };
-    let patience = patience(env);
+fn address(env: Env<'_>, name: &str, otherwise: &str) -> String {
+    let url = env(name).unwrap_or_else(|| otherwise.into());
+    url.trim_end_matches('/').to_string()
+}
+
+/// The server that is meant when none is named.
+pub(super) fn server_url(env: Env<'_>) -> String {
     // What the chat program here is set up with comes first.
     let configured = match Roots::real(env) {
         Ok(roots) => configured_url(&roots),
@@ -185,14 +184,24 @@ fn look_at_servers(env: Env<'_>) -> (Value, Value) {
             None
         }
     };
-    let server = configured.unwrap_or_else(|| base("CYMATIX_STATUS_URL", "http://127.0.0.1:11437"));
-    let server = Target::read(&server);
+    configured.unwrap_or_else(|| address(env, "CYMATIX_STATUS_URL", "http://127.0.0.1:11437"))
+}
+
+/// The Cymatix server and the launcher (`collect_status` in
+/// `cli/cymatix_status.py`).
+fn look_at_servers(env: Env<'_>) -> (Value, Value) {
+    let patience = patience(env);
+    let server = Target::read(&server_url(env));
     // Nobody named this one here, so it is not asked when it is far away.
     let health = server.request.as_ref().filter(|_| server.is_local);
     let health =
         health.and_then(|url| ask(&format!("{}/health", url.trim_end_matches('/')), patience));
     let is_up = health.is_some_and(|health| health["status"] == "ok");
-    let launcher = Target::read(&base("CYMATIX_LAUNCHER_URL", "http://127.0.0.1:11438"));
+    let launcher = Target::read(&address(
+        env,
+        "CYMATIX_LAUNCHER_URL",
+        "http://127.0.0.1:11438",
+    ));
     let state = launcher.request.as_ref();
     let state = state.and_then(|url| ask(&format!("{url}/api/state"), patience));
     let is_there = state.is_some_and(|state| state["cymatix"]["running"].is_boolean());
@@ -220,29 +229,48 @@ fn patience(env: Env<'_>) -> Duration {
 /// What a server answers, whatever its status. `None` when nobody is there,
 /// or when it is no object of JSON.
 fn ask(url: &str, patience: Duration) -> Option<Value> {
+    ask_as(url, false, None, patience, MAX_REPLY)
+}
+
+/// The same with a token, or as a POST without a body.
+pub(super) fn ask_as(
+    url: &str,
+    posts: bool,
+    token: Option<&str>,
+    patience: Duration,
+    max_reply: usize,
+) -> Option<Value> {
     use std::io::Read;
-    let reply = client(patience).ok()?.get(url).send().ok()?;
+    let client = client(patience).ok()?;
+    let mut request = match posts {
+        true => client.post(url),
+        false => client.get(url),
+    };
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let reply = request.send().ok()?;
     if reply.status().is_redirection() {
         return None;
     }
     let mut body = Vec::new();
-    let limit = MAX_REPLY as u64 + 1;
+    let limit = max_reply as u64 + 1;
     reply.take(limit).read_to_end(&mut body).ok()?;
-    let body = Some(body).filter(|body| body.len() <= MAX_REPLY)?;
+    let body = Some(body).filter(|body| body.len() <= max_reply)?;
     serde_json::from_slice(&body).ok().filter(Value::is_object)
 }
 
-struct Target {
+pub(super) struct Target {
     /// `None` when it must not be asked.
-    request: Option<String>,
-    is_local: bool,
+    pub request: Option<String>,
+    pub is_local: bool,
     /// Without anything secret an address can hold.
     shown: String,
 }
 
 impl Target {
     /// `_validate_status_base_url` and `_reported_url`.
-    fn read(url: &str) -> Self {
+    pub fn read(url: &str) -> Self {
         let bad = Self {
             request: None,
             is_local: false,

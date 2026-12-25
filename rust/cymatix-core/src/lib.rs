@@ -41,6 +41,8 @@ pub mod rank;
 pub mod recent;
 pub mod refine;
 pub mod registry;
+pub mod report;
+pub mod report_full;
 pub mod retrieve;
 pub mod schema;
 pub mod sidecars;
