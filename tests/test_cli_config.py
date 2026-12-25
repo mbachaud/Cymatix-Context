@@ -71,3 +71,15 @@ def test_config_show_hides_the_admin_token(capsys, monkeypatch, how):
     out = capsys.readouterr().out
     assert "s3cret-token" not in out
     assert "<redacted>" in out
+
+
+def test_shown_settings_hold_no_password_of_an_address():
+    from cymatix_context.config import CymatixConfig, shown_config
+
+    config = CymatixConfig()
+    config.server.upstream = "http://me:s3c@ret@models:1/v1?key=s3cret&x=1"
+    config.encoder_daemon.url = "http://127.0.0.1:11440"
+    shown = shown_config(config)
+    assert shown["server"]["upstream"] == "http://<redacted>@models:1/v1?<redacted>"
+    assert shown["encoder_daemon"]["url"] == "http://127.0.0.1:11440"
+    assert config.server.upstream.startswith("http://me:")

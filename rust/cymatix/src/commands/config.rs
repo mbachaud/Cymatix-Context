@@ -39,10 +39,7 @@ pub fn run(action: &Action, env: Env<'_>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut shown = json!(config);
-    if !config.server.admin_token.is_empty() {
-        shown["server"]["admin_token"] = "<redacted>".into();
-    }
+    let shown = config.shown();
     match text {
         true => print_lines("", &shown),
         false => print_json(&shown),

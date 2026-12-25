@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import warnings
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -1904,6 +1905,26 @@ def config_source() -> dict:
     """
     with _config_source_lock:
         return dict(_LAST_CONFIG_SOURCE)
+
+
+def shown_config(cfg: CymatixConfig) -> Dict[str, Any]:
+    """The settings as a dict that may be shown: without the admin token and
+    what else gives access, which is what an address holds before ``@`` and
+    after ``?``."""
+    def shown(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: shown(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [shown(v) for v in value]
+        if isinstance(value, str) and "://" in value:
+            value = re.sub(r"://[^/?#]*@", "://<redacted>@", value)
+            return re.sub(r"\?.*", "?<redacted>", value, flags=re.DOTALL)
+        return value
+
+    out = shown(asdict(cfg))
+    if out["server"]["admin_token"]:
+        out["server"]["admin_token"] = "<redacted>"
+    return out
 
 
 def load_config(path: Optional[str] = None) -> CymatixConfig:

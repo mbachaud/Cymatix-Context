@@ -1126,6 +1126,18 @@ impl Config {
         differ
     }
 
+    /// The settings as they may be shown: without the admin token and what
+    /// else gives access, which is what an address holds before `@` and after
+    /// `?`.
+    pub fn shown(&self) -> serde_json::Value {
+        let mut shown = serde_json::json!(self);
+        hide_access(&mut shown);
+        if !self.server.admin_token.is_empty() {
+            shown["server"]["admin_token"] = HIDDEN.into();
+        }
+        shown
+    }
+
     pub fn load(path: Option<&Path>, env: Env) -> Result<(Self, Vec<String>), ConfigError> {
         let (requested, via) = match (path, env("CYMATIX_CONFIG")) {
             (Some(path), _) => (path.to_path_buf(), "argument"),
@@ -1678,6 +1690,30 @@ fn describe(error: &toml::de::Error, text: &str) -> String {
     let before = text.as_bytes().get(..at).unwrap_or_default();
     let line = 1 + before.iter().filter(|b| **b == b'\n').count();
     format!("line {line}: {}", error.message())
+}
+
+const HIDDEN: &str = "<redacted>";
+
+fn hide_access(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Object(fields) => fields.values_mut().for_each(hide_access),
+        Value::Array(items) => items.iter_mut().for_each(hide_access),
+        Value::String(text) => {
+            let Some(from) = text.find("://").map(|at| at + 3) else {
+                return;
+            };
+            let end = text[from..].find(['/', '?', '#']).map(|n| from + n);
+            let place = from..end.unwrap_or(text.len());
+            if let Some(at) = text[place].rfind('@') {
+                text.replace_range(from..from + at, HIDDEN);
+            }
+            if let Some(at) = text.find('?') {
+                text.replace_range(at + 1.., HIDDEN);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Drops sections of the wrong shape, then moves the newer names onto the

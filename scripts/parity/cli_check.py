@@ -121,7 +121,7 @@ def cases() -> List[Case]:
     add("diag", "bed", "--db", "nowhere.db", both_ways=True, only_code=True)
     add("config", "show")
     add("config", "show", "--text")
-    add("config", "show", config="lanes", env={"CYMATIX_ADMIN_TOKEN": "s3cret", "CYMATIX_SERVER_PORT": "4711"})
+    add("config", "show", config="lanes", env={"CYMATIX_ADMIN_TOKEN": "s3cret", "CYMATIX_SERVER_PORT": "4711", "CYMATIX_SERVER_UPSTREAM": "http://me:p@w@far:1/v1?key=k"})
     add("config", "show", "--config", "nowhere.toml")
     add("status", both_ways=True, config="lanes")
     add("status", both_ways=True, env={"CYMATIX_STATUS_URL": "http://127.0.0.1:9", "CYMATIX_LAUNCHER_URL": "http://127.0.0.1:9"})
@@ -251,7 +251,9 @@ def _furnish(folder: Path, stores: Mapping[str, Path], case: Case) -> None:
     if case.args[:1] == ("trace",):
         (folder / "traces").mkdir()
         (folder / "shared-empty").mkdir()
-        lines = {"traces/packets-20260101.jsonl": [_record(1)], "traces/packets.jsonl": [_record(2), _record(3)],
+        action = {"schema_version": "0", "event": "action", "packet_id": "P2", "orphan": False, "session_id": "chat0", "ts": 1.5, "level": "metadata",
+                  "tool_name": "Edit", "args_hash": "a" * 64, "args_keys": ["path"], "trace": {"trace_id": "t"}, "org_id": "acme"}
+        lines = {"traces/packets-20260101.jsonl": [_record(1)], "traces/packets.jsonl": [_record(2), action, _record(3)],
                  "full.jsonl": [_record(1), _record(2, level="full", query="who")],
                  "secret.jsonl": [_record(1, verdict={"kind": "ask someone@example.org at 10.0.0.1"})]}
         for name, records in lines.items():

@@ -146,7 +146,9 @@ fn rekey(fields: &mut Map<String, Value>, names: &[&str], key: &[u8]) {
 fn rekeyed(mut record: Map<String, Value>, key: &[u8]) -> Value {
     record.shift_remove("prev_hash");
     record.shift_remove("query");
-    rekey(&mut record, &["query_hash", "session_id"], key);
+    record.shift_remove("args");
+    let hashes = ["query_hash", "args_hash", "org_id", "session_id"];
+    rekey(&mut record, &hashes, key);
     let mut chunks = record.get_mut("chunks").map(Value::take);
     for chunk in chunks.iter_mut().filter_map(Value::as_array_mut).flatten() {
         if let Some(chunk) = chunk.as_object_mut() {
@@ -223,6 +225,12 @@ fn manifest(count: usize, files: Vec<String>) -> Value {
         ("pipeline_request_id", "keep"),
         ("session_id", "rekey"),
         ("ts", "keep"),
+        ("orphan", "keep"),
+        ("tool_name", "keep"),
+        ("args_hash", "rekey"),
+        ("args_keys", "keep"),
+        ("args", "drop"),
+        ("org_id", "rekey"),
         ("query_hash", "rekey"),
         ("query_len_terms", "keep"),
         ("query", "drop"),
@@ -258,11 +266,11 @@ fn manifest(count: usize, files: Vec<String>) -> Value {
         "record_count": count,
         "source_files": files,
         "rehashed_fields": [
-            "query_hash", "chunks[].content_hash", "session_id", "chunks[].chunk_id",
+            "query_hash", "args_hash", "org_id", "chunks[].content_hash", "session_id", "chunks[].chunk_id",
             "chunks[].doc_id", "chunks[].gene_id", "chunks[].parent_id", "trace.trace_id",
             "trace.parent_span_id", "replay.config_hash", "replay.index_fingerprint",
         ],
-        "stripped_fields": ["query", "chunks[].text"],
+        "stripped_fields": ["query", "args", "chunks[].text"],
         "dropped_fields": ["prev_hash"],
         "field_decisions": Map::from_iter(decisions),
         "notes": [
