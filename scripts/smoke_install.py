@@ -119,11 +119,11 @@ def main() -> int:
     program = home / ("local/Programs/Cymatix/cymatix-rs.exe" if WINDOWS else "share/cymatix/bin/cymatix-rs")
     # A wrong hash installs nothing.
     listed = site / "latest/download/manifest.json"
-    good = listed.read_text(encoding="utf-8")
+    good = listed.read_bytes()  # signed as it is, line ends included
     digest = json.loads(good)["archives"][system()]["sha256"]
-    listed.write_text(good.replace(digest, "0" * 64), encoding="utf-8")
+    listed.write_bytes(good.replace(digest.encode(), b"0" * 64))
     assert "hash" in install(fails=True) and not program.exists()
-    listed.write_text(good, encoding="utf-8")
+    listed.write_bytes(good)
 
     install()
     assert run(str(program), "--version").strip() == "cymatix-rs 0.0.1"
