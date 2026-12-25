@@ -288,6 +288,7 @@ def test_below_floor_becomes_sparse_miss(healthy_window):
     assert isinstance(out, MissBlock), f"got {type(out).__name__}"
     assert out.reason == "sparse"
     assert len(out.escalate_to) >= 1
+    assert out.do_not_answer_from_genome is False  # nothing rated this match
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -543,6 +544,8 @@ def test_calibration_script_smoke_runs():
 def test_cymatix_no_match_fragment_constant():
     assert isinstance(CYMATIX_NO_MATCH_FRAGMENT, str)
     assert "do_not_answer_from_genome" in CYMATIX_NO_MATCH_FRAGMENT
+    assert "do_not_answer_from_genome:false" in CYMATIX_NO_MATCH_FRAGMENT
+    assert "unverified" in CYMATIX_NO_MATCH_FRAGMENT
     assert "<cymatix:no_match" in CYMATIX_NO_MATCH_FRAGMENT
     assert "scored as a hard failure" in CYMATIX_NO_MATCH_FRAGMENT
 

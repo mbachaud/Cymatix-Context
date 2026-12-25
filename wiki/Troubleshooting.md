@@ -142,8 +142,9 @@ equivalent (`$env:VAR=...`, `Get-Process`). The default proxy port is `11437`
   machine, or one that has not been re-ingested for a couple of weeks.
 - **Fix.** Under the default `[context] freshness_basis = "clock"`, freshness
   decays with time since verification (a static store reads all-stale about
-  15 days after ingest), and a source file this machine cannot find counts as
-  stale. Set `freshness_basis = "source"` (opt-in since 0.11.2,
+  15 days after ingest), and in 0.15.0 and earlier a source file this machine
+  cannot find counts as stale too (later: `unverified`, which may be answered
+  from). Set `freshness_basis = "source"` (opt-in since 0.11.2,
   [#482](https://github.com/mbachaud/Cymatix-Context/issues/482)): a source
   unchanged on disk is verified, a changed one needs refresh, and one that is
   not on this disk is unknown (`stale_risk`) rather than stale.

@@ -224,7 +224,7 @@ Defined at [`schemas.py:521-642`](../../cymatix_context/schemas.py#L521).
 | `ratio` | `float` | — | `top1 / top2` (matches existing `metadata.ratio`) |
 | `escalate_to` | `list[str]` | each in `ESCALATE_TARGETS` | populated for escalate-class reasons (see §4.2); empty for refresh-class |
 | `refresh_targets` | `list[str]` | — | populated for refresh-class reasons; empty for escalate-class |
-| `do_not_answer_from_genome` | `Literal[True]` | always `true` | load-bearing contract bit; agents MUST honor it |
+| `do_not_answer_from_genome` | `bool` | `false` only for `sparse` and `unverified` | load-bearing contract bit; agents MUST honor a `true`. `false`: nothing rated the match (the store has no calibration of its own) or its source is gone; answer only what the documents state |
 
 ### 4.2 Reason vocabulary
 
@@ -241,6 +241,7 @@ MISS_REASONS = (
     "stale",              # Stage 7 — refresh
     "cold",               # Stage 7 — refresh
     "superseded",         # Stage 7 — refresh
+    "unverified",         # after 0.15.0 — refresh
 )
 ```
 
@@ -254,7 +255,7 @@ ESCALATE_TARGETS = ("grep", "rag", "web", "ask_human")
 The model validator at
 [`schemas.py:557-601`](../../cymatix_context/schemas.py#L557) enforces:
 
-- `reason in {"stale","cold","superseded"}` ⇒
+- `reason in {"stale","cold","superseded","unverified"}` ⇒
   `len(refresh_targets) >= 1` AND `escalate_to == []`.
 - `reason in {"abstain","denatured","sparse","no_promoter_match"}` ⇒
   `refresh_targets == []` AND `len(escalate_to) >= 1`.
@@ -269,10 +270,11 @@ pydantic-validate time.
 | `abstain` | escalate | `health.status == "abstain"` | `_pick_escalation(query, "abstain")` | `[]` | `"escalate"` |
 | `denatured` | escalate | `health.status == "denatured"` | `_pick_escalation(query, "denatured")` | `[]` | `"escalate"` |
 | `no_promoter_match` | escalate | `genes_expressed == 0` and not abstain | `_pick_escalation(query, "no_promoter_match")` | `[]` | `"escalate"` |
-| `sparse` | escalate | `confidence < emit_floor` (and no cold-tier hits) | `_pick_escalation(query, "sparse")` | `[]` | `"escalate"` |
+| `sparse` | escalate | `confidence < emit_floor` (and no cold-tier hits) | `_pick_escalation(query, "sparse")` | `[]` | `"verify"` without a calibration of the store's own, else `"escalate"` |
 | `stale` | refresh | top-1 mtime > `last_verified_at` | `[]` | `[top_gene.source_id]` | `"refresh"` |
 | `cold` | refresh | sparse fallthrough but cold-tier peek surfaced hits | `[]` | `[g.source_path or g.source_id for g in cold_hits]` | `"refresh"` |
 | `superseded` | refresh | top-1 has a successor row via `genes.supersedes` | `[]` | `[successor.source_id]` | `"refresh"` |
+| `unverified` | refresh | top-1's source is not on this disk (`freshness_basis = "clock"`) and no calibration rates the match too low | `[]` | `[top_gene.source_id]` | `"verify"` |
 
 ### 4.4 `escalate_to` ordering rules
 
@@ -700,6 +702,14 @@ def ask_with_cymatix(user_query: str) -> str:
 
     if "miss" in env:
         miss = env["miss"]
+        if not miss["do_not_answer_from_genome"]:
+            # Nothing rated the match, or its source is gone.
+            return call_llm(
+                system=SYSTEM_PROMPT,
+                context=env["content"],
+                user=user_query,
+                instruction=env["agent"]["hint"],
+            )
         # Honor do_not_answer_from_genome=true. Route on reason.
         if miss["reason"] in ("stale", "cold", "superseded"):
             for path in miss["refresh_targets"]:

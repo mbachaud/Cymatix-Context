@@ -127,6 +127,13 @@ def monotonicity_violations(betas: Sequence[float]) -> list[str]:
 # Data class — bundles betas + scale refs + floor; loaded from cymatix.toml
 # ─────────────────────────────────────────────────────────────────────
 
+#: ``(betas, s_ref, g_ref)`` of the built-in defaults and of cymatix.toml.
+_SHIPPED = (
+    (DEFAULT_BETAS, DEFAULT_S_REF, DEFAULT_G_REF),
+    ((-2.1222, -1.1442, 0.8794, 0.9407, 0.2999, 0.7979), 4.2503, 0.4386),
+)
+
+
 @dataclass(frozen=True)
 class KnowCalibration:
     """Bundle of calibration parameters for ``compute_confidence``.
@@ -159,6 +166,15 @@ class KnowCalibration:
     # unknown. None = fit profile not recorded (legacy): no masking, no
     # profile warning.
     fitted_inputs: Optional[tuple[str, ...]] = None
+
+    def is_shipped(self) -> bool:
+        """Whether these are the values every install starts with.
+
+        Those were fitted on score scales that are gone, so they cannot rate a
+        match (cymatix.toml ``[know]``). Any other values are a calibration
+        somebody made for their store.
+        """
+        return (tuple(self.betas), self.s_ref, self.g_ref) in _SHIPPED
 
     def expected_betas_len(self) -> int:
         """Required length of the betas tuple: intercept + N_FEATURES.

@@ -315,6 +315,11 @@ class CymatixSession:
             if getattr(know, "soft_stale", False):
                 return "answer_from_evidence_then_refresh"
             return "answer_from_evidence"
+        if miss is not None and not miss.do_not_answer_from_genome:
+            # Nothing rated the match, or its source is gone.
+            if miss.refresh_targets:
+                return f"answer_if_stated_and_name_missing_source:{','.join(miss.refresh_targets[:3])}"
+            return f"answer_if_stated_else_escalate:{','.join(miss.escalate_to)}"
         if miss is not None:
             if miss.refresh_targets:
                 return f"refresh:{','.join(miss.refresh_targets[:3])}"

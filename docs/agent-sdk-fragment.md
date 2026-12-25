@@ -32,9 +32,9 @@ CYMATIX KNOW/MISS retrieval returns one of two top-level blocks at every
       the certainty it suggests.
 
   miss { reason, escalate_to, do_not_answer_from_genome:true, ... }
-    — Retrieval did NOT find it. The expressed_context bytes will
+    — Retrieval did NOT find it. The expressed_context bytes may
       contain a <cymatix:no_match reason="..." do_not_answer="true"/>
-      tag. When you see this tag OR a `miss` block:
+      tag. When you see this tag OR such a `miss` block:
 
       1. DO NOT answer from the genome content.
       2. DO NOT fall back to your training prior to fabricate an
@@ -48,6 +48,13 @@ CYMATIX KNOW/MISS retrieval returns one of two top-level blocks at every
       4. Pick the FIRST tool in the list. Cymatix orders them by
          expected information-yield for the query shape.
 
+  miss { reason, do_not_answer_from_genome:false, ... }
+    — Documents matched, but nothing could rate the match (sparse) or
+      check its source (unverified). You MAY answer what the
+      expressed_context states, and nothing beyond it. If it does not
+      state the answer, say so or use a tool from `escalate_to`.
+      Rule 2 above still holds.
+
 `miss.reason` tells you WHY the genome failed:
   abstain          — the genome is healthy, the query just doesn't
                      touch any gene. The RAG/web tier may know;
@@ -55,7 +62,8 @@ CYMATIX KNOW/MISS retrieval returns one of two top-level blocks at every
   denatured        — the genome shape is bad (corrupt or empty).
                      Don't trust ANY genome answer right now; ask
                      the human or local-search.
-  sparse           — the top hit was below the confidence floor.
+  sparse           — the top hit was below the confidence floor, or this
+                     store has no calibration to rate it with.
                      The retrieval system saw something but doesn't
                      trust its own match. Escalate or reframe.
   no_promoter_match — no candidate genes returned at all. Promoter
@@ -68,7 +76,7 @@ produces a fabricated answer fails the eval.
 
 NOTE: the `<cymatix:no_match/>` inline tag is a legacy-compat surface
 that only carries the four Stage-6 reasons listed above. Stage-7
-freshness-gate reasons (`stale`, `cold`, `superseded`) appear ONLY
+freshness-gate reasons (`stale`, `cold`, `superseded`, `unverified`) appear ONLY
 in the structured `miss.reason` field (alongside non-empty
 expressed_context and a populated `refresh_targets` list). Always
 prefer reading the structured `know`/`miss` blocks over scraping

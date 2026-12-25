@@ -530,12 +530,14 @@ MISS_REASONS: tuple[str, ...] = (
     "stale",
     "cold",
     "superseded",
+    # The source file is gone: the text may be current, nobody can check.
+    "unverified",
 )
 
 # Stage 7 (spec §8): reasons that REQUIRE refresh_targets and FORBID
 # escalate_to. Mutual-exclusivity is enforced by the model_validator
 # on MissBlock.
-_REFRESH_REASONS: frozenset[str] = frozenset({"stale", "cold", "superseded"})
+_REFRESH_REASONS: frozenset[str] = frozenset({"stale", "cold", "superseded", "unverified"})
 _ESCALATE_REASONS: frozenset[str] = frozenset({
     "abstain", "denatured", "sparse", "no_promoter_match",
 })
@@ -548,6 +550,11 @@ ESCALATE_TARGETS: tuple[str, ...] = (
     "web",
     "ask_human",
 )
+
+# Reasons that are no finding against the documents: nothing rated the match
+# ("sparse" in a store without a calibration of its own) or the source file is
+# gone. Only these may come with do_not_answer_from_genome=False.
+_UNRATED_REASONS: frozenset[str] = frozenset({"sparse", "unverified"})
 
 # Set form for fast membership checks in validators.
 _MISS_REASON_SET = frozenset(MISS_REASONS)
@@ -591,7 +598,9 @@ class MissBlock(BaseModel):
     Carries a discriminator (``reason``) and a concrete next-step list
     (``escalate_to``). ``do_not_answer_from_genome=True`` is a load-bearing
     contract bit: the frontier agent MUST honor it (see
-    docs/agent-sdk-fragment.md / CYMATIX_NO_MATCH_FRAGMENT).
+    docs/agent-sdk-fragment.md / CYMATIX_NO_MATCH_FRAGMENT). It is False when
+    nobody could rate the match or check its source: then the agent may answer
+    what the documents state, and nothing else.
 
     Stage 7 extends this additively (spec §8):
       * ``refresh_targets: list[str]`` — concrete file paths or URLs
@@ -619,7 +628,7 @@ class MissBlock(BaseModel):
     # URLs the agent should re-read before retrying. Mutually
     # exclusive with ``escalate_to`` per the model_validator below.
     refresh_targets: List[str] = Field(default_factory=list)
-    do_not_answer_from_genome: Literal[True] = True
+    do_not_answer_from_genome: bool = True
 
     @model_validator(mode="after")
     def _validate_reason_and_escalate(self) -> "MissBlock":
@@ -634,6 +643,10 @@ class MissBlock(BaseModel):
                     f"MissBlock.escalate_to entry {tool!r} not in "
                     f"ESCALATE_TARGETS ({sorted(ESCALATE_TARGETS)})"
                 )
+        if not self.do_not_answer_from_genome and self.reason not in _UNRATED_REASONS:
+            raise ValueError(
+                f"MissBlock.reason={self.reason!r} requires do_not_answer_from_genome"
+            )
         # Stage 7 (spec §8) — refresh-vs-escalate mutual exclusivity.
         # The two list fields encode different next-step semantics:
         # ``refresh_targets`` says "the answer is here, just out of

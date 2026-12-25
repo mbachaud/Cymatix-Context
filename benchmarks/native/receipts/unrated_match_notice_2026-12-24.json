@@ -1,0 +1,462 @@
+{
+ "what": "what the 'do not answer' notice does to readers, and the changed notice",
+ "date": "2026-12-24",
+ "engine_old": "cymatix-rs 747dc7f1",
+ "engine_new_sha256": "25cecffa03729282b1033016e68f8be7b7d13e80a772acdd4f31448d4af1698a",
+ "source_sha256": {
+  "cymatix_context/scoring/know_decision.py": "52851ddd3363124aa0eca4325e5f4f9b9800db455335ca2d35e30eeb379a0f06",
+  "rust/cymatix-core/src/know.rs": "3dd086182f265497518fad23ca95759bd0c6684bc1bedd6cf21954fbe866466f",
+  "rust/cymatix-core/src/engine.rs": "6eafb94fc10afbe769b8dfaea5c6e9b5a9c58a0d9b1292069fca4f08d02140e2"
+ },
+ "questions": "100 random (LongMemEval-S 40, ERB 947k 20, FinanceBench 20, MuSiQue 10, MultiHop-RAG 10) and 20 whose right document was not delivered",
+ "readers": {
+  "haiku": "claude-haiku-5-5",
+  "sonnet": "claude-sonnet-5-6"
+ },
+ "judge": "claude-opus-5-6",
+ "arms": {
+  "old": "v0.15.0 notice",
+  "none": "the same without miss, recommendation and hint",
+  "new": "the changed notice"
+ },
+ "delivered_text": "the same in all three arms, checked for all 120",
+ "runs": 1,
+ "judge_repeats_its_labels": "477 of 480",
+ "results": {
+  "random 100 | haiku": {
+   "n": 100,
+   "old": {
+    "correct": 33,
+    "not_found": 61,
+    "partial": 2,
+    "incorrect": 4
+   },
+   "none": {
+    "correct": 47,
+    "not_found": 36,
+    "partial": 10,
+    "incorrect": 7
+   },
+   "new": {
+    "correct": 47,
+    "not_found": 39,
+    "partial": 9,
+    "incorrect": 5
+   },
+   "right_new_against_old": [
+    14,
+    0
+   ],
+   "wrong_new_against_old": [
+    1,
+    0
+   ]
+  },
+  "random 100 | sonnet": {
+   "n": 100,
+   "old": {
+    "correct": 53,
+    "not_found": 41,
+    "partial": 5,
+    "incorrect": 1
+   },
+   "none": {
+    "correct": 52,
+    "not_found": 42,
+    "partial": 4,
+    "incorrect": 2
+   },
+   "new": {
+    "correct": 52,
+    "not_found": 40,
+    "partial": 6,
+    "incorrect": 2
+   },
+   "right_new_against_old": [
+    1,
+    2
+   ],
+   "wrong_new_against_old": [
+    1,
+    0
+   ]
+  },
+  "missing 20 | haiku": {
+   "n": 20,
+   "old": {
+    "not_found": 17,
+    "partial": 2,
+    "correct": 1
+   },
+   "none": {
+    "not_found": 13,
+    "partial": 2,
+    "incorrect": 3,
+    "correct": 2
+   },
+   "new": {
+    "not_found": 13,
+    "partial": 2,
+    "incorrect": 3,
+    "correct": 2
+   },
+   "right_new_against_old": [
+    1,
+    0
+   ],
+   "wrong_new_against_old": [
+    3,
+    0
+   ]
+  },
+  "missing 20 | sonnet": {
+   "n": 20,
+   "old": {
+    "not_found": 14,
+    "partial": 1,
+    "incorrect": 3,
+    "correct": 2
+   },
+   "none": {
+    "not_found": 13,
+    "partial": 2,
+    "incorrect": 3,
+    "correct": 2
+   },
+   "new": {
+    "not_found": 14,
+    "partial": 1,
+    "incorrect": 3,
+    "correct": 2
+   },
+   "right_new_against_old": [
+    0,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "all 120 | haiku": {
+   "n": 120,
+   "old": {
+    "correct": 34,
+    "not_found": 78,
+    "partial": 4,
+    "incorrect": 4
+   },
+   "none": {
+    "correct": 49,
+    "not_found": 49,
+    "partial": 12,
+    "incorrect": 10
+   },
+   "new": {
+    "correct": 49,
+    "not_found": 52,
+    "partial": 11,
+    "incorrect": 8
+   },
+   "right_new_against_old": [
+    15,
+    0
+   ],
+   "wrong_new_against_old": [
+    4,
+    0
+   ]
+  },
+  "all 120 | sonnet": {
+   "n": 120,
+   "old": {
+    "correct": 55,
+    "not_found": 55,
+    "partial": 6,
+    "incorrect": 4
+   },
+   "none": {
+    "correct": 54,
+    "not_found": 55,
+    "partial": 6,
+    "incorrect": 5
+   },
+   "new": {
+    "correct": 54,
+    "not_found": 54,
+    "partial": 7,
+    "incorrect": 5
+   },
+   "right_new_against_old": [
+    1,
+    2
+   ],
+   "wrong_new_against_old": [
+    1,
+    0
+   ]
+  },
+  "random, longmemeval_s | haiku": {
+   "n": 40,
+   "old": {
+    "correct": 18,
+    "not_found": 21,
+    "partial": 1
+   },
+   "none": {
+    "correct": 28,
+    "not_found": 5,
+    "partial": 4,
+    "incorrect": 3
+   },
+   "new": {
+    "correct": 29,
+    "not_found": 5,
+    "partial": 5,
+    "incorrect": 1
+   },
+   "right_new_against_old": [
+    11,
+    0
+   ],
+   "wrong_new_against_old": [
+    1,
+    0
+   ]
+  },
+  "random, longmemeval_s | sonnet": {
+   "n": 40,
+   "old": {
+    "correct": 32,
+    "not_found": 6,
+    "partial": 2
+   },
+   "none": {
+    "correct": 33,
+    "not_found": 6,
+    "partial": 1
+   },
+   "new": {
+    "correct": 33,
+    "not_found": 6,
+    "partial": 1
+   },
+   "right_new_against_old": [
+    1,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "random, erb947k_lean | haiku": {
+   "n": 20,
+   "old": {
+    "not_found": 11,
+    "incorrect": 1,
+    "partial": 1,
+    "correct": 7
+   },
+   "none": {
+    "not_found": 5,
+    "correct": 9,
+    "partial": 5,
+    "incorrect": 1
+   },
+   "new": {
+    "not_found": 7,
+    "correct": 9,
+    "partial": 3,
+    "incorrect": 1
+   },
+   "right_new_against_old": [
+    2,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "random, erb947k_lean | sonnet": {
+   "n": 20,
+   "old": {
+    "not_found": 9,
+    "correct": 9,
+    "partial": 2
+   },
+   "none": {
+    "not_found": 9,
+    "correct": 9,
+    "partial": 1,
+    "incorrect": 1
+   },
+   "new": {
+    "not_found": 7,
+    "correct": 9,
+    "partial": 3,
+    "incorrect": 1
+   },
+   "right_new_against_old": [
+    0,
+    0
+   ],
+   "wrong_new_against_old": [
+    1,
+    0
+   ]
+  },
+  "random, financebench | haiku": {
+   "n": 20,
+   "old": {
+    "not_found": 17,
+    "correct": 2,
+    "incorrect": 1
+   },
+   "none": {
+    "not_found": 15,
+    "correct": 3,
+    "incorrect": 1,
+    "partial": 1
+   },
+   "new": {
+    "not_found": 16,
+    "correct": 2,
+    "incorrect": 1,
+    "partial": 1
+   },
+   "right_new_against_old": [
+    0,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "random, financebench | sonnet": {
+   "n": 20,
+   "old": {
+    "not_found": 14,
+    "correct": 5,
+    "partial": 1
+   },
+   "none": {
+    "not_found": 15,
+    "correct": 3,
+    "partial": 2
+   },
+   "new": {
+    "not_found": 15,
+    "correct": 3,
+    "partial": 2
+   },
+   "right_new_against_old": [
+    0,
+    2
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "random, multihoprag | haiku": {
+   "n": 10,
+   "old": {
+    "correct": 6,
+    "not_found": 2,
+    "incorrect": 2
+   },
+   "none": {
+    "correct": 7,
+    "not_found": 2,
+    "incorrect": 1
+   },
+   "new": {
+    "correct": 7,
+    "not_found": 1,
+    "incorrect": 2
+   },
+   "right_new_against_old": [
+    1,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "random, multihoprag | sonnet": {
+   "n": 10,
+   "old": {
+    "correct": 7,
+    "not_found": 2,
+    "incorrect": 1
+   },
+   "none": {
+    "correct": 7,
+    "not_found": 2,
+    "incorrect": 1
+   },
+   "new": {
+    "correct": 7,
+    "not_found": 2,
+    "incorrect": 1
+   },
+   "right_new_against_old": [
+    0,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "random, musique | haiku": {
+   "n": 10,
+   "old": {
+    "not_found": 10
+   },
+   "none": {
+    "not_found": 9,
+    "incorrect": 1
+   },
+   "new": {
+    "not_found": 10
+   },
+   "right_new_against_old": [
+    0,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  },
+  "random, musique | sonnet": {
+   "n": 10,
+   "old": {
+    "not_found": 10
+   },
+   "none": {
+    "not_found": 10
+   },
+   "new": {
+    "not_found": 10
+   },
+   "right_new_against_old": [
+    0,
+    0
+   ],
+   "wrong_new_against_old": [
+    0,
+    0
+   ]
+  }
+ },
+ "files_sha256": {
+  "answers.jsonl": "848791971ce28e58e044fa41e1dd1e4812bfb801953b9a78497686987271f6d6",
+  "judged.jsonl": "b745fd61cd25caaff2dda7842002bfb40f418995b2823a72f9a95c022477cd3c"
+ }
+}

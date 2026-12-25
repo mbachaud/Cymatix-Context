@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Answers no longer say "do not answer" when nothing is wrong with them.**
+  With the shipped `[know]` calibration no match reaches the confidence floor,
+  so practically every response told agents not to use it. Now
+  `miss.do_not_answer_from_genome` is `false` when the store has no calibration
+  of its own to rate the match (`reason: "sparse"`) or the source file is gone
+  (new `reason: "unverified"`, before: `"stale"`). `agent.recommendation` is
+  then `"verify"`, and the hint asks to answer only what the documents state.
+  The ban stays when nothing was found, the source changed or was replaced, or
+  a store's own calibration rates the match too low. **Clients that treat every
+  `miss` as a ban keep working; those that check the field see the difference.**
+  The agent prompt fragments and `next_action` of the command line follow. Both
+  engines changed alike (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-24-unrated-match-notice`).
+
 - **Ingesting the same files again gives the same tags.** Topic tags that are
   equally frequent in a text were put in a random order, new for every process.
   With more than ten of them, that also decided which were stored: of 523 chunks

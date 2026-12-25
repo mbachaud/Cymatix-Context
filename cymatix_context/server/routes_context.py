@@ -33,6 +33,7 @@ from .. import clock
 from ..request_scoped import own_last
 from ..retrieval.stage_dump import current_dump, dump_stages
 from ..schemas import KnowBlock, MissBlock
+from ..scoring.know_decision import miss_advice
 from ..telemetry import trace_chunks as _trace_chunks
 
 log = logging.getLogger("cymatix.server")
@@ -590,24 +591,7 @@ def setup_context_routes(app: FastAPI, cymatix, config, registry, **_kw) -> None
 
             # Actionable recommendation for the agent.
             if isinstance(kmblock, MissBlock):
-                if kmblock.reason in ("stale", "cold", "superseded"):
-                    recommendation = "refresh"
-                    targets_preview = ", ".join(
-                        kmblock.refresh_targets[:3]
-                    ) or "(none)"
-                    hint = (
-                        f"Genome has a {kmblock.reason} candidate. Do "
-                        f"not answer from genome. Re-read "
-                        f"refresh_targets and re-call /context: "
-                        f"{targets_preview}"
-                    )
-                else:
-                    recommendation = "escalate"
-                    hint = (
-                        "Genome has no usable signal for query. Do not "
-                        "answer from genome. Use a tool from "
-                        f"escalate_to: {kmblock.escalate_to}"
-                    )
+                recommendation, hint = miss_advice(kmblock)
             elif isinstance(kmblock, KnowBlock) and getattr(kmblock, "soft_stale", False):
                 recommendation = "refresh"
                 hint = (

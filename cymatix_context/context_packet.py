@@ -957,11 +957,11 @@ def _attach_know_or_miss(
     cal, live_inputs = load_calibration_and_inputs()
     top_gene = genes[0] if genes else None
     # #482: [know] model = "lanes" -- same dense-free confidence as /context.
-    confidence_override = None
-    if score_map:
-        from .scoring import know_lanes as _kl
+    from .scoring import know_lanes as _kl
 
-        lanes_model = _kl.load_lanes_model()
+    confidence_override = None
+    lanes_model = _kl.load_lanes_model()
+    if score_map:
         if lanes_model is not None:
             try:
                 order = _kl.fused_order(score_map)
@@ -990,6 +990,7 @@ def _attach_know_or_miss(
         freshness_status="stale" if _all_needs_refresh else None,
         live_inputs=live_inputs,
         confidence_override=confidence_override,
+        store_calibrated=True if lanes_model is not None else None,
     )
     if isinstance(block, KnowBlock) and _items and not _has_verified:
         # Unverified-fresh evidence only (stale_risk / needs_refresh with
