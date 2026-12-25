@@ -11,9 +11,10 @@ import hashlib
 import io
 import json
 import random
+import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
@@ -56,8 +57,28 @@ def noise(rng: random.Random) -> str:
                    for _ in range(rng.randrange(1, 40)))
 
 
-def blocks(text: str, kind: str) -> List[Any]:
-    strands = CodonChunker().chunk(text, content_type=kind)
+def repository_files(rng: random.Random) -> List[List[str]]:
+    """``[path, text]``: files as they are, damaged, and JavaScript read as TypeScript."""
+    names = subprocess.run(["git", "ls-files", "*.py", "*.rs", "*.js"], cwd=REPO, capture_output=True, text=True, check=True,
+                           timeout=60).stdout.split()
+    by = {e: [n for n in names if n.endswith(e) and 4000 < (REPO / n).stat().st_size < 60_000] for e in (".py", ".rs", ".js")}
+    out = []
+    for extension, count in ((".py", 30), (".rs", 20), (".js", 12)):
+        for name in rng.sample(by[extension], min(count, len(by[extension]))):
+            text = (REPO / name).read_text(encoding="utf-8")
+            out.append([name, text])
+            lines = text.splitlines(keepends=True)
+            for _ in range(rng.randrange(1, 9)):  # leaves brackets, strings and blocks open
+                at = rng.randrange(len(lines))
+                del lines[at:at + rng.randrange(1, 4)]
+            out.append(["damaged/" + name, "".join(lines)])
+            if extension == ".js":
+                out += [[name[:-3] + e, text] for e in (".ts", ".tsx", ".jsx")]
+    return out
+
+
+def blocks(text: str, kind: str, path: Optional[str] = None) -> List[Any]:
+    strands = CodonChunker().chunk(text, content_type=kind, metadata={"path": path} if path else None)
     assert [s.sequence_index for s in strands] == list(range(len(strands)))
     return [[len(s.content), s.is_fragment, hashlib.sha256(s.content.encode("utf-8")).hexdigest()] for s in strands]
 
@@ -66,10 +87,16 @@ def main() -> int:
     rng = random.Random(3)
     files = [d if isinstance(d, str) else d.decode("utf-8", errors="replace") for d in folder_files().values()]
     texts = [*TEXTS, *(t[:20_000] for t in files), *(noise(rng) for _ in range(200))]
+    assert tree_chunker.is_available(), "needs pip install -e .[ast]"
+    code = [[n, t] for n, t in zip(folder_files(), files) if n.startswith("code/")]
+    code += [[f"edge.{e}", t] for t in CODES for e in ("py", "rs", "js", "ts", "tsx", "go", "unknown", "PYW")]
+    code += [["", CODES[3]], [".py", CODES[3]], ["dir.py/file", CODES[3]], ["C:\\work\\A.PY", CODES[3]], *repository_files(rng)]
+    syntax = [[path, text, blocks(text, "code", path)] for path, text in code]
     # Without a grammar: what every language but four gets.
     tree_chunker.is_available = lambda: False
     parts: Dict[str, Any] = {
         "text": [[t, blocks(t, "text")] for t in texts],
+        "syntax": syntax,
         "patterns": [[t, blocks(t, "code")] for t in [*CODES, *(t[:20_000] for t in files)]],
         "bytes": [[list(b), io.TextIOWrapper(io.BytesIO(b), encoding="utf-8", errors="replace").read(),
                    b.decode("utf-8", errors="replace")] for b in BYTES],

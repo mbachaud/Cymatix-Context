@@ -9,6 +9,7 @@ pub mod boosts;
 pub mod budget;
 pub mod chat;
 pub mod chunk;
+mod chunk_code;
 pub mod clock;
 pub mod companions;
 pub mod config;

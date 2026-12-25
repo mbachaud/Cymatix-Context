@@ -25,6 +25,11 @@ serde_json.workspace = true
 sha1 = "0.10"
 sha2 = "0.10"
 toml = { version = "1", features = ["preserve_order"] }
+tree-sitter = "0.26"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-python = "=0.25.0"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-typescript = "=0.23.2"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }

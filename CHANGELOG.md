@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The `[ast]` extra installs fixed releases of the tree-sitter grammars. They
+  decide where code is cut, and the Rust program uses the same ones.
+
 - **Answers no longer say "do not answer" when nothing is wrong with them.**
   With the shipped `[know]` calibration no match reaches the confidence floor,
   so practically every response told agents not to use it. Now
