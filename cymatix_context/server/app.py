@@ -73,6 +73,9 @@ def create_app(
                 plugins = []
         else:
             plugins = []
+        if getattr(config.plugins, "required", None):
+            from ..plugins.loader import refuse_without_required
+            refuse_without_required(config.plugins, plugins)
 
     security_runtime = SecurityRuntime(config, plugins=plugins)
     security_runtime.validate_startup()

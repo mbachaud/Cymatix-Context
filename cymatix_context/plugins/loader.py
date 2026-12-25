@@ -35,6 +35,19 @@ class LoadedPlugin:
     obj: Optional[Any]  # CymatixPlugin when status == "loaded"
 
 
+def refuse_without_required(config: Any, found: List[LoadedPlugin]) -> None:
+    """Raise when a plugin that ``[plugins] required`` names does not run."""
+    for name in getattr(config, "required", None) or ():
+        one = next((plugin for plugin in found if plugin.name == name), None)
+        if one is not None and one.status == "loaded":
+            continue
+        if one is not None:
+            why = one.reason or one.status
+        else:
+            why = "it is not there" if config.enabled else "[plugins] enabled = false"
+        raise RuntimeError(f"[plugins] required names {name}, which does not run: {why}")
+
+
 def _entry_points() -> List[Any]:
     from importlib.metadata import entry_points
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import logging
 
+import pytest
+
 import cymatix_context
 from cymatix_context.config import PluginsConfig, load_config
 from cymatix_context.plugins.loader import LoadedPlugin, call_hook, discover_plugins
@@ -181,3 +183,19 @@ def test_plugins_section_parsed(tmp_path, caplog):
     assert cfg.plugins.disabled == ["a"]
     assert cfg.plugins.dir == "X"
     assert any("Unknown keys in [plugins]" in r.getMessage() for r in caplog.records)
+
+
+def test_a_required_plugin_must_run():
+    """The server does not start without one that ``[plugins] required`` names."""
+    from cymatix_context.plugins.loader import LoadedPlugin, refuse_without_required
+
+    config = PluginsConfig(required=["guard"])
+    guard = LoadedPlugin(name="guard", version="1", source="directory", signed=True, status="loaded", reason=None, obj=object())
+    refuse_without_required(config, [guard])
+    refuse_without_required(PluginsConfig(), [])
+    skipped = LoadedPlugin(name="guard", version="1", source="directory", signed=False, status="skipped", reason="unsigned", obj=None)
+    for found, why in (([], "it is not there"), ([skipped], "unsigned")):
+        with pytest.raises(RuntimeError, match=f"required names guard.*{why}"):
+            refuse_without_required(config, found)
+    with pytest.raises(RuntimeError, match="enabled = false"):
+        refuse_without_required(PluginsConfig(required=["guard"], enabled=False), [])

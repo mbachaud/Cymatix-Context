@@ -277,9 +277,9 @@ def test_what_everybody_sees(tmp_path):
                 for path in (f"/genes/{one}", f"/documents/{one}?party_id=party-c", f"/context/expand?gene_id={one}&direction=sideways&k=20"):
                     python, rust = (ask("GET", path, headers=as_(name)) for ask in servers)
                     assert (rust[0], steady(rust[2])) == (python[0], steady(python[2])), (name, path)
-                # Without a party one finds only what nobody owns, unless one names it.
-                is_found = one in may_see and owner[one] in (party, None)
-                assert servers[1]("GET", f"/genes/{one}", headers=as_(name))[0] == (200 if is_found else 404)
+                # Who has no party is the one of the settings, unless one is named.
+                is_found = one in may_see and owner[one] in (party or "parity-caller", None)
+                assert servers[1]("GET", f"/genes/{one}", headers=as_(name))[0] == (200 if is_found else 404), (name, one, owner.get(one, "-"))
 
 
 def test_nobody_without_a_name_and_what_plugins_are_asked(tmp_path):

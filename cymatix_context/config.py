@@ -356,6 +356,7 @@ class PluginsConfig:
     """
     enabled: bool = True                # False = no discovery at all; nothing is imported.
     disabled: List[str] = field(default_factory=list)  # Plugin names to skip (reported as skipped, never imported past discovery).
+    required: List[str] = field(default_factory=list)  # Plugin names the server does not start without, for plugins that control access: deleting one's folder must not open the server.
     dir: str = ""                       # Plugin directory override. "" = <user data dir>/cymatix/plugins.
     account_base: str = "https://cymatix.tech"  # Account service for the launcher's Plugins page: optional sign-in, plugin catalog and bundle downloads. https only (plain http only to localhost). Core never calls it unless the Plugins page is used.
 
