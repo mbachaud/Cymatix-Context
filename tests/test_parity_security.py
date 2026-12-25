@@ -27,8 +27,8 @@ SHOWN = ("www-authenticate", "vary", "location", "access-control-allow-origin", 
 
 
 class Asked:
-    def __init__(self, url: str) -> None:
-        self.port = int(url.rsplit(":", 1)[1])
+    def __init__(self, server) -> None:
+        self.server, self.port = server, int(server.url.rsplit(":", 1)[1])
 
     def __call__(self, method, path, body=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
@@ -39,7 +39,8 @@ class Asked:
         if data:
             headers = {"Content-Type": "application/json", "Content-Length": str(len(data)), **headers}
         for name, value in headers.items():
-            conn.putheader(name, value)
+            for line in value.split("\n"):
+                conn.putheader(name, line)
         conn.endheaders(data)
         reply = conn.getresponse()
         text = reply.read().decode()
@@ -70,7 +71,7 @@ def both(tmp_path: Path, settings: str, **env):
     env = {**ENV, **env}
     with start_python_server(stores[0], config, env, log=tmp_path / "python.log") as a, \
             start_rust_server(BINARY, stores[1], config, env, log=tmp_path / "rust.log", read_only=False) as b:
-        yield Asked(a.url), Asked(b.url)
+        yield Asked(a), Asked(b)
 
 
 def same(servers, *request, only_status=False, **kw):
@@ -157,6 +158,26 @@ def test_rate_limit_behind_a_proxy(tmp_path):
         assert [ask("10.0.0.1") for _ in range(3)] == [401, 401, 429]
         assert ask("10.0.0.1", ADMIN) == 429, "too many wrong tokens from there"
         assert [ask("10.0.0.2", ADMIN), ask("10.0.0.3", ADMIN), ask("10.0.0.4", ADMIN)] == [200, 200, 429]
+
+
+def test_tokens_cannot_be_tried_on_health(tmp_path):
+    """Its answer says whether a token is right, so wrong ones count there too."""
+    with both(tmp_path, 'rate_limit_rpm = 3\nadmin_token = "s3cret"\nrequire_auth = true') as servers:
+        wrong = {"Authorization": "Bearer guess"}
+        assert [same(servers, "GET", "/health", headers=wrong)[0] for _ in range(4)] == [200, 200, 200, 429]
+        assert same(servers, "GET", "/health", headers=ADMIN)[0] == 429
+        assert [same(servers, "GET", "/health")[0] for _ in range(5)] == [200] * 5, "a probe is never held up"
+
+
+def test_only_the_last_forwarded_address_counts(tmp_path):
+    """The client can write every line but the one its proxy adds."""
+    settings = "rate_limit_rpm = 2\ntrust_proxy_headers = true"
+    with both(tmp_path, settings, FORWARDED_ALLOW_IPS="10.99.99.99") as servers:
+        def ask(lines):
+            return same(servers, "GET", "/metrics/tokens", headers={"X-Forwarded-For": lines}, only_status=True)[0]
+        assert [ask(f"10.0.0.{n}\n10.1.1.1") for n in range(3)] == [200, 200, 429]
+        assert ask("10.1.1.1\n10.0.0.7, 10.2.2.2") == 200
+        assert [ask(f"nonsense-{n}") for n in range(3)] == [200, 200, 429], "counted as the proxy itself"
 
 
 def test_body_limit(tmp_path):

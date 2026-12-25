@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hmac
 import inspect
+import ipaddress
 import logging
 import re
 import threading
@@ -413,11 +414,13 @@ class SecurityRuntime:
 def _resolve_client_ip(request: Request, trust_proxy: bool) -> Optional[str]:
     peer = request.client.host if request.client else None
     if trust_proxy and peer in (_LOOPBACK_HOSTS | {"testclient"}):
-        xff = request.headers.get("x-forwarded-for", "")
-        if xff:
-            rightmost = xff.rsplit(",", 1)[-1].strip()
-            if rightmost:
-                return rightmost[:64]
+        # The client can send lines of its own; the proxy's comes last.
+        lines = request.headers.getlist("x-forwarded-for")
+        rightmost = lines[-1].rsplit(",", 1)[-1].strip() if lines else ""
+        try:
+            return str(ipaddress.ip_address(rightmost))
+        except ValueError:
+            pass
     return peer
 
 
@@ -505,7 +508,12 @@ class _SecurityASGIMiddleware:
                     return
 
         # 2. Pre-auth IP abuse throttle + Authentication.
-        if self.runtime._auth_fail_limiter is not None and path != "/health":
+        # /health tells a right token from a wrong one, so a request that brings
+        # one counts there as anywhere else.
+        require_auth = bool(getattr(self.config.server, "require_auth", False))
+        enforce_auth = require_auth or bool(self.runtime.auth_plugins)
+        is_probe = path == "/health" and not (enforce_auth and request.headers.get("authorization"))
+        if self.runtime._auth_fail_limiter is not None and not is_probe:
             pre_limited, pre_retry = self.runtime._auth_fail_limiter.is_limited(f"ip:{client_ip or 'unknown'}")
             if pre_limited:
                 await _reply_json(
@@ -516,8 +524,6 @@ class _SecurityASGIMiddleware:
                 )
                 return
 
-        require_auth = bool(getattr(self.config.server, "require_auth", False))
-        enforce_auth = require_auth or bool(self.runtime.auth_plugins)
         principal: Optional[Principal] = None
         if enforce_auth:
             try:
@@ -526,7 +532,7 @@ class _SecurityASGIMiddleware:
                 await _reply_json(exc.status_code, {"error": exc.detail}, outcome="error", reason=exc.detail)
                 return
             state["principal"] = principal
-            if principal is None and self.runtime._auth_fail_limiter is not None and path != "/health":
+            if principal is None and self.runtime._auth_fail_limiter is not None and not is_probe:
                 self.runtime._auth_fail_limiter.allow(f"ip:{client_ip or 'unknown'}")
 
         # 3. Rate limiting (per principal subject when authenticated, else client IP).

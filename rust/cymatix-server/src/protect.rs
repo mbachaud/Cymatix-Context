@@ -101,15 +101,16 @@ impl Protections {
     }
 
     /// The address to count by. Only a proxy on this computer is believed,
-    /// and only the last address, which is the one it saw itself.
-    fn address(&self, headers: &HeaderMap, peer: IpAddr) -> String {
-        let named = headers.get("x-forwarded-for");
-        let named = named.filter(|_| self.trusts_proxy && peer.is_loopback());
-        let last = named.and_then(|v| v.to_str().ok()?.rsplit(',').next());
-        match last.map(str::trim).filter(|last| !last.is_empty()) {
-            Some(last) => last.chars().take(64).collect(),
-            None => peer.to_string(),
+    /// and only the last address, which is the one it saw itself: the client
+    /// can send any others, and whole lines of them.
+    fn address(&self, headers: &HeaderMap, peer: IpAddr) -> IpAddr {
+        if !self.trusts_proxy || !peer.is_loopback() {
+            return peer;
         }
+        let line = headers.get_all("x-forwarded-for").iter().next_back();
+        let last = line.and_then(|line| line.to_str().ok()?.rsplit(',').next());
+        let named = last.and_then(|last| last.trim().parse().ok());
+        named.unwrap_or(peer)
     }
 
     /// The caller, if they gave a valid sign-in, or the answer that refuses.
@@ -124,7 +125,11 @@ impl Protections {
         }
         let is_health = is_health(request.uri().path());
         let address = format!("ip:{}", self.address(headers, peer));
-        let failed = self.failed.as_ref().filter(|_| !is_health);
+        // Health tells a right token from a wrong one, so a request that
+        // brings one counts there as anywhere else.
+        let brings_token = self.needs_sign_in && headers.contains_key(header::AUTHORIZATION);
+        let failed = self.failed.as_ref();
+        let failed = failed.filter(|_| !is_health || brings_token);
         if let Some(wait) = failed.and_then(|failed| failed.wait(&address)) {
             return Err(too_many(wait));
         }
