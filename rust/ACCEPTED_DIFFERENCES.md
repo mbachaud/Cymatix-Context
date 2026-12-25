@@ -17,6 +17,9 @@ In answers there are none: phases 1 and 2 matched all 7,039 board questions (row
 `2026-12-23-rust-daily-use` in
 `docs/benchmarks/BASELINES.md`).
 
+In ingest, row 1 is the only one: 292,882 documents from nine folders, this repository among them, gave the same rows and
+indexed words, and the 8,409 questions of six of them the same answers (row `2026-12-24-rust-ingest`).
+
 ## By design, not differences in answers
 
 Refused where Python answers 500 or lets it pass:

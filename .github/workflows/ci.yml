@@ -85,7 +85,13 @@ jobs:
         run: pip install -e ".[dev,ast]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
 
       - name: Install spaCy model (ingest-path tests exercise the CPU tagger)
-        run: python -m spacy download en_core_web_sm
+        # GitHub now and then answers the download with a 503.
+        run: |
+          for wait in 10 30 60 120; do
+            python -m spacy download en_core_web_sm && exit
+            sleep "$wait"
+          done
+          python -m spacy download en_core_web_sm
 
       - name: Run symbol-graph test suites
         run: >
@@ -167,7 +173,13 @@ jobs:
         run: pytest tests/ -m "not live" -q -rs
 
       - name: Install spaCy model (ingest-path tests exercise the CPU tagger)
-        run: python -m spacy download en_core_web_sm
+        # GitHub now and then answers the download with a 503.
+        run: |
+          for wait in 10 30 60 120; do
+            python -m spacy download en_core_web_sm && exit
+            sleep "$wait"
+          done
+          python -m spacy download en_core_web_sm
 
       - name: Run full offline suite
         run: pytest tests/ -m "not live" -q -rs

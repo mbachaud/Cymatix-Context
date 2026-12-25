@@ -463,8 +463,16 @@ def test_a_foreign_page_is_refused(engine, tmp_path):
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_the_token_is_asked_for(engine, tmp_path):
+    def status(headers):
+        for _ in range(5):
+            try:
+                return mcp.post("tools/list", **headers)[0]
+            except (ConnectionAbortedError, ConnectionResetError):
+                pass  # Python refuses before it has read the body; Windows may then drop the answer
+        return "no answer"
+
     with recording() as server, Http(engine, server, tmp_path, CYMATIX_MCP_HTTP_TOKEN=" s3cret ") as mcp:
-        statuses = [mcp.post("tools/list", **headers)[0] for headers in (
+        statuses = [status(headers) for headers in (
             {}, {"Authorization": "Bearer wrong"}, {"Authorization": "Basic s3cret"},
             {"Authorization": "bearer s3cret"})]
     assert statuses == [401, 401, 401, 200]

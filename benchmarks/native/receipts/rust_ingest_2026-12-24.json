@@ -1,0 +1,253 @@
+{
+ "what": "the same files ingested by Python and by Rust",
+ "date": "2026-12-24",
+ "code": "beta 87224624; index: eb0a8630",
+ "config_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "programs_sha256": {
+  "ingest": "033f5c31589b3c926f71d3599b6b3ee0a036c22ad8ebe4c77ef4f8411076c5ef",
+  "repeatable_index_and_947k": "f48db7e050f65845f18a9429653bf7a97e0af26a01a9928221bdfe811aae6afa"
+ },
+ "timing": "one run each, one after the other, corpus read before, other programs used about 20% of the processor",
+ "corpora": {
+  "coderag_docs": {
+   "differences": 0,
+   "python": {
+    "documents": 35415,
+    "seconds": 129.2,
+    "peak_mb": 1212,
+    "cpu_busy_before": 18.8
+   },
+   "rust": {
+    "documents": 35415,
+    "seconds": 69.4,
+    "peak_mb": 271,
+    "cpu_busy_before": 16.3
+   }
+  },
+  "cosqa": {
+   "differences": 0,
+   "python": {
+    "documents": 6277,
+    "seconds": 56.6,
+    "peak_mb": 1093,
+    "cpu_busy_before": 16.3
+   },
+   "rust": {
+    "documents": 6277,
+    "seconds": 24.3,
+    "peak_mb": 123,
+    "cpu_busy_before": 17.8
+   }
+  },
+  "financebench": {
+   "differences": 0,
+   "python": {
+    "documents": 93467,
+    "seconds": 424.2,
+    "peak_mb": 1249,
+    "cpu_busy_before": 23.2
+   },
+   "rust": {
+    "documents": 93467,
+    "seconds": 275.3,
+    "peak_mb": 476,
+    "cpu_busy_before": 17.3
+   }
+  },
+  "locomo": {
+   "differences": 0,
+   "python": {
+    "documents": 6276,
+    "seconds": 16.5,
+    "peak_mb": 1016,
+    "cpu_busy_before": 19.1
+   },
+   "rust": {
+    "documents": 6276,
+    "seconds": 6.2,
+    "peak_mb": 112,
+    "cpu_busy_before": 17.5
+   }
+  },
+  "longmemeval_s": {
+   "differences": 0,
+   "python": {
+    "documents": 83838,
+    "seconds": 383.2,
+    "peak_mb": 1202,
+    "cpu_busy_before": 19.7
+   },
+   "rust": {
+    "documents": 83838,
+    "seconds": 263.6,
+    "peak_mb": 464,
+    "cpu_busy_before": 19.0
+   }
+  },
+  "multihoprag": {
+   "differences": 0,
+   "python": {
+    "documents": 2560,
+    "seconds": 10.5,
+    "peak_mb": 1104,
+    "cpu_busy_before": 21.8
+   },
+   "rust": {
+    "documents": 2560,
+    "seconds": 4.6,
+    "peak_mb": 153,
+    "cpu_busy_before": 18.8
+   }
+  },
+  "musique": {
+   "differences": 0,
+   "python": {
+    "documents": 21100,
+    "seconds": 80.2,
+    "peak_mb": 1129,
+    "cpu_busy_before": 20.0
+   },
+   "rust": {
+    "documents": 21100,
+    "seconds": 43.7,
+    "peak_mb": 220,
+    "cpu_busy_before": 21.4
+   }
+  },
+  "repo": {
+   "differences": 0,
+   "python": {
+    "documents": 43892,
+    "seconds": 103.7,
+    "peak_mb": 1501,
+    "cpu_busy_before": 19.0
+   },
+   "rust": {
+    "documents": 43892,
+    "seconds": 61.4,
+    "peak_mb": 474,
+    "cpu_busy_before": 19.5
+   }
+  },
+  "website": {
+   "differences": 0,
+   "python": {
+    "documents": 57,
+    "seconds": 4.0,
+    "peak_mb": 868,
+    "cpu_busy_before": 22.6
+   },
+   "rust": {
+    "documents": 57,
+    "seconds": 0.7,
+    "peak_mb": 29,
+    "cpu_busy_before": 19.4
+   }
+  }
+ },
+ "board": {
+  "coderag_docs": {
+   "questions": 709,
+   "delivered_random_order": 203,
+   "delivered": 203,
+   "changed_once": 11,
+   "different": {
+    "rust_store": 0,
+    "two_threads": 0
+   },
+   "random_order_different": {
+    "rust": 6,
+    "python-again": 15,
+    "rust-python-index": 0
+   }
+  },
+  "cosqa": {
+   "questions": 500,
+   "delivered_random_order": 247,
+   "delivered": 247,
+   "changed_once": 3,
+   "different": {
+    "rust_store": 0,
+    "two_threads": 0
+   },
+   "random_order_different": {
+    "rust": 0,
+    "python-again": 1,
+    "rust-python-index": 0
+   }
+  },
+  "financebench": {
+   "questions": 150,
+   "delivered_random_order": 23,
+   "delivered": 23,
+   "changed_once": 1,
+   "different": {
+    "rust_store": 0,
+    "two_threads": 0
+   },
+   "random_order_different": {
+    "rust": 4,
+    "python-again": 3,
+    "rust-python-index": 0
+   }
+  },
+  "locomo": {
+   "questions": 2378,
+   "delivered_random_order": 1344,
+   "delivered": 1344,
+   "changed_once": 12,
+   "different": {
+    "rust_store": 0,
+    "two_threads": 0
+   },
+   "random_order_different": {
+    "rust": 10,
+    "python-again": 7,
+    "rust-python-index": 0
+   }
+  },
+  "multihoprag": {
+   "questions": 2255,
+   "delivered_random_order": 2243,
+   "delivered": 2243,
+   "changed_once": 0,
+   "different": {
+    "rust_store": 0,
+    "two_threads": 0
+   },
+   "random_order_different": {
+    "rust": 0,
+    "python-again": 0,
+    "rust-python-index": 0
+   }
+  },
+  "musique": {
+   "questions": 2417,
+   "delivered_random_order": 2168,
+   "delivered": 2169,
+   "changed_once": 88,
+   "different": {
+    "rust_store": 0,
+    "two_threads": 0
+   },
+   "random_order_different": {
+    "rust": 63,
+    "python-again": 70,
+    "rust-python-index": 0
+   }
+  }
+ },
+ "erb947k_rust_only": {
+  "files": 500000,
+  "documents_against_the_october_bed": "all 947,532 blocks of the October bed are there under the same ids; the other 329,929 documents are one short parent per file, which `cymatix ingest` writes and the bed builder does not",
+  "documents": 1277461,
+  "seconds": 3932.1,
+  "peak_mb": 807,
+  "cpu_busy_before": 21.4,
+  "questions": 470,
+  "delivered": 359,
+  "delivered_by_the_october_bed": 362,
+  "gained": 4,
+  "lost": 7
+ }
+}

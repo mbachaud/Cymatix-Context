@@ -56,8 +56,10 @@ path.
   everything it does, and a release will announce it first. Your stores stay
   usable: both engines read the same files.
 - **Where Rust stands:** it answers questions, learns from use, keeps sessions,
-  proxies chats and serves MCP. It cannot ingest or create a store yet, has no
-  launcher and no sign-in, and is not in the package. It can be built from source
+  proxies chats and serves MCP. After 0.15.0 it also creates stores, ingests
+  files, syncs folders and does the store upkeep, and builds the same store as
+  Python from the same files. It has no launcher, no sign-in and no OKF import,
+  and is not in the package. It can be built from source
   and tried on a copy of a store:
   [`[[lanes]] program`](Configuration#lanes-several-stores-and-engine-builds-at-once-0110).
 
