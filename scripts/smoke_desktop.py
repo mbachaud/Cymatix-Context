@@ -89,10 +89,16 @@ class App:
     def __init__(self, base: Path, data: Path, own_folder: bool) -> None:
         self.home, self.data, self.own_folder = base / "home", data, own_folder
         self.home.mkdir(exist_ok=True)
+        self.roaming, self.local = self.home / "AppData/Roaming", self.home / "AppData/Local"
         self.server, self.debug, self.log = free_port(), free_port(), base / "app.log"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("CYMATIX_")}
         self.env.update(HOME=str(self.home), USERPROFILE=str(self.home), CYMATIX_NO_KEYRING="1", CYMATIX_DESKTOP_SERVER_PORT=str(self.server))
-        if WINDOWS:  # nothing of the app may find a Python; elsewhere the system's own lies among its commands
+        if WINDOWS:
+            # The installer asks Windows for these folders, which looks at USERPROFILE.
+            for folder in (self.roaming, self.local):
+                folder.mkdir(parents=True, exist_ok=True)
+            self.env.update(APPDATA=str(self.roaming), LOCALAPPDATA=str(self.local))
+            # Nothing of the app may find a Python. Elsewhere the system's own lies among its commands.
             name = next(name for name in self.env if name.upper() == "PATH")
             places = self.env[name].split(os.pathsep)
             self.env[name] = os.pathsep.join(p for p in places if p and not any((Path(p) / x).exists() for x in ("python.exe", "python3.exe", "py.exe")))
@@ -245,9 +251,8 @@ def whole_run() -> None:
     offer(first.parent, site)
 
     if WINDOWS:
-        data = Path(os.environ["APPDATA"]) / "Cymatix"
-        installed = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Cymatix"
-        check(not data.exists() and not installed.exists(), "nothing of the app is here yet")
+        data = base / "home/AppData/Roaming/Cymatix"
+        installed = base / "home/AppData/Local/Programs/Cymatix"
     else:
         data = base / "home/.config/Cymatix"
         installed = base / "apps"
@@ -273,7 +278,7 @@ def whole_run() -> None:
             program.chmod(0o755)
         check(program.is_file(), "the app is installed")
         # Another program of ours, in the folder of the install script.
-        other = Path(os.environ["LOCALAPPDATA"]) / "Programs/cymatix-cli/kept.txt" if WINDOWS else app.home / ".local/share/cymatix/bin/kept.txt"
+        other = app.local / "Programs/cymatix-cli/kept.txt" if WINDOWS else app.home / ".local/share/cymatix/bin/kept.txt"
         other.parent.mkdir(parents=True)
         other.write_text("x", encoding="utf-8")
 

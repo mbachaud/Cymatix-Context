@@ -114,6 +114,9 @@ jobs:
               secrets.AZURE_PUBLISHER_NAME, secrets.AZURE_SIGNING_ENDPOINT,
               secrets.AZURE_SIGNING_ACCOUNT, secrets.AZURE_CERT_PROFILE) || '' }}
         run: |
+          # A secret that does not exist is empty here, which would be read as
+          # the name of a file.
+          for name in ${!CSC_*} ${!APPLE_*} ${!AZURE_*}; do [ -n "${!name}" ] || unset "$name"; done
           npx electron-builder --config electron-builder.yml --${{ matrix.target }} --${{ matrix.arch }} --publish never \
             ${VERSION:+-c.extraMetadata.version=${VERSION#desktop-v}} \
             ${RELEASE_KEY:+-c.extraMetadata.releaseKey=$RELEASE_KEY} $SIGN_ARGS
