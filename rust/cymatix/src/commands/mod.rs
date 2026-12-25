@@ -8,8 +8,10 @@ pub mod document;
 pub mod mcp;
 pub mod packet;
 pub mod query;
+pub mod report;
 pub mod status;
 pub mod trace;
+pub mod trace_switch;
 
 use std::path::PathBuf;
 use std::time::Duration;

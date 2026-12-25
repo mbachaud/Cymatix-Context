@@ -10,7 +10,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -74,7 +74,7 @@ impl Settings {
         }
     }
 
-    fn level(&self) -> &'static str {
+    pub fn level(&self) -> &'static str {
         if self.full {
             "full"
         } else {
@@ -180,16 +180,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Which settings an answer was given with, without the admin token.
+fn config_hash(config: &Config) -> String {
+    let mut shown = json!(config);
+    shown["server"]["admin_token"] = match config.server.admin_token.is_empty() {
+        true => "".into(),
+        false => "<redacted>".into(),
+    };
+    hex(&Sha256::digest(shown.to_string()))
+}
+
 impl Tracer {
     pub fn open(settings: Settings, config: &Config) -> Self {
-        let mut shown = json!(config);
-        shown["server"]["admin_token"] = match config.server.admin_token.is_empty() {
-            true => "".into(),
-            false => "<redacted>".into(),
-        };
         let tracer = Self {
             key: OnceLock::new(),
-            config_hash: hex(&Sha256::digest(shown.to_string())),
+            config_hash: config_hash(config),
             queue: Mutex::new(None),
             thread: Mutex::new(None),
             is_dropping: AtomicBool::new(false),
@@ -211,8 +216,30 @@ impl Tracer {
         tracer
     }
 
+    /// The tracer for these settings: the old one, when they are the same. Else
+    /// the old one writes what is waiting and stops, so that two never write to
+    /// one file. An answer that is being worked on just then is not recorded.
+    pub fn with_settings(old: &Arc<Self>, settings: Settings, config: &Config) -> Arc<Self> {
+        if old.settings == settings && old.config_hash == config_hash(config) {
+            return old.clone();
+        }
+        old.close();
+        let new = Self::open(settings, config);
+        *lock(&new.latest) = lock(&old.latest).clone();
+        Arc::new(new)
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.settings.enabled
+    }
+
+    /// `metadata` or `full`
+    pub fn level(&self) -> &'static str {
+        self.settings.level()
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.settings.folder
     }
 
     /// Records a delivery, or not, as the sampler decides.
@@ -422,32 +449,10 @@ impl Tracer {
     }
 
     fn find(&self, limit: usize, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
-        let mut found = Vec::new();
-        if !self.settings.enabled {
-            return found;
+        match self.settings.enabled {
+            true => newest(&self.settings.folder, limit, wanted),
+            false => Vec::new(),
         }
-        for path in files_newest_first(&self.settings.folder) {
-            let text = match fs::read(&path) {
-                Ok(text) => text,
-                Err(e) => {
-                    log::warn!("cannot read the traces in {}: {e}", path.display());
-                    continue;
-                }
-            };
-            for line in text.rsplit(|b| *b == b'\n') {
-                // A line that is half written or damaged is no record.
-                let Ok(record) = serde_json::from_slice::<Value>(line) else {
-                    continue;
-                };
-                if wanted(&record) {
-                    found.push(record);
-                    if found.len() >= limit {
-                        return found;
-                    }
-                }
-            }
-        }
-        found
     }
 
     /// Writes what is still waiting, for a few seconds at most.
@@ -472,7 +477,43 @@ impl Drop for Tracer {
     }
 }
 
-fn files_newest_first(folder: &Path) -> Vec<PathBuf> {
+/// The newest records in a folder of traces, whichever version wrote them.
+pub fn newest(folder: &Path, limit: usize, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let mut found = Vec::new();
+    for path in files_newest_first(folder) {
+        let text = match fs::read(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                log::warn!("cannot read the traces in {}: {e}", path.display());
+                continue;
+            }
+        };
+        for line in text.rsplit(|b| *b == b'\n') {
+            // A line that is half written or damaged is no record.
+            let Ok(record) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            if wanted(&record) {
+                found.push(record);
+                if found.len() >= limit {
+                    return found;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether a record in this folder is about this question. `None` without the
+/// secret to tell by.
+pub fn is_question(folder: &Path, question: &str, recorded: &str) -> Option<bool> {
+    let key = fs::read(folder.join(KEY_FILE)).ok()?;
+    let mut hash = Hmac::<Sha256>::new_from_slice(&key).expect("any length is a key");
+    hash.update(question.as_bytes());
+    Some(hex(&hash.finalize().into_bytes()) == recorded)
+}
+
+pub fn files_newest_first(folder: &Path) -> Vec<PathBuf> {
     let mut old: Vec<PathBuf> = fs::read_dir(folder)
         .into_iter()
         .flatten()
@@ -718,7 +759,7 @@ fn seconds_now() -> f64 {
 }
 
 /// `20261223T190501`
-fn utc_stamp(seconds: i64) -> String {
+pub fn utc_stamp(seconds: i64) -> String {
     let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     // Years that begin in March end with the odd day.
     let days = days + 719_468;

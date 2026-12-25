@@ -2,4 +2,4 @@
 
 pub mod entries;
 pub mod hosts;
-mod toml;
+pub(crate) mod toml;
