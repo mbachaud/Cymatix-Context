@@ -90,9 +90,18 @@ impl Drop for Folder {
     }
 }
 
+/// Below those the system gives to connections, which another test could get.
 fn free_port() -> u16 {
-    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
-    taken.local_addr().unwrap().port()
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let first = 20_000 + std::process::id() as usize * 40 % 12_000;
+    loop {
+        let port = (first + NEXT.fetch_add(1, Ordering::Relaxed)) as u16;
+        // Not by listening: a program that is started just then would keep that
+        // socket open for a moment.
+        if TcpStream::connect(("127.0.0.1", port)).is_err() {
+            return port;
+        }
+    }
 }
 
 fn health(port: u16) -> Option<Value> {
@@ -437,4 +446,21 @@ fn another_version_is_started_again_if_it_is_ours_and_named_if_not() {
     assert_eq!(own.adopt().unwrap().pid, pid);
     assert!(own.version_note().is_none());
     own.stop("test").unwrap();
+}
+
+#[test]
+fn a_server_is_there_from_the_moment_it_is_started() {
+    // On Linux its command line is empty at first, which must not count as gone.
+    let (folder, port) = (Folder::new(), free_port());
+    let server = Supervisor::new(folder.spec(port));
+    std::thread::scope(|scope| {
+        let starting = scope.spawn(|| server.start());
+        let until = Instant::now() + Duration::from_secs(10);
+        while server.pid().is_none() && Instant::now() < until {}
+        while !starting.is_finished() {
+            assert!(server.pid().is_some());
+        }
+        starting.join().unwrap().unwrap();
+    });
+    server.stop("test").unwrap();
 }

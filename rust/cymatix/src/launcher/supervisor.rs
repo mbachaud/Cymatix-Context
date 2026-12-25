@@ -161,6 +161,11 @@ impl Supervisor {
             }
         }
         let tracked = inner.state.tracked()?;
+        // Nobody else can have the number of a child that still runs. Its
+        // command line is empty for a moment after it was started.
+        if inner.child.as_ref().map(Child::id) == Some(tracked.pid) {
+            return Some(tracked.pid);
+        }
         let is_it = command_line(tracked.pid).is_some_and(|line| self.is_ours(&line));
         if !is_it {
             log::info!("the server with pid {} is gone", tracked.pid);
