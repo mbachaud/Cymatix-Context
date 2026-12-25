@@ -1,0 +1,140 @@
+name: rust-release
+
+# Builds cymatix-rs for all five systems and keeps the archives as artifacts.
+# It publishes nothing. A manual run, and one for each change to what is here.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/rust-release.yml"
+      - "scripts/rust_release.py"
+
+permissions:
+  contents: read
+
+env:
+  # The public half of the release key. Without it the programs cannot update.
+  CYMATIX_RELEASE_KEY: ${{ vars.CYMATIX_RELEASE_PUBLIC_KEY }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { system: macos-arm64, os: macos-15, target: aarch64-apple-darwin }
+          - { system: macos-x64, os: macos-15, target: x86_64-apple-darwin }
+          - { system: linux-x64, os: ubuntu-latest, image: quay.io/pypa/manylinux_2_28_x86_64 }
+          - { system: linux-arm64, os: ubuntu-24.04-arm, image: quay.io/pypa/manylinux_2_28_aarch64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)" >> "$GITHUB_ENV"
+
+      - name: Build
+        if: ${{ !matrix.image }}
+        working-directory: rust
+        env:
+          # Without this Windows needs a runtime that not every computer has.
+          RUSTFLAGS: ${{ matrix.system == 'windows-x64' && '-C target-feature=+crt-static' || '' }}
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --locked --release -p cymatix --target ${{ matrix.target }}
+          echo "PROGRAM=rust/target/${{ matrix.target }}/release/cymatix-rs${{ matrix.system == 'windows-x64' && '.exe' || '' }}" >> "$GITHUB_ENV"
+
+      # With an old C library, so that it runs on systems of the last years.
+      - name: Build for Linux
+        if: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src/rust -e CYMATIX_RELEASE_KEY ${{ matrix.image }} sh -ec '
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+            git config --global --add safe.directory /src
+            . "$HOME/.cargo/env"
+            cargo build --locked --release -p cymatix'
+          sudo chown -R "$USER" rust/target
+          echo "PROGRAM=rust/target/release/cymatix-rs" >> "$GITHUB_ENV"
+
+      - name: It runs
+        run: |
+          "$PROGRAM" --version
+          ls -l "$PROGRAM"
+
+      - name: It runs on older systems
+        if: ${{ matrix.image }}
+        run: |
+          for image in debian:12-slim ubuntu:22.04; do
+            docker run --rm -v "$PWD/rust/target/release/cymatix-rs:/cymatix-rs:ro" -v "$PWD/README.md:/docs/README.md:ro" "$image" sh -ec '
+              /cymatix-rs --version
+              cd /tmp
+              /cymatix-rs ingest /docs/README.md
+              /cymatix-rs query "What is Cymatix?" | head -5'
+          done
+
+      - name: Pack
+        run: |
+          python3 scripts/rust_release.py archive "$PROGRAM" --version "$VERSION" --system ${{ matrix.system }} --out out
+          python3 scripts/rust_release.py wheel "$PROGRAM" --version "$VERSION" --system ${{ matrix.system }} --out out/wheels
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cymatix-rs-${{ matrix.system }}
+          path: out
+          if-no-files-found: error
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: List them
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          python3 scripts/rust_release.py manifest out --version "$version"
+          cat out/manifest.json
+          test "$(grep -c '"file"' out/manifest.json)" = 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cymatix-rs-manifest
+          path: out/manifest.json
+
+  # Apart from all that builds, and only from where releases are made. The key
+  # belongs into the environment `release`, which only lets these branches and
+  # tags in and asks a person first; not into the secrets of the repository.
+  sign:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))
+    needs: manifest
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      # A package of the system, and before the key is there.
+      - name: What signing needs
+        run: sudo apt-get install -y python3-cryptography
+      - name: Sign the list
+        env:
+          CYMATIX_RELEASE_SIGNING_KEY: ${{ secrets.CYMATIX_RELEASE_SIGNING_KEY }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          /usr/bin/python3 scripts/rust_release.py manifest out --version "$version"
+          test -s out/manifest.sig
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cymatix-rs-signed-manifest
+          path: out/manifest.*

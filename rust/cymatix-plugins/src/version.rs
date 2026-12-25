@@ -23,7 +23,7 @@ fn numbers(version: &str) -> Option<Vec<u64>> {
 }
 
 /// Which of the two is newer; `None` if one is no version.
-pub(crate) fn order(a: &str, b: &str) -> Option<Ordering> {
+pub fn order(a: &str, b: &str) -> Option<Ordering> {
     Some(numbers(a)?.cmp(&numbers(b)?))
 }
 

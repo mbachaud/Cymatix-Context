@@ -1,0 +1,147 @@
+"""Makes the files of a release of the Rust version (``cymatix-rs``).
+
+    rust_release.py archive PROGRAM --version V --system linux-x64 --out DIR
+    rust_release.py wheel   PROGRAM --version V --system linux-x64 --out DIR
+    rust_release.py manifest DIR --version V
+    rust_release.py keypair
+
+``manifest`` lists the archives in DIR with their hashes. With the private key
+in ``CYMATIX_RELEASE_SIGNING_KEY`` (64 hex digits) it is signed. ``keypair``
+prints a throwaway pair for tests, never one for a real release.
+
+``cymatix-rs update`` and the install scripts read what this writes
+(rust/cymatix/src/lifecycle/release.rs, scripts/install.*).
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SYSTEMS = ("windows-x64", "macos-arm64", "macos-x64", "linux-x64", "linux-arm64")
+#: What pip calls them. Linux is built against glibc 2.28.
+WHEEL_TAGS = {"windows-x64": "win_amd64", "macos-arm64": "macosx_11_0_arm64", "macos-x64": "macosx_10_12_x86_64",
+              "linux-x64": "manylinux_2_28_x86_64", "linux-arm64": "manylinux_2_28_aarch64"}
+KEY = "CYMATIX_RELEASE_SIGNING_KEY"
+
+
+def _program_name(system: str) -> str:
+    return "cymatix-rs.exe" if system.startswith("windows") else "cymatix-rs"
+
+
+def archive(program: Path, version: str, system: str, out: Path) -> Path:
+    folder = f"cymatix-{version}-{system}"
+    files = [(_program_name(system), program.read_bytes(), 0o755), ("LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644)]
+    out.mkdir(parents=True, exist_ok=True)
+    if system.startswith("windows"):
+        path = out / f"{folder}.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zipped:
+            for name, data, _ in files:
+                zipped.writestr(f"{folder}/{name}", data)
+        return path
+    path = out / f"{folder}.tar.gz"
+    with open(path, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as packed, \
+            tarfile.open(fileobj=packed, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for name, data, mode in files:
+            info = tarfile.TarInfo(f"{folder}/{name}")
+            info.size, info.mode = len(data), mode
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+def manifest(folder: Path, version: str) -> Path:
+    lines = []
+    for system in SYSTEMS:
+        for end in (".zip", ".tar.gz"):
+            path = folder / f"cymatix-{version}-{system}{end}"
+            if path.exists():
+                data = path.read_bytes()
+                about = {"file": path.name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+                lines.append(f"    {json.dumps(system)}: {json.dumps(about)}")
+    if not lines:
+        raise SystemExit(f"{folder} has no archive of {version}")
+    # One archive a line: install.sh has nothing to read JSON with.
+    text = '{\n  "format": 1,\n  "version": ' + json.dumps(version) + ',\n  "archives": {\n' + ",\n".join(lines) + "\n  }\n}\n"
+    path = folder / "manifest.json"
+    path.write_bytes(text.encode())
+    signature = folder / "manifest.sig"
+    signature.unlink(missing_ok=True)
+    key = os.environ.get(KEY, "").strip()
+    if key:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        signature.write_bytes(Ed25519PrivateKey.from_private_bytes(bytes.fromhex(key)).sign(text.encode()))
+    else:
+        print(f"NOT SIGNED: {KEY} is not set, so no program will update to this", file=sys.stderr)
+    return path
+
+
+def wheel(program: Path, version: str, system: str, out: Path) -> Path:
+    """A wheel that holds only the program."""
+    name, tag = "cymatix_context", f"py3-none-{WHEEL_TAGS[system]}"
+    about = f"{name}-{version}.dist-info"
+    files = [
+        (f"{name}-{version}.data/scripts/{_program_name(system)}", program.read_bytes(), 0o755),
+        (f"{about}/METADATA", f"Metadata-Version: 2.1\nName: cymatix-context\nVersion: {version}\n"
+                              "Summary: Knowledge-store-based context compression for local LLMs\nLicense: Apache-2.0\n".encode(), 0o644),
+        (f"{about}/WHEEL", f"Wheel-Version: 1.0\nGenerator: rust_release.py\nRoot-Is-Purelib: false\nTag: {tag}\n".encode(), 0o644),
+        (f"{about}/licenses/LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644),
+    ]
+    record = [f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}" for path, data, _ in files]
+    files.append((f"{about}/RECORD", ("\n".join([*record, f"{about}/RECORD,,"]) + "\n").encode(), 0o644))
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"{name}-{version}-{tag}.whl"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zipped:
+        for file, data, mode in files:
+            info = zipfile.ZipInfo(file, (1980, 1, 1, 0, 0, 0))
+            info.external_attr, info.compress_type, info.create_system = (0o100000 | mode) << 16, zipfile.ZIP_DEFLATED, 3
+            zipped.writestr(info, data)
+    return path
+
+
+def keypair() -> tuple[str, str]:
+    from cryptography.hazmat.primitives import serialization as s
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    private = key.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption()).hex()
+    return private, key.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw).hex()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("archive", "wheel"):
+        one = commands.add_parser(name)
+        one.add_argument("program", type=Path)
+        one.add_argument("--system", required=True, choices=SYSTEMS)
+        one.add_argument("--out", required=True, type=Path)
+        one.add_argument("--version", required=True)
+    one = commands.add_parser("manifest")
+    one.add_argument("folder", type=Path)
+    one.add_argument("--version", required=True)
+    commands.add_parser("keypair")
+    asked = parser.parse_args()
+    if asked.command == "keypair":
+        print("private {}\npublic {}".format(*keypair()))
+        return 0
+    if not re.fullmatch(r"\d[0-9A-Za-z.+-]*", asked.version):
+        parser.error(f"{asked.version} is no version")
+    if asked.command == "manifest":
+        print(manifest(asked.folder, asked.version))
+    else:
+        make = archive if asked.command == "archive" else wheel
+        print(make(asked.program, asked.version, asked.system, asked.out))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

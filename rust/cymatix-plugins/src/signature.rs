@@ -53,6 +53,17 @@ pub fn is_link(about: &Metadata) -> bool {
     about.file_type().is_symlink()
 }
 
+/// Whether this is the signature of this text under one of these keys.
+pub fn is_signed(text: &[u8], signature: &[u8], keys: &[Key]) -> bool {
+    let Ok(signature) = Signature::from_slice(signature) else {
+        return false;
+    };
+    keys.iter().any(|key| {
+        let key = VerifyingKey::from_bytes(&key.0);
+        key.is_ok_and(|key| key.verify_strict(text, &signature).is_ok())
+    })
+}
+
 /// Checks the signature under one of these keys, and every file.
 pub fn verify(dir: &Path, keys: &[Key]) -> Result<Manifest, Refused> {
     let read = |name: &str| fs::read(dir.join(name));
@@ -62,14 +73,10 @@ pub fn verify(dir: &Path, keys: &[Key]) -> Result<Manifest, Refused> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return refused("unsigned"),
         Err(e) => return refused(format!("cannot read {SIGNATURE}: {e}")),
     };
-    let Ok(signature) = Signature::from_slice(&signature) else {
+    if signature.len() != Signature::BYTE_SIZE {
         return refused("invalid signature (not 64 bytes)");
-    };
-    let is_good = |key: &Key| {
-        let key = VerifyingKey::from_bytes(&key.0);
-        key.is_ok_and(|key| key.verify_strict(&text, &signature).is_ok())
-    };
-    if !keys.iter().any(is_good) {
+    }
+    if !is_signed(&text, &signature, keys) {
         return refused("signature does not verify under any trusted key");
     }
     // Only now is its content of any interest.

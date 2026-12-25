@@ -360,7 +360,7 @@ jobs:
         working-directory: .
         run: |
           python scripts/parity/cli_check.py check --rust "$CYMATIX_RS"
-          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py tests/test_rust_lanes.py tests/test_rust_launcher.py tests/test_rust_report.py -q -p no:cacheprovider
+          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py tests/test_rust_lanes.py tests/test_rust_launcher.py tests/test_rust_report.py tests/test_rust_install_script.py -q -p no:cacheprovider
 
       - name: Same store from the same files
         shell: bash
@@ -369,6 +369,15 @@ jobs:
           python -m pip install -e ".[ast]"
           python scripts/parity/ingest_check.py check --rust "$CYMATIX_RS"
           python -m pytest tests/test_rust_ingest_command.py tests/test_parity_sync.py -q -p no:cacheprovider
+
+      # With programs built for it, so it comes last.
+      - name: Install, serve, update
+        timeout-minutes: 20
+        shell: bash
+        working-directory: .
+        run: |
+          python -m pip install cryptography
+          python scripts/smoke_install.py
 
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch

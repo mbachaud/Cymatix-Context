@@ -4,6 +4,7 @@ pub mod chats;
 pub mod commands;
 mod ingest;
 pub mod launcher;
+pub mod lifecycle;
 pub mod output;
 pub mod roots;
 
@@ -11,7 +12,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use commands::{compare, config, diag, document, packet, plugins, query, report, status, trace};
+use commands::{
+    compare, config, diag, document, packet, plugins, query, report, status, trace, update,
+};
 use cymatix_core::config::Config;
 use cymatix_server::{mcp, Options, Server, ServerError};
 
@@ -72,6 +75,8 @@ enum Command {
     Status(status::Options),
     /// Show the dashboard and look after the servers.
     Launcher(launcher::Options),
+    /// Put a newer version in the place of this one.
+    Update(update::Options),
     /// Write one file to attach to a bug report. Nothing is sent.
     Report(report::Options),
     /// Turn the packet trace on or off, and work with it.
@@ -202,6 +207,7 @@ pub fn main() -> ExitCode {
         Command::Config { action } => return config::run(&action, &env),
         Command::Status(options) => return status::run(&options, &env),
         Command::Launcher(options) => return launcher::run(options, env),
+        Command::Update(options) => return update::run(&options, &env),
         Command::Report(options) => return report::run(&options, &env),
         Command::Compare(options) => return compare::run(&options, &env),
         Command::Trace { action } => {

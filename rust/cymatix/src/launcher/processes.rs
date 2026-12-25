@@ -50,12 +50,14 @@ pub fn find(fits: impl Fn(&[String]) -> bool) -> Vec<(u32, Vec<String>)> {
 }
 
 /// Starts without a window, and apart from this program: closing the one does
-/// not close the other.
+/// not close the other, and who reads what this one says does not wait for the
+/// other to end.
 pub fn detached(command: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        keep_our_output();
         command.creation_flags(CREATE_NO_WINDOW);
     }
     #[cfg(unix)]
@@ -64,6 +66,22 @@ pub fn detached(command: &mut Command) -> &mut Command {
         command.process_group(0);
     }
     command
+}
+
+/// On Windows a new process gets every handle that may be passed on, whatever
+/// its own input and output are, and those we were started with may be. One
+/// that is meant to get ours still does: `Command` makes it a copy.
+#[cfg(windows)]
+fn keep_our_output() {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for one in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both only take numbers. Where there is no such handle, the
+        // second one fails and changes nothing.
+        unsafe { SetHandleInformation(GetStdHandle(one), HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// Ends a process and those it started.
