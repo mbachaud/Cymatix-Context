@@ -80,9 +80,9 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Files:** create `protect.rs`; modify `cymatix-server/src/lib.rs`, `cymatix-core/src/config.rs`; test `cymatix-server/tests/protect.rs`, `tests/test_parity_security.py`
 
-**Interfaces:** Produces `pub struct Principal { subject, org_id, party_id, participant_id, agent_id, roles, scopes, auth_method }`; `pub struct Protections`, with `check(&self, request: &Parts, peer: IpAddr) -> Result<Principal, Response>`; and `action_of(method: &Method, path: &str) -> Action`, with the actions of Python's `classify_route`. Task 9 adds plugins to `Protections`.
+**Interfaces:** Produces `Principal { subject, org }` in the request's extensions, `Protections` and the middleware `guard`. Task 9 adds plugins, what else they say about a caller, and `action_of` (Python's `classify_route`), which only plugins use.
 
-- [ ] **Step 1: Failing tests,** sent to both engines and compared, status and body: each action with no token, a wrong one, the API token, the admin token; `rate_limit_rpm = 3` and a fourth request (429 with `Retry-After`); a foreign `Host`; an allowed and a foreign `Origin`, with preflight; a body one byte over `max_request_bytes`; `X-Forwarded-For` with and without `trust_proxy_headers`.
+- [ ] **Step 1: Failing tests,** sent to both engines and compared, status and body: each kind of route with no token, a wrong one, the admin token (the only one the server knows); `rate_limit_rpm = 3` and a fourth request (429 with `Retry-After`); a foreign `Host`; an allowed and a foreign `Origin`, with preflight; a body one byte over `max_request_bytes`; `X-Forwarded-For` with and without `trust_proxy_headers`.
 - [ ] **Step 2: Run.** Expected: Rust refuses to start, "not supported by this version yet".
 - [ ] **Step 3: Implement** in the order Python applies them. Compare tokens in constant time.
 - [ ] **Step 4:** `--host 0.0.0.0` without sign-in stops the start and names `require_auth`. Until task 9, a plugin that controls access still does too.

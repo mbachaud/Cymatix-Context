@@ -28,6 +28,11 @@
   `cymatix_native` of this release; an index gets the fixed order when it is
   next built. Building it takes a few seconds longer (93,467 documents: 11 s
   instead of 7 s).
+- The Rust server has the protections of the Python server: `require_auth` with
+  the `admin_token`, `rate_limit_rpm`, `trusted_hosts`, `cors_allowed_origins`
+  and `trust_proxy_headers`. It serves other computers only with sign-in.
+- With `require_auth`, whoever holds the `admin_token` finds the documents they
+  ingest. They were filed under this device, and questions looked elsewhere.
 - The Rust server reads what is left of a request before it answers. On Windows
   a client could lose the answer when it sent the body a moment after the head,
   e.g. from `/admin/refresh`. The Python server still has this.

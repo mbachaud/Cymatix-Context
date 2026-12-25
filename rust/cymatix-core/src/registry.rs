@@ -84,7 +84,7 @@ pub fn status(last_heartbeat: f64, now: f64) -> &'static str {
 }
 
 /// `uuid4().hex`
-fn random_id() -> Result<String, StoreError> {
+pub fn random_id() -> Result<String, StoreError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| StoreError::Write(format!("no random id: {e}")))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

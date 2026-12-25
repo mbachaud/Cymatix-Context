@@ -107,29 +107,43 @@ fn a_body_over_the_limit_is_refused() {
 }
 
 #[test]
-fn only_this_computer_is_served() {
+fn other_computers_are_served_only_with_sign_in() {
     let dir = scratch();
-    for host in ["0.0.0.0", "192.168.1.5", "::", "example.com"] {
-        let error = open(&dir, host, "", &[]).err().unwrap();
-        assert!(error.contains("loopback"), "{host}: {error}");
+    let refused = |host: &str, settings: &str| {
+        let opened = open(&dir, host, settings, &[]);
+        opened.err().unwrap_or_default()
+    };
+    let half = [
+        "",
+        "require_auth = true",
+        "admin_token = 's3cret'",
+        "trusted_hosts = ['a.example']",
+    ];
+    for host in ["0.0.0.0", "192.168.1.5", "::"] {
+        for settings in half {
+            let error = refused(host, settings);
+            assert!(error.contains("require_auth"), "{host} {settings}: {error}");
+        }
     }
-    let error = open(&dir, "127.0.0.1", "require_auth = true", &[])
-        .err()
-        .unwrap();
-    assert!(error.contains("server.require_auth"), "{error}");
-    // Protections this version does not have.
-    for (key, setting) in [
-        ("server.rate_limit_rpm", "rate_limit_rpm = 5"),
-        ("server.trusted_hosts", "trusted_hosts = ['a']"),
-        (
-            "server.cors_allowed_origins",
-            "cors_allowed_origins = ['*']",
-        ),
-    ] {
-        let error = open(&dir, "127.0.0.1", setting, &[]).err().unwrap();
-        assert!(error.contains(key), "{error}");
+    let error = refused("example.com", "");
+    assert!(error.contains("example.com"), "{error}");
+    // A wildcard that would match more than it says, or let any page sign in.
+    let any_page = "require_auth = true\nadmin_token = 'x'\ncors_allowed_origins = ['*']";
+    assert!(refused("127.0.0.1", any_page).contains("cors_allowed_origins"));
+    for pattern in ["*example.com", "a.*.example", "*.*"] {
+        let error = refused("127.0.0.1", &format!("trusted_hosts = ['{pattern}']"));
+        assert!(error.contains("trusted_hosts"), "{pattern}: {error}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
+
+    let settings = "require_auth = true\nadmin_token = 's3cret'";
+    let server = open(&dir, "0.0.0.0", settings, &ENV).unwrap();
+    let mut server = running(server, dir);
+    server.address.set_ip([127, 0, 0, 1].into());
+    assert_eq!(server.get("/stats", "Host: cymatix.lan\r\n").status, 401);
+    let signed = "Host: cymatix.lan\r\nAuthorization: Bearer s3cret\r\n";
+    assert_eq!(server.get("/stats", signed).status, 200);
+    let page = format!("{signed}Origin: https://evil.example\r\n");
+    assert_eq!(server.get("/stats", &page).status, 403);
 }
 
 /// Python runs plugins and this server does not, so one that decides who may

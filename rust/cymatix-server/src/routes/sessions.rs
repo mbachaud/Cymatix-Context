@@ -12,7 +12,7 @@ use cymatix_core::signals::{is_true, py_str};
 use serde_json::{json, Value};
 
 use super::params::{Params, RawParams};
-use super::{answer_with, detail, error, json_object, Body, Fields};
+use super::{answer_with, detail, error, json_object, Body, Fields, Who};
 use crate::Shared;
 
 type App = State<Arc<Shared>>;
@@ -153,6 +153,7 @@ pub async fn recent(State(shared): App, Path(handle): Path<String>, params: RawP
 
 pub async fn manifest(
     State(shared): App,
+    who: Who,
     Path(session): Path<String>,
     params: RawParams,
 ) -> Response {
@@ -161,7 +162,10 @@ pub async fn manifest(
         Err(refused) => return *refused,
     };
     answer_with(shared, "listing what a session was sent", move |engine| {
-        Ok((StatusCode::OK, engine.manifest(&session, limit)?))
+        let known_as = who.map_or(session.clone(), |who| who.session(&session));
+        let mut sent = engine.manifest(&known_as, limit)?;
+        sent["session_id"] = session.into();
+        Ok((StatusCode::OK, sent))
     })
     .await
 }

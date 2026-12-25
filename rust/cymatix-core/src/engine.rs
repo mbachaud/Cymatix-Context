@@ -616,7 +616,7 @@ impl Engine {
             if !PROFILES.contains(&profile.as_str()) {
                 return Err(Refusal::with_allowed("Invalid profile", &PROFILES).into());
             }
-            if flag(fields, "clean") {
+            if flag(fields, "clean") && !cleans_its_own(fields) {
                 self.sessions.reset(None);
             }
             let default = self.config.budget.max_fingerprints_per_turn;
@@ -904,8 +904,9 @@ impl Engine {
     /// `"clean": true` forgets what the session was about, or every session
     /// when the request names none. This comes before the request is checked.
     fn clean(&self, fields: &Fields) {
-        if flag(fields, "clean") {
-            self.sessions.reset(session(fields));
+        let session = session(fields);
+        if flag(fields, "clean") && (session.is_some() || !cleans_its_own(fields)) {
+            self.sessions.reset(session);
         }
     }
 
@@ -1307,6 +1308,15 @@ fn task_type(fields: &Fields) -> String {
 /// `_normalize_identity_token`
 fn identity(value: &Value) -> Option<String> {
     party::name(&is_true(value).then(|| py_str(value))?)
+}
+
+/// As `"clean"`: forget the named session, and nothing when none is named.
+pub const OWN_SESSION: &str = "own-session";
+
+fn cleans_its_own(fields: &Fields) -> bool {
+    fields
+        .get("clean")
+        .is_some_and(|value| value == OWN_SESSION)
 }
 
 /// The session a request names. Anything but a text that says something is
