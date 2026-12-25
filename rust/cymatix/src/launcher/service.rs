@@ -33,6 +33,44 @@ Windows uninstall is not automated. Run:
     nssm stop CymatixLauncher
     nssm remove CymatixLauncher confirm";
 
+/// The files that are there, also those of the Python version.
+pub fn files(roots: &Roots) -> Vec<PathBuf> {
+    let paths: &[&str] = match roots.platform {
+        "win32" => &[],
+        "darwin" => &[AGENT_PATH, OLD_AGENT_PATH],
+        _ => &[UNIT_PATH],
+    };
+    let files = paths.iter().map(|path| under(&roots.home, path));
+    files
+        .filter(|path| path.symlink_metadata().is_ok())
+        .collect()
+}
+
+/// The program such a file starts.
+pub fn program_of(file: &Path, roots: &Roots) -> Option<String> {
+    let text = std::fs::read(file).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    if roots.platform == "darwin" {
+        let (_, after) = text.split_once("<key>ProgramArguments</key>")?;
+        let (_, after) = after.split_once("<string>")?;
+        let program = after.split_once("</string>")?.0.trim();
+        let program = program.replace("&lt;", "<").replace("&gt;", ">");
+        return Some(program.replace("&amp;", "&"));
+    }
+    let line = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("ExecStart="))?;
+    let program = match line.strip_prefix('"') {
+        Some(rest) => rest.split('"').next(),
+        None => line.split_whitespace().next(),
+    }?;
+    let home = roots.home.to_string_lossy();
+    // `%%` is a `%`, so it must not be taken for the begin of `%h`.
+    let parts = program.split("%%").map(|part| part.replace("%h", &home));
+    let program = parts.collect::<Vec<_>>().join("%");
+    Some(program.replace("\\\\", "\\"))
+}
+
 /// Where the file goes, and what it holds.
 fn file(roots: &Roots) -> (PathBuf, String) {
     let program = roots.program.to_string_lossy();
@@ -166,6 +204,14 @@ mod tests {
         let (_, unit) = file(&roots("linux"));
         assert!(unit.contains("\nExecStart=\"/opt/a & b/cymatix-rs\" launcher --no-browser\n"));
         let (_, agent) = file(&roots("darwin"));
+        for (platform, text) in [("linux", &unit), ("darwin", &agent)] {
+            let name = format!("cymatix-{platform}-{}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            std::fs::write(&path, text).unwrap();
+            let program = program_of(&path, &roots(platform));
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(program.unwrap(), "/opt/a & b/cymatix-rs");
+        }
         let line = "<string>/opt/a &amp; b/cymatix-rs</string>\n    <string>launcher</string>\n";
         assert!(agent.contains(line));
         assert!(agent.contains("<string>/home/me/Library/Logs/cymatix-launcher.log</string>"));

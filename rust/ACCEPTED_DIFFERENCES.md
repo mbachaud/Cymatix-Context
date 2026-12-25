@@ -49,6 +49,20 @@ The launcher (`cymatix-rs launcher`):
 - `update` is new. It looks for a newer version only when it is asked to. It replaces the program only if the install
   script put it there; for pip, pipx, uv and the desktop app it says what to do. Programs that are built without a
   release key, as all are until there is one, cannot update themselves.
+- `uninstall` lists the same things as Python with the same fate (25 made-up homes), except:
+  - What leads to a Cymatix that is no longer there goes too: entries, a service, a shortcut or a server the Python version
+    left behind. Python keeps those of other environments, there or not.
+  - More counts as another install, whose things stay together with all that both use: a `cymatix` or `cymatix-rs` command
+    on the `PATH`, and a program the install script put in its usual folder.
+  - It knows what only this version has: the data folders of plugins (yours, so kept without `--delete-data`), the logs of
+    `update`, and all three entries in the keyring.
+  - Processes of other accounts are never ended.
+  - It signs out: the account service is asked to end the session before the token is deleted. Python only deletes it.
+  - Settings of chat programs, skills and plugins behind a link that leads out of a project are left alone; so does
+    `mcp remove`. Python follows the link.
+  - If the install script put the program there, it is removed too, last and only when all else went well. Windows deletes no
+    program that runs, so there it prints the command for that, and takes the folder off the `PATH`.
+  - The telemetry programs and the Docker stack in a source folder of the Python version are not looked for.
 - The dashboard has a Support tab with the bug report and the switch of the packet trace. Python has neither.
 - `--tray` and `--native` say that the desktop app has both, and end with exit code 2.
 - The file `install-service` writes starts `cymatix-rs launcher`; on Windows the advice names it.

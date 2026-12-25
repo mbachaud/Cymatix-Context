@@ -140,10 +140,31 @@ pub struct Target {
     pub host: &'static str,
     pub scope: String,
     pub path: PathBuf,
+    /// The project it is in: it must not lead out of it.
+    pub project: Option<PathBuf>,
+}
+
+/// The project that settings, a skill or a plugin of ours is in, by where chat
+/// programs have them there. `None` for what is at its place in the home folder.
+pub fn project_of(path: &Path, home: &Path) -> Option<PathBuf> {
+    let places = |scope: &'static str| {
+        let hosts = all().values();
+        let places = hosts.flat_map(|host| [&host.config, &host.skill, &host.plugin]);
+        places.filter_map(move |places| places.get(scope))
+    };
+    if places("user").any(|place| path == under(home, place)) {
+        return None;
+    }
+    let parts = |place: &String| place.split('/').count();
+    let fits = places("workspace").filter(|place| path.ends_with(under(Path::new(""), place)));
+    // The longest one is the most that can be checked.
+    let depth = fits.map(parts).max().unwrap_or(1);
+    path.ancestors().nth(depth).map(PathBuf::from)
 }
 
 /// Every file a chat program reads, in the home folder and in the project.
 pub fn targets(roots: &Roots) -> Vec<Target> {
+    let project = |scope: &str| (scope == "workspace").then(|| roots.cwd.clone());
     let mut out = Vec::new();
     for (name, host) in all() {
         for scope in ["user", "workspace"] {
@@ -157,6 +178,7 @@ pub fn targets(roots: &Roots) -> Vec<Target> {
                     host: name,
                     scope: scope.into(),
                     path,
+                    project: project(scope),
                 }));
             }
         }
@@ -166,6 +188,7 @@ pub fn targets(roots: &Roots) -> Vec<Target> {
             host: name,
             scope: scope.clone(),
             path: under(base(roots, scope), place).join("mcp_config.json"),
+            project: project(scope),
         }));
     }
     out

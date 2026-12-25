@@ -19,6 +19,12 @@
   version back if one does not come up. `scripts/install.sh` and
   `scripts/install.ps1` install the program for one user, without admin rights.
   Neither is of use before the first release of the Rust version.
+- **`cymatix-rs uninstall` takes Cymatix off a computer,** also what a Python
+  version that is gone left behind: chat entries, the login service, shortcuts
+  and servers that still run. Knowledge stores, traces, vaults, settings and the
+  data of plugins stay unless you say `--delete-data`. If another install is
+  there, its things and what both use stay. `--dry-run` only lists.
+- `cymatix uninstall` recognises a running `cymatix-rs launcher`.
 - **The dashboard of `cymatix-rs launcher` has a Support tab.** It makes a bug
   report to download, safe to share unless you ask for a private one, and turns
   the packet trace on, off or to full. Nothing is sent anywhere.

@@ -18,7 +18,7 @@ use crate::roots::Roots;
 
 /// The text that tells a model how to use Cymatix, and what a plugin says
 /// about itself.
-const SKILL: &str = include_str!("../../../../skills/cymatix-context/SKILL.md");
+pub const SKILL: &str = include_str!("../../../../skills/cymatix-context/SKILL.md");
 const PLUGIN: &str = include_str!("../../../../deploy/antigravity-plugin/plugin.json");
 
 /// What to say, and the exit code.

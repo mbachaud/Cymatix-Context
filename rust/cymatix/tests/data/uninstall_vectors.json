@@ -1,0 +1,1467 @@
+[
+ {
+  "name": "nothing",
+  "listed": {
+   "items": [],
+   "other_install": null
+  }
+ },
+ {
+  "name": "user data stays",
+  "files": {
+   "work/genomes/main/genome.db": "STORE",
+   "work/genomes/main/genome.db-wal": "",
+   "work/genomes/main/genome.db.tagidx": "x",
+   "work/genomes/main/genome.db.tantivy/seg.bin": "x",
+   "work/genomes/main/genome.db.tagidx.old-12-34": "x",
+   "work/genomes/main/metrics.json": "{\"prompt_tokens\": 1, \"completion_tokens\": 2, \"first_seen_at\": 3.0}",
+   "work/genomes/main/traces/packets.jsonl": "x",
+   "work/genomes/main/traces/packets-1.jsonl": "x",
+   "work/genomes/main/traces/.trace_key": "x",
+   "home/.cymatix/vault/note.md": "x",
+   "home/.cymatix/lanes/staging/vault/note.md": "x",
+   "home/.cymatix/bench/runs/r.json": "x",
+   "home/.cymatix/shared/inbox/todo.md": "x",
+   "work/cymatix.toml": ""
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "bench",
+     "action": "keep",
+     "label": "benchmark results ~/.cymatix/bench",
+     "paths": [
+      "ROOT/home/.cymatix/bench"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    },
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "config ROOT/work/cymatix.toml",
+     "paths": [
+      "ROOT/work/cymatix.toml"
+     ],
+     "blocking": false,
+     "reason": "your settings"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "inbox ~/.cymatix/shared/inbox",
+     "paths": [
+      "ROOT/home/.cymatix/shared/inbox"
+     ],
+     "blocking": false,
+     "reason": "holds notes that were never added to a store"
+    },
+    {
+     "kind": "store",
+     "action": "keep",
+     "label": "store ROOT/work/genomes/main/genome.db with its metrics.json",
+     "paths": [
+      "ROOT/work/genomes/main/genome.db",
+      "ROOT/work/genomes/main/genome.db-wal",
+      "ROOT/work/genomes/main/genome.db.tagidx",
+      "ROOT/work/genomes/main/genome.db.tagidx.old-12-34",
+      "ROOT/work/genomes/main/genome.db.tantivy",
+      "ROOT/work/genomes/main/metrics.json"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    },
+    {
+     "kind": "trace",
+     "action": "keep",
+     "label": "packet traces ROOT/work/genomes/main/traces",
+     "paths": [
+      "ROOT/work/genomes/main/traces"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    },
+    {
+     "kind": "vault",
+     "action": "keep",
+     "label": "vault ~/.cymatix/lanes/staging/vault",
+     "paths": [
+      "ROOT/home/.cymatix/lanes/staging/vault"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    },
+    {
+     "kind": "vault",
+     "action": "keep",
+     "label": "vault ~/.cymatix/vault",
+     "paths": [
+      "ROOT/home/.cymatix/vault"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "user data goes when asked",
+  "files": {
+   "work/genomes/main/genome.db": "STORE",
+   "work/genomes/main/genome.db-wal": "",
+   "work/genomes/main/genome.db.tagidx": "x",
+   "work/genomes/main/genome.db.tantivy/seg.bin": "x",
+   "work/genomes/main/genome.db.tagidx.old-12-34": "x",
+   "work/genomes/main/metrics.json": "{\"prompt_tokens\": 1, \"completion_tokens\": 2, \"first_seen_at\": 3.0}",
+   "work/genomes/main/traces/packets.jsonl": "x",
+   "work/genomes/main/traces/packets-1.jsonl": "x",
+   "work/genomes/main/traces/.trace_key": "x",
+   "home/.cymatix/vault/note.md": "x",
+   "home/.cymatix/lanes/staging/vault/note.md": "x",
+   "home/.cymatix/bench/runs/r.json": "x",
+   "home/.cymatix/shared/inbox/todo.md": "x",
+   "work/cymatix.toml": "",
+   "work/genomes/main/notes.txt": "x",
+   "work/genomes/main/other.db": "x",
+   "work/genomes/main/genome.db.bak": "x",
+   "work/genomes/main/traces/mine.txt": "x",
+   "work/genomes/main/traces/packets.txt": "x"
+  },
+  "delete_data": true,
+  "listed": {
+   "items": [
+    {
+     "kind": "bench",
+     "action": "keep",
+     "label": "benchmark results ~/.cymatix/bench",
+     "paths": [
+      "ROOT/home/.cymatix/bench"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    },
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "config ROOT/work/cymatix.toml",
+     "paths": [
+      "ROOT/work/cymatix.toml"
+     ],
+     "blocking": false,
+     "reason": "your settings"
+    },
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "~/.cymatix (launcher, lanes, shared)",
+     "paths": [
+      "ROOT/home/.cymatix/shared/inbox"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "store",
+     "action": "remove",
+     "label": "store ROOT/work/genomes/main/genome.db with its metrics.json",
+     "paths": [
+      "ROOT/work/genomes/main/genome.db",
+      "ROOT/work/genomes/main/genome.db-wal",
+      "ROOT/work/genomes/main/genome.db.tagidx",
+      "ROOT/work/genomes/main/genome.db.tagidx.old-12-34",
+      "ROOT/work/genomes/main/genome.db.tantivy",
+      "ROOT/work/genomes/main/metrics.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "trace",
+     "action": "remove",
+     "label": "packet traces ROOT/work/genomes/main/traces",
+     "paths": [
+      "ROOT/work/genomes/main/traces/.trace_key",
+      "ROOT/work/genomes/main/traces/packets-1.jsonl",
+      "ROOT/work/genomes/main/traces/packets.jsonl"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "vault",
+     "action": "remove",
+     "label": "vault ~/.cymatix/lanes/staging/vault",
+     "paths": [
+      "ROOT/home/.cymatix/lanes/staging/vault"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "vault",
+     "action": "remove",
+     "label": "vault ~/.cymatix/vault",
+     "paths": [
+      "ROOT/home/.cymatix/vault"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "what we know is told from what we do not",
+  "files": {
+   "home/.cymatix/mem_sync_state.json": "x",
+   "home/.cymatix/mcp_targets.json.tmp": "x",
+   "home/.cymatix/shared/outbox/a.json": "x",
+   "home/.cymatix/shared/signals/a.json": "x",
+   "home/.cymatix/lanes/stage/shared/signals/a": "x",
+   "home/.cymatix/launcher/state.json": "x",
+   "home/.cymatix/launcher/cymatix.log": "x",
+   "home/.cymatix/launcher/cymatix-stage.log": "x",
+   "home/.cymatix/launcher/headroom.log": "x",
+   "home/.cymatix/launcher/launcher.log.3": "x",
+   "home/.cymatix/launcher/selected_genome.json": "x",
+   "home/.cymatix/launcher/state_1_2.tmp": "x",
+   "home/.cymatix/launcher/stage-state.json": "{\"cymatix_pid\": null}",
+   "home/.cymatix/shared/handoffs/x.md": "x",
+   "home/.cymatix/lanes/stage/notes.txt": "x",
+   "home/.cymatix/mine.txt": "x",
+   "home/.cymatix/launcher/old/state.json": "x",
+   "home/.cymatix/launcher/start.bat": "x",
+   "home/.cymatix/launcher/notes.log": "x",
+   "home/.cymatix/launcher/deploy.log.1": "x",
+   "home/.cymatix/launcher/launcher.log.x": "x"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "~/.cymatix (launcher, lanes, shared)",
+     "paths": [
+      "ROOT/home/.cymatix/lanes/stage/shared/signals",
+      "ROOT/home/.cymatix/launcher/cymatix-stage.log",
+      "ROOT/home/.cymatix/launcher/cymatix.log",
+      "ROOT/home/.cymatix/launcher/headroom.log",
+      "ROOT/home/.cymatix/launcher/launcher.log.3",
+      "ROOT/home/.cymatix/launcher/selected_genome.json",
+      "ROOT/home/.cymatix/launcher/stage-state.json",
+      "ROOT/home/.cymatix/launcher/state.json",
+      "ROOT/home/.cymatix/launcher/state_1_2.tmp",
+      "ROOT/home/.cymatix/mcp_targets.json.tmp",
+      "ROOT/home/.cymatix/mem_sync_state.json",
+      "ROOT/home/.cymatix/shared/outbox",
+      "ROOT/home/.cymatix/shared/signals"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/lanes/stage/notes.txt",
+     "paths": [
+      "ROOT/home/.cymatix/lanes/stage/notes.txt"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/launcher/deploy.log.1",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/deploy.log.1"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/launcher/launcher.log.x",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/launcher.log.x"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/launcher/notes.log",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/notes.log"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/launcher/old",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/old"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/launcher/start.bat",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/start.bat"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/mine.txt",
+     "paths": [
+      "ROOT/home/.cymatix/mine.txt"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix/shared/handoffs",
+     "paths": [
+      "ROOT/home/.cymatix/shared/handoffs"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "lanes and the chosen store",
+  "config": "[[lanes]]\nname = 'staging'\nport = 11442\ngenome_path = 'genomes/staging/genome.db'\n",
+  "delete_data": true,
+  "files": {
+   "work/genomes/main/genome.db": "STORE",
+   "work/genomes/main/genome.db-wal": "",
+   "work/genomes/main/genome.db.tagidx": "x",
+   "work/genomes/main/genome.db.tantivy/seg.bin": "x",
+   "work/genomes/main/genome.db.tagidx.old-12-34": "x",
+   "work/genomes/main/metrics.json": "{\"prompt_tokens\": 1, \"completion_tokens\": 2, \"first_seen_at\": 3.0}",
+   "work/genomes/main/traces/packets.jsonl": "x",
+   "work/genomes/main/traces/packets-1.jsonl": "x",
+   "work/genomes/main/traces/.trace_key": "x",
+   "home/.cymatix/vault/note.md": "x",
+   "home/.cymatix/lanes/staging/vault/note.md": "x",
+   "home/.cymatix/bench/runs/r.json": "x",
+   "home/.cymatix/shared/inbox/todo.md": "x",
+   "work/cymatix.toml": "",
+   "work/genomes/staging/genome.db": "STORE",
+   "picked/mine.db": "STORE",
+   "home/.cymatix/launcher/selected_genome.json": "{\"genome_path\": \"ROOT/picked/mine.db\"}"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "bench",
+     "action": "keep",
+     "label": "benchmark results ~/.cymatix/bench",
+     "paths": [
+      "ROOT/home/.cymatix/bench"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    },
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "config ROOT/work/cymatix.toml",
+     "paths": [
+      "ROOT/work/cymatix.toml"
+     ],
+     "blocking": false,
+     "reason": "your settings"
+    },
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "~/.cymatix (launcher, lanes, shared)",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/selected_genome.json",
+      "ROOT/home/.cymatix/shared/inbox"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "store",
+     "action": "remove",
+     "label": "store ROOT/picked/mine.db",
+     "paths": [
+      "ROOT/picked/mine.db"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "store",
+     "action": "remove",
+     "label": "store ROOT/work/genomes/main/genome.db with its metrics.json",
+     "paths": [
+      "ROOT/work/genomes/main/genome.db",
+      "ROOT/work/genomes/main/genome.db-wal",
+      "ROOT/work/genomes/main/genome.db.tagidx",
+      "ROOT/work/genomes/main/genome.db.tagidx.old-12-34",
+      "ROOT/work/genomes/main/genome.db.tantivy",
+      "ROOT/work/genomes/main/metrics.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "store",
+     "action": "remove",
+     "label": "store ROOT/work/genomes/staging/genome.db",
+     "paths": [
+      "ROOT/work/genomes/staging/genome.db"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "trace",
+     "action": "remove",
+     "label": "packet traces ROOT/work/genomes/main/traces",
+     "paths": [
+      "ROOT/work/genomes/main/traces/.trace_key",
+      "ROOT/work/genomes/main/traces/packets-1.jsonl",
+      "ROOT/work/genomes/main/traces/packets.jsonl"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "vault",
+     "action": "remove",
+     "label": "vault ~/.cymatix/lanes/staging/vault",
+     "paths": [
+      "ROOT/home/.cymatix/lanes/staging/vault"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "vault",
+     "action": "remove",
+     "label": "vault ~/.cymatix/vault",
+     "paths": [
+      "ROOT/home/.cymatix/vault"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "a path in the settings can name anything",
+  "config": "[genome]\npath = 'ROOT/docs/thesis.docx'\n",
+  "delete_data": true,
+  "files": {
+   "docs/thesis.docx": "text",
+   "docs/traces/packets.jsonl": "x"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "config ROOT/work/cymatix.toml",
+     "paths": [
+      "ROOT/work/cymatix.toml"
+     ],
+     "blocking": false,
+     "reason": "your settings"
+    },
+    {
+     "kind": "store",
+     "action": "keep",
+     "label": "store ROOT/docs/thesis.docx",
+     "paths": [
+      "ROOT/docs/thesis.docx"
+     ],
+     "blocking": false,
+     "reason": "not a Cymatix store"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "a divided store",
+  "config": "[genome]\npath = 'shards/main.genome.db'\n",
+  "delete_data": true,
+  "files": {
+   "work/shards/main.genome.db": "STORE"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "config ROOT/work/cymatix.toml",
+     "paths": [
+      "ROOT/work/cymatix.toml"
+     ],
+     "blocking": false,
+     "reason": "your settings"
+    },
+    {
+     "kind": "store",
+     "action": "keep",
+     "label": "store ROOT/work/shards/main.genome.db",
+     "paths": [
+      "ROOT/work/shards/main.genome.db"
+     ],
+     "blocking": false,
+     "reason": "routes to separate shard files; delete its folder yourself"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "a store in memory",
+  "config": "[genome]\npath = ':memory:'\n",
+  "delete_data": true,
+  "listed": {
+   "items": [
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "config ROOT/work/cymatix.toml",
+     "paths": [
+      "ROOT/work/cymatix.toml"
+     ],
+     "blocking": false,
+     "reason": "your settings"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "traces and a vault elsewhere",
+  "config": "[trace]\npath = 'ROOT/t'\n[vault]\npath = 'ROOT/obsidian'\n[plugins]\ndir = 'ROOT/mine'\n",
+  "delete_data": true,
+  "files": {
+   "work/genomes/main/genome.db": "STORE",
+   "work/genomes/main/traces/packets.jsonl": "x",
+   "t/packets.jsonl": "x",
+   "t/other": "x",
+   "obsidian/n.md": "x",
+   "mine/a/plugin.json": "x"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "config ROOT/work/cymatix.toml",
+     "paths": [
+      "ROOT/work/cymatix.toml"
+     ],
+     "blocking": false,
+     "reason": "your settings"
+    },
+    {
+     "kind": "plugins",
+     "action": "keep",
+     "label": "plugins ROOT/mine",
+     "paths": [
+      "ROOT/mine"
+     ],
+     "blocking": false,
+     "reason": "a folder you chose"
+    },
+    {
+     "kind": "store",
+     "action": "remove",
+     "label": "store ROOT/work/genomes/main/genome.db",
+     "paths": [
+      "ROOT/work/genomes/main/genome.db"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "trace",
+     "action": "remove",
+     "label": "packet traces ROOT/t",
+     "paths": [
+      "ROOT/t/packets.jsonl"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "vault",
+     "action": "keep",
+     "label": "vault ROOT/obsidian",
+     "paths": [
+      "ROOT/obsidian"
+     ],
+     "blocking": false,
+     "reason": "a folder you chose"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "someone else's metrics",
+  "delete_data": true,
+  "files": {
+   "work/genomes/main/genome.db": "STORE",
+   "work/genomes/main/metrics.json": "{\"accuracy\": 0.9}"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "store",
+     "action": "remove",
+     "label": "store ROOT/work/genomes/main/genome.db",
+     "paths": [
+      "ROOT/work/genomes/main/genome.db"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "chat programs",
+  "files": {
+   "home/.cursor/mcp.json": "{\"mcpServers\": {\"cymatix-context\": {\"command\": \"python\", \"args\": [\"-m\", \"cymatix_context.mcp_server\"]}, \"cymatix-context-app\": {\"command\": \"/gone/cymatix-engine\", \"args\": [\"mcp\"]}, \"cymatix-context-mine\": {\"command\": \"node\"}, \"cymatix-context-url\": {\"url\": \"http://127.0.0.1:11441/mcp\"}, \"other\": {\"command\": \"x\"}}}",
+   "home/.kimi/mcp.json": "{ broken",
+   "home/.codex/config.toml": "broken = cymatix-context [",
+   "work/.mcp.json": "{\"mcpServers\": {\"cymatix-context\": {\"command\": \"python\", \"args\": [\"-m\", \"cymatix_context.mcp_server\"]}}}",
+   "home/.cursor/mcp.json.bak-20261224-120000-123456": "{}",
+   "home/.cursor/mcp.json.bak-mine": "{}"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "backup ~/.cursor/mcp.json.bak-20261224-120000-123456",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json.bak-20261224-120000-123456"
+     ],
+     "blocking": false,
+     "reason": "may hold your other settings"
+    },
+    {
+     "kind": "mcp",
+     "action": "remove",
+     "label": "cymatix-context in ROOT/work/.mcp.json",
+     "paths": [
+      "ROOT/work/.mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "remove",
+     "label": "cymatix-context in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "keep",
+     "label": "cymatix-context-app in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": "belongs to the desktop app"
+    },
+    {
+     "kind": "mcp",
+     "action": "keep",
+     "label": "cymatix-context-mine in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": "does not start Cymatix"
+    },
+    {
+     "kind": "mcp",
+     "action": "remove",
+     "label": "cymatix-context-url in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "unchecked",
+     "label": "~/.codex/config.toml",
+     "paths": [
+      "ROOT/home/.codex/config.toml"
+     ],
+     "blocking": true,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "unchecked",
+     "label": "~/.kimi/mcp.json",
+     "paths": [
+      "ROOT/home/.kimi/mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "a plugin of ours in a chat program",
+  "files": {
+   "home/.gemini/config/plugins/cymatix-context/plugin.json": "{\"name\": \"cymatix-context\"}",
+   "home/.gemini/config/plugins/cymatix-context/mcp_config.json": "{\"mcpServers\": {\"cymatix-context\": {\"command\": \"python\", \"args\": [\"-m\", \"cymatix_context.mcp_server\"]}}}",
+   "home/.gemini/config/plugins/cymatix-context/skills/cymatix-context/SKILL.md": "SKILL",
+   "home/.gemini/config/plugins/cymatix-context/plugin.json.bak-20261224-120000-123456": "{}"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "host-plugin",
+     "action": "remove",
+     "label": "chat plugin ~/.gemini/config/plugins/cymatix-context",
+     "paths": [
+      "ROOT/home/.gemini/config/plugins/cymatix-context"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "the same with a file of the user",
+  "files": {
+   "home/.gemini/config/plugins/cymatix-context/plugin.json": "{\"name\": \"cymatix-context\"}",
+   "home/.gemini/config/plugins/cymatix-context/mcp_config.json": "{\"mcpServers\": {\"cymatix-context\": {\"command\": \"python\", \"args\": [\"-m\", \"cymatix_context.mcp_server\"]}}}",
+   "home/.gemini/config/plugins/cymatix-context/skills/cymatix-context/SKILL.md": "SKILL",
+   "home/.gemini/config/plugins/cymatix-context/plugin.json.bak-20261224-120000-123456": "{}",
+   "home/.gemini/config/plugins/cymatix-context/mine.md": "x"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "host-plugin",
+     "action": "keep",
+     "label": "chat plugin ~/.gemini/config/plugins/cymatix-context",
+     "paths": [
+      "ROOT/home/.gemini/config/plugins/cymatix-context"
+     ],
+     "blocking": false,
+     "reason": "holds something we did not write"
+    },
+    {
+     "kind": "mcp",
+     "action": "remove",
+     "label": "cymatix-context in ~/.gemini/config/plugins/cymatix-context/mcp_config.json",
+     "paths": [
+      "ROOT/home/.gemini/config/plugins/cymatix-context/mcp_config.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "skills",
+  "files": {
+   "home/.cline/skills/cymatix-context/SKILL.md": "SKILL",
+   "home/.cursor/skills/cymatix-context/SKILL.md": "my version",
+   "work/.claude/skills/cymatix-context/SKILL.md": "SKILL"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "skill",
+     "action": "remove",
+     "label": "skill ~/.cline/skills/cymatix-context/SKILL.md",
+     "paths": [
+      "ROOT/home/.cline/skills/cymatix-context/SKILL.md"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "skill",
+     "action": "keep",
+     "label": "skill ~/.cursor/skills/cymatix-context/SKILL.md",
+     "paths": [
+      "ROOT/home/.cursor/skills/cymatix-context/SKILL.md"
+     ],
+     "blocking": false,
+     "reason": "changed since it was installed, or from another version"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "skills of a named project",
+  "files": {
+   "home/.cline/skills/cymatix-context/SKILL.md": "SKILL",
+   "home/.cursor/skills/cymatix-context/SKILL.md": "my version",
+   "work/.claude/skills/cymatix-context/SKILL.md": "SKILL"
+  },
+  "projects": [
+   "work"
+  ],
+  "listed": {
+   "items": [
+    {
+     "kind": "skill",
+     "action": "remove",
+     "label": "skill ROOT/work/.claude/skills/cymatix-context/SKILL.md",
+     "paths": [
+      "ROOT/work/.claude/skills/cymatix-context/SKILL.md"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "skill",
+     "action": "remove",
+     "label": "skill ~/.cline/skills/cymatix-context/SKILL.md",
+     "paths": [
+      "ROOT/home/.cline/skills/cymatix-context/SKILL.md"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "skill",
+     "action": "keep",
+     "label": "skill ~/.cursor/skills/cymatix-context/SKILL.md",
+     "paths": [
+      "ROOT/home/.cursor/skills/cymatix-context/SKILL.md"
+     ],
+     "blocking": false,
+     "reason": "changed since it was installed, or from another version"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "shared folders",
+  "files": {
+   "data/cymatix/plugins/pro/plugin.json": "x",
+   "data/cymatix/.cymatix-plugin-staging/x": "x",
+   "data/cymatix/pro/data.db": "x",
+   "data/cymatix-context/observability/loki/x": "x",
+   "data/helix-context/x": "x",
+   "home/.helix/x": "x",
+   "home/.cymatix/launcher/state.json": "{}",
+   "home/.cymatix/vault/n.md": "x"
+  },
+  "tokens": [
+   "account-token"
+  ],
+  "listed": {
+   "items": [
+    {
+     "kind": "account",
+     "action": "remove",
+     "label": "sign-in token in the OS keyring",
+     "paths": [],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "leftover",
+     "action": "manual",
+     "label": "files from before the rename ROOT/data/helix-context",
+     "paths": [
+      "ROOT/data/helix-context"
+     ],
+     "blocking": false,
+     "reason": "delete the folder if you don't need it"
+    },
+    {
+     "kind": "leftover",
+     "action": "manual",
+     "label": "files from before the rename ~/.helix",
+     "paths": [
+      "ROOT/home/.helix"
+     ],
+     "blocking": false,
+     "reason": "delete the folder if you don't need it"
+    },
+    {
+     "kind": "plugins",
+     "action": "remove",
+     "label": "1 plugin",
+     "paths": [
+      "ROOT/data/cymatix/.cymatix-plugin-staging",
+      "ROOT/data/cymatix/plugins"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "plugins",
+     "action": "keep",
+     "label": "plugin data ROOT/data/cymatix/pro",
+     "paths": [
+      "ROOT/data/cymatix/pro"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "~/.cymatix (launcher, lanes, shared)",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/state.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "telemetry",
+     "action": "remove",
+     "label": "telemetry data and logs ROOT/data/cymatix-context/observability",
+     "paths": [
+      "ROOT/data/cymatix-context/observability"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "vault",
+     "action": "keep",
+     "label": "vault ~/.cymatix/vault",
+     "paths": [
+      "ROOT/home/.cymatix/vault"
+     ],
+     "blocking": false,
+     "reason": "your data"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "with the desktop app",
+  "files": {
+   "data/cymatix/plugins/pro/plugin.json": "x",
+   "data/cymatix/.cymatix-plugin-staging/x": "x",
+   "data/cymatix/pro/data.db": "x",
+   "data/cymatix-context/observability/loki/x": "x",
+   "data/helix-context/x": "x",
+   "home/.helix/x": "x",
+   "home/.cymatix/launcher/state.json": "{}",
+   "home/.cymatix/vault/n.md": "x",
+   "apps/Cymatix/resources/engine/cymatix-engine": "x",
+   "home/.cursor/mcp.json": "{\"mcpServers\": {\"cymatix-context\": {\"command\": \"python\", \"args\": [\"-m\", \"cymatix_context.mcp_server\"]}, \"cymatix-context-app\": {\"command\": \"/gone/cymatix-engine\", \"args\": [\"mcp\"]}, \"cymatix-context-mine\": {\"command\": \"node\"}, \"cymatix-context-url\": {\"url\": \"http://127.0.0.1:11441/mcp\"}, \"other\": {\"command\": \"x\"}}}",
+   "home/.kimi/mcp.json": "{ broken",
+   "home/.codex/config.toml": "broken = cymatix-context [",
+   "work/.mcp.json": "{\"mcpServers\": {\"cymatix-context\": {\"command\": \"python\", \"args\": [\"-m\", \"cymatix_context.mcp_server\"]}}}",
+   "home/.cursor/mcp.json.bak-20261224-120000-123456": "{}",
+   "home/.cursor/mcp.json.bak-mine": "{}",
+   "home/.cline/skills/cymatix-context/SKILL.md": "SKILL",
+   "home/.cursor/skills/cymatix-context/SKILL.md": "my version",
+   "work/.claude/skills/cymatix-context/SKILL.md": "SKILL",
+   "home/.gemini/config/plugins/cymatix-context/plugin.json": "{\"name\": \"cymatix-context\"}",
+   "home/.gemini/config/plugins/cymatix-context/mcp_config.json": "{\"mcpServers\": {\"cymatix-context\": {\"command\": \"python\", \"args\": [\"-m\", \"cymatix_context.mcp_server\"]}}}",
+   "home/.gemini/config/plugins/cymatix-context/skills/cymatix-context/SKILL.md": "SKILL",
+   "home/.gemini/config/plugins/cymatix-context/plugin.json.bak-20261224-120000-123456": "{}"
+  },
+  "tokens": [
+   "account-email"
+  ],
+  "listed": {
+   "items": [
+    {
+     "kind": "account",
+     "action": "keep",
+     "label": "sign-in token in the OS keyring",
+     "paths": [],
+     "blocking": false,
+     "reason": "another install uses it"
+    },
+    {
+     "kind": "config",
+     "action": "keep",
+     "label": "backup ~/.cursor/mcp.json.bak-20261224-120000-123456",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json.bak-20261224-120000-123456"
+     ],
+     "blocking": false,
+     "reason": "may hold your other settings"
+    },
+    {
+     "kind": "host-plugin",
+     "action": "remove",
+     "label": "chat plugin ~/.gemini/config/plugins/cymatix-context",
+     "paths": [
+      "ROOT/home/.gemini/config/plugins/cymatix-context"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "leftover",
+     "action": "manual",
+     "label": "files from before the rename ROOT/data/helix-context",
+     "paths": [
+      "ROOT/data/helix-context"
+     ],
+     "blocking": false,
+     "reason": "delete the folder if you don't need it"
+    },
+    {
+     "kind": "leftover",
+     "action": "manual",
+     "label": "files from before the rename ~/.helix",
+     "paths": [
+      "ROOT/home/.helix"
+     ],
+     "blocking": false,
+     "reason": "delete the folder if you don't need it"
+    },
+    {
+     "kind": "mcp",
+     "action": "remove",
+     "label": "cymatix-context in ROOT/work/.mcp.json",
+     "paths": [
+      "ROOT/work/.mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "remove",
+     "label": "cymatix-context in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "keep",
+     "label": "cymatix-context-app in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": "belongs to the desktop app"
+    },
+    {
+     "kind": "mcp",
+     "action": "keep",
+     "label": "cymatix-context-mine in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": "does not start Cymatix"
+    },
+    {
+     "kind": "mcp",
+     "action": "remove",
+     "label": "cymatix-context-url in ~/.cursor/mcp.json",
+     "paths": [
+      "ROOT/home/.cursor/mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "unchecked",
+     "label": "~/.codex/config.toml",
+     "paths": [
+      "ROOT/home/.codex/config.toml"
+     ],
+     "blocking": true,
+     "reason": ""
+    },
+    {
+     "kind": "mcp",
+     "action": "unchecked",
+     "label": "~/.kimi/mcp.json",
+     "paths": [
+      "ROOT/home/.kimi/mcp.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "plugins",
+     "action": "keep",
+     "label": "1 plugin",
+     "paths": [
+      "ROOT/data/cymatix/.cymatix-plugin-staging",
+      "ROOT/data/cymatix/plugins"
+     ],
+     "blocking": false,
+     "reason": "another install uses it"
+    },
+    {
+     "kind": "plugins",
+     "action": "keep",
+     "label": "plugin data ROOT/data/cymatix/pro",
+     "paths": [
+      "ROOT/data/cymatix/pro"
+     ],
+     "blocking": false,
+     "reason": "not recognised"
+    },
+    {
+     "kind": "skill",
+     "action": "keep",
+     "label": "skill ~/.cline/skills/cymatix-context/SKILL.md",
+     "paths": [
+      "ROOT/home/.cline/skills/cymatix-context/SKILL.md"
+     ],
+     "blocking": false,
+     "reason": "another install uses it"
+    },
+    {
+     "kind": "skill",
+     "action": "keep",
+     "label": "skill ~/.cursor/skills/cymatix-context/SKILL.md",
+     "paths": [
+      "ROOT/home/.cursor/skills/cymatix-context/SKILL.md"
+     ],
+     "blocking": false,
+     "reason": "changed since it was installed, or from another version"
+    },
+    {
+     "kind": "state",
+     "action": "keep",
+     "label": "~/.cymatix (launcher, lanes, shared)",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/state.json"
+     ],
+     "blocking": false,
+     "reason": "another install uses it"
+    },
+    {
+     "kind": "telemetry",
+     "action": "keep",
+     "label": "telemetry data and logs ROOT/data/cymatix-context/observability",
+     "paths": [
+      "ROOT/data/cymatix-context/observability"
+     ],
+     "blocking": false,
+     "reason": "another install uses it"
+    },
+    {
+     "kind": "vault",
+     "action": "keep",
+     "label": "vault ~/.cymatix/vault",
+     "paths": [
+      "ROOT/home/.cymatix/vault"
+     ],
+     "blocking": false,
+     "reason": "another install uses it"
+    }
+   ],
+   "other_install": "the desktop app is installed at ROOT/apps/Cymatix"
+  }
+ },
+ {
+  "name": "no keyring",
+  "tokens": null,
+  "listed": {
+   "items": [
+    {
+     "kind": "account",
+     "action": "unchecked",
+     "label": "sign-in token in the OS keyring",
+     "paths": [],
+     "blocking": false,
+     "reason": "the OS keyring could not be opened"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "no keyring, but plugins",
+  "files": {
+   "data/cymatix/plugins/pro/plugin.json": "x"
+  },
+  "tokens": null,
+  "listed": {
+   "items": [
+    {
+     "kind": "account",
+     "action": "unchecked",
+     "label": "sign-in token in the OS keyring",
+     "paths": [],
+     "blocking": true,
+     "reason": "the OS keyring could not be opened"
+    },
+    {
+     "kind": "plugins",
+     "action": "remove",
+     "label": "1 plugin",
+     "paths": [
+      "ROOT/data/cymatix/plugins"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "macos",
+  "platform": "darwin",
+  "files": {
+   "home/Library/Logs/cymatix-launcher.log": "x",
+   "home/Library/Logs/cymatix-launcher.err.log": "x",
+   "home/Library/Logs/other.log": "x",
+   "home/Library/LaunchAgents/io.cymatix.launcher.plist": "x",
+   "home/Library/LaunchAgents/com.swiftwing21.cymatix-launcher.plist": "x",
+   "home/Library/Application Support/Cymatix/x": "x"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "leftover",
+     "action": "keep",
+     "label": "desktop app data ~/Library/Application Support/Cymatix",
+     "paths": [
+      "ROOT/home/Library/Application Support/Cymatix"
+     ],
+     "blocking": false,
+     "reason": "may hold the desktop app's stores"
+    },
+    {
+     "kind": "service",
+     "action": "remove",
+     "label": "login service ~/Library/LaunchAgents/com.swiftwing21.cymatix-launcher.plist",
+     "paths": [
+      "ROOT/home/Library/LaunchAgents/com.swiftwing21.cymatix-launcher.plist"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "service",
+     "action": "remove",
+     "label": "login service ~/Library/LaunchAgents/io.cymatix.launcher.plist",
+     "paths": [
+      "ROOT/home/Library/LaunchAgents/io.cymatix.launcher.plist"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "login service logs ~/Library/Logs",
+     "paths": [
+      "ROOT/home/Library/Logs/cymatix-launcher.err.log",
+      "ROOT/home/Library/Logs/cymatix-launcher.log"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "linux",
+  "files": {
+   "home/Library/Logs/cymatix-launcher.log": "x",
+   "home/.config/Cymatix/x": "x",
+   "home/.config/systemd/user/cymatix-launcher.service": "ExecStart=%h/x/cymatix-launcher --no-browser\n"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "leftover",
+     "action": "keep",
+     "label": "desktop app data ~/.config/Cymatix",
+     "paths": [
+      "ROOT/home/.config/Cymatix"
+     ],
+     "blocking": false,
+     "reason": "may hold the desktop app's stores"
+    },
+    {
+     "kind": "service",
+     "action": "remove",
+     "label": "login service ~/.config/systemd/user/cymatix-launcher.service",
+     "paths": [
+      "ROOT/home/.config/systemd/user/cymatix-launcher.service"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "windows with a service",
+  "platform": "win32",
+  "service": true,
+  "files": {
+   "home/AppData/Roaming/Cymatix/genomes/main/genome.db": "STORE"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "leftover",
+     "action": "keep",
+     "label": "desktop app data ~/AppData/Roaming/Cymatix",
+     "paths": [
+      "ROOT/home/AppData/Roaming/Cymatix"
+     ],
+     "blocking": false,
+     "reason": "may hold the desktop app's stores"
+    },
+    {
+     "kind": "service",
+     "action": "manual",
+     "label": "Windows service, as administrator: nssm stop CymatixLauncher, then nssm remove CymatixLauncher confirm",
+     "paths": [],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "windows does not say",
+  "platform": "win32",
+  "service": null,
+  "listed": {
+   "items": [
+    {
+     "kind": "service",
+     "action": "unchecked",
+     "label": "Windows service CymatixLauncher",
+     "paths": [],
+     "blocking": false,
+     "reason": "Windows did not say whether it exists"
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "the choice of a store elsewhere",
+  "choice": "ops",
+  "delete_data": true,
+  "files": {
+   "ops/deploy.log": "{}",
+   "ops/state.json": "{}",
+   "ops/launcher.log": "{}",
+   "picked.db": "STORE",
+   "ops/selected_genome.json": "{\"genome_path\": \"ROOT/picked.db\"}",
+   "home/.cymatix/launcher/state.json": "{}"
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "saved store selection ROOT/ops/selected_genome.json",
+     "paths": [
+      "ROOT/ops/selected_genome.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "~/.cymatix (launcher, lanes, shared)",
+     "paths": [
+      "ROOT/home/.cymatix/launcher/state.json"
+     ],
+     "blocking": false,
+     "reason": ""
+    },
+    {
+     "kind": "store",
+     "action": "remove",
+     "label": "store ROOT/picked.db",
+     "paths": [
+      "ROOT/picked.db"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ },
+ {
+  "name": "an empty inbox",
+  "files": {
+   "home/.cymatix/shared/inbox/": ""
+  },
+  "listed": {
+   "items": [
+    {
+     "kind": "state",
+     "action": "remove",
+     "label": "~/.cymatix (launcher, lanes, shared)",
+     "paths": [
+      "ROOT/home/.cymatix/shared/inbox"
+     ],
+     "blocking": false,
+     "reason": ""
+    }
+   ],
+   "other_install": null
+  }
+ }
+]

@@ -360,7 +360,7 @@ jobs:
         working-directory: .
         run: |
           python scripts/parity/cli_check.py check --rust "$CYMATIX_RS"
-          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py tests/test_rust_lanes.py tests/test_rust_launcher.py tests/test_rust_report.py tests/test_rust_install_script.py -q -p no:cacheprovider
+          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py tests/test_rust_lanes.py tests/test_rust_launcher.py tests/test_rust_report.py tests/test_rust_install_script.py tests/test_rust_uninstall.py -q -p no:cacheprovider
 
       - name: Same store from the same files
         shell: bash
@@ -378,6 +378,13 @@ jobs:
         run: |
           python -m pip install cryptography
           python scripts/smoke_install.py
+
+      # In a home of its own, but it ends processes and changes the PATH.
+      - name: Uninstall for real
+        timeout-minutes: 20
+        shell: bash
+        working-directory: .
+        run: python scripts/smoke_uninstall.py --rust "$CYMATIX_RS"
 
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch
