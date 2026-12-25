@@ -27,7 +27,7 @@ macro_rules! files {
     };
 }
 
-const TEMPLATES: [(&str, &str); 19] = templates![
+const TEMPLATES: [(&str, &str); 20] = templates![
     "dashboard.html",
     "layout.html",
     "components/agents_panel.html",
@@ -45,14 +45,16 @@ const TEMPLATES: [(&str, &str); 19] = templates![
     "components/parties_panel.html",
     "components/pipeline_panel.html",
     "components/plugins_view.html",
+    "components/support_view.html",
     "components/switchboard_panel.html",
     "components/tools_panel.html",
 ];
 
-const FILES: [(&str, &str, &[u8]); 4] = files![
+const FILES: [(&str, &str, &[u8]); 5] = files![
     "launcher.css": "text/css; charset=utf-8",
     "launcher.js": "text/javascript; charset=utf-8",
     "plugins.js": "text/javascript; charset=utf-8",
+    "support.js": "text/javascript; charset=utf-8",
     "icons/favicon.ico": "image/vnd.microsoft.icon",
 ];
 

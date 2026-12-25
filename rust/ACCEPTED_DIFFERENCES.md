@@ -46,6 +46,7 @@ The launcher (`cymatix-rs launcher`):
 - It is for this computer only: another `--host` is refused, and so is a request that names another host. Python serves
   any address and logs nothing about it.
 - It looks for stores, and starts the servers, in the folder it was started in. Python takes the folder of its source.
+- The dashboard has a Support tab with the bug report and the switch of the packet trace. Python has neither.
 - `--tray` and `--native` say that the desktop app has both, and end with exit code 2.
 - The file `install-service` writes starts `cymatix-rs launcher`; on Windows the advice names it.
 

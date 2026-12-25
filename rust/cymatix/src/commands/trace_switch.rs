@@ -272,34 +272,42 @@ pub fn switch(to: Switch, options: &Options, env: Env<'_>) -> ExitCode {
         println!("The server is on another computer, so it was not told. Name it with --url.");
         return ExitCode::SUCCESS;
     };
-    match tell(&url, &path, config.as_ref()) {
-        Told::Nobody => println!("No server answers; the next one that starts goes by it."),
+    let told = tell(&url, &path, config.as_ref());
+    println!("{}", in_sentence(&told, is_on, level));
+    ExitCode::SUCCESS
+}
+
+/// What became of a running server that should have the trace like this.
+pub fn in_sentence(told: &Told, is_on: bool, level: &str) -> String {
+    match told {
+        Told::Nobody => "No server answers; the next one that starts goes by it.".into(),
         Told::OtherSettings => {
-            println!("The running server has other settings, so it goes on as before.")
+            "The running server has other settings, so it goes on as before.".into()
         }
         Told::NeedsRestart => {
-            println!("The running server is the Python version. Restart it to have it follow.")
+            "The running server is the Python version. Restart it to have it follow.".into()
         }
-        Told::Failed(why) => println!("The running server goes on as before: {why}. Restart it."),
+        Told::Failed(why) => {
+            format!("The running server goes on as before: {why}. Restart it.")
+        }
         Told::Follows {
             recording,
             level: now,
-        } if recording == is_on && (!is_on || now == level) => {
-            println!("The running server follows.")
+        } if *recording == is_on && (!is_on || now == level) => {
+            "The running server follows.".into()
         }
         Told::Follows { recording, .. } => {
-            let does = if recording {
+            let does = if *recording {
                 "still records"
             } else {
                 "still does not record"
             };
-            println!(
+            format!(
                 "The running server {does} otherwise: it was started with --read-only or with a \
                  CYMATIX_TRACE_ variable, which goes before the file. Restart it without."
-            );
+            )
         }
     }
-    ExitCode::SUCCESS
 }
 
 fn warn_of_variables(is_on: bool, level: &str, config: &Config, env: Env<'_>) {
@@ -317,14 +325,10 @@ fn warn_of_variables(is_on: bool, level: &str, config: &Config, env: Env<'_>) {
     );
 }
 
-pub fn status(options: &StatusOptions, env: Env<'_>) -> ExitCode {
-    let (path, _) = settings_file(options.options.config.as_deref(), env);
-    let loaded = Config::load(options.options.config.as_deref(), env);
-    let config = match loaded {
-        Ok((config, _)) => config,
-        Err(e) => return crate::output::refused(&e.to_string(), options.json),
-    };
-    let settings = Settings::new(&config, Path::new(&config.genome.path), env);
+/// What the settings say, what was recorded, and what the server does.
+/// `None` asks none.
+pub fn look(path: &Path, config: &Config, server: Option<&ServerToAsk>, env: Env<'_>) -> Value {
+    let settings = Settings::new(config, Path::new(&config.genome.path), env);
     let files = files_newest_first(&settings.folder);
     let bytes = files.iter().filter_map(|file| std::fs::metadata(file).ok());
     let bytes: u64 = bytes.map(|file| file.len()).sum();
@@ -336,30 +340,47 @@ pub fn status(options: &StatusOptions, env: Env<'_>) -> ExitCode {
         "files": files.len(),
         "bytes": bytes,
     });
-    if !options.options.no_network {
-        shown["server"] = match server_to_ask(options.options.url.as_deref(), env) {
+    if let Some(server) = server {
+        shown["server"] = match server {
             ServerToAsk::Elsewhere => json!({"is_on_another_computer": true}),
-            ServerToAsk::At(url) => match dump(&url, Some(&config)) {
+            ServerToAsk::At(url) => match dump(url, Some(config)) {
                 None => Value::Null,
-                Some(dump) if !uses(&dump, &path) => json!({"has_other_settings": true}),
+                Some(dump) if !uses(&dump, path) => json!({"has_other_settings": true}),
                 Some(dump) if dump["trace"].is_null() => json!({"is_python": true}),
                 Some(dump) => dump["trace"].clone(),
             },
         };
     }
+    shown
+}
+
+pub fn status(options: &StatusOptions, env: Env<'_>) -> ExitCode {
+    let (path, _) = settings_file(options.options.config.as_deref(), env);
+    let loaded = Config::load(options.options.config.as_deref(), env);
+    let config = match loaded {
+        Ok((config, _)) => config,
+        Err(e) => return crate::output::refused(&e.to_string(), options.json),
+    };
+    let asks = !options.options.no_network;
+    let server = asks.then(|| server_to_ask(options.options.url.as_deref(), env));
+    let shown = look(&path, &config, server.as_ref(), env);
     if options.json {
         print_json(&shown);
         return ExitCode::SUCCESS;
     }
     println!(
         "The packet trace is {}",
-        in_words(settings.enabled, settings.level())
+        in_words(
+            shown["recording"] == true,
+            shown["level"].as_str().unwrap_or_default()
+        )
     );
     println!("Settings: {}", path.display());
     println!(
-        "Records:  {} ({} files, {bytes} bytes)",
-        settings.folder.display(),
-        files.len()
+        "Records:  {} ({} files, {} bytes)",
+        shown["folder"].as_str().unwrap_or_default(),
+        shown["files"],
+        shown["bytes"]
     );
     match shown.get("server") {
         None => {}

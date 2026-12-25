@@ -1709,14 +1709,16 @@ body.rail-collapsed .desktop-rail__body {
 
 /* ── Plugins tab ──────────────────────────────────────────────────── */
 
-#plugins-view {
+#plugins-view,
+#support-view {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--gap);
 }
 
 /* .panel spans 6 of the dashboard's 12 columns; this view is one column. */
-#plugins-view > .panel {
+#plugins-view > .panel,
+#support-view > .panel {
   grid-column: 1 / -1;
 }
 
@@ -1725,7 +1727,9 @@ body.rail-collapsed .desktop-rail__body {
    hidden while the Benchmark or Plugins tab shows its own view. */
 #panels[hidden],
 #plugins-view[hidden],
-#plugins-view [hidden] {
+#plugins-view [hidden],
+#support-view[hidden],
+#support-view [hidden] {
   display: none;
 }
 
@@ -1815,6 +1819,47 @@ body.rail-collapsed .desktop-rail__body {
 .plugins-hint,
 .plugins-status {
   font-size: var(--fs-sm);
+}
+
+.support-field {
+  display: block;
+  margin: 10px 0;
+}
+
+.support-field input,
+.support-field textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 640px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.support-check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.support-warning {
+  color: var(--color-warn);
+}
+
+.support-text {
+  max-height: 400px;
+  overflow: auto;
+  font-size: var(--fs-sm);
+}
+
+#support-view [aria-pressed="true"] {
+  border-color: var(--color-accent-strong);
 }
 
 /* ── EnterpriseRAG-Bench Harness tab ──────────────────────────────── */

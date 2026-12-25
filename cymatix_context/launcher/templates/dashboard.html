@@ -31,6 +31,12 @@
       <span class="tab-icon" aria-hidden="true">&amp;</span>
       <span>Plugins</span>
     </button>
+    {% if has_support %}
+    <button type="button" class="tab" data-tab="support">
+      <span class="tab-icon" aria-hidden="true">?</span>
+      <span>Support</span>
+    </button>
+    {% endif %}
   </nav>
 
   <section
@@ -47,6 +53,9 @@
   {% include "components/benchmark_panel.html" %}
   {% endif %}
   {% include "components/plugins_view.html" %}
+  {% if has_support %}
+  {% include "components/support_view.html" %}
+  {% endif %}
 
   {# First-boot db-selection dialog (v0.7.0): shown when the launcher
      found no genome at the active path and skipped autostart. The list

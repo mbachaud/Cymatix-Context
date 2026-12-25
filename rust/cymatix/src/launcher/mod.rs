@@ -14,6 +14,7 @@ pub mod service;
 pub mod state;
 pub mod stores;
 pub mod supervisor;
+pub mod support;
 pub mod web;
 
 use std::io::Write as _;
@@ -270,6 +271,11 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
         lanes: plans.into_iter().map(Extra::new).collect(),
         plugins,
         plugin_page,
+        support: support::Support {
+            roots: roots.clone(),
+            env,
+            busy: std::sync::Mutex::default(),
+        },
         stores,
         ollama: options.ollama_base_url.clone(),
         token,

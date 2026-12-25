@@ -14,6 +14,9 @@
 - `cymatix-rs mcp serve --http` hands each caller's own sign-in on with
   `CYMATIX_MCP_FORWARD_AUTH=1`, and ends with the program that started it with
   `--until-stdin-closes`.
+- **The dashboard of `cymatix-rs launcher` has a Support tab.** It makes a bug
+  report to download, safe to share unless you ask for a private one, and turns
+  the packet trace on, off or to full. Nothing is sent anywhere.
 - **The dashboard of `cymatix-rs launcher` has the Plugins page:** sign in,
   see what there is, install, update, switch off and remove. `cymatix-rs
   plugins list` shows what is in the plugin folder and why something does not

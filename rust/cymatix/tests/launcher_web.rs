@@ -539,6 +539,91 @@ fn the_plugins_page_works_without_a_keyring() {
     assert!(page.contains("data-tab=\"plugins\"") && page.contains("id=\"plugins-view\""));
 }
 
+/// Something of the Support tab.
+fn support(it: &Launcher, what: &str, body: &Value) -> (u16, Value) {
+    let path = format!("/api/support/{what}");
+    let request = it.request("POST", &path).bearer_auth(TOKEN);
+    let request = request.header("X-Cymatix-Action", "1");
+    let reply = request.body(body.to_string()).send().unwrap();
+    let status = reply.status().as_u16();
+    (
+        status,
+        serde_json::from_slice(&reply.bytes().unwrap()).unwrap(),
+    )
+}
+
+#[test]
+fn a_report_can_be_made_in_the_dashboard() {
+    let it = Launcher::start(&[], &[]);
+    it.until("the server", |state| state["cymatix"]["running"] == true);
+    assert_eq!(it.ask("POST", "/api/support/report", json!({})).0, 403);
+    let (status, made) = support(&it, "report", &json!({"packet_id": " "}));
+    assert_eq!((status, &made["private"]), (200, &json!(false)), "{made}");
+    let name = made["file_name"].as_str().unwrap();
+    assert!(name.starts_with("cymatix-report-2") && name.ends_with(".json"));
+    let text = made["text"].as_str().unwrap();
+    let folder = it.folder.file_name().unwrap().to_str().unwrap();
+    assert!(!text.contains(folder), "it has a path");
+    let report: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(report["report"]["private"], false);
+    assert_eq!(report["server"]["asked"], true, "{}", report["server"]);
+    let files = std::fs::read_dir(&it.folder).unwrap().flatten();
+    let mut names = files.map(|file| file.file_name().into_string().unwrap());
+    assert!(names.all(|name| !name.contains("report")), "it writes none");
+
+    // A question must not be left out in silence.
+    let asked = json!({"question": "Where is the zebra?"});
+    assert_eq!(support(&it, "report", &asked).0, 400);
+    let asked = json!({"question": "Where is the zebra?", "private": true});
+    let (status, made) = support(&it, "report", &asked);
+    assert_eq!((status, &made["private"]), (200, &json!(true)), "{made}");
+    assert!(made["file_name"].as_str().unwrap().contains("PRIVATE"));
+    assert!(made["text"].as_str().unwrap().contains("zebra"));
+    let long = json!({"question": "x".repeat(300_000), "private": true});
+    assert_eq!(support(&it, "report", &long).0, 400);
+}
+
+#[test]
+fn the_trace_is_switched_in_the_dashboard() {
+    let it = Launcher::start(&[], &[]);
+    let trace = || it.ask("GET", "/api/support/trace", Value::Null).1;
+    let started = Instant::now();
+    while !trace()["server"].is_object() {
+        assert!(started.elapsed() < Duration::from_secs(20), "{}", trace());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        (&trace()["recording"], &trace()["server"]["recording"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(
+        it.ask("POST", "/api/support/trace", json!({"to": "on"})).0,
+        403
+    );
+    assert_eq!(support(&it, "trace", &json!({"to": "loud"})).0, 400);
+    for (to, recording, level) in [
+        ("on", true, "metadata"),
+        ("full", true, "full"),
+        ("off", false, "full"),
+    ] {
+        let (status, done) = support(&it, "trace", &json!({ "to": to }));
+        assert_eq!(
+            (status, &done["server"]),
+            (200, &json!("The running server follows.")),
+            "{done}"
+        );
+        let now = trace();
+        assert_eq!(
+            (&now["recording"], &now["server"]["recording"]),
+            (&json!(recording), &json!(recording))
+        );
+        assert_eq!(now["level"], level, "{to}");
+    }
+    let page = it.request("GET", "/").bearer_auth(TOKEN).send().unwrap();
+    let page = page.text().unwrap();
+    assert!(page.contains("data-tab=\"support\"") && page.contains("/static/support.js"));
+}
+
 #[test]
 fn a_plugin_ends_with_the_launcher() {
     let folder = with_plugin(&["status"]);

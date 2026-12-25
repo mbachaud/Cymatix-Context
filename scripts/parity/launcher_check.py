@@ -80,7 +80,7 @@ def serve_python(argv: List[str]) -> int:
 
     def templates() -> Any:
         env = real_templates()
-        env.globals.update(lacks_bench=True)
+        env.globals.update(lacks_bench=True, has_support=True)
         return env
 
     def switchboard(self: Any) -> Dict[str, Any]:
@@ -278,7 +278,7 @@ PAGES = [get(path) for path in ("/", "/?embedded=1", "/api/state/panels", "/api/
 READ: List[Step] = [
     *PAGES,
     get("/api/state/panels", {"Sec-Fetch-Mode": "navigate"}),
-    *[get(f"/static/{name}") for name in ("launcher.css", "launcher.js", "plugins.js", "icons/favicon.ico", "nothing.js", "../app.py", "%2e%2e/app.py")],
+    *[get(f"/static/{name}") for name in ("launcher.css", "launcher.js", "plugins.js", "support.js", "icons/favicon.ico", "nothing.js", "../app.py", "%2e%2e/app.py")],
     get("/nothing"), get("/api/control/start"), post("/api/state"),
     # Who may ask.
     *[get(path, NOBODY) for path in ("/", "/api/state", "/static/launcher.js", "/api/plugins", "/nothing")],
