@@ -10,6 +10,7 @@
   reach it under another name while it listens on this computer only.
 - The dashboard says that a newer version is available. The notice was never
   shown.
+- The login file for macOS is valid XML. A comment in it was not allowed.
 - Leaving the launcher stops the servers of all lanes it started, not only the
   main one, and `/api/lanes` names the store that was switched to.
 - **`cymatix-rs ingest` adds files to a store without Python,** with the flags,

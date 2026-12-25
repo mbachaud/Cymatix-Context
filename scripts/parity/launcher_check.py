@@ -198,7 +198,7 @@ class World:
                 status, kind, raw = exc.code, exc.headers.get("Content-Type", ""), exc.read()
         if "json" in kind:
             return status, kind, json.loads(raw)
-        return status, kind, raw.decode("utf-8") if kind.startswith("text/") else raw
+        return status, kind, raw.decode("utf-8") if kind.startswith("text/") or path.endswith(".js") else raw
 
     def real(self, value: Any) -> Any:
         """``PROJECT`` and ``OWN`` in a request as this one's own."""
@@ -323,14 +323,16 @@ WRITE: List[Any] = [
 #: Numbers that depend on the moment or on the computer; only their kind is compared.
 PASSING = {"pid", "uptime_s", "last_restart_at", "at", "last_seen_s_ago", "last_activity_s_ago", "ts", "total_ms", "mtime", "age_s", "fresh_for_s", "observed_at",
            "last_success_at", "last_attempt_at", "seconds", "taken_at", "used_bytes", "free_bytes", "used_human", "free_human", "used_pct", "request_id",
-           "participant_id", "participant_id_short", "checked_at", "duration_s", "last_pass_at", "last_pass", "started_at", "finished_at", "elapsed_s", "refresh_state"}
+           "participant_id", "participant_id_short", "checked_at", "harmonic_links", "duration_s", "last_pass_at", "last_pass", "started_at", "finished_at", "elapsed_s", "refresh_state"}
 #: Left out in this version, or about the version itself.
 DROPPED = {"observability", "bench"}
 PASSING_HTML = (
     (r"\d{4}-\d\d-\d\dT[\d:.]+Z", "TIME"), (r"[\d.]+s ago", "AGO"), (r"[\d.]+ ms", "MS"), (r"(?<=last / )[\d.]+ avg / [\d.]+ p95", "MS"),
     (r"pid \d+", "pid N"), (r"(?<=<dt>PID</dt>\n      <dd>)\d+", "N"), (r'data-(fresh-for|age)-s="[\d.]+"', "AGE"), (r"[\d.]+ [KMGT]?B used · [\d.]+ [KMGT]?B free", "SPACE"),
     (r'aria-valuenow="[\d.]+"', "SPACE"), (r'style="width: [\d.]+%"', "SPACE"), (r"PID \d+", "PID N"), (r"<code>[0-9a-f-]{8,}</code>", "ID"),
-    (r"(agent-id\">|full id )[0-9a-f-]+", "ID"), (r'data-refresh-state="\w+"', ""), (r"<dt>Refresh</dt><dd>\w+</dd>", ""),
+    (r"(agent-id\">|full id )[0-9a-f-]+", "ID"),
+    # Questions add some, and the count is kept for 30 seconds.
+    (r"\d+</strong> harmonic links", "N harmonic links"), (r'data-refresh-state="\w+"', ""), (r"<dt>Refresh</dt><dd>\w+</dd>", ""),
 )
 
 
@@ -386,8 +388,9 @@ def run(world: World) -> List[Tuple[str, Any]]:
             print(f"{world.engine}: {method} {path} took {took:.0f} s", file=sys.stderr)
         shown = plain_html(answer, world) if kind.startswith("text/html") else plain(answer, world)
         name = f"{method} {path} {json.dumps(body) if body is not None else ''} {json.dumps(headers) if headers else ''}".rstrip()
-        # Python asks the system for the type of an icon.
-        out.append((name, {"status": status, "type": kind if "icon" not in kind else "icon", "body": shown}))
+        # Python asks the system for the type of a script and of an icon.
+        kind = "a file" if path.endswith((".js", ".ico")) and status == 200 else kind
+        out.append((name, {"status": status, "type": kind, "body": shown}))
 
     world.fill()
     world.start()
