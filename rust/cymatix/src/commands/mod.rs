@@ -54,7 +54,7 @@ fn with_engine<T>(
 }
 
 /// For servers on this computer: never through a proxy, never led elsewhere.
-fn client(patience: Duration) -> Result<reqwest::blocking::Client, String> {
+pub fn client(patience: Duration) -> Result<reqwest::blocking::Client, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(patience)
         .redirect(reqwest::redirect::Policy::none())

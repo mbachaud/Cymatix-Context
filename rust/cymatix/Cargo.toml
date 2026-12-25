@@ -19,9 +19,13 @@ env_logger = { version = "0.11", default-features = false }
 log = "0.4"
 indexmap = { version = "2", features = ["serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.10"
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 toml_edit = "0.25"
 tokio = { version = "1", default-features = false, features = ["macros", "signal"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }

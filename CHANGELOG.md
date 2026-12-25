@@ -32,6 +32,8 @@
   `/admin/genome`, `/debug/pipeline/recent`, `/admin/reload` and
   `/admin/shutdown`. A reload applies every setting except those it names in
   `restart_required`.
+- The Python launcher goes on with a `cymatix-rs` server it finds on its port,
+  as it does with a Python one.
 - `cymatix-rs mcp install`, `install-skill`, `install-plugin`, `remove` and
   `lanes` connect and disconnect the same chat programs as `cymatix mcp`, and
   leave the same files. `mcp serve` takes `--lane`.
