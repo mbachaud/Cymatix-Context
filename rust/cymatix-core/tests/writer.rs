@@ -96,10 +96,7 @@ fn a_store_without_current_tables_is_refused() {
             "ALTER TABLE genes DROP COLUMN live_truth_score",
             "genes.live_truth_score",
         ),
-        (
-            "DROP TRIGGER trg_sidecar_delta_upd",
-            "trg_sidecar_delta_upd",
-        ),
+        ("DROP TRIGGER trg_tagidx_genes_upd", "trg_tagidx_genes_upd"),
     ];
     for (change, missing) in changes {
         let dir = TempDir::new("writer");
@@ -120,13 +117,17 @@ fn a_store_without_current_tables_is_refused() {
 }
 
 #[test]
-fn a_missing_store_is_not_created() {
+fn a_missing_store_is_created_unless_it_is_only_read() {
     let dir = TempDir::new("writer");
-    let path = dir.path("none.db");
-    let clock = Arc::new(FixedClock(NOW));
-    assert!(Writer::open(&path, &config()).is_err());
-    assert!(Engine::open(&path, config(), Access::ReadWrite, clock, &|_| None).is_err());
+    let path = dir.path("folder/none.db");
+    let open = |access| {
+        let clock = Arc::new(FixedClock(NOW));
+        Engine::open(&path, config(), access, clock, &|_| None).map(drop)
+    };
+    assert!(open(Access::ReadOnly).is_err());
     assert!(!path.exists());
+    open(Access::ReadWrite).unwrap();
+    open(Access::ReadOnly).unwrap();
 }
 
 #[test]

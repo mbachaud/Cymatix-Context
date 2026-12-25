@@ -238,14 +238,14 @@ fn a_web_page_from_elsewhere_cannot_write() {
 }
 
 #[test]
-fn a_missing_config_or_store_is_an_error() {
+fn a_missing_config_is_an_error_and_so_is_a_store_that_is_only_read() {
     let dir = scratch();
     let options = |config: &str, store: &str| Options {
         config: Some(dir.join(config)),
         store: Some(dir.join(store)),
         host: "127.0.0.1".into(),
         port: 0,
-        read_only: false,
+        read_only: true,
     };
     let error = Server::open(&options("no.toml", "no.db"), &|_| None)
         .err()

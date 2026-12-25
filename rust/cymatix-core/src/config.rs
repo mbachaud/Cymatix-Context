@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use toml::{Table, Value};
 
-use crate::pytext;
+use crate::{pytext, schema};
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -598,6 +598,8 @@ pub struct Config {
     pub sqlite_memory: SqliteMemory,
     #[serde(skip)]
     pub sidecars: SidecarSwitches,
+    #[serde(skip)]
+    pub schema: schema::Options,
 }
 
 // -- Rules ------------------------------------------------------------------
@@ -1240,6 +1242,16 @@ impl Config {
                     .push("CYMATIX_SERVER_UPSTREAM_TIMEOUT is not a number; ignoring it".into()),
             }
         }
+        if let Some(text) = env_text(env, "CYMATIX_INIT_DB_LOCK_WAIT_S") {
+            let seconds = pytext::parse_float(&text).map(|s| s.max(0.0));
+            match seconds.and_then(|s| Duration::try_from_secs_f64(s).ok()) {
+                Some(wait) => self.schema.wait = wait,
+                None => {
+                    warnings.push("CYMATIX_INIT_DB_LOCK_WAIT_S is not a number; ignoring it".into())
+                }
+            }
+        }
+        self.schema.lean = env_text(env, "CYMATIX_LEAN_INDEXES").is_some_and(|v| is_on(&v));
         if let Some(url) = env_text(env, "CYMATIX_SERVER_UPSTREAM") {
             server.upstream = url;
         }

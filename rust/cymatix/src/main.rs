@@ -16,7 +16,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Answer questions over HTTP from an existing store.
+    /// Answer questions over HTTP. Creates the store when there is none.
     Serve {
         /// The settings [default: CYMATIX_CONFIG, else ./cymatix.toml]
         #[arg(long, value_name = "FILE")]
