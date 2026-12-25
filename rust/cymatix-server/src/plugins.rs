@@ -4,8 +4,9 @@
 //! Plugins installed as Python packages cannot be seen from here; the launcher
 //! looks for those before it starts this server.
 
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cymatix_core::config::Config;
 use cymatix_plugins::{folder_of, Part};
@@ -27,34 +28,43 @@ const GUARDS: [&str; 6] = [
 /// Refuses to start beside a plugin that controls access. Whether its
 /// signature is good does not matter: somebody meant it to be there.
 pub fn refuse_guards(config: &Config, env: Env<'_>) -> Result<(), ServerError> {
-    let folder = folder_of(config, &env);
-    let config = &config.plugins;
-    let Some(folder) = folder.filter(|_| config.enabled) else {
+    if !config.plugins.enabled {
         return Ok(());
-    };
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()), // the normal case
-        Err(e) => {
-            let folder = folder.display();
-            let problem = format!("cannot tell which plugins there are in {folder}: {e}");
-            return Err(ServerError(problem));
+    }
+    let mut folders: Vec<PathBuf> = folder_of(config, &env).into_iter().collect();
+    let named = config.plugins.dir.as_str();
+    if !named.is_empty() {
+        // Where Python looks. It is the same folder for a full path, and for
+        // settings that lie in the working folder.
+        folders.push(named.into());
+    }
+    let mut guards = BTreeSet::new();
+    let mut is_there = false;
+    for folder in &folders {
+        let entries = match std::fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => {
+                let folder = folder.display();
+                let problem = format!("cannot tell which plugins there are in {folder}: {e}");
+                return Err(ServerError(problem));
+            }
+        };
+        is_there = true;
+        for entry in entries.flatten().filter(|e| e.path().is_dir()) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !config.plugins.disabled.contains(&name) && is_guard(&entry.path()) {
+                guards.insert(name);
+            }
         }
-    };
-    let mut guards = Vec::new();
-    for entry in entries.flatten().filter(|e| e.path().is_dir()) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if config.disabled.contains(&name) {
-            continue;
-        }
-        if is_guard(&entry.path()) {
-            guards.push(name);
-        }
+    }
+    if !is_there && !named.is_empty() {
+        log::warn!("[plugins] dir = {named:?} is not there, so no plugin of it is used");
     }
     if guards.is_empty() {
         return Ok(());
     }
-    guards.sort();
+    let guards: Vec<String> = guards.into_iter().collect();
     Err(ServerError(format!(
         "this version does not ask plugins yet who may do what, and these control access: {}. Use the Python server, or \
          name them in [plugins] disabled",
