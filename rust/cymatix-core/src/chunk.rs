@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use crate::chunk_code::split_by_syntax;
 use crate::pytext::{char_len, char_prefix, is_space, strip};
 
 pub const BLOCK_CHARS: usize = 4000;
@@ -68,11 +69,14 @@ pub fn decode(bytes: &[u8], newlines: Newlines) -> String {
     }
 }
 
-/// `CodonChunker.chunk`
-pub fn split(text: &str, kind: Kind, _path: Option<&str>) -> Vec<Chunk> {
+/// `CodonChunker.chunk`. The path decides which grammar code is read with;
+/// without one, code is cut before lines that begin a definition.
+pub fn split(text: &str, kind: Kind, path: Option<&str>) -> Vec<Chunk> {
     match kind {
         Kind::Text => pack(paragraphs(text), "\n\n"),
-        Kind::Code => pack(definitions(text), ""),
+        Kind::Code => path
+            .and_then(|path| split_by_syntax(text, path))
+            .unwrap_or_else(|| pack(definitions(text), "")),
     }
 }
 

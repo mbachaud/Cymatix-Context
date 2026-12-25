@@ -82,3 +82,52 @@ fn content_types_match_the_command() {
     assert_eq!(Kind::of_request("conversation"), Kind::Text);
     assert_eq!(Kind::of_request("Code"), Kind::Text);
 }
+
+#[test]
+fn each_language_splits_like_python() {
+    let rows = vectors("syntax");
+    assert!(rows.len() > 250);
+    for row in rows {
+        let (path, text) = (row[0].as_str().unwrap(), row[1].as_str().unwrap());
+        let blocks = split(text, Kind::Code, Some(path));
+        assert_eq!(recorded(&blocks), row[2], "{path}: {:?}", start(text));
+    }
+}
+
+#[test]
+fn a_class_too_big_becomes_its_methods() {
+    let method = |n| {
+        format!(
+            "    def m{n}(self):\n        return '{}'\n\n",
+            "x".repeat(1500)
+        )
+    };
+    let class = format!("class Big:\n{}", (0..6).map(method).collect::<String>());
+    let blocks = split(&class, Kind::Code, Some("big.py"));
+    assert!(blocks.len() >= 3 && blocks.iter().all(|b| !b.is_fragment));
+    assert!(blocks[1..].iter().all(|b| b.text.starts_with("def m")));
+}
+
+#[test]
+fn no_cut_inside_a_character() {
+    let code = format!("text = '{}'\n", "\u{fc}".repeat(6000));
+    let blocks = split(&code, Kind::Code, Some("a.py"));
+    assert!(blocks.len() > 2 && blocks.iter().any(|b| b.is_fragment));
+    assert!(blocks.iter().all(|b| !b.text.contains('\u{fffd}')));
+    let whole: String = blocks.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(whole.matches('\u{fc}').count(), 6000);
+}
+
+/// Python stops at its recursion limit and cuts such a file at definitions.
+#[test]
+fn ten_thousand_nested_brackets_do_not_overflow() {
+    let deep = format!(
+        "x = {}1{}\ndef after(): ...\n",
+        "[".repeat(10_000),
+        "]".repeat(10_000)
+    );
+    let blocks = split(&deep, Kind::Code, Some("deep.py"));
+    let size: usize = blocks.iter().map(|b| b.text.len()).sum();
+    assert!(size > 20_000, "{size}");
+    assert!(blocks.iter().all(|b| b.text.len() <= BLOCK_CHARS));
+}

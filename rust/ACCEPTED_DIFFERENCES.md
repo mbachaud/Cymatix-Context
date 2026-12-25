@@ -11,8 +11,9 @@ complete list of exceptions.
 
 | # | What differs | Example | Board questions affected | Why | Approved |
 |---|---|---|---|---|---|
+| 1 | Where ingest cuts code that is nested about a thousand levels deep | `x = [[[…'aaaa…'…]]]` with 1,200 brackets around a 4,200-character string, in a `.py` file: Python reaches its recursion limit and cuts at definitions (2 blocks); Rust cuts along the syntax tree as for any other file | 0; also 0 of 1,217 code files in four repositories | Python's limit depends on how deep it already is when it is called, and only generated files get there | Max, 2026-12-24 |
 
-None. Phases 1 and 2 matched all 7,039 board questions (rows `2026-12-23-rust-query-path` and
+In answers there are none: phases 1 and 2 matched all 7,039 board questions (rows `2026-12-23-rust-query-path` and
 `2026-12-23-rust-daily-use` in
 `docs/benchmarks/BASELINES.md`).
 

@@ -126,12 +126,14 @@ launcher-tray = [
     "pystray>=0.19", "Pillow>=10", "cryptography>=42", "keyring>=24",
     "pywin32>=306; sys_platform == 'win32'",
 ]
+# The grammars decide where code is cut, so they are the releases that
+# rust/cymatix-core/Cargo.toml names.
 ast = [
-    "tree-sitter>=0.23",
-    "tree-sitter-python>=0.23",
-    "tree-sitter-rust>=0.23",
-    "tree-sitter-javascript>=0.23",
-    "tree-sitter-typescript>=0.23",
+    "tree-sitter>=0.25,<0.27",
+    "tree-sitter-python==0.25.0",
+    "tree-sitter-rust==0.24.2",
+    "tree-sitter-javascript==0.25.0",
+    "tree-sitter-typescript==0.23.2",
 ]
 scorerift = ["scorerift"]
 # Packet trace export (#493 phase 5): optional Parquet output and schema
@@ -175,11 +177,11 @@ all = [
     "psutil>=5.9",
     "platformdirs>=4.0",
     "keyring>=24",
-    "tree-sitter>=0.23",
-    "tree-sitter-python>=0.23",
-    "tree-sitter-rust>=0.23",
-    "tree-sitter-javascript>=0.23",
-    "tree-sitter-typescript>=0.23",
+    "tree-sitter>=0.25,<0.27",
+    "tree-sitter-python==0.25.0",
+    "tree-sitter-rust==0.24.2",
+    "tree-sitter-javascript==0.25.0",
+    "tree-sitter-typescript==0.23.2",
     "headroom-ai[proxy,code]>=0.5.21",
 ]
 
