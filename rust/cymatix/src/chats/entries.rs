@@ -52,48 +52,58 @@ pub fn load(path: &Path, format: Format) -> Result<Map<String, Value>, String> {
     if text.is_empty() {
         return Ok(Map::new());
     }
-    if let Some(number) = too_long_number(&text) {
-        return Err(unreadable(format!("this version cannot keep {number}")));
-    }
-    match serde_json::from_str(&text) {
+    match serde_json::from_str(&without_long_numbers(&text)) {
         Ok(Value::Object(settings)) => Ok(settings),
         Ok(_) => Err(format!("{shown} is not a {kind}; not modifying it")),
         Err(e) => Err(unreadable(e.to_string())),
     }
 }
 
-/// A whole number that would be rounded, outside of texts.
-fn too_long_number(json: &str) -> Option<&str> {
-    let (mut in_text, mut is_escaped, mut start) = (false, false, None);
-    for (at, c) in json.char_indices() {
-        if in_text {
-            (in_text, is_escaped) = match c {
-                _ if is_escaped => (true, false),
-                '\\' => (true, true),
-                c => (c != '"', false),
-            };
-            continue;
+/// How a number too long for this program begins while it is a text.
+const LONG: &str = "\"\\u0001number:";
+
+/// Makes texts of whole numbers that would be rounded. [`with_numbers`] makes
+/// them numbers again.
+fn without_long_numbers(json: &str) -> String {
+    let is_part = |c: char| c.is_ascii_digit() || "-+.eE".contains(c);
+    let mut out = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(c) = rest.chars().next() {
+        let end = if c == '"' {
+            // To the end of the text, past what is escaped in it.
+            let mut is_escaped = false;
+            let end = rest[1..].find(|c| {
+                let ends = c == '"' && !is_escaped;
+                is_escaped = c == '\\' && !is_escaped;
+                ends
+            });
+            end.map_or(rest.len(), |at| at + 2)
+        } else if is_part(c) {
+            rest.find(|c| !is_part(c)).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (part, after) = rest.split_at(end);
+        let digits = part.strip_prefix('-').unwrap_or(part);
+        let is_whole = digits.len() > 18 && digits.bytes().all(|b| b.is_ascii_digit());
+        if is_whole && part.parse::<i64>().is_err() && part.parse::<u64>().is_err() {
+            out.extend([LONG, part, "\""]);
+        } else {
+            out.push_str(part);
         }
-        in_text = c == '"';
-        match (c, start) {
-            ('0'..='9' | '-' | '+' | '.' | 'e' | 'E', None) => start = Some(at),
-            ('0'..='9' | '-' | '+' | '.' | 'e' | 'E', Some(_)) => {}
-            (_, Some(from)) => {
-                start = None;
-                let number = &json[from..at];
-                let is_whole = number
-                    .trim_start_matches('-')
-                    .bytes()
-                    .all(|b| b.is_ascii_digit());
-                let fits = number.parse::<i64>().is_ok() || number.parse::<u64>().is_ok();
-                if is_whole && number.len() > 18 && !fits {
-                    return Some(number);
-                }
-            }
-            _ => {}
-        }
+        rest = after;
     }
-    None
+    out
+}
+
+fn with_numbers(json: String) -> String {
+    let mut parts = json.split(LONG);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (number, rest) = part.split_once('"').unwrap_or((part, ""));
+        out.extend([number, rest]);
+    }
+    out
 }
 
 /// The table of servers. `Ok(None)` when there is none yet.
@@ -171,7 +181,7 @@ pub fn edit(
     let (content, preview) = match host.format {
         Format::Json => {
             put(&mut data, &keys, new);
-            let text = |data: Map<String, Value>| SETTINGS.text(&data.into()) + "\n";
+            let text = |data: Map<String, Value>| with_numbers(SETTINGS.text(&data.into())) + "\n";
             (native(&text(data)), text(alone))
         }
         Format::Toml => {
@@ -332,6 +342,36 @@ fn write_new(path: &Path, content: &str, like: Option<&PathBuf>) -> io::Result<(
     #[cfg(not(unix))]
     let _ = like;
     Ok(())
+}
+
+/// Refuses a file of a project that is not in it. A project may be somebody
+/// else's, and a link in it could have any file overwritten.
+pub fn stays_inside(path: &Path, scope: &str, project: &Path) -> Result<(), String> {
+    let (real, root) = (real_path(path), real_path(project));
+    if scope != "workspace" || real.starts_with(&root) {
+        return Ok(());
+    }
+    let (path, real) = (path.display(), real.display().to_string());
+    let real = real.strip_prefix(r"\\?\").unwrap_or(&real);
+    Err(format!(
+        "{path} leads out of the project, to {real}; not writing there"
+    ))
+}
+
+/// Where a path really is, also when the end of it is not there yet.
+fn real_path(path: &Path) -> PathBuf {
+    let path = through_links(path);
+    let whole = std::path::absolute(&path).unwrap_or(path);
+    let there = whole
+        .ancestors()
+        .find_map(|at| Some((at, at.canonicalize().ok()?)));
+    match there {
+        Some((at, real)) => match whole.strip_prefix(at) {
+            Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
+            _ => real,
+        },
+        None => whole,
+    }
 }
 
 /// The file a link leads to; any other path as it is.
@@ -512,7 +552,7 @@ pub fn remove(entry: &Entry) -> Result<(String, Option<PathBuf>), String> {
                 is_ascii: false,
                 ..SETTINGS
             };
-            let text = style.text(&data.into()) + "\n";
+            let text = with_numbers(style.text(&data.into())) + "\n";
             match raw.contains("\r\n") {
                 true => text.replace('\n', "\r\n"),
                 false => text,
@@ -610,14 +650,14 @@ mod tests {
     }
 
     #[test]
-    fn long_numbers_are_noticed_outside_of_texts() {
+    fn long_numbers_come_out_as_they_went_in() {
         let long = "123456789012345678901";
-        assert_eq!(too_long_number(&format!("{{\"a\": {long}}}")), Some(long));
-        for fine in [
-            format!("{{\"{long}\": \"\\\"{long}\", \"b\": 18446744073709551615}}"),
-            "[-9223372036854775808, 1234567890123456789012.5, 1e300]".into(),
-        ] {
-            assert_eq!(too_long_number(&fine), None, "{fine}");
-        }
+        let text = format!(
+            "{{\"{long}\": \"\\\"{long}\\\\\", \"b\": [-{long}, 18446744073709551615, {long}], \"c\": 1e300}}"
+        );
+        let held = without_long_numbers(&text);
+        assert_eq!(held.matches(LONG).count(), 2, "{held}");
+        assert!(serde_json::from_str::<Value>(&held).is_ok());
+        assert_eq!(with_numbers(held), text);
     }
 }

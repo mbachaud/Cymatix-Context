@@ -36,7 +36,8 @@
   `lanes` connect and disconnect the same chat programs as `cymatix mcp`, and
   leave the same files. `mcp serve` takes `--lane`.
 - `cymatix mcp install` keeps a linked settings file linked, and who may read
-  it. It replaced the link by a file only its owner could read.
+  it. It replaced the link by a file only its owner could read. A link in a
+  project that leads out of it is refused.
 - `cymatix-rs` has the commands that read: `query`, `packet`,
   `refresh-targets`, `document` (and `gene`), `diag`, `config show`, `status`,
   `trace export` and `compare`, with the flags, output and exit codes of

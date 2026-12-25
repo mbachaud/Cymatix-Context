@@ -530,6 +530,17 @@ def _write_atomic(path: Path, content: str, newline: Optional[str] = None) -> Op
     return backup
 
 
+def _leads_out(path: Path, scope: str, workspace: Path) -> Optional[str]:
+    """Why *path* must not be written, if it must not. A project may be
+    somebody else's, and a link in it could have any file overwritten."""
+    if scope != "workspace":
+        return None
+    real, root = Path(os.path.realpath(path)), Path(os.path.realpath(workspace))
+    if real.is_relative_to(root):
+        return None
+    return f"{path} leads out of the project, to {real}; not writing there"
+
+
 def _record(home: Path, kind: str, host: str, path: Path) -> None:
     """Note what we wrote so ``cymatix uninstall`` can find it. An install
     that worked never fails over this."""
@@ -561,6 +572,10 @@ def _install_skill_for_host(
     except ValueError as exc:
         output.eprint(str(exc))
         return output.EXIT_BAD_ARGS
+    problem = _leads_out(dest, scope, workspace)
+    if problem:
+        output.eprint(problem)
+        return output.EXIT_ERROR
 
     try:
         skill_text = load_canonical_skill_text()
@@ -654,6 +669,12 @@ def _cmd_install_plugin(args: argparse.Namespace) -> int:
     mcp_path = plugin_dir / "mcp_config.json"
     skill_path = plugin_dir / "skills" / "cymatix-context" / "SKILL.md"
 
+    for file in (manifest_path, mcp_path, skill_path):
+        problem = _leads_out(file, scope, Path(args.workspace or os.getcwd()))
+        if problem:
+            output.eprint(problem)
+            return output.EXIT_ERROR
+
     existing_mcp, err = _load_existing(mcp_path, "json")
     if err is not None or existing_mcp is None:
         output.eprint(err or f"could not read {mcp_path}")
@@ -709,17 +730,23 @@ def _cmd_install(args: argparse.Namespace) -> int:
             workspace=Path(args.workspace or os.getcwd()),
             home=Path(args.home) if args.home else Path.home(),
         )
+        written = [path]
         if args.with_skill:
             # Resolve the skill path before the config is written, so a host
             # or scope without one fails with nothing half-installed.
-            skill_target_path(
+            written.append(skill_target_path(
                 args.host, scope,
                 workspace=Path(args.workspace or os.getcwd()),
                 home=Path(args.home) if args.home else Path.home(),
-            )
+            ))
     except ValueError as exc:
         output.eprint(str(exc))
         return output.EXIT_BAD_ARGS
+    for file in written:
+        problem = _leads_out(file, scope, Path(args.workspace or os.getcwd()))
+        if problem:
+            output.eprint(problem)
+            return output.EXIT_ERROR
 
     fmt = _HOST_FORMAT.get(args.host, "json")
     container_key = _CONTAINER_KEY.get(args.host, "mcpServers")

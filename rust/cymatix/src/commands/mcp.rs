@@ -211,9 +211,13 @@ fn install_entry(options: &Install, env: Env<'_>) -> Result<(), Refusal> {
     let roots = place.roots(env)?;
     let scope = place.scope(&hosts::all()[host].default_scope);
     let path = hosts::config_path(host, scope, &roots).map_err(bad)?;
+    let mut written = vec![path.clone()];
     if options.with_skill {
         // Before anything is written, so that nothing is done by half.
-        hosts::skill_path(host, scope, &roots).map_err(bad)?;
+        written.push(hosts::skill_path(host, scope, &roots).map_err(bad)?);
+    }
+    for file in &written {
+        entries::stays_inside(file, scope, &roots.cwd).map_err(failed)?;
     }
     let program = options.server.program();
     let edit = entries::edit(host, &path, &lane.name, &url, &program, &roots).map_err(failed)?;
@@ -264,6 +268,7 @@ pub fn install_skill(options: &InstallSkill, env: Env<'_>) -> ExitCode {
 
 fn write_skill(host: &str, scope: &str, roots: &Roots, dry_run: bool) -> Result<(), Refusal> {
     let path = hosts::skill_path(host, scope, roots).map_err(bad)?;
+    entries::stays_inside(&path, scope, &roots.cwd).map_err(failed)?;
     let shown = path.display();
     if dry_run {
         println!("# would write skill to {shown}");
@@ -299,6 +304,9 @@ fn write_plugin(options: &InstallPlugin, env: Env<'_>) -> Result<(), Refusal> {
     let about = folder.join("plugin.json");
     let config = folder.join("mcp_config.json");
     let skill = folder.join("skills").join(entries::NAME).join("SKILL.md");
+    for file in [&about, &config, &skill] {
+        entries::stays_inside(file, scope, &roots.cwd).map_err(failed)?;
+    }
     let program = options.server.program();
     let edit = entries::edit(host, &config, &lane.name, &url, &program, &roots).map_err(failed)?;
     let shown = folder.display();

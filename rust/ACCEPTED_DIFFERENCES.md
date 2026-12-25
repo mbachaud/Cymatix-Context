@@ -40,7 +40,6 @@ Chat programs (`cymatix-rs mcp install` and `remove`):
 - An entry starts `cymatix-rs mcp serve` by its full path. One that started the Python version, or a `cymatix-rs`
   elsewhere, starts this one from then on. The output says so when it was the Python version. Python keeps the command that is there.
 - TOML is changed in place, so comments and the order stay. Python writes the file anew.
-- JSON with a whole number of more than 64 bits is left alone, as it would be rounded.
 
 Not there:
 

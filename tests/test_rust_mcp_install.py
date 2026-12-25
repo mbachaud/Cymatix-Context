@@ -304,27 +304,66 @@ def test_an_entry_of_rust_starts_this_program(machines):
 
 
 @needs_rust
-def test_a_number_that_would_change_is_not_rewritten(machines):
-    """Python has numbers of any size, Rust has not: it must not round one."""
-    rust = machines[1]
-    text = '{"id": 123456789012345678901234567890, "fine": "123456789012345678901234567890"}'
-    write([rust], "cursor", "workspace", text)
-    code, _, err = rust.run("install", "--host", "cursor")
-    assert code == 1 and "not modifying it" in err
-    assert rust.config("cursor", "workspace").read_text(encoding="utf-8") == text
+def test_numbers_of_any_size_stay(machines):
+    """Rust has none longer than 64 bits, and must not round one."""
+    long = "123456789012345678901234567890"
+    write(machines, "cursor", "workspace", f'{{"id": {long}, "all": [-{long}, 1], "text": "{long}"}}')
+    for command in (["install", "--host", "cursor", *PROGRAM], ["remove", "--host", "cursor"]):
+        assert same(machines, *command)[0] == 0
+        same_files(machines)
+    assert f"-{long}" in machines[1].config("cursor", "workspace").read_text(encoding="utf-8")
+
+
+def link(at: Path, to: Path) -> None:
+    at.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        at.symlink_to(to, target_is_directory=to.is_dir())
+    except OSError:
+        if not to.is_dir():
+            pytest.skip("this account may not make links")
+        import _winapi  # Windows lets everybody link a folder this way
+        _winapi.CreateJunction(str(to), str(at))
 
 
 @needs_rust
-@pytest.mark.skipif(sys.platform == "win32", reason="links need rights on Windows")
 def test_a_linked_file_stays_linked(machines):
     for machine in machines:
         real = machine.root / "dotfiles.json"
         real.write_text("{}\n", encoding="utf-8")
         real.chmod(0o640)
-        machine.config("claude-code", "user").symlink_to(real)
+        link(machine.config("claude-code", "user"), real)
     assert same(machines, "install", "--host", "claude-code", "--scope", "user", *PROGRAM)[0] == 0
     for machine in machines:
-        path = machine.config("claude-code", "user")
-        assert path.is_symlink()
-        assert "cymatix-context" in (machine.root / "dotfiles.json").read_text(encoding="utf-8")
-        assert (machine.root / "dotfiles.json").stat().st_mode & 0o777 == 0o640
+        real = machine.root / "dotfiles.json"
+        assert machine.config("claude-code", "user").is_symlink()
+        assert "cymatix-context" in real.read_text(encoding="utf-8")
+        if sys.platform != "win32":
+            assert real.stat().st_mode & 0o777 == 0o640
+
+
+@needs_rust
+@pytest.mark.parametrize("command, at", [
+    (["install", "--host", "claude-code"], ".mcp.json"),
+    (["install", "--host", "cursor", "--with-skill"], ".cursor/skills/cymatix-context/SKILL.md"),
+    (["install", "--host", "cursor"], ".cursor"),
+    (["install-skill", "--host", "claude-code"], ".claude/skills/cymatix-context/SKILL.md"),
+    (["install-plugin", "--host", "antigravity", "--scope", "workspace"], ".agents/plugins/cymatix-context/plugin.json"),
+])
+def test_a_link_in_a_project_does_not_lead_out_of_it(machines, command, at):
+    """A project somebody else made could else have any file of the user overwritten."""
+    for machine in machines:
+        outside = machine.home / ("folder" if at == ".cursor" else "precious")
+        outside.mkdir() if at == ".cursor" else outside.write_text("{}\n", encoding="utf-8")
+        link(machine.project / at, outside)
+    before = [machine.files() for machine in machines]
+    for args in (command, [*command, "--dry-run"]):
+        code, _ = same(machines, *args)
+        assert code == 1
+        assert [machine.files() for machine in machines] == before
+    # Inside it may lead anywhere.
+    for machine in machines:
+        (machine.project / at).unlink() if (machine.project / at).is_symlink() else (machine.project / at).rmdir()
+        inside = machine.project / "inside"
+        inside.mkdir() if at == ".cursor" else inside.write_text("{}\n", encoding="utf-8")
+        link(machine.project / at, inside)
+    assert same(machines, *command)[0] == 0
