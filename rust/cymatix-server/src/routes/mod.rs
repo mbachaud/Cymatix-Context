@@ -27,6 +27,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 use tokio::task::JoinError;
 
+use crate::late_body::read_the_rest;
 use crate::{loopback, proxy, Shared};
 
 pub(crate) type Fields = Map<String, Value>;
@@ -81,6 +82,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         })
         .layer(limit)
         .layer(middleware::from_fn(only_this_computer))
+        .layer(middleware::from_fn(read_the_rest))
         .with_state(shared)
 }
 

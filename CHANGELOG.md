@@ -28,6 +28,9 @@
   `cymatix_native` of this release; an index gets the fixed order when it is
   next built. Building it takes a few seconds longer (93,467 documents: 11 s
   instead of 7 s).
+- The Rust server reads what is left of a request before it answers. On Windows
+  a client could lose the answer when it sent the body a moment after the head,
+  e.g. from `/admin/refresh`. The Python server still has this.
 - A hidden document stays hidden when its source file changes. The regular check
   for changed files made the old chunks of a synced file findable again.
 - `cymatix-rs serve` creates the store when there is none, as the Python server

@@ -3,6 +3,7 @@
 //!
 //! There is no sign-in yet, so it only serves this computer.
 
+mod late_body;
 pub mod mcp;
 mod plugins;
 mod proxy;

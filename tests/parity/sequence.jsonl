@@ -115,23 +115,23 @@
 {"at": 9623, "method": "GET", "path": "/sessions/bob/recent"}
 {"at": 9624, "method": "GET", "path": "/sessions?status=all"}
 {"at": 9625, "method": "GET", "path": "/stats"}
-{"at": 9700, "method": "POST", "path": "/admin/refresh", "body": {}}
-{"at": 9701, "method": "POST", "path": "/admin/compact?dry_run=true", "body": {}}
-{"at": 9702, "method": "POST", "path": "/admin/kv-backfill", "body": {}}
-{"at": 9703, "method": "POST", "path": "/admin/compact", "body": {}}
-{"at": 9704, "method": "POST", "path": "/admin/compact?dry_run=0", "body": {}}
-{"at": 9705, "method": "POST", "path": "/admin/kv-backfill", "body": {}}
-{"at": 9706, "method": "POST", "path": "/admin/checkpoint", "body": {}}
-{"at": 9707, "method": "POST", "path": "/admin/checkpoint?mode=full", "body": {}}
-{"at": 9708, "method": "POST", "path": "/admin/checkpoint?mode=TRUNCATE", "body": {}}
-{"at": 9709, "method": "POST", "path": "/admin/checkpoint?mode=nonsense", "body": {}}
+{"at": 9700, "method": "POST", "path": "/admin/refresh", "body": null}
+{"at": 9701, "method": "POST", "path": "/admin/compact?dry_run=true", "body": null}
+{"at": 9702, "method": "POST", "path": "/admin/kv-backfill", "body": null}
+{"at": 9703, "method": "POST", "path": "/admin/compact", "body": null}
+{"at": 9704, "method": "POST", "path": "/admin/compact?dry_run=0", "body": null}
+{"at": 9705, "method": "POST", "path": "/admin/kv-backfill", "body": null}
+{"at": 9706, "method": "POST", "path": "/admin/checkpoint", "body": null}
+{"at": 9707, "method": "POST", "path": "/admin/checkpoint?mode=full", "body": null}
+{"at": 9708, "method": "POST", "path": "/admin/checkpoint?mode=TRUNCATE", "body": null}
+{"at": 9709, "method": "POST", "path": "/admin/checkpoint?mode=nonsense", "body": null}
 {"at": 9710, "method": "POST", "path": "/admin/genes/tombstone", "body": {"source_id": "/notes/crossings.md"}}
 {"at": 9711, "method": "POST", "path": "/admin/genes/tombstone", "body": {"source_id": "/not/there"}}
 {"at": 9712, "method": "POST", "path": "/admin/genes/tombstone", "body": {"source_id": ""}}
 {"at": 9713, "method": "POST", "path": "/admin/swap-db", "body": {"path": ""}}
 {"at": 9714, "method": "POST", "path": "/admin/swap-db", "body": {"path": "/not/there.db"}}
-{"at": 9715, "method": "POST", "path": "/admin/compact?dry_run=perhaps", "body": {}}
+{"at": 9715, "method": "POST", "path": "/admin/compact?dry_run=perhaps", "body": null}
 {"at": 9716, "method": "GET", "path": "/sync/status"}
-{"at": 9717, "method": "POST", "path": "/sync/rescan", "body": {}}
+{"at": 9717, "method": "POST", "path": "/sync/rescan", "body": null}
 {"at": 9718, "method": "POST", "path": "/context/packet", "body": {"query": "zanzibar quokka ferry crossings", "party_id": "party-a"}}
 {"at": 9719, "method": "GET", "path": "/stats"}

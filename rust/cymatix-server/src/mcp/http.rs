@@ -15,6 +15,7 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 
 use super::{is_on, Cymatix};
+use crate::late_body::read_the_rest;
 use crate::routes::about::same_bytes;
 use crate::routes::{error, is_from_a_local_page, names_this_computer};
 use crate::{loopback, Env, ServerError};
@@ -81,7 +82,8 @@ impl Listener {
         let service = StreamableHttpService::new(move || Ok(server.clone()), sessions, config);
         let app = Router::new()
             .route_service("/mcp", service)
-            .layer(middleware::from_fn_with_state(Arc::new(self.token), admit));
+            .layer(middleware::from_fn_with_state(Arc::new(self.token), admit))
+            .layer(middleware::from_fn(read_the_rest));
         let failed = |e| ServerError(format!("the MCP server failed: {e}"));
         let listener = tokio::net::TcpListener::from_std(self.listener).map_err(failed)?;
         let served = axum::serve(listener, app).with_graceful_shutdown(stop);

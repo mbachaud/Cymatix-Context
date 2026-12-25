@@ -135,6 +135,8 @@ def test_plan_layout(machine, monkeypatch, capsys):
     python = str(machine.prefix / "bin" / "python")
     procs = [RawProc(4120, 1, python, (python, "-m", "uvicorn", "cymatix_context._asgi:app", "--port", "11437"))]
     procs += [RawProc(n, 1, python, (python, "-m", "cymatix_context.mcp_server")) for n in (11, 12, 13)]
+    # The command leaves itself out, and Windows may well give it number 4120.
+    monkeypatch.setattr(processes.os, "getpid", lambda: 2)
     monkeypatch.setattr(processes, "iter_processes", lambda: procs)
     assert cmd_uninstall.run(["--dry-run"]) == output.EXIT_OK
     out = capsys.readouterr().out

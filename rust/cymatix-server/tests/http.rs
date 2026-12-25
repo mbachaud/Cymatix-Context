@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::io::{Read, Write};
+
 use cymatix_server::{Options, Server};
 use serde_json::{json, Value};
 
@@ -352,4 +354,32 @@ fn many_questions_at_once_are_all_answered() {
             });
         }
     });
+}
+
+/// A client may send the body a moment after the head. A server that answers
+/// and closes before it has read the body makes the client's system throw the
+/// answer away.
+#[test]
+fn an_answer_is_not_lost_when_the_body_comes_late() {
+    let server = start();
+    let ask = |path: &str, host: &str, length: usize| {
+        let mut stream = std::net::TcpStream::connect(server.address).unwrap();
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+             Content-Length: {length}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let body = format!("{{{}}}", " ".repeat(length - 2));
+        let mut answer = String::new();
+        let sent = stream.write_all(body.as_bytes());
+        // Time for a refusal of the body to arrive.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let read = sent.and_then(|()| stream.read_to_string(&mut answer));
+        read.map_or_else(|e| e.to_string(), |_| answer[9..12].to_string())
+    };
+    assert_eq!(ask("/admin/refresh", "localhost", 2), "200");
+    assert_eq!(ask("/admin/compact?dry_run=1", "localhost", 9_000), "200");
+    assert_eq!(ask("/context", "elsewhere.example", 2), "400");
+    assert_eq!(ask("/nowhere", "localhost", 2), "404");
 }
