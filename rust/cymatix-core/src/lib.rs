@@ -8,6 +8,7 @@ pub mod assemble;
 pub mod boosts;
 pub mod budget;
 pub mod chat;
+pub mod chunk;
 pub mod clock;
 pub mod companions;
 pub mod config;
