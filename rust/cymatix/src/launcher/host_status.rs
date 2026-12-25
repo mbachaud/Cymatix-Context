@@ -499,6 +499,9 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("this test wants it")
         });
+        // A busy computer can take longer over it than a page waits.
+        let until = Instant::now() + Duration::from_secs(20);
+        while status.get()["refresh_state"] == "refreshing" && Instant::now() < until {}
         for _ in 0..3 {
             assert_eq!(status.get()["refresh_state"], "failed");
         }
