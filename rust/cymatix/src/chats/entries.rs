@@ -354,9 +354,7 @@ fn write_new(path: &Path, content: &str, like: Option<&PathBuf>) -> io::Result<(
 /// else's, and a link in it could have any file overwritten.
 pub fn stays_inside(path: &Path, scope: &str, project: &Path) -> Result<(), String> {
     let (real, root) = (real_path(path), real_path(project));
-    // `..` behind a folder that is not there yet leads anywhere once it is.
-    let is_clear = !real.components().any(|part| part == Component::ParentDir);
-    if scope != "workspace" || (is_clear && real.starts_with(&root)) {
+    if scope != "workspace" || real.starts_with(&root) {
         return Ok(());
     }
     let (path, real) = (path.display(), real.display().to_string());
@@ -366,19 +364,45 @@ pub fn stays_inside(path: &Path, scope: &str, project: &Path) -> Result<(), Stri
     ))
 }
 
-/// Where a path really is, also when the end of it is not there yet.
+/// Where a path really is, also when parts of it are not there yet: every
+/// link on the way is followed, whether what it names exists or not.
 fn real_path(path: &Path) -> PathBuf {
-    let path = through_links(path);
-    let whole = std::path::absolute(&path).unwrap_or(path);
-    let there = whole
+    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let parts = |path: &Path| -> Vec<PathBuf> {
+        let parts = path.components().rev();
+        parts.map(|part| PathBuf::from(part.as_os_str())).collect()
+    };
+    let (mut at, mut ahead, mut links) = (PathBuf::new(), parts(&whole), 0);
+    while let Some(part) = ahead.pop() {
+        match part.components().next() {
+            Some(Component::ParentDir) => _ = at.pop(),
+            Some(Component::Normal(_)) => {
+                let next = at.join(&part);
+                match fs::read_link(&next) {
+                    // More than any chain of links that is no circle.
+                    Ok(to) if links < 40 => {
+                        links += 1;
+                        let to = to.to_string_lossy().into_owned();
+                        ahead.extend(parts(Path::new(to.strip_prefix(r"\\?\").unwrap_or(&to))));
+                    }
+                    _ => at = next,
+                }
+            }
+            Some(Component::CurDir) | None => {}
+            // The root of a system or a drive: what a link names is absolute.
+            Some(_) => at.push(&part),
+        }
+    }
+    // Without links left, this only settles how the names are written.
+    let there = at
         .ancestors()
-        .find_map(|at| Some((at, at.canonicalize().ok()?)));
+        .find_map(|there| Some((there, there.canonicalize().ok()?)));
     match there {
-        Some((at, real)) => match whole.strip_prefix(at) {
+        Some((there, real)) => match at.strip_prefix(there) {
             Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
             _ => real,
         },
-        None => whole,
+        None => at,
     }
 }
 

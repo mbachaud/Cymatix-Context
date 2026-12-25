@@ -378,3 +378,24 @@ def test_a_link_through_a_missing_folder_does_not_lead_out_either(machines):
     before = [machine.files() for machine in machines]
     assert same(machines, "install-skill", "--host", "claude-code", only_code=True)[0] == 1
     assert [machine.files() for machine in machines] == before
+
+
+@needs_rust
+@pytest.mark.parametrize("to, code", [("plugin.json/../../../../../home/new", 1), ("../../../../home/new", 1), ("../../../new", 0)])
+def test_a_folder_link_to_nowhere_yet(machines, to, code):
+    """It leads somewhere once the folder is made, maybe by the install itself."""
+    folder = ".agents/plugins/cymatix-context"
+    for machine in machines:
+        (machine.project / folder).mkdir(parents=True)
+        try:
+            (machine.project / folder / "skills").symlink_to(to, target_is_directory=True)
+        except OSError:
+            pytest.skip("this account may not make links")
+        if code == 0:
+            (machine.project / "new").mkdir()
+    before = [machine.files() for machine in machines]
+    assert same(machines, "install-plugin", "--host", "antigravity", "--scope", "workspace", *PROGRAM, only_code=True)[0] == code
+    if code:
+        assert [machine.files() for machine in machines] == before
+    else:
+        same_files(machines)
