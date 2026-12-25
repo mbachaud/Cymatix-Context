@@ -1,6 +1,8 @@
 """Tests for `cymatix config show`."""
 from __future__ import annotations
 
+import pytest
+
 import json
 
 from tests.conftest import run_cli as _run
@@ -57,3 +59,15 @@ def test_config_show_text_mode_uses_json_scalars(monkeypatch, tmp_path):
     assert "= false" in out
     assert "= True" not in out
     assert "= False" not in out
+
+
+@pytest.mark.parametrize("how", [[], ["--text"]])
+def test_config_show_hides_the_admin_token(capsys, monkeypatch, how):
+    """As /admin/config-dump does: this output ends up in issues and chats."""
+    from cymatix_context.cli import cmd_config
+
+    monkeypatch.setenv("CYMATIX_ADMIN_TOKEN", "s3cret-token")
+    assert cmd_config.run(["show", *how]) == 0
+    out = capsys.readouterr().out
+    assert "s3cret-token" not in out
+    assert "<redacted>" in out

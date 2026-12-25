@@ -17,8 +17,8 @@ cymatix-server.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 env_logger = { version = "0.11", default-features = false }
 log = "0.4"
-serde_json.workspace = true
-tokio = { version = "1", default-features = false, features = ["macros", "signal"] }
-
-[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
 rusqlite.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { version = "1", default-features = false, features = ["macros", "signal"] }

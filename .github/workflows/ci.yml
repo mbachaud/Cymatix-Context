@@ -351,6 +351,13 @@ jobs:
           python -m pytest tests/test_mcp_parity.py tests/test_parity_security.py tests/test_parity_dashboard.py tests/test_parity_telemetry.py -q -p no:cacheprovider
           python -c "import sys; from pathlib import Path; import tests.test_mcp_parity as t; sys.exit(t.BINARY is None)"
 
+      - name: Same commands
+        shell: bash
+        working-directory: .
+        run: |
+          python scripts/parity/cli_check.py check --rust "$CYMATIX_RS"
+          python -m pytest tests/test_rust_cli.py -q -p no:cacheprovider
+
       - name: Same store from the same files
         shell: bash
         working-directory: .

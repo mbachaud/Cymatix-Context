@@ -5,6 +5,7 @@
 //! `docs/specs/2026-12-23-rust-phase-1-query-plan.md`.
 
 pub mod assemble;
+pub mod bed;
 pub mod boosts;
 pub mod budget;
 pub mod build_sidecars;
@@ -26,6 +27,7 @@ pub mod health;
 pub mod ingest;
 pub mod inspect;
 pub mod know;
+pub mod lanes;
 pub mod learning;
 pub mod metrics;
 pub mod ownership;
@@ -52,6 +54,7 @@ pub mod tagger;
 pub mod tcm;
 pub mod tiers;
 pub mod trace;
+pub mod trace_export;
 pub mod upkeep;
 pub mod upsert;
 pub mod window;

@@ -13,8 +13,12 @@ from . import output
 
 
 def _config_to_dict(cfg: Any) -> Dict[str, Any]:
-    """Convert a CymatixConfig dataclass to a JSON-serializable dict."""
-    return dataclasses.asdict(cfg)
+    """A CymatixConfig as a JSON-serializable dict, without the admin token
+    (as in ``/admin/config-dump``)."""
+    shown = dataclasses.asdict(cfg)
+    if shown["server"]["admin_token"]:
+        shown["server"]["admin_token"] = "<redacted>"
+    return shown
 
 
 def _build_parser() -> argparse.ArgumentParser:

@@ -1,11 +1,14 @@
 //! The `cymatix-rs` command.
 
+mod commands;
 mod ingest;
+mod output;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use commands::{compare, config, diag, document, packet, query, status, trace};
 use cymatix_server::{mcp, Options, Server, ServerError};
 
 /// The Rust version of Cymatix (in development; use the Python `cymatix`).
@@ -13,7 +16,7 @@ use cymatix_server::{mcp, Options, Server, ServerError};
 #[command(name = "cymatix-rs", version)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -37,6 +40,41 @@ enum Command {
     },
     /// Add a file, or a folder of files, to the store.
     Ingest(ingest::Options),
+    /// Ask the store a question.
+    Query(query::Options),
+    /// Ask for evidence that says how fresh it is.
+    Packet(packet::Options),
+    /// Ask only which sources to read again.
+    RefreshTargets(packet::TargetOptions),
+    /// Look at one document.
+    #[command(alias = "gene")]
+    Document {
+        #[command(subcommand)]
+        action: document::Action,
+    },
+    /// Look at the store itself.
+    Diag {
+        #[command(subcommand)]
+        target: diag::Target,
+    },
+    /// Look at the settings.
+    Config {
+        #[command(subcommand)]
+        action: config::Action,
+    },
+    /// Check the store, the settings and the servers.
+    Status(status::Options),
+    /// Work with packet traces.
+    Trace {
+        #[command(subcommand)]
+        action: Option<trace::Action>,
+    },
+    /// Ask two servers the same questions and write down the differences.
+    Compare(compare::Options),
+    #[command(hide = true, disable_help_flag = true)]
+    Neighbors(Gone),
+    #[command(hide = true, disable_help_flag = true)]
+    Bench(Gone),
     /// Offer Cymatix to chat programs as tools.
     Mcp {
         #[command(subcommand)]
@@ -48,6 +86,13 @@ enum Command {
 enum McpCommand {
     /// Speak the Model Context Protocol over stdin and stdout, or over HTTP.
     Serve(McpServe),
+}
+
+/// Whatever such a command was given.
+#[derive(Args)]
+struct Gone {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    _rest: Vec<String>,
 }
 
 #[derive(Args)]
@@ -78,26 +123,52 @@ enum Profile {
 }
 
 fn main() -> ExitCode {
-    let done = match Cli::parse().command {
+    let Some(command) = Cli::parse().command else {
+        return ask_for_more(&mut Cli::command());
+    };
+    if !matches!(command, Command::Mcp { .. }) {
+        log_from("warn");
+    }
+    let done = match command {
         Command::Serve {
             config,
             store,
             host,
             port,
             read_only,
-        } => {
-            log_from("warn");
-            serve(&Options {
-                config,
-                store,
-                host,
-                port,
-                read_only,
-            })
-        }
+        } => serve(&Options {
+            config,
+            store,
+            host,
+            port,
+            read_only,
+        }),
         Command::Ingest(options) => {
-            log_from("warn");
             return ingest::run(&options, &env);
+        }
+        Command::Query(options) => return query::run(&options, &env),
+        Command::Packet(options) => return packet::run(&options, &env),
+        Command::RefreshTargets(options) => return packet::targets(&options, &env),
+        Command::Document { action } => return document::run(&action, &env),
+        Command::Diag { target } => return diag::run(&target, &env),
+        Command::Config { action } => return config::run(&action, &env),
+        Command::Status(options) => return status::run(&options, &env),
+        Command::Compare(options) => return compare::run(&options, &env),
+        Command::Trace { action } => {
+            return match action {
+                Some(action) => trace::run(&action),
+                None => {
+                    let mut all = Cli::command();
+                    let trace = all.find_subcommand_mut("trace");
+                    ask_for_more(trace.expect("the command that was just read"))
+                }
+            }
+        }
+        Command::Neighbors(_) => {
+            return gone("neighbors", "the search behind it was removed (#593)")
+        }
+        Command::Bench(_) => {
+            return gone("bench", "the page it opened is not part of this version")
         }
         Command::Mcp {
             command: McpCommand::Serve(options),
@@ -110,6 +181,17 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Only the name of a program or of a group of commands was typed.
+fn ask_for_more(command: &mut clap::Command) -> ExitCode {
+    eprintln!("{}", command.render_help());
+    ExitCode::FAILURE
+}
+
+fn gone(command: &str, why: &str) -> ExitCode {
+    eprintln!("cymatix-rs {command} is gone: {why}");
+    output::BAD_ARGUMENTS.into()
 }
 
 /// Logs go to stderr, from this level on unless `RUST_LOG` says otherwise.

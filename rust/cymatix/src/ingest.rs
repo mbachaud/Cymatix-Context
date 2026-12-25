@@ -1,7 +1,7 @@
 //! `cymatix-rs ingest` (`cli/cmd_ingest.py`): the same flags, files, report
 //! and exit codes as the Python command.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -17,6 +17,8 @@ use cymatix_core::upsert::GateRules;
 use cymatix_core::wire;
 use cymatix_core::writer::Writer;
 use serde_json::{json, Map, Value};
+
+use crate::output::{print_json, refused};
 
 const EXTENSIONS: [&str; 10] = [
     ".txt", ".md", ".rst", ".py", ".ts", ".js", ".json", ".toml", ".yml", ".yaml",
@@ -104,14 +106,7 @@ pub struct Options {
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
-    let refused = |error: String| {
-        if options.json {
-            print_json(json!({"ok": false, "error": error}));
-        } else {
-            eprintln!("{error}");
-        }
-        ExitCode::FAILURE
-    };
+    let refused = |error: String| refused(&error, options.json);
     if options.okf {
         return refused(
             "--okf is not built into cymatix-rs yet: use the Python command `cymatix ingest --okf`"
@@ -142,7 +137,7 @@ pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
         Ok(done) => done.print(options.json),
         Err(error) => {
             if options.json {
-                print_json(json!({
+                print_json(&json!({
                     "ok": false,
                     "error": error,
                     "files_processed": 0,
@@ -267,7 +262,7 @@ impl Done {
             if self.is_canonical {
                 report = wire::to_canonical(report.clone()).unwrap_or(report);
             }
-            print_json(report);
+            print_json(&report);
         } else {
             println!("ingested {} file(s)", self.files);
             println!("  gene_ids: {}", self.ids.len());
@@ -293,38 +288,10 @@ impl Done {
     }
 }
 
-/// As `json.dumps(…, indent=2, sort_keys=True)`: sorted names, ASCII only.
-fn print_json(report: Value) {
-    let text = serde_json::to_string_pretty(&sorted(report)).expect("a report has a form");
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_ascii() {
-            out.push(c);
-        } else {
-            for unit in c.encode_utf16(&mut [0; 2]) {
-                out.push_str(&format!("\\u{unit:04x}"));
-            }
-        }
-    }
-    println!("{out}");
-}
-
-fn sorted(value: Value) -> Value {
-    match value {
-        Value::Object(fields) => {
-            let fields: BTreeMap<String, Value> =
-                fields.into_iter().map(|(k, v)| (k, sorted(v))).collect();
-            Value::Object(fields.into_iter().collect())
-        }
-        Value::Array(items) => items.into_iter().map(sorted).collect(),
-        other => other,
-    }
-}
-
 // -- Finding files -----------------------------------------------------------
 
 /// As Python's `Path` writes it: the system's separators, no `.` parts.
-fn plain(path: &Path) -> PathBuf {
+pub fn plain(path: &Path) -> PathBuf {
     let parts = path.components().filter(|part| *part != Component::CurDir);
     let path: PathBuf = parts.collect();
     match path.as_os_str().is_empty() {

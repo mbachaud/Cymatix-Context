@@ -474,6 +474,22 @@ section!(
     }
 );
 
+section!(
+    /// One more server of the launcher: an entry of `[[lanes]]`.
+    Lane {
+        name: String = String::new(),
+        port: i64 = 0,
+        genome_path: String = String::new(),
+        role: String = "custom".into(),
+        python_executable: String = String::new(),
+        engine_path: String = String::new(),
+        program: String = String::new(),
+        config_path: String = String::new(),
+        autostart: bool = true,
+        genome_source: String = String::new(),
+    }
+);
+
 section!(Trace {
     enabled: bool = true,
     level: String = "metadata".into(),
@@ -621,7 +637,10 @@ pub struct Config {
     pub telemetry: Telemetry,
     pub trace: Trace,
     pub sync: SyncSettings,
+    pub lanes: Vec<Lane>,
     pub synonym_map: IndexMap<String, Vec<String>>,
+    /// The profiles as they were written, to be shown.
+    pub retrieval_profiles: Table,
     /// Checked at load: name, then the keys it sets.
     #[serde(skip)]
     profiles: IndexMap<String, Table>,
@@ -1246,6 +1265,9 @@ impl Config {
         self.trace = Trace::read("trace", table("trace"), warnings)?;
         self.sync = SyncSettings::read("sync", table("sync"), warnings)?;
 
+        let lanes = raw.get("lanes").and_then(Value::as_array);
+        self.read_lanes(lanes.map_or(&[], Vec::as_slice), warnings);
+
         for (word, related) in table("synonyms") {
             let related = Vec::convert(related)
                 .map_err(|e| ConfigError::Invalid(format!("[synonyms] {word} {e}")))?;
@@ -1263,6 +1285,30 @@ impl Config {
             self.ingestion.backend = "cpu".into();
         }
         self.read_profiles(table("retrieval_profiles"))
+    }
+
+    /// `_parse_lanes`: an entry that makes no sense is left out.
+    fn read_lanes(&mut self, entries: &[Value], warnings: &mut Vec<String>) {
+        for (i, entry) in entries.iter().enumerate() {
+            let Value::Table(entry) = entry else {
+                warnings.push(format!("[[lanes]] entry {i} is not a table; ignoring it"));
+                continue;
+            };
+            let needed = ["name", "port", "genome_path"];
+            let missing = needed.into_iter().filter(|key| !entry.contains_key(*key));
+            let missing: Vec<_> = missing.collect();
+            if !missing.is_empty() {
+                let missing = missing.join(", ");
+                warnings.push(format!(
+                    "[[lanes]] entry {i} is missing {missing}; ignoring it"
+                ));
+                continue;
+            }
+            match Lane::read("lanes", entry, warnings) {
+                Ok(lane) => self.lanes.push(lane),
+                Err(e) => warnings.push(format!("[[lanes]] entry {i} is ignored: {e}")),
+            }
+        }
     }
 
     /// The environment wins over the file.
@@ -1406,6 +1452,13 @@ impl Config {
 
     fn read_profiles(&mut self, raw: &Table) -> Result<(), ConfigError> {
         self.profiles.insert("default".into(), Table::new());
+        let about = Table::from_iter([(
+            "description".to_string(),
+            Value::from("shipped defaults (no override)"),
+        )]);
+        self.retrieval_profiles
+            .insert("default".into(), about.into());
+        self.retrieval_profiles.extend(raw.clone());
         for (name, body) in raw {
             let fail = |e: String| ConfigError::Invalid(format!("[retrieval_profiles.{name}] {e}"));
             check(!pytext::strip(name).is_empty(), || {

@@ -29,6 +29,8 @@ pub struct WindowRequest<'a> {
     pub party: Option<&'a str>,
     /// `generic`, `small_moe` or `frontier`
     pub caller_class: &'a str,
+    /// At most about this many documents, instead of the configured number.
+    pub max_genes: Option<usize>,
     /// A prompt the caller asked for by name.
     pub decoder: Option<&'a str>,
     /// The model that will read the answer.
@@ -152,7 +154,8 @@ fn build(
 
     let r = &config.retrieval;
     let name = class.as_ref().map(|c| c.cls);
-    let max_genes = config.budget.max_genes_per_turn.max(0) as usize;
+    let configured = config.budget.max_genes_per_turn.max(0) as usize;
+    let max_genes = request.max_genes.unwrap_or(configured);
     let retrieval = RetrieveRequest {
         query: Some(query),
         domains: &domains,
