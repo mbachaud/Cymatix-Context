@@ -106,8 +106,8 @@ def test_real_http_document_stats_health_and_packet(mode):
         health = client.get("/health").json()
         assert ("documents" if mode == "canonical" else "genes") in health
         packet = client.post("/context/packet", json={"query": "Wire fixture storage", "read_only": True}).json()
-        if packet.get("miss"):
-            assert packet["miss"]["do_not_answer_from_knowledge_store" if mode == "canonical" else "do_not_answer_from_genome"] is True
+        if packet.get("miss"):  # "sparse": this store has no calibration
+            assert packet["miss"]["do_not_answer_from_knowledge_store" if mode == "canonical" else "do_not_answer_from_genome"] is False
         # Persistence still writes the legacy field names in both modes.
         stored = store.get_doc("wire-fixture").model_dump()
         assert stored["gene_id"] == "wire-fixture" and "document_id" not in stored

@@ -364,6 +364,10 @@ def _decide_know_or_miss_impl(
     # the legacy compute_confidence logistic. Every gate before branch 4
     # still runs; only the number compared with emit_floor changes.
     confidence_override: Optional[float] = None,
+    # Whether this store has a calibration of its own. None = work it out from
+    # the calibration given. Callers that configured another model say True
+    # even when it failed to run: no rating is not the same as no calibration.
+    store_calibrated: Optional[bool] = None,
 ) -> KnowBlock | MissBlock:
     """Single source of truth for the know/miss split.
 
@@ -386,7 +390,8 @@ def _decide_know_or_miss_impl(
             ``None`` is "unknown" (legacy rows / no candidates).
         freshness_status: Stage 7 (spec §5) — caller's freshness verdict
             on top-1, one of "fresh" | "stale" | "missing" | "unknown".
-            Only "stale" / "missing" demote to MissBlock(reason="stale").
+            "stale" demotes to MissBlock(reason="stale"), "missing" to
+            MissBlock(reason="unverified").
         successor_source_id: Stage 7 (spec §7) — when not None, the
             top-1 has a Path-A successor; demote to
             MissBlock(reason="superseded") with this as refresh_target.
@@ -397,6 +402,8 @@ def _decide_know_or_miss_impl(
     Returns either a KnowBlock or a MissBlock — never both, never neither.
     """
     cal = calibration or KnowCalibration()
+    if store_calibrated is None:
+        store_calibrated = confidence_override is not None or not cal.is_shipped()
     health = window.context_health
     status = getattr(health, "status", "unmeasured")
     genes_expressed = int(getattr(health, "genes_expressed", 0) or 0)
@@ -463,16 +470,24 @@ def _decide_know_or_miss_impl(
     # Branch 3b: stale — top-1's underlying source has moved past
     # ``last_verified_at`` (spec §5). Refresh target is the top-1's
     # own source_id; the agent re-reads it and re-calls /context.
+    # A source that is gone says nothing about the text: "unverified", unless
+    # the store's own calibration rates the match too low (branch 4).
+    unverified: Optional[MissBlock] = None
     if freshness_status in ("stale", "missing") and top_gene is not None:
         top_source = getattr(top_gene, "source_id", None)
         if top_source:
-            return MissBlock(
-                reason="stale",
+            gone = freshness_status == "missing"
+            block = MissBlock(
+                reason="unverified" if gone else "stale",
                 top_score=float(top_score),
                 ratio=eff_ratio,
                 escalate_to=[],
                 refresh_targets=[str(top_source)],
+                do_not_answer_from_genome=not gone,
             )
+            if not gone or not store_calibrated:
+                return block
+            unverified = block
 
     # Branch 4: weak retrieval — confidence below floor. Stage 7
     # plumbs freshness_min through so a stale top-K shaves the
@@ -510,7 +525,12 @@ def _decide_know_or_miss_impl(
             top_score=float(top_score),
             ratio=eff_ratio,
             escalate_to=_pick_escalation(query, "sparse"),
+            # The shipped betas never reach the floor on today's scores
+            # (cymatix.toml [know]). Only a store's own calibration rates.
+            do_not_answer_from_genome=store_calibrated,
         )
+    if unverified is not None:
+        return unverified
 
     # Branch 5: KnowBlock. Stage 7 — soft-stale = top-1 fresh enough
     # to act on (otherwise we'd be in branch 3b) but supporting
@@ -568,9 +588,36 @@ def decide_know_or_miss(
     return block
 
 
+def miss_advice(block: MissBlock) -> tuple[str, str]:
+    """``agent.recommendation`` and ``agent.hint`` for a miss."""
+    targets = ", ".join(block.refresh_targets[:3]) or "(none)"
+    if block.reason == "unverified":
+        return "verify", (
+            "The source of the best match is gone, so nobody can check whether its text is "
+            "current. Answer what the documents state and name the missing source: "
+            f"{targets}"
+        )
+    if not block.do_not_answer_from_genome:
+        return "verify", (
+            "These documents matched, but nothing rated how well: this store has no "
+            "calibration of its own. Answer only what they state. If they do not state it, "
+            f"use a tool from escalate_to: {block.escalate_to}"
+        )
+    if block.refresh_targets:
+        return "refresh", (
+            f"Genome has a {block.reason} candidate. Do not answer from genome. Re-read "
+            f"refresh_targets and re-call /context: {targets}"
+        )
+    return "escalate", (
+        "Genome has no usable signal for query. Do not answer from genome. Use a tool from "
+        f"escalate_to: {block.escalate_to}"
+    )
+
+
 # Public re-exports the routes consume.
 __all__ = [
     "decide_know_or_miss",
+    "miss_advice",
     "_pick_escalation",
     "_gene_id_beacon",
     "_is_code_shaped",

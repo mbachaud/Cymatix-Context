@@ -253,13 +253,13 @@ fn a_changed_source_is_to_be_read_again() {
 }
 
 #[test]
-fn a_source_from_another_machine_is_stale_by_clock_and_unknown_by_source() {
+fn a_source_from_another_machine_is_unverified_by_clock_and_unknown_by_source() {
     let clear = |db: &Connection, _: &Path| {
         db.execute("UPDATE genes SET supersedes = NULL", [])
             .unwrap();
     };
-    assert_eq!(verdict_after("clock", clear)["reason"], "stale");
-    assert_ne!(verdict_after("source", clear)["reason"], "stale");
+    assert_eq!(verdict_after("clock", clear)["reason"], "unverified");
+    assert_ne!(verdict_after("source", clear)["reason"], "unverified");
 }
 
 /// The replacement of a document is named only to those who may find it.

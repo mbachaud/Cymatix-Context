@@ -247,10 +247,11 @@ The shapes:
 
 Two things to branch on, in order:
 
-1. **`verdict` / the `miss` block.** `miss` carries
-   `do_not_answer_from_genome: true` and is load-bearing — do not answer from
-   the store. `next_action` is the pre-composed hint (`answer_from_evidence` on
-   a know; the escalate or refresh plan on a miss).
+1. **`verdict` / the `miss` block.** `do_not_answer_from_genome: true` is
+   load-bearing: do not answer from the store. `false` (after 0.15.0) means that
+   nothing rated the match or its source is gone: answer only what the text
+   states. `next_action` is the pre-composed hint: `answer_from_evidence` on a
+   know, `answer_if_stated_…` on such a miss, else the escalate or refresh plan.
 2. **`decision_reason`.** One string explaining *why* the verdict landed where
    it did, so a failing run is diagnosable without re-reading the bytes.
 

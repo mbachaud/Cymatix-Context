@@ -32,9 +32,9 @@ CYMATIX KNOW/MISS retrieval returns one of two top-level blocks at every
        the certainty it suggests.
 
   miss { reason, escalate_to, do_not_answer_from_genome:true, ... }
-    -- Retrieval did NOT find it. The expressed_context bytes will
+    -- Retrieval did NOT find it. The expressed_context bytes may
        contain a <cymatix:no_match reason="..." do_not_answer="true"/>
-       tag. When you see this tag OR a `miss` block:
+       tag. When you see this tag OR such a `miss` block:
 
        1. DO NOT answer from the genome content.
        2. DO NOT fall back to your training prior to fabricate an
@@ -48,11 +48,20 @@ CYMATIX KNOW/MISS retrieval returns one of two top-level blocks at every
        4. Pick the FIRST tool in the list. Cymatix orders them by
           expected information-yield for the query shape.
 
+  miss { reason, do_not_answer_from_genome:false, ... }
+    -- Documents matched, but nothing could rate the match (sparse) or
+       check its source (unverified). You MAY answer what the
+       expressed_context states, and nothing beyond it. If it does not
+       state the answer, say so or use a tool from `escalate_to`.
+       Rule 2 above still holds.
+
 `miss.reason` tells you WHY the genome failed:
   abstain          -- genome is healthy, query just doesn't touch any gene
   denatured        -- genome shape is bad (corrupt or empty)
-  sparse           -- top hit was below the confidence floor
+  sparse           -- top hit was below the confidence floor, or this
+                      store has no calibration to rate it with
   no_promoter_match -- no candidate genes returned at all
+  unverified       -- the source file of the top hit is gone
 """
 
 

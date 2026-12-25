@@ -926,7 +926,26 @@ impl Abstain {
     }
 }
 
+/// `(betas, s_ref, g_ref)` of the built-in defaults and of cymatix.toml.
+const SHIPPED_CALIBRATIONS: [([f64; 6], f64, f64); 2] = [
+    ([-2.0, 2.0, 1.5, 0.7, 1.8, 1.5], 1.0, 0.5),
+    (
+        [-2.1222, -1.1442, 0.8794, 0.9407, 0.2999, 0.7979],
+        4.2503,
+        0.4386,
+    ),
+];
+
 impl Know {
+    /// Whether these are the values every install starts with. Those were
+    /// fitted on score scales that are gone, so they cannot rate a match. Any
+    /// other values are a calibration somebody made for their store.
+    pub fn is_shipped(&self) -> bool {
+        SHIPPED_CALIBRATIONS.iter().any(|(betas, s_ref, g_ref)| {
+            self.betas == betas && self.s_ref == *s_ref && self.g_ref == *g_ref
+        })
+    }
+
     /// A malformed value falls back to its default: a bad calibration must
     /// never stop the server.
     fn read(table: &Table, warnings: &mut Vec<String>) -> Result<Self, ConfigError> {

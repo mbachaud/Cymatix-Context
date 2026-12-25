@@ -258,14 +258,16 @@ How to read it:
   case (one opt-in exception, under `full_text_delivery`: see
   [Agent Contract](Agent-Contract#packet-semantics)). The dedicated route
   omits the unused key entirely; the `/context` shortcut emits it as `null`.
-- **`do_not_answer_from_genome: true` is the load-bearing bit.** It is always
-  `true` on a miss, and agents must honor it. Capable models paint over it
+- **`do_not_answer_from_genome` is the load-bearing bit.** Agents must honor a
+  `true`. After 0.15.0 it is `false` when nothing could rate the match (`sparse`
+  without a calibration of the store's own) or check its source (`unverified`):
+  then answer only what the text states. Capable models paint over a `true`
   unless the prompt fragment is in the system prompt — see
   [Agent Contract](Agent-Contract).
 - **`reason` splits into two classes.** Escalate-class (`abstain`, `denatured`,
   `sparse`, `no_promoter_match`) populates `escalate_to` from
   `("grep", "rag", "web", "ask_human")` and leaves `refresh_targets` empty.
-  Refresh-class (`stale`, `cold`, `superseded`) does the opposite. The
+  Refresh-class (`stale`, `cold`, `superseded`, `unverified`) does the opposite. The
   invariant is enforced by a model validator — a violating construction raises.
 - **Item `status`** is one of `verified` / `stale_risk` / `needs_refresh`.
   Only non-`verified` items produce a `refresh_targets` row.

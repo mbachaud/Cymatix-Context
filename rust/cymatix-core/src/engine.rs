@@ -1109,6 +1109,27 @@ fn advice(verdict: &Verdict, status: &str) -> (&'static str, String) {
         names.join(", ")
     };
     let (what, hint) = match verdict {
+        Verdict::Miss(miss) if miss.reason == "unverified" => {
+            return (
+                "verify",
+                format!(
+                    "The source of the best match is gone, so nobody can check whether its text \
+                     is current. Answer what the documents state and name the missing source: {}",
+                    miss.refresh_targets.join(", ")
+                ),
+            )
+        }
+        Verdict::Miss(miss) if !miss.do_not_answer_from_genome => {
+            return (
+                "verify",
+                format!(
+                    "These documents matched, but nothing rated how well: this store has no \
+                     calibration of its own. Answer only what they state. If they do not state \
+                     it, use a tool from escalate_to: [{}]",
+                    quoted(&miss.escalate_to)
+                ),
+            )
+        }
         Verdict::Miss(miss) if !miss.refresh_targets.is_empty() => {
             let targets: Vec<&str> = miss
                 .refresh_targets

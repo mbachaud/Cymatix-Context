@@ -610,8 +610,10 @@ query reaches `emit_floor = 0.45` (max confidence 0.329), and across 30
 corpora the shipped betas rank right-vs-wrong answers worse than chance
 (AUC 0.41). So every response is a `miss`; with nothing calibrated, a
 `miss(reason="sparse")` means "not calibrated", not "nothing relevant
-found". Agents should act on the `miss` reason and the delivered context,
-not on `know` appearing. This is a documented limitation, not a planned
+found". After 0.15.0 such a miss says so: `do_not_answer_from_genome` is
+`false`, and the hint asks to answer only what the documents state. Agents
+should act on the `miss` reason and the delivered context, not on `know`
+appearing. This is a documented limitation, not a planned
 default change: refitting or switching models changes a default and needs
 a paired receipt first.
 

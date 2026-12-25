@@ -52,15 +52,17 @@ pub struct KnowBlock {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MissBlock {
     pub miss: bool,
-    /// `abstain`, `denatured`, `no_promoter_match`, `sparse`, `superseded`
-    /// or `stale`
+    /// `abstain`, `denatured`, `no_promoter_match`, `sparse`, `superseded`,
+    /// `stale` or `unverified`
     pub reason: &'static str,
     pub top_score: f64,
     pub ratio: f64,
     /// Other tools to try, best first.
     pub escalate_to: Vec<&'static str>,
-    /// Sources to read again, for the last two reasons.
+    /// Sources to read again, for the last three reasons.
     pub refresh_targets: Vec<String>,
+    /// False when nothing could rate the match or check its source: then the
+    /// agent may answer what the documents state.
     pub do_not_answer_from_genome: bool,
 }
 
@@ -110,7 +112,11 @@ pub struct KnowInput<'a> {
 }
 
 pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
+    let rated = !calibration.is_shipped();
     let miss = |reason, escalate_to, refresh_targets| {
+        // Nothing was found wrong with the documents: their source is gone,
+        // or only the shipped calibration, which rates nothing, was there.
+        let allowed = reason == "unverified" || (reason == "sparse" && !rated);
         Verdict::Miss(MissBlock {
             miss: true,
             reason,
@@ -118,7 +124,7 @@ pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
             ratio: input.scores.ratio,
             escalate_to,
             refresh_targets,
-            do_not_answer_from_genome: true,
+            do_not_answer_from_genome: !allowed,
         })
     };
     let escalate = |reason| miss(reason, escalation(input.query, reason), Vec::new());
@@ -133,13 +139,21 @@ pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
             return miss("superseded", Vec::new(), vec![successor.to_string()]);
         }
     }
-    let changed = matches!(input.freshness, Freshness::Stale | Freshness::Missing);
-    if let Some(source) = input.top_source.filter(|s| changed && !s.is_empty()) {
+    let source = input.top_source.filter(|s| !s.is_empty());
+    let gone = source.filter(|_| input.freshness == Freshness::Missing);
+    if let Some(source) = source.filter(|_| input.freshness == Freshness::Stale) {
         return miss("stale", Vec::new(), vec![source.to_string()]);
+    }
+    let unverified = |source: &str| miss("unverified", Vec::new(), vec![source.to_string()]);
+    if let Some(source) = gone.filter(|_| !rated) {
+        return unverified(source);
     }
     let confidence = confidence(input, calibration);
     if confidence < calibration.emit_floor {
         return escalate("sparse");
+    }
+    if let Some(source) = gone {
+        return unverified(source);
     }
     Verdict::Know(KnowBlock {
         found: true,

@@ -2,9 +2,9 @@
 
 - Every `/context` and `/context/packet` response carries **exactly one** of two
   top-level blocks: `know` (the retrieved bytes are grounded — you may answer
-  from them) or `miss` (retrieval did not find it — do **not** answer from the
-  knowledge store, legacy: genome, which is why the wire field below is spelled
-  `do_not_answer_from_genome`).
+  from them) or `miss` (it is not there, or nobody can vouch for it). On a
+  `miss`, `do_not_answer_from_genome` says whether you may use the text at all
+  ("genome" is the legacy word for the knowledge store).
 - There is no third "maybe" branch. The discriminator collapses every retrieval
   outcome onto one of the two blocks, and a response with both keys set — or
   neither — is a server bug, not a fall-through case for you to handle. The
@@ -54,7 +54,7 @@
   frontier model lock in a wrong answer, while a missing beacon only lowers
   `confidence`.
 
-### `miss` — do not answer from the store
+### `miss` — not found, or not vouched for
 
 ```json
 {
@@ -68,9 +68,16 @@
 }
 ```
 
-- **`do_not_answer_from_genome` is always `true` and is the load-bearing bit.**
-  An agent that ignores it and answers from its training prior is the exact
-  failure the contract exists to prevent.
+- **`do_not_answer_from_genome` is the load-bearing bit.** When it is `true`, an
+  agent that ignores it and answers from its training prior is the exact failure
+  the contract exists to prevent.
+- **After 0.15.0 it is `false` in two cases** in which nothing is wrong with the
+  documents: `sparse` in a store without a calibration of its own, and
+  `unverified`. Then answer what the documents state and nothing beyond it.
+  In 0.15.0 and earlier it was always `true`. Since no store reaches the
+  confidence floor with the shipped calibration, that told agents not to use
+  almost any answer, and a small model obeyed: see `BASELINES.md` row
+  `2026-12-24-unrated-match-notice`.
 - `escalate_to` and `refresh_targets` are **mutually exclusive by class**, and a
   Pydantic model validator raises on a construction that violates it. Escalate-class
   reasons must carry at least one escalation tool and an empty refresh list;
@@ -84,11 +91,12 @@ The full tuple, in wire order (clients that index into it depend on the order):
 |---|---|---|---|
 | `abstain` | escalate | The store is healthy; the query just does not touch any document | The web or an external RAG tier may know. Reading raw files will not help |
 | `denatured` | escalate | The store's shape is bad — corrupt or empty | Trust **no** answer from the store right now. Ask a human or search locally |
-| `sparse` | escalate | The top hit fell below the confidence floor | Retrieval saw something but does not trust its own match. Escalate or reframe |
+| `sparse` | escalate | The top hit fell below the confidence floor. With the shipped `[know]` values every hit does: they rate nothing | `do_not_answer_from_genome: false` (no calibration of the store's own): answer what the text states, else escalate. `true` (calibrated store): escalate or reframe |
 | `no_promoter_match` | escalate | Zero candidate documents came back at all | Tag vocabulary mismatch between query and corpus. See the `[synonyms]` note on [Troubleshooting](Troubleshooting) |
-| `stale` | refresh | Top-1's source mtime is newer than its last verification, or (under the default `[context] freshness_basis = "clock"`) its source is not on this disk | Re-read the paths in `refresh_targets`, then retry the same query |
+| `stale` | refresh | Top-1's source mtime is newer than its last verification | Re-read the paths in `refresh_targets`, then retry the same query |
 | `cold` | refresh | A sparse fall-through, but a cold-tier peek surfaced hits. Not emitted from 0.14.0: the peek searched by SEMA vector and was removed with SEMA ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); the reason value stays in the schema | Same loop — the answer is probably there, just demoted |
 | `superseded` | refresh | Top-1 has a successor row | Re-read the successor source and retry |
+| `unverified` | refresh | After 0.15.0, under the default `[context] freshness_basis = "clock"`: top-1's source is not on this disk (before, that was `stale`) | `do_not_answer_from_genome` is `false`: answer what the text states and name the missing source |
 
 - **Escalate means the answer is not here; refresh means the answer is here but
   out of date.** The two branches are distinct and must not be conflated — that
@@ -194,8 +202,8 @@ SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
 - `freshness_min` also enters the confidence logistic as its fifth feature, and
   is treated as neutral when there are no candidates.
 - **What counts as stale for top-1 depends on `[context] freshness_basis`**
-  (0.11.2). Under the default `"clock"`, a source this machine cannot find is
-  treated like a changed one and demotes to `miss(reason="stale")`; a static
+  (0.11.2). Under the default `"clock"`, a source this machine cannot find
+  demotes to `miss(reason="unverified")` (0.15.0 and earlier: `stale`); a static
   store also turns all-stale about 15 days after ingest. On the 947k ERB bed
   that forced 470/470 queries to `miss(stale)` before confidence was read.
   The opt-in `"source"` verifies against the source instead: unchanged on disk
@@ -234,7 +242,7 @@ SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
 
 - **It only ever carries the four Stage-6 reasons** (`abstain`, `denatured`,
   `sparse`, `no_promoter_match`), and an unknown reason falls back to the abstain
-  form. The Stage-7 freshness reasons (`stale`, `cold`, `superseded`) are **never**
+  form. The Stage-7 freshness reasons (`stale`, `cold`, `superseded`, `unverified`) are **never**
   emitted as inline tags, because their semantics are the opposite: non-empty
   content that is shown but flagged, rather than an empty do-not-answer window.
 - The tag is a compatibility surface for regex-based clients written before

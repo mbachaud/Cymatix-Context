@@ -582,7 +582,8 @@ def _compute_know_or_miss_block(
     # to the legacy logistic rather than breaking the route.
     confidence_override = None
     _know_cfg = getattr(_live_cfg, "know", None)
-    if getattr(_know_cfg, "model", "legacy") == "lanes" and raw_scores:
+    _lanes = getattr(_know_cfg, "model", "legacy") == "lanes"
+    if _lanes and raw_scores:
         try:
             from ..scoring.know_lanes import fused_order, model_from_know, served_lanes_confidence
 
@@ -620,6 +621,7 @@ def _compute_know_or_miss_block(
         successor_source_id=successor_source_id,
         live_inputs=live_inputs,
         confidence_override=confidence_override,
+        store_calibrated=True if _lanes else None,
     )
 
 
