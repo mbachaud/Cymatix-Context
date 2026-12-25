@@ -65,6 +65,55 @@ test('an update without our signature is neither offered nor installed', async (
   assert.deepEqual([updates.state, updates.error, updates.ready], ['failed', 'no good signature', null]);
 });
 
+// Checks by the file, as the real one does.
+const onlyGood = async ({ downloadedFile }) => { if (downloadedFile !== '/good') throw new Error('no good signature'); };
+const steps = (calls) => calls.filter(([what]) => what !== 'changed').map(([what]) => what);
+
+test('another file under the same version is checked too', async () => {
+  const { updater, updates, calls } = harness({ verify: onlyGood });
+  updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: '/good' });
+  await settle();
+  assert.equal(updates.ready, '2.0.0');
+  updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: '/bad' });
+  await settle();
+  assert.deepEqual([updates.ready, updates.state], [null, 'failed']);
+  await updates.install();
+  assert.deepEqual(steps(calls), ['ask']);
+
+  updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: '/good' });
+  await settle();
+  assert.equal(updates.ready, '2.0.0');
+  assert.deepEqual(steps(calls), ['ask'], 'asked once for a version');
+});
+
+test('a file that changed since it was checked is not installed, and the engine goes on', async () => {
+  let isGood = true;
+  const { updater, updates, calls } = harness({ verify: async () => { if (!isGood) throw new Error('no good signature'); } });
+  updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: '/x' });
+  await settle();
+  isGood = false;
+  await updates.install();
+  assert.deepEqual(steps(calls), ['ask']);
+  assert.deepEqual([updates.ready, updates.state, updates.installing], [null, 'failed', false]);
+});
+
+test('what arrives while the engine stops is not installed', async () => {
+  const { updater, updates, calls } = harness({ verify: onlyGood });
+  updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: '/good' });
+  await settle();
+  updates.beforeInstall = async () => { updater.emit('update-downloaded', { version: '3.0.0', downloadedFile: '/bad' }); };
+  await updates.install();
+  assert.ok(!steps(calls).includes('install'));
+});
+
+test('nothing new is looked for while one is installed', async () => {
+  let checks = 0;
+  const { updates } = harness({ check: async () => { checks += 1; } });
+  updates.installing = true;
+  await updates.check();
+  assert.equal(checks, 0);
+});
+
 test('an updater needs a check of signatures', () => {
   assert.throws(() => new Updates({ updater: new EventEmitter(), ask: async () => true }), /verify/);
 });
