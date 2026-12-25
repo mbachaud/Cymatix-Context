@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** approved by Max 2026-12-24, with the seven decisions below. Nothing here is built yet.
+**Status:** approved by Max 2026-12-24, with the seven decisions below. Built by 2026-12-25; what was measured is the row `2026-12-25-rust-machine` in `docs/benchmarks/BASELINES.md`.
 
 **Goal:** `cymatix-rs` does everything around the engine without Python: the command line, the launcher and its dashboard, plugins, install, update and uninstall. The desktop app runs on it.
 
@@ -82,11 +82,11 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces `Principal { subject, org }` in the request's extensions, `Protections` and the middleware `guard`. Task 9 adds plugins, what else they say about a caller, and `action_of` (Python's `classify_route`), which only plugins use.
 
-- [ ] **Step 1: Failing tests,** sent to both engines and compared, status and body: each kind of route with no token, a wrong one, the admin token (the only one the server knows); `rate_limit_rpm = 3` and a fourth request (429 with `Retry-After`); a foreign `Host`; an allowed and a foreign `Origin`, with preflight; a body one byte over `max_request_bytes`; `X-Forwarded-For` with and without `trust_proxy_headers`.
-- [ ] **Step 2: Run.** Expected: Rust refuses to start, "not supported by this version yet".
-- [ ] **Step 3: Implement** in the order Python applies them. Compare tokens in constant time.
-- [ ] **Step 4:** `--host 0.0.0.0` without sign-in stops the start and names `require_auth`. Until task 9, a plugin that controls access still does too.
-- [ ] **Step 5: Run.** Expected: 0 differences. Then commit `feat(rust): sign-in, rate limit, hosts and origins`.
+- [x] **Step 1: Failing tests,** sent to both engines and compared, status and body: each kind of route with no token, a wrong one, the admin token (the only one the server knows); `rate_limit_rpm = 3` and a fourth request (429 with `Retry-After`); a foreign `Host`; an allowed and a foreign `Origin`, with preflight; a body one byte over `max_request_bytes`; `X-Forwarded-For` with and without `trust_proxy_headers`.
+- [x] **Step 2: Run.** Expected: Rust refuses to start, "not supported by this version yet".
+- [x] **Step 3: Implement** in the order Python applies them. Compare tokens in constant time.
+- [x] **Step 4:** `--host 0.0.0.0` without sign-in stops the start and names `require_auth`. Until task 9, a plugin that controls access still does too.
+- [x] **Step 5: Run.** Expected: 0 differences. Then commit `feat(rust): sign-in, rate limit, hosts and origins`.
 
 ### Task 2: What the dashboard asks the server for
 
@@ -94,10 +94,10 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces `GET /admin/components`, `/admin/genome`, `/debug/pipeline/recent?limit=N`; `POST /admin/reload`, `/admin/shutdown`. `Server::run` ends when `/admin/shutdown` was answered.
 
-- [ ] **Step 1:** Add these requests to the recorded sequence. Expected: 404 from Rust.
-- [ ] **Step 2: Implement.** `components` leaves out dropped features. `reload` reads the settings again and refuses any that need a restart, by name.
-- [ ] **Step 3:** Test that a shutdown answers first, finishes running requests, checkpoints and exits 0.
-- [ ] **Step 4: Run** `write_check.py`. Expected: 0 differences, apart from the left-out components. Commit `feat(rust): endpoints of the dashboard`.
+- [x] **Step 1:** Add these requests to the recorded sequence. Expected: 404 from Rust.
+- [x] **Step 2: Implement.** `components` leaves out dropped features. `reload` reads the settings again and refuses any that need a restart, by name.
+- [x] **Step 3:** Test that a shutdown answers first, finishes running requests, checkpoints and exits 0.
+- [x] **Step 4: Run** `write_check.py`. Expected: 0 differences, apart from the left-out components. Commit `feat(rust): endpoints of the dashboard`.
 
 ### Task 3: Metrics export
 
@@ -105,10 +105,10 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces `Telemetry::start(&TelemetryConfig, env) -> Option<Telemetry>`, off by default, and `record(&self, event: &PipelineEvent)`.
 
-- [ ] **Step 1:** Collect every metric name used by those dashboards into `tests/parity/metrics.json`. A Python test fails when a dashboard uses a name that is not there.
-- [ ] **Step 2: Failing test:** the recorded sequence against a local OTLP receiver. Every listed name arrives from both engines with the same labels and counts. Times are only checked to be there.
-- [ ] **Step 3: Implement,** with `CYMATIX_OTEL_*` before the file. Sending happens on its own thread; a dead collector must not slow a request. Test that with a closed port.
-- [ ] **Step 4: Commit** `feat(rust): metrics export`.
+- [x] **Step 1:** Collect every metric name used by those dashboards into `tests/parity/metrics.json`. A Python test fails when a dashboard uses a name that is not there.
+- [x] **Step 2: Failing test:** the recorded sequence against a local OTLP receiver. Every listed name arrives from both engines with the same labels and counts. Times are only checked to be there.
+- [x] **Step 3: Implement,** with `CYMATIX_OTEL_*` before the file. Sending happens on its own thread; a dead collector must not slow a request. Test that with a closed port.
+- [x] **Step 4: Commit** `feat(rust): metrics export`.
 
 ### Task 4: The commands that read
 
@@ -116,10 +116,10 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Consumes `Engine` from phases 1 to 3. Produces `cli_check.py check --rust BIN`, which runs a list of command lines with both programs and compares output, errors and exit codes.
 
-- [ ] **Step 1: Failing check** on copies of both fixture stores, each with and without `--json`: `query`, `packet`, `refresh-targets`, `document get|preview`, `gene get|preview`, `diag corpus|bed`, `config show`, `status`, `trace export`, `compare`. For each also: no store, a missing id, an unknown flag.
-- [ ] **Step 2: Implement.** The commands open the store themselves, as Python does, and need no server.
-- [ ] **Step 3:** `neighbors` and `bench` are gone. They answer with one line that says so, and exit code 2. `--help` is compared by the set of commands and flags, not by its text.
-- [ ] **Step 4: Run.** Expected: 0 differences. Commit `feat(rust): the reading commands`.
+- [x] **Step 1: Failing check** on copies of both fixture stores, each with and without `--json`: `query`, `packet`, `refresh-targets`, `document get|preview`, `gene get|preview`, `diag corpus|bed`, `config show`, `status`, `trace export`, `compare`. For each also: no store, a missing id, an unknown flag.
+- [x] **Step 2: Implement.** The commands open the store themselves, as Python does, and need no server.
+- [x] **Step 3:** `neighbors` and `bench` are gone. They answer with one line that says so, and exit code 2. `--help` is compared by the set of commands and flags, not by its text.
+- [x] **Step 4: Run.** Expected: 0 differences. Commit `feat(rust): the reading commands`.
 
 ### Task 5: Connecting chat programs
 
@@ -127,11 +127,11 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces `Roots { home, state, launcher_state, plugin_dir, shortcut_dirs, desktop_app_dirs, program, cwd, … }` with `Roots::real()`; `HOSTS: &[Host]`; `install(&Roots, &InstallRequest) -> Result<Written, ChatError>`; `find_entries(&Roots, …) -> Vec<Entry>`; `remove_entry(&Entry) -> RemoveResult`.
 
-- [ ] **Step 1:** Python writes its tables of hosts, skills and plugins into `chats/hosts.json`. A Python test fails when they drift apart.
-- [ ] **Step 2: Failing tests,** for every host and scope in the table: install into an empty home, into a file with other entries and comments, twice in a row, into an unreadable file. Python and Rust must leave equal files, except for the program an entry starts.
-- [ ] **Step 3: Implement.** An entry starts `cymatix-rs mcp serve` by full path. Codex's TOML is edited in place, so comments survive; Python's `mcp install` drops them. That is an accepted difference to approve.
-- [ ] **Step 4:** `mcp remove`, `mcp lanes`, `--with-skill`, and the desktop app's `--server-command` and `--server-arg`. Installing over an entry that starts Python replaces it and says so.
-- [ ] **Step 5: Commit** `feat(rust): connect and disconnect chat programs`.
+- [x] **Step 1:** Python writes its tables of hosts, skills and plugins into `chats/hosts.json`. A Python test fails when they drift apart.
+- [x] **Step 2: Failing tests,** for every host and scope in the table: install into an empty home, into a file with other entries and comments, twice in a row, into an unreadable file. Python and Rust must leave equal files, except for the program an entry starts.
+- [x] **Step 3: Implement.** An entry starts `cymatix-rs mcp serve` by full path. Codex's TOML is edited in place, so comments survive; Python's `mcp install` drops them. That is an accepted difference to approve.
+- [x] **Step 4:** `mcp remove`, `mcp lanes`, `--with-skill`, and the desktop app's `--server-command` and `--server-arg`. Installing over an entry that starts Python replaces it and says so.
+- [x] **Step 5: Commit** `feat(rust): connect and disconnect chat programs`.
 
 ### Task 6: The launcher starts and stops servers
 
@@ -139,11 +139,11 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces `resolve_lanes(&Config, …) -> Result<Vec<Lane>, LaneError>`; `Supervisor::{start, stop, restart, adopt, snapshot}`; `ensure_snapshot(&Lane, refresh: bool)`. State files keep Python's names and fields, so either launcher can adopt the other's servers.
 
-- [ ] **Step 1:** Lane rules as recorded vectors from Python: each case of `validate_lanes`, with its message.
-- [ ] **Step 2: Failing tests with real servers** on free ports: start, `/health`, stop, restart; a server that dies at once; a port taken by a stranger; a server from another launcher is adopted and survives closing this one; the launcher is killed.
-- [ ] **Step 3: Implement.** The primary lane runs this same program. A lane with `python_executable` or `engine_path` still starts Python until the cutover.
-- [ ] **Step 4:** Adoption compares versions as section 6 of the uninstall design says: same version, adopt; other version started by this launcher, restart; started elsewhere, adopt and say so.
-- [ ] **Step 5: Commit** `feat(rust): lanes and their servers`.
+- [x] **Step 1:** Lane rules as recorded vectors from Python: each case of `validate_lanes`, with its message.
+- [x] **Step 2: Failing tests with real servers** on free ports: start, `/health`, stop, restart; a server that dies at once; a port taken by a stranger; a server from another launcher is adopted and survives closing this one; the launcher is killed.
+- [x] **Step 3: Implement.** The primary lane runs this same program. A lane with `python_executable` or `engine_path` still starts Python until the cutover.
+- [x] **Step 4:** Adoption compares versions as section 6 of the uninstall design says: same version, adopt; other version started by this launcher, restart; started elsewhere, adopt and say so.
+- [x] **Step 5: Commit** `feat(rust): lanes and their servers`.
 
 ### Task 7: The dashboard
 
@@ -151,13 +151,13 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces `cymatix-rs launcher [--headless] [--host] [--port] …`, printing `CYMATIX_LAUNCHER_READY {"port": …}`; every route of `launcher/app.py` except bench and observability; the token cookie, `CYMATIX_LAUNCHER_TOKEN` and `CYMATIX_DESKTOP_PARENT_PID`.
 
-- [ ] **Step 1: Failing check:** both launchers over the same running server. `/api/state`, `/api/state/panels`, `/api/lanes`, `/api/genomes` and `/api/plugins` agree, HTML included, apart from the panels of decision 5.
-- [ ] **Step 2: Implement,** reusing the templates through `minijinja` and building all files into the program.
-- [ ] **Step 3:** Store settings, creating and switching stores, freezing, sync rescan. Failing test first for each.
-- [ ] **Step 4:** Refusals: no token, a foreign `Host`, a missing `X-Cymatix-Action`, a non-loopback `--host`.
-- [ ] **Step 5:** Without `--headless`, open the browser. `--tray` and `--native` print that the desktop app replaced them.
-- [ ] **Step 6:** Login services for systemd and launchd: `install-service`, `uninstall-service`, compared with Python's files in a made-up home.
-- [ ] **Step 7:** Run the dashboard in a browser on all pages, in light and dark. Commit `feat(rust): the launcher`.
+- [x] **Step 1: Failing check:** both launchers over the same running server. `/api/state`, `/api/state/panels`, `/api/lanes`, `/api/genomes` and `/api/plugins` agree, HTML included, apart from the panels of decision 5.
+- [x] **Step 2: Implement,** reusing the templates through `minijinja` and building all files into the program.
+- [x] **Step 3:** Store settings, creating and switching stores, freezing, sync rescan. Failing test first for each.
+- [x] **Step 4:** Refusals: no token, a foreign `Host`, a missing `X-Cymatix-Action`, a non-loopback `--host`.
+- [x] **Step 5:** Without `--headless`, open the browser. `--tray` and `--native` print that the desktop app replaced them.
+- [x] **Step 6:** Login services for systemd and launchd: `install-service`, `uninstall-service`, compared with Python's files in a made-up home.
+- [x] **Step 7:** Run the dashboard in a browser on all pages, in light and dark. Commit `feat(rust): the launcher`.
 
 ### Task 8: The plugin design, and plugins that add things
 
@@ -173,11 +173,11 @@ The plugin host is a crate of its own because both the server and the launcher n
 | Parts for everyone | `status`, `menu`, `action`, `panels` (data, not HTML), `command`, and pages passed through under `/plugins/<name>/` |
 | Parts that control access | `authenticate`, `authorize`, `retrieval_scope`, `ingest_policy`, `audit` (task 9) |
 
-- [ ] **Step 1:** Write `docs/plugins.md` and the example first, and show them to Max: this is the public contract, and Cymatix Pro builds on it.
-- [ ] **Step 2: Failing tests** for the signature rules, with every refusal in `tests/test_plugins_directory.py`: an extra file, a changed file, a link, a path that climbs out, a wrong key, no signature.
-- [ ] **Step 3: Failing tests** for running: no READY line, a crash (restart after 1, 2, 4 … 60 s), a hang, a call with a wrong token, a 10 MB answer (refused), a clean stop.
-- [ ] **Step 4: Implement,** and show the plugin's menu, status and panels in the launcher. Text from a plugin is always escaped.
-- [ ] **Step 5: Commit** `feat(rust): plugins as programs of their own`.
+- [x] **Step 1:** Write `docs/plugins.md` and the example first, and show them to Max: this is the public contract, and Cymatix Pro builds on it.
+- [x] **Step 2: Failing tests** for the signature rules, with every refusal in `tests/test_plugins_directory.py`: an extra file, a changed file, a link, a path that climbs out, a wrong key, no signature.
+- [x] **Step 3: Failing tests** for running: no READY line, a crash (restart after 1, 2, 4 … 60 s), a hang, a call with a wrong token, a 10 MB answer (refused), a clean stop.
+- [x] **Step 4: Implement,** and show the plugin's menu, status and panels in the launcher. Text from a plugin is always escaped.
+- [x] **Step 5: Commit** `feat(rust): plugins as programs of their own`.
 
 ### Task 9: Plugins that control access
 
@@ -185,11 +185,11 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Consumes `Protections` and `Host`. Produces `Scope { org_id, party_id, participant_id, allowed_acl_tags, allow_unattributed, denied_source_kinds, deny_all }` with `intersect`, applied in every store query and every read by id; `POST /admin/documents/delete` for hard deletes.
 
-- [ ] **Step 1: Failing test, for every route:** the example plugin set to refuse, to hang, to crash and to answer nonsense. Expected: only `/health` answers.
-- [ ] **Step 2: Failing tests for scopes,** with vectors recorded from Python's `QueryScope`: each field alone, two scopes combined, a conflict (nothing is visible). Checked on `/context`, `/context/packet`, `/context/expand`, `/genes/{id}`, `/fingerprint`, traces, the chat proxy and MCP.
-- [ ] **Step 3: Implement.** A document the scope hides looks the same as one that does not exist. The server waits for these plugins before it opens its port.
-- [ ] **Step 4:** Audit events hold no query and no document text. If they cannot be delivered, requests are refused.
-- [ ] **Step 5: Security review** of tasks 1, 8 and 9 together, by a fresh reviewer. Fix what it finds, then remove `refuse_guards`. Commit `feat(rust): plugins can control access`.
+- [x] **Step 1: Failing test, for every route:** the example plugin set to refuse, to hang, to crash and to answer nonsense. Expected: only `/health` answers.
+- [x] **Step 2: Failing tests for scopes,** with vectors recorded from Python's `QueryScope`: each field alone, two scopes combined, a conflict (nothing is visible). Checked on `/context`, `/context/packet`, `/context/expand`, `/genes/{id}`, `/fingerprint`, traces, the chat proxy and MCP.
+- [x] **Step 3: Implement.** A document the scope hides looks the same as one that does not exist. The server waits for these plugins before it opens its port.
+- [x] **Step 4:** Audit events hold no query and no document text. If they cannot be delivered, requests are refused.
+- [x] **Step 5: Security review** of tasks 1, 8 and 9 together, by a fresh reviewer. Fix what it finds, then remove `refuse_guards`. Commit `feat(rust): plugins can control access`.
 
 ### Task 10: The Plugins page
 
@@ -197,10 +197,10 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces the routes under `/api/plugin-manager/` and `cymatix-rs plugins list`. The keyring keeps its names: service `cymatix`, key `account-token`.
 
-- [ ] **Step 1: Failing tests** against a made-up account server: signing in, waiting, cancelling, an expired code; the catalog; installing, updating, removing; a bundle that is too large, unsigned, or has a path that climbs out.
-- [ ] **Step 2: Implement.** Without a usable keyring the page says so and stores nothing.
-- [ ] **Step 3:** A catalog entry without a program for this platform is shown but cannot be installed.
-- [ ] **Step 4: Commit** `feat(rust): the Plugins page`.
+- [x] **Step 1: Failing tests** against a made-up account server: signing in, waiting, cancelling, an expired code; the catalog; installing, updating, removing; a bundle that is too large, unsigned, or has a path that climbs out.
+- [x] **Step 2: Implement.** Without a usable keyring the page says so and stores nothing.
+- [x] **Step 3:** A catalog entry without a program for this platform is shown but cannot be installed.
+- [x] **Step 4: Commit** `feat(rust): the Plugins page`.
 
 ### Task 11: Archives, install script and update
 
@@ -208,13 +208,13 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Produces archives `cymatix-<version>-<platform>` for Windows x64, macOS arm64 and x64, Linux x64 and arm64; `manifest.json` with their hashes, and `manifest.sig` (Ed25519); `cymatix-rs update [--check] [--version] [--yes] [--dry-run]`.
 
-- [ ] **Step 1:** The workflow builds all five on a manual run and keeps them as artifacts. It publishes nothing. Linux builds against an old enough glibc to run on Debian 12 and Ubuntu 22.04, and CI starts them there.
-- [ ] **Step 2: Failing tests** against a local release server: up to date; a newer version; a wrong hash; a wrong signature; an older version offered as new; the connection cut half way; no space; the new program does not answer.
-- [ ] **Step 3: Implement.** Download beside the program, check, rename the old file to `.old`, move the new one in, restart what ran, ask `/health` for the version, and put the old file back if that fails. Windows allows renaming a running program, so chats keep working.
-- [ ] **Step 4:** `update` says what to do instead when pip, pipx, uv or the desktop app installed it.
-- [ ] **Step 5:** The install scripts check the hash, write to a folder of the user and never ask for admin rights. `smoke_install.py` installs, serves, updates to a second build and checks the version, in CI on all three systems.
-- [ ] **Step 6:** A wheel that contains only the program, built and installed in CI, not uploaded.
-- [ ] **Step 7: Commit** `feat(rust): install and update`.
+- [x] **Step 1:** The workflow builds all five on a manual run and keeps them as artifacts. It publishes nothing. Linux builds against an old enough glibc to run on Debian 12 and Ubuntu 22.04, and CI starts them there.
+- [x] **Step 2: Failing tests** against a local release server: up to date; a newer version; a wrong hash; a wrong signature; an older version offered as new; the connection cut half way; no space; the new program does not answer.
+- [x] **Step 3: Implement.** Download beside the program, check, rename the old file to `.old`, move the new one in, restart what ran, ask `/health` for the version, and put the old file back if that fails. Windows allows renaming a running program, so chats keep working.
+- [x] **Step 4:** `update` says what to do instead when pip, pipx, uv or the desktop app installed it.
+- [x] **Step 5:** The install scripts check the hash, write to a folder of the user and never ask for admin rights. `smoke_install.py` installs, serves, updates to a second build and checks the version, in CI on all three systems.
+- [x] **Step 6:** A wheel that contains only the program, built and installed in CI, not uploaded.
+- [x] **Step 7: Commit** `feat(rust): install and update`.
 
 ### Task 12: Uninstall
 
@@ -222,11 +222,11 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Consumes `Roots`, `find_entries`, `HOSTS`. Produces `collect(&Roots, &Config) -> Footprint { items }` with `Item { kind, label, paths, size, action: Remove | Keep | Manual, reason }`; `execute(&Footprint, …) -> Report`.
 
-- [ ] **Step 1:** Translate every case of `tests/test_lifecycle_*.py` and `tests/test_cli_uninstall.py`. In a made-up home, Python and Rust list the same items with the same action.
-- [ ] **Step 2: More cases:** what the Python version left behind (its entries, services, shortcuts and running servers); a second install, Python or Rust, whose things stay; the `.old` file and the new install folder.
-- [ ] **Step 3: Implement.** Stores, traces, vault and settings stay unless `--delete-data` names them. Links are not followed. Unknown files in `~/.cymatix` stay.
-- [ ] **Step 4:** The program cannot delete itself on Windows while it runs. It prints the one command that does, as Python does for pip.
-- [ ] **Step 5:** `smoke_uninstall.py --rust BIN` runs in CI on all three systems, also after a Python install. Commit `feat(rust): uninstall`.
+- [x] **Step 1:** Translate every case of `tests/test_lifecycle_*.py` and `tests/test_cli_uninstall.py`. In a made-up home, Python and Rust list the same items with the same action.
+- [x] **Step 2: More cases:** what the Python version left behind (its entries, services, shortcuts and running servers); a second install, Python or Rust, whose things stay; the `.old` file and the new install folder.
+- [x] **Step 3: Implement.** Stores, traces, vault and settings stay unless `--delete-data` names them. Links are not followed. Unknown files in `~/.cymatix` stay.
+- [x] **Step 4:** The program cannot delete itself on Windows while it runs. It prints the one command that does, as Python does for pip.
+- [x] **Step 5:** `smoke_uninstall.py --rust BIN` runs in CI on all three systems, also after a Python install. Commit `feat(rust): uninstall`.
 
 ### Task 13: The desktop app runs on it
 
@@ -234,19 +234,19 @@ The plugin host is a crate of its own because both the server and the launcher n
 
 **Interfaces:** Consumes the `launcher` command and `mcp install --server-command`. Packaged: `resources/engine/cymatix-rs[.exe]`.
 
-- [ ] **Step 1: Failing unit tests** for the new command lines, packaged and in development.
-- [ ] **Step 2:** Swap the bundle. The app keeps its user data folder, settings and stores.
-- [ ] **Step 3:** From section 7 of the uninstall design: the Windows uninstaller asks about stores and is skipped during an update; a "Remove Cymatix from this computer" item on macOS and Linux; an update feed of its own, `desktop-latest`; downloading in the background, then asking.
-- [ ] **Step 4:** `smoke_desktop.py` in CI: install the packaged app, wait for the dashboard, ingest a file, ask a question, connect a chat in a made-up home, update to a second build, uninstall, list what is left. On Windows and Linux. macOS starts the app without installing it, until it is signed (#477).
-- [ ] **Step 5: Commit** `feat(desktop): the engine is one Rust program`. Merging it waits for decision 3.
+- [x] **Step 1: Failing unit tests** for the new command lines, packaged and in development.
+- [x] **Step 2:** Swap the bundle. The app keeps its user data folder, settings and stores.
+- [x] **Step 3:** From section 7 of the uninstall design: the Windows uninstaller asks about stores and is skipped during an update; a "Remove Cymatix from this computer" item on macOS and Linux; an update feed of its own, `desktop-latest`; downloading in the background, then asking.
+- [x] **Step 4:** `smoke_desktop.py` in CI: install the packaged app, wait for the dashboard, ingest a file, ask a question, connect a chat in a made-up home, update to a second build, uninstall, list what is left. On Windows and Linux. macOS starts the app without installing it, until it is signed (#477).
+- [x] **Step 5: Commit** `feat(desktop): the engine is one Rust program`. Merging it waits for decision 3.
 
 ### Task 14: Prove it, and write it down
 
-- [ ] **Step 1:** All checks of phases 1 to 3 again, on the final program: goldens, write, ingest, traces, MCP, and the board of 7,039 questions.
-- [ ] **Step 2:** On a clean Windows, macOS and Linux machine **without Python**: install, ingest, ask, connect a chat, open the dashboard, update, uninstall. In CI, with a screen recording of the desktop app kept as an artifact.
-- [ ] **Step 3:** Size of the program, start time and memory, beside the Python bundle's.
-- [ ] **Step 4:** `ACCEPTED_DIFFERENCES.md`, the wiki, `CHANGELOG.md` and a list of what phase 5 has to do.
-- [ ] **Step 5: Commit** `docs: Rust runs the machine`.
+- [x] **Step 1:** All checks of phases 1 to 3 again, on the final program: goldens, write, ingest, traces, MCP, and the board of 7,039 questions.
+- [x] **Step 2:** On a clean Windows, macOS and Linux machine **without Python**: install, ingest, ask, connect a chat, open the dashboard, update, uninstall. In CI, with a screen recording of the desktop app kept as an artifact. *(Done: Linux in a sandbox, `scripts/smoke_without_python.py`; pictures of the window instead of a recording.)*
+- [x] **Step 3:** Size of the program, start time and memory, beside the Python bundle's.
+- [x] **Step 4:** `ACCEPTED_DIFFERENCES.md`, the wiki, `CHANGELOG.md` and a list of what phase 5 has to do.
+- [x] **Step 5: Commit** `docs: Rust runs the machine`.
 
 ---
 
@@ -265,4 +265,20 @@ The seven-day trial does not have to end first. If it turns up a problem in the 
 
 ## After this phase
 
-Phase 5 deletes the Python package, renames the program to `cymatix`, moves it to port 11437, rewrites the wiki and releases it. It gets its own plan.
+Phase 5 deletes the Python package, renames the program to `cymatix`, moves it to port 11437, rewrites the wiki and releases it. It gets its own plan. What it has to deal with, as found in this phase:
+
+- **The program:** the name `cymatix-rs` and its port 11442 in the program, the install scripts and the desktop app. An
+  installed `cymatix-rs` has to update into `cymatix`, and `uninstall` has to know both.
+- **The packages:** `pyproject.toml` and `publish.yml` build Python. They have to publish the five wheels that
+  `scripts/rust_release.py` makes. The manifests for Claude Code, Codex, Gemini CLI and Antigravity start
+  `python -m cymatix_context.mcp_server`.
+- **The answer key:** the parity scripts run Python beside Rust. Afterwards they can only compare with what is recorded
+  under `tests/parity/`, or with the tagged last Python tree.
+- **The bench:** 125 files under `benchmarks/` and 82 under `scripts/` name `cymatix_context`. So does the generator of
+  `docs/config-reference.md`, and `scripts/wiki_drift.py` reads its defaults.
+- **CI:** five of the six checks that `beta` requires test the Python package. The rule for the branch changes with them.
+- **The kernels:** `native/` becomes a part of `cymatix-core`, and its Python binding goes.
+- **Not carried over:** see "Not there" in `rust/ACCEPTED_DIFFERENCES.md`. Each needs a yes, among them OKF import.
+- **Max decides:** the two oddities copied from Python (end of the same file), the keys and the environment `release`
+  that updates need (`desktop/README.md`, "Release"), and signing certificates (#477).
+- **Cymatix Pro** has to run on the new plugins before the desktop app is released.

@@ -13,9 +13,8 @@ complete list of exceptions.
 |---|---|---|---|---|---|
 | 1 | Where ingest cuts code that is nested about a thousand levels deep | `x = [[[…'aaaa…'…]]]` with 1,200 brackets around a 4,200-character string, in a `.py` file: Python reaches its recursion limit and cuts at definitions (2 blocks); Rust cuts along the syntax tree as for any other file | 0; also 0 of 1,217 code files in four repositories | Python's limit depends on how deep it already is when it is called, and only generated files get there | Max, 2026-12-24 |
 
-In answers there are none: phases 1 and 2 matched all 7,039 board questions (rows `2026-12-23-rust-query-path` and
-`2026-12-23-rust-daily-use` in
-`docs/benchmarks/BASELINES.md`).
+In answers there are none: at the end of phase 4 all 13,095 questions on 24 stores matched, among them the 7,039 of the
+board (row `2026-12-25-rust-machine` in `docs/benchmarks/BASELINES.md`).
 
 In ingest, row 1 is the only one: 292,882 documents from nine folders, this repository among them, gave the same rows and
 indexed words, and the 8,409 questions of six of them the same answers (row `2026-12-24-rust-ingest`).
@@ -112,7 +111,7 @@ Not there:
 
 - In the dashboard: the panels for the compressor, Headroom, Grafana and benchmarks (decision 5 of the phase 4 plan),
   and the look for updates.
-- Everything in the plan's phase 4, `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
+- `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
   `/admin/*` for tables and features the design drops (`compact-pki`, `ribosome/*`). The MCP tools `cymatix_neighbors`, `cymatix_document_neighbors`,
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
 - `/debug/pipeline/recent` has no timings per search, for the delivery log or for the question log, which is stored
@@ -129,6 +128,8 @@ Not there:
 
 Other:
 
+- Which servers `https` trusts is up to the system, so a certificate of a company counts too. Python brings a list of its
+  own. A system without certificates can use everything but `https` addresses.
 - Who ingests from where: the time zone is always recorded by its IANA name (`Europe/Berlin`). Python writes that only
   when the `tzlocal` package is installed, else the system's own name. `CYMATIX_TZ` wins in both.
 - `/admin/reload` applies every setting that a running server can change, and names all others that differ in
