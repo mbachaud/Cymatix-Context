@@ -49,6 +49,14 @@ The launcher (`cymatix-rs launcher`):
 - `--tray` and `--native` say that the desktop app has both, and end with exit code 2.
 - The file `install-service` writes starts `cymatix-rs launcher`; on Windows the advice names it.
 
+Plugins (`docs/plugins.md`):
+
+- A plugin is a program of its own. Those for the Python version do not run and are listed as "needs a new version";
+  Python packages are not looked at. This version trusts no publisher yet, so for now a plugin runs only with
+  `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`.
+- Its panels are data that the dashboard renders, not HTML.
+- A relative `[plugins] dir` lies beside the settings file. Python takes it from the working folder.
+
 Not there:
 
 - In the dashboard: the panels for the compressor, Headroom, Grafana and benchmarks (decision 5 of the phase 4 plan). The

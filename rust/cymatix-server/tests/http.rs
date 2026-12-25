@@ -187,6 +187,32 @@ fn a_plugin_that_controls_access_stops_the_server() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Python takes a relative `[plugins] dir` from the working folder, this
+/// version from beside the settings. A plugin in either place counts.
+#[test]
+fn a_guard_is_found_where_either_version_looks() {
+    let guard = |folder: &std::path::Path| {
+        std::fs::create_dir_all(folder.join("guard")).unwrap();
+        let manifest = r#"{"protocol": 1, "provides": ["authorize"]}"#;
+        std::fs::write(folder.join("guard/plugin.json"), manifest).unwrap();
+    };
+    // From the folder of this crate, where its tests run.
+    let name = format!("../target/tmp/guards-{}", std::process::id());
+    let settings = format!("[plugins]\ndir = '{name}'\n");
+    let dir = scratch();
+    assert!(open(&dir, "127.0.0.1", &settings, &[]).is_ok());
+    let here = std::path::absolute(&name).unwrap();
+    guard(&here);
+    let error = open(&dir, "127.0.0.1", &settings, &[]).err();
+    std::fs::remove_dir_all(&here).unwrap();
+    assert!(error.expect("in the working folder").contains("guard"));
+
+    guard(&dir.join("beside"));
+    let error = open(&dir, "127.0.0.1", "[plugins]\ndir = 'beside'\n", &[]).err();
+    assert!(error.expect("beside the settings").contains("guard"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_web_page_cannot_use_the_server() {
     // A web page can point its own name at this address.

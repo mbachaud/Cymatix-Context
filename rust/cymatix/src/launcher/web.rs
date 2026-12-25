@@ -9,21 +9,24 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as Part, Query, Request, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::middleware::{from_fn_with_state, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::Router;
+use base64::prelude::{Engine as _, BASE64_STANDARD};
 use cymatix_core::clock;
 use cymatix_core::config::{Config, Lane};
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::pytext::round_to;
 use cymatix_core::store_settings::StoreSettings;
+use cymatix_plugins::Problem;
 use serde_json::{json, Map, Value};
 use tokio::sync::Notify;
 
 use super::host_status::{utc, HostStatus};
 use super::lanes::{self, ensure_snapshot, resolved, Copied, Plan};
+use super::plugins::Plugins;
 use super::state::now;
 use super::stores::{change, Stores};
 use super::supervisor::{Failure, Spec, Started, Supervisor};
@@ -44,6 +47,7 @@ pub struct Launcher {
     pub lane: Lane,
     pub lanes: Vec<Extra>,
     pub stores: Stores,
+    pub plugins: Plugins,
     pub host_status: Arc<HostStatus>,
     /// Where to ask for the models that are loaded.
     pub ollama: String,
@@ -104,19 +108,20 @@ pub fn serve(
     served.map_err(failed)
 }
 
+/// `work` on a thread that may wait.
+async fn on_thread(
+    launcher: Arc<Launcher>,
+    work: impl FnOnce(&Arc<Launcher>) -> Response + Send + 'static,
+) -> Response {
+    let done = tokio::task::spawn_blocking(move || work(&launcher)).await;
+    done.unwrap_or_else(|e| {
+        log::error!("a request failed: {e}");
+        refuse(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+    })
+}
+
 fn router(launcher: Arc<Launcher>) -> Router {
-    /// `work` on a thread that may wait.
-    async fn on_thread(
-        launcher: Arc<Launcher>,
-        work: impl FnOnce(&Arc<Launcher>) -> Response + Send + 'static,
-    ) -> Response {
-        let done = tokio::task::spawn_blocking(move || work(&launcher)).await;
-        done.unwrap_or_else(|e| {
-            log::error!("a request failed: {e}");
-            refuse(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
-        })
-    }
-    /// The same for a request with a body.
+    /// Work for a request with a body.
     macro_rules! with_body {
         ($work:expr) => {
             |State(launcher): Shared, body: Bytes| {
@@ -220,15 +225,22 @@ fn router(launcher: Arc<Launcher>) -> Router {
                 answer(200, stopped)
             })),
         )
-        // Plugins come later; the pages show that there are none.
         .route(
             "/api/plugins",
-            get(|| async { answer(200, json!({"plugins": [], "services": []})) }),
+            get(without_body!(|it: &Arc<Launcher>| answer(
+                200,
+                it.plugins.list()
+            ))),
         )
         .route(
-            "/api/plugins/{*rest}",
-            axum::routing::any(|| async { refuse(StatusCode::NOT_FOUND, "unknown plugin") }),
+            "/api/plugins/{name}/actions/{id}",
+            post(
+                |State(launcher): Shared, Part((name, id)): Part<(String, String)>| {
+                    on_thread(launcher, move |launcher| launcher.act(&name, &id))
+                },
+            ),
         )
+        .route("/plugins/{name}/{*path}", any(plugin_page))
         .route(
             "/static/{*name}",
             get(|Part(name): Part<String>| async move {
@@ -241,12 +253,65 @@ fn router(launcher: Arc<Launcher>) -> Router {
                 }
             }),
         )
-        .fallback(|| async { not_found() })
+        .fallback(|uri: Uri| async move {
+            match uri.path().starts_with("/api/plugins/") {
+                true => refuse(StatusCode::NOT_FOUND, "unknown plugin"),
+                false => not_found(),
+            }
+        })
         .method_not_allowed_fallback(|| async {
             answer(405, json!({"detail": "Method Not Allowed"}))
         })
         .layer(from_fn_with_state(launcher.clone(), guard))
         .with_state(launcher)
+}
+
+/// A page of a plugin. The browser keeps it apart from the dashboard, which has
+/// the same address.
+async fn plugin_page(
+    State(launcher): Shared,
+    Part((name, path)): Part<(String, String)>,
+    uri: Uri,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let kind = headers.get(header::CONTENT_TYPE);
+    let mut question = json!({
+        "method": method.as_str(),
+        "path": format!("/{path}"),
+        "query": uri.query().unwrap_or_default(),
+        "content_type": kind.and_then(|kind| kind.to_str().ok()),
+    });
+    match std::str::from_utf8(&body) {
+        Ok(text) => question["body"] = text.into(),
+        Err(_) => question["body_base64"] = BASE64_STANDARD.encode(&body).into(),
+    }
+    on_thread(launcher, move |launcher| {
+        match launcher.plugins.page(&name, &question) {
+            Ok(page) => Response::builder()
+                .status(page.status)
+                .header(header::CONTENT_TYPE, page.kind)
+                .header(
+                    header::CONTENT_SECURITY_POLICY,
+                    "sandbox allow-forms allow-scripts",
+                )
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                .body(page.body.into())
+                .unwrap_or_else(|_| refuse(StatusCode::BAD_GATEWAY, "a bad page")),
+            Err(problem) => not_answered(&problem),
+        }
+    })
+    .await
+}
+
+fn not_answered(problem: &Problem) -> Response {
+    let status = match problem {
+        Problem::Unknown | Problem::NotOffered => StatusCode::NOT_FOUND,
+        Problem::NotRunning => StatusCode::SERVICE_UNAVAILABLE,
+        Problem::BadAnswer(_) => StatusCode::BAD_GATEWAY,
+    };
+    refuse(status, &problem.to_string())
 }
 
 fn answer(status: u16, body: Value) -> Response {
@@ -421,12 +486,13 @@ impl Launcher {
             "mcp_hosts": hosts::with_config(),
             "lacks_bench": true,
             "lacks_plugins": true,
+            "plugin_panels": self.plugins.panels(),
         });
         html(pages::render("dashboard.html", &context))
     }
 
     fn panels(&self) -> Response {
-        let context = json!({"state": self.state()});
+        let context = json!({"state": self.state(), "plugin_panels": self.plugins.panels()});
         html(pages::render("components/panels.html", &context))
     }
 
@@ -467,6 +533,13 @@ impl Launcher {
             view["mcp_url"] = format!("http://{host}:{}", view["port"]).into();
         }
         answer(200, json!({"lanes": views}))
+    }
+
+    fn act(&self, name: &str, id: &str) -> Response {
+        match self.plugins.act(name, id) {
+            Ok(result) => answer(200, json!({"ok": true, "result": result})),
+            Err(problem) => not_answered(&problem),
+        }
     }
 
     // -- Starting and stopping -------------------------------------------------

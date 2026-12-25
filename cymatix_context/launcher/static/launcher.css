@@ -2237,3 +2237,17 @@ body[data-ui-mode="simple"] .panel--health-warning {
   gap: 10px;
   margin-top: 4px;
 }
+
+/* Panels of plugins: lines, buttons and pictures they describe as data. */
+.plugin-line { margin: 0.35rem 0; }
+.plugin-line--muted { color: var(--color-muted); }
+.plugin-line--ok { color: var(--color-success); }
+.plugin-line--warn { color: var(--color-warn); }
+.plugin-line--error { color: var(--color-danger); }
+.plugin-image {
+  display: block;
+  max-width: 220px;
+  margin: 0.5rem 0;
+  padding: 8px;
+  background: #fff;
+}

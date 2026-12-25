@@ -1,0 +1,23 @@
+[package]
+name = "cymatix-plugins"
+description = "Finds, checks, starts and asks plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cymatix-core.workspace = true
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+getrandom = "0.3"
+log = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.10"
+
+# Plays every kind of plugin in the tests, the good and the bad.
+[[bin]]
+name = "test-plugin"
+path = "tests/programs/plugin.rs"
+test = false

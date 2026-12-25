@@ -6,6 +6,7 @@ pub mod lanes;
 mod log_file;
 pub mod pages;
 pub mod panels;
+pub mod plugins;
 pub mod processes;
 pub mod service;
 pub mod state;
@@ -184,6 +185,7 @@ fn start(
         }
     }
     let served = web::serve(launcher.clone(), listener, crate::interrupted());
+    launcher.plugins.stop();
     launcher.stop_servers("launcher shutdown");
     served
 }
@@ -239,11 +241,14 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
         ["1", "true", "yes", "on"].contains(&is_on.as_str())
     }) && !active.exists();
     let asked = host_status::Asked::new(roots.clone(), &env);
+    let url = format!("http://{}:{}", options.cymatix_host, options.cymatix_port);
+    let found = plugins::find(&config, &env);
     Launcher {
         host_status: host_status::HostStatus::new(move || host_status::report(&asked)),
         primary: Supervisor::new(web::with_choice(primary.spec, stores.is_chosen())),
         lane: primary.lane,
         lanes: plans.into_iter().map(Extra::new).collect(),
+        plugins: plugins::Plugins::start(found, url, &roots),
         stores,
         ollama: options.ollama_base_url.clone(),
         token,

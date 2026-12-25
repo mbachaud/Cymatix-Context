@@ -50,7 +50,13 @@ fn command(folder: &Path, args: &[&str]) -> Command {
     for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("CYMATIX_")) {
         command.env_remove(name);
     }
-    for name in ["HOME", "USERPROFILE", "APPDATA"] {
+    for name in [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_DATA_HOME",
+    ] {
         command.env(name, folder.join("home"));
     }
     command.stdin(Stdio::null());
@@ -59,7 +65,11 @@ fn command(folder: &Path, args: &[&str]) -> Command {
 
 impl Launcher {
     fn start(more: &[&str], env: &[(&str, String)]) -> Self {
-        let (folder, port) = (folder(), free_port());
+        Self::start_in(folder(), more, env)
+    }
+
+    fn start_in(folder: PathBuf, more: &[&str], env: &[(&str, String)]) -> Self {
+        let port = free_port();
         let port_text = port.to_string();
         let args = ["--headless", "--port", "0", "--cymatix-port", &port_text];
         let mut process = command(&folder, &[&args, more].concat())
@@ -317,5 +327,207 @@ fn what_it_cannot_do_is_said_at_once() {
         assert_eq!(child.wait().unwrap().code(), Some(code), "{args:?}: {said}");
         assert!(said.contains(word), "{args:?}: {said}");
     }
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+// -- Plugins -------------------------------------------------------------------
+
+/// A project with `tests/programs/plugin.rs` and one for the Python version.
+fn with_plugin(provides: &[&str]) -> PathBuf {
+    let folder = folder();
+    let dir = folder.join("plugins/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = if cfg!(windows) { "demo.exe" } else { "demo" };
+    let built = format!("demo-plugin{}", std::env::consts::EXE_SUFFIX);
+    let built = Path::new(PROGRAM).with_file_name("examples").join(built);
+    std::fs::copy(built, dir.join(program)).expect("cargo build --examples");
+    let mut programs = serde_json::Map::new();
+    for os in ["windows", "linux", "macos"] {
+        for cpu in ["x64", "arm64"] {
+            programs.insert(format!("{os}-{cpu}"), program.into());
+        }
+    }
+    let manifest = json!({
+        "protocol": 1, "name": "demo", "version": "2.5", "publisher": "tests",
+        "requires_core": ">=0", "programs": programs, "provides": provides, "files": {},
+    });
+    std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+    let old = folder.join("plugins/old");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(
+        old.join("plugin.json"),
+        r#"{"name": "old", "entry": "x:y"}"#,
+    )
+    .unwrap();
+    let settings = "[trace]\nenabled = false\n[plugins]\ndir = 'plugins'\n";
+    std::fs::write(folder.join("cymatix.toml"), settings).unwrap();
+    folder
+}
+
+/// The settings are named by their full path, as only then may they lead to
+/// unsigned plugins.
+fn unsigned(folder: &Path) -> [(&'static str, String); 2] {
+    let config = folder.join("cymatix.toml");
+    [
+        ("CYMATIX_ALLOW_UNSIGNED_PLUGINS", "1".into()),
+        ("CYMATIX_CONFIG", config.to_string_lossy().into_owned()),
+    ]
+}
+
+#[test]
+fn a_plugin_is_shown_and_its_buttons_work() {
+    let folder = with_plugin(&["status", "menu", "action", "panels", "pages"]);
+    let env = unsigned(&folder);
+    let it = Launcher::start_in(folder, &["--no-autostart"], &env);
+    let page = || {
+        let request = it.request("GET", "/api/state/panels").bearer_auth(TOKEN);
+        request.send().unwrap().text().unwrap()
+    };
+    let started = Instant::now();
+    while !page().contains("plugin-demo-main") {
+        assert!(started.elapsed() < Duration::from_secs(20), "{}", page());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let html = page();
+    // Everything a plugin says is text; nothing of it is HTML.
+    assert!(html.contains("&lt;b&gt;bold&lt;/b&gt;") && !html.contains("<b>bold"));
+    assert!(html.contains("data-plugin-action=\"press\""));
+    assert!(html.contains("data-confirm=\"Sure?\""));
+    assert!(html.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""));
+    assert!(html.contains("href=\"https://example.org/\""));
+    for bad in ["javascript:", "http://plain", "image/svg", "onerror"] {
+        assert!(!html.contains(bad), "{bad}: {html}");
+    }
+
+    let (_, all) = it.ask("GET", "/api/plugins", Value::Null);
+    let [demo, old] = &all["plugins"].as_array().unwrap()[..] else {
+        panic!("{all}");
+    };
+    assert_eq!(
+        (&demo["status"], &demo["version"]),
+        (&json!("loaded"), &json!("2.5"))
+    );
+    assert_eq!(
+        demo["status_info"],
+        json!({"level": "warn", "text": "pressed 0"})
+    );
+    assert_eq!(demo["menu"][0]["id"], "press");
+    assert_eq!(
+        (&old["status"], &old["reason"]),
+        (&json!("skipped"), &json!("needs a new version"))
+    );
+
+    let press = |id: &str| {
+        let path = format!("/api/plugins/demo/actions/{id}");
+        let request = it
+            .request("POST", &path)
+            .bearer_auth(TOKEN)
+            .header("X-Cymatix-Action", "1");
+        let reply = request.send().unwrap();
+        (
+            reply.status().as_u16(),
+            serde_json::from_slice::<Value>(&reply.bytes().unwrap()).unwrap(),
+        )
+    };
+    assert_eq!(
+        press("press").1,
+        json!({"ok": true, "result": {"message": "thanks"}})
+    );
+    let (_, all) = it.ask("GET", "/api/plugins", Value::Null);
+    assert_eq!(all["plugins"][0]["status_info"]["text"], "pressed 1");
+    assert_eq!(press("nothing").0, 502);
+
+    // Its pages can do nothing with the dashboard they lie beside.
+    let page = it
+        .request("GET", "/plugins/demo/a/b?c=d")
+        .bearer_auth(TOKEN)
+        .send()
+        .unwrap();
+    assert_eq!(page.status(), 201);
+    assert_eq!(
+        page.headers()["content-security-policy"],
+        "sandbox allow-forms allow-scripts"
+    );
+    let said = page.text().unwrap();
+    assert!(
+        said.contains("/a/b") && said.contains("c=d") && !said.contains(TOKEN),
+        "{said}"
+    );
+    let (status, _) = it.ask("GET", "/plugins/other/x", Value::Null);
+    assert_eq!(status, 404);
+}
+
+#[test]
+fn a_plugin_ends_with_the_launcher() {
+    let folder = with_plugin(&["status"]);
+    let env = unsigned(&folder);
+    let mut it = Launcher::start_in(folder, &["--no-autostart"], &env);
+    let pid = || it.ask("GET", "/api/plugins", Value::Null).1["services"][0]["pid"].as_u64();
+    let started = Instant::now();
+    while pid().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let pid = pid().unwrap() as u32;
+    assert!(command_line(pid).is_some());
+    it.ask("POST", "/api/shutdown", Value::Null);
+    assert!(it.has_ended());
+    assert!(command_line(pid).is_none());
+}
+
+#[test]
+fn a_plugin_can_be_a_command() {
+    let folder = with_plugin(&["command"]);
+    let run_with = |args: &[&str], allows: &str, config: Option<&Path>| {
+        let mut command = Command::new(PROGRAM);
+        command
+            .args(args)
+            .current_dir(&folder)
+            .env_remove("CYMATIX_CONFIG")
+            .envs(config.map(|path| ("CYMATIX_CONFIG", path)))
+            .env("CYMATIX_ALLOW_UNSIGNED_PLUGINS", allows);
+        for name in [
+            "HOME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_DATA_HOME",
+        ] {
+            command.env(name, folder.join("home"));
+        }
+        let done = command.output().unwrap();
+        let text = |bytes| String::from_utf8_lossy(bytes).into_owned();
+        (done.status.code(), text(&done.stdout), text(&done.stderr))
+    };
+    let run =
+        |args: &[&str], allows: &str| run_with(args, allows, Some(&folder.join("cymatix.toml")));
+    let (code, out, errors) = run(&["demo", "a b", "--version"], "1");
+    assert_eq!(
+        (code, out.trim()),
+        (Some(4), "said a b|--version"),
+        "{errors}"
+    );
+    let (code, _, errors) = run(&["demo", "x"], "0");
+    assert_eq!(code, Some(2));
+    assert!(errors.contains("unsigned"), "{errors}");
+    // The settings of whatever project this is may not lead to one.
+    for config in [None, Some(Path::new("cymatix.toml"))] {
+        let (code, _, errors) = run_with(&["demo", "x"], "1", config);
+        assert_eq!(code, Some(2), "{config:?}");
+        assert!(errors.contains("unsigned"), "{errors}");
+    }
+    // Settings from elsewhere mean a folder beside them, not one that this
+    // project has under the same name.
+    let elsewhere = folder.join("home/cymatix.toml");
+    std::fs::copy(folder.join("cymatix.toml"), &elsewhere).unwrap();
+    let (code, _, errors) = run_with(&["demo", "x"], "1", Some(&elsewhere));
+    assert_eq!(code, Some(2));
+    assert!(errors.contains("unrecognized subcommand"), "{errors}");
+    let (code, _, errors) = run(&["qerry"], "1");
+    assert_eq!(code, Some(2));
+    assert!(
+        errors.contains("unrecognized subcommand") && errors.contains("query"),
+        "{errors}"
+    );
     let _ = std::fs::remove_dir_all(folder);
 }

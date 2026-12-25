@@ -131,7 +131,7 @@ impl Server {
             return Err(ServerError(format!("no such config file: {path}")));
         }
         let protections = Protections::new(&config, host)?;
-        plugins::refuse_guards(&config.plugins, env)?;
+        plugins::refuse_guards(&config, env)?;
 
         if let Some(path) = &options.store {
             config.genome.path = path.to_string_lossy().into_owned();

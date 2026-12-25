@@ -13,6 +13,7 @@ code as it was on that date. Check the code or the wiki before acting on one.
 | `SETUP.md`, `TROUBLESHOOTING.md` | Install and fix-it guides |
 | `config-reference.md` | Config keys (the wiki `Configuration` page is the primary copy) |
 | `RELEASING.md` | Branch model (`beta` → `release/vX.Y.Z` → `master`) and the release steps |
+| `plugins.md` | How to write a plugin for the Rust version; a working one is in `examples/plugin/` |
 | `clients/` | Per-host MCP and Agent Skill guides (Claude Code, Codex, Gemini CLI, Antigravity) and the CLI reference |
 | `api/` | HTTP endpoint and MCP tool reference |
 | `architecture/` | Subsystem write-ups: launcher, lanes, session registry, observability, knowledge graph; ADRs in `architecture/adr/` |

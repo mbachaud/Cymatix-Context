@@ -433,6 +433,12 @@
       return;
     }
 
+    const pluginButton = target.closest("[data-plugin-action]");
+    if (pluginButton instanceof HTMLButtonElement) {
+      pressPluginButton(pluginButton);
+      return;
+    }
+
     const actionButton = target.closest("[data-action]");
     if (!(actionButton instanceof HTMLElement)) return;
     const action = actionButton.dataset.action;
@@ -503,6 +509,31 @@
       postGenome("/api/genome/select", { path: path }, actionButton);
     }
   });
+
+  /* A button a plugin put into its panel. Its answer may hold a message and an
+     https address to open; both were checked by the launcher. */
+  async function pressPluginButton(btn) {
+    const { plugin, pluginAction, confirm } = btn.dataset;
+    if (confirm && !window.confirm(confirm)) return;
+    btn.disabled = true;
+    try {
+      const resp = await fetch("/api/plugins/" + encodeURIComponent(plugin) + "/actions/" +
+          encodeURIComponent(pluginAction), { method: "POST", headers: { "X-Cymatix-Action": "1" } });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        alert(plugin + ": " + (body.error || resp.statusText));
+        return;
+      }
+      const result = body.result || {};
+      if (result.open) window.open(result.open, "_blank", "noopener,noreferrer");
+      if (result.message) alert(result.message);
+    } catch (err) {
+      alert(plugin + ": " + err);
+    } finally {
+      btn.disabled = false;
+      fetchPanels();
+    }
+  }
 
   async function postGenome(url, payload, btn) {
     if (btn) btn.disabled = true;

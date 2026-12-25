@@ -10,6 +10,7 @@ build = "../build_commit.rs"
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 cymatix-core.workspace = true
+cymatix-plugins.workspace = true
 futures-util = { version = "0.3", default-features = false }
 log = "0.4"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
