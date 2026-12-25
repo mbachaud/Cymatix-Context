@@ -252,3 +252,31 @@ class TestExposureStartupWarning:
         client, hits = self._build(caplog, host="0.0.0.0")
         assert len(hits) == 1
         assert client.get("/health").status_code == 200
+
+
+# -- require_auth: the admin is whoever runs this server --------------------
+
+
+def test_signed_in_admin_finds_what_they_stored(monkeypatch):
+    """Ingest filed it under this device and /context asked as ``default``."""
+    monkeypatch.setenv("CYMATIX_DEVICE", "desk")
+    client = make_client(config=make_cymatix_config(
+        server=_server(admin_token="secret", require_auth=True)))
+    headers = {"Authorization": "Bearer secret"}
+    text = "The lighthouse keeper at Skagen repaired the brass foghorn in winter."
+    stored = client.post("/ingest", json={"content": text}, headers=headers).json()["gene_ids"]
+    assert client.get(f"/genes/{stored[0]}", headers=headers).status_code == 200
+    question = {"query": "who repaired the brass foghorn at Skagen", "read_only": True}
+    packet = client.post("/context/packet", json=question, headers=headers).json()
+    assert stored[0] in {item["gene_id"] for item in packet["verified"] + packet["stale_risk"]}
+
+
+def test_signed_in_admin_may_name_another_party():
+    client = make_client(config=make_cymatix_config(
+        server=_server(admin_token="secret", require_auth=True)))
+    headers = {"Authorization": "Bearer secret"}
+    body = {"content": "The harbour master of Esbjerg keeps the tide tables in a green cabinet.",
+            "party_id": "harbour"}
+    stored = client.post("/ingest", json=body, headers=headers).json()["gene_ids"][0]
+    assert client.get(f"/genes/{stored}", headers=headers).status_code == 404
+    assert client.get(f"/genes/{stored}?party_id=Harbour", headers=headers).status_code == 200

@@ -309,12 +309,20 @@ def _anonymous_party_id(config: Any) -> Optional[str]:
     return _local_attribution_defaults()[1]
 
 
+def _is_local_operator(principal: Any) -> bool:
+    """Whether a signed-in caller is whoever runs this server: it proved that
+    with ``[server] admin_token``. It acts as the anonymous party, because that
+    is who it is once sign-in is switched off again."""
+    return getattr(principal, "auth_method", None) == "bearer_admin"
+
+
 def _request_party_id(principal: Any, data: dict, config: Any) -> Optional[str]:
     """The party a retrieval request acts as; it finds that party's documents
     and the ones nobody owns.
 
     In order: a verified principal's party, the body's ``party_id``, the
-    anonymous party (anonymous callers only), ``[session] default_party_id``.
+    anonymous party (anonymous callers and the admin token), ``[session]
+    default_party_id``.
     Normalised as /ingest does, so a party finds what was filed under it
     whatever its case.
     """
@@ -328,7 +336,7 @@ def _request_party_id(principal: Any, data: dict, config: Any) -> Optional[str]:
         party_id = _normalize_identity_token(data.get("party_id"))
     if party_id is None:
         party_id = (
-            None if is_authed else _anonymous_party_id(config)
+            None if is_authed and not _is_local_operator(principal) else _anonymous_party_id(config)
         ) or config.session.default_party_id
     return party_id
 

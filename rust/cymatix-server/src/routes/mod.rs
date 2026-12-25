@@ -14,12 +14,12 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, Request};
+use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::middleware::{self, Next};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use cymatix_core::engine::Engine;
 use cymatix_core::store::StoreError;
 use cymatix_core::wire::to_canonical;
@@ -27,9 +27,13 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 use tokio::task::JoinError;
 
+use crate::late_body::read_the_rest;
+use crate::protect::{guard, Principal};
 use crate::{loopback, proxy, Shared};
 
 pub(crate) type Fields = Map<String, Value>;
+/// The caller, when they signed in.
+pub(crate) type Who = Option<Extension<Principal>>;
 pub(crate) type Body = Result<Bytes, BytesRejection>;
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
@@ -37,6 +41,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         bytes if bytes > 0 => DefaultBodyLimit::max(bytes as usize),
         _ => DefaultBodyLimit::disable(),
     };
+    let protections = shared.protections.clone();
     Router::new()
         .route("/context", post(context::context))
         .route("/context/packet", post(context::packet))
@@ -80,23 +85,9 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
         .layer(limit)
-        .layer(middleware::from_fn(only_this_computer))
+        .layer(middleware::from_fn_with_state(protections, guard))
+        .layer(middleware::from_fn(read_the_rest))
         .with_state(shared)
-}
-
-/// Two ways a web page could reach this server through the browser of whoever
-/// runs it. A page can give its own name this computer's address, and would
-/// then be allowed to read answers; its name still shows as the host. And any
-/// page may post without reading the reply, which is enough to write to the
-/// store; the browser then says which page it was.
-async fn only_this_computer(request: Request, next: Next) -> Response {
-    if !names_this_computer(request.headers()) {
-        return error(StatusCode::BAD_REQUEST, "Invalid host header");
-    }
-    if !is_from_a_local_page(request.headers()) {
-        return error(StatusCode::FORBIDDEN, "Invalid origin");
-    }
-    next.run(request).await
 }
 
 fn is_local(host: &str) -> bool {
@@ -113,7 +104,8 @@ pub(crate) fn names_this_computer(headers: &HeaderMap) -> bool {
     host.is_none_or(|host| host.to_str().is_ok_and(is_local))
 }
 
-/// Or from no page at all.
+/// Or from no page at all. Any page may post without reading the reply, which
+/// is enough to write to the store; the browser then says which page it was.
 pub(crate) fn is_from_a_local_page(headers: &HeaderMap) -> bool {
     let is_local_page = |origin: &HeaderValue| {
         let origin = origin.to_str().unwrap_or_default();

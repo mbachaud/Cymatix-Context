@@ -13,7 +13,7 @@ use cymatix_core::pytext::{lower, strip};
 use serde_json::{json, Value};
 
 use super::params::{Params, RawParams, Refused};
-use super::{answer_from, answer_with, error};
+use super::{answer_from, answer_with, error, Who};
 use crate::Shared;
 
 type App = State<Arc<Shared>>;
@@ -41,11 +41,11 @@ pub async fn document(State(shared): App, Path(id): Path<String>, params: RawPar
     .await
 }
 
-pub async fn expand(State(shared): App, params: RawParams) -> Response {
-    sent(expanded(shared, params.into()).await)
+pub async fn expand(State(shared): App, who: Who, params: RawParams) -> Response {
+    sent(expanded(shared, who, params.into()).await)
 }
 
-async fn expanded(shared: Arc<Shared>, params: Params) -> Answered {
+async fn expanded(shared: Arc<Shared>, who: Who, params: Params) -> Answered {
     let id = params.required("gene_id")?;
     let k = params.whole("k", 5)?;
     let direction = params.text("direction").unwrap_or("forward").to_string();
@@ -56,6 +56,10 @@ async fn expanded(shared: Arc<Shared>, params: Params) -> Answered {
         return Ok(error(BAD, &problem));
     }
     let (session, party) = (params.owned("session_id"), params.owned("party_id"));
+    let session = session.map(|named| match &who {
+        Some(who) => who.session(&named),
+        None => named,
+    });
     let work = move |engine: &Engine| {
         let (session, party) = (session.as_deref(), party.as_deref());
         Ok((OK, engine.expand(&id, &direction, k, session, party)?))

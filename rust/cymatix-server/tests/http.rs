@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::io::{Read, Write};
+
 use cymatix_server::{Options, Server};
 use serde_json::{json, Value};
 
@@ -105,29 +107,43 @@ fn a_body_over_the_limit_is_refused() {
 }
 
 #[test]
-fn only_this_computer_is_served() {
+fn other_computers_are_served_only_with_sign_in() {
     let dir = scratch();
-    for host in ["0.0.0.0", "192.168.1.5", "::", "example.com"] {
-        let error = open(&dir, host, "", &[]).err().unwrap();
-        assert!(error.contains("loopback"), "{host}: {error}");
+    let refused = |host: &str, settings: &str| {
+        let opened = open(&dir, host, settings, &[]);
+        opened.err().unwrap_or_default()
+    };
+    let half = [
+        "",
+        "require_auth = true",
+        "admin_token = 's3cret'",
+        "trusted_hosts = ['a.example']",
+    ];
+    for host in ["0.0.0.0", "192.168.1.5", "::"] {
+        for settings in half {
+            let error = refused(host, settings);
+            assert!(error.contains("require_auth"), "{host} {settings}: {error}");
+        }
     }
-    let error = open(&dir, "127.0.0.1", "require_auth = true", &[])
-        .err()
-        .unwrap();
-    assert!(error.contains("server.require_auth"), "{error}");
-    // Protections this version does not have.
-    for (key, setting) in [
-        ("server.rate_limit_rpm", "rate_limit_rpm = 5"),
-        ("server.trusted_hosts", "trusted_hosts = ['a']"),
-        (
-            "server.cors_allowed_origins",
-            "cors_allowed_origins = ['*']",
-        ),
-    ] {
-        let error = open(&dir, "127.0.0.1", setting, &[]).err().unwrap();
-        assert!(error.contains(key), "{error}");
+    let error = refused("example.com", "");
+    assert!(error.contains("example.com"), "{error}");
+    // A wildcard that would match more than it says, or let any page sign in.
+    let any_page = "require_auth = true\nadmin_token = 'x'\ncors_allowed_origins = ['*']";
+    assert!(refused("127.0.0.1", any_page).contains("cors_allowed_origins"));
+    for pattern in ["*example.com", "a.*.example", "*.*"] {
+        let error = refused("127.0.0.1", &format!("trusted_hosts = ['{pattern}']"));
+        assert!(error.contains("trusted_hosts"), "{pattern}: {error}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
+
+    let settings = "require_auth = true\nadmin_token = 's3cret'";
+    let server = open(&dir, "0.0.0.0", settings, &ENV).unwrap();
+    let mut server = running(server, dir);
+    server.address.set_ip([127, 0, 0, 1].into());
+    assert_eq!(server.get("/stats", "Host: cymatix.lan\r\n").status, 401);
+    let signed = "Host: cymatix.lan\r\nAuthorization: Bearer s3cret\r\n";
+    assert_eq!(server.get("/stats", signed).status, 200);
+    let page = format!("{signed}Origin: https://evil.example\r\n");
+    assert_eq!(server.get("/stats", &page).status, 403);
 }
 
 /// Python runs plugins and this server does not, so one that decides who may
@@ -352,4 +368,32 @@ fn many_questions_at_once_are_all_answered() {
             });
         }
     });
+}
+
+/// A client may send the body a moment after the head. A server that answers
+/// and closes before it has read the body makes the client's system throw the
+/// answer away.
+#[test]
+fn an_answer_is_not_lost_when_the_body_comes_late() {
+    let server = start();
+    let ask = |path: &str, host: &str, length: usize| {
+        let mut stream = std::net::TcpStream::connect(server.address).unwrap();
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+             Content-Length: {length}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let body = format!("{{{}}}", " ".repeat(length - 2));
+        let mut answer = String::new();
+        let sent = stream.write_all(body.as_bytes());
+        // Time for a refusal of the body to arrive.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let read = sent.and_then(|()| stream.read_to_string(&mut answer));
+        read.map_or_else(|e| e.to_string(), |_| answer[9..12].to_string())
+    };
+    assert_eq!(ask("/admin/refresh", "localhost", 2), "200");
+    assert_eq!(ask("/admin/compact?dry_run=1", "localhost", 9_000), "200");
+    assert_eq!(ask("/context", "elsewhere.example", 2), "400");
+    assert_eq!(ask("/nowhere", "localhost", 2), "404");
 }

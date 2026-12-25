@@ -25,9 +25,12 @@ indexed words, and the 8,409 questions of six of them the same answers (row `202
 Refused where Python answers 500 or lets it pass:
 
 - A body, query, message or number of the wrong type gets 400. A reply of the model server that is no JSON gets 502.
-- A request from a web page that is not on this computer gets 403, as it could write to the store.
-- `serve` does not start with a setting it cannot honour: sign-in, rate limits, allowed hosts and origins, or a plugin
-  in the plugin folder that controls access. The launcher looks for such plugins among installed packages.
+- A request from a web page that is neither on this computer nor in `cors_allowed_origins` gets 403, as it could write to
+  the store. Python answers it and leaves the browser to hide the answer.
+- `serve` does not start beside a plugin in the plugin folder that controls access. The launcher looks
+  for such plugins among installed packages.
+- `serve` listens beyond this computer only with `require_auth` and an `admin_token`. Python starts anyway and logs a
+  warning.
 - `serve --read-only` writes nothing, no traces and no token counts either.
 - `mcp serve --http` accepts this computer only, and does not start with an API token of its own unless
   `CYMATIX_MCP_HTTP_TOKEN` is set too.

@@ -9,7 +9,7 @@ use axum::Json;
 use cymatix_core::engine::Access;
 use serde_json::{json, Value};
 
-use super::{detail, seated};
+use super::{detail, seated, Who};
 use crate::Shared;
 
 /// How many documents the store holds; `None` when it cannot be read.
@@ -29,7 +29,10 @@ async fn corpus_size(shared: Arc<Shared>) -> Option<i64> {
     }
 }
 
-pub async fn health(State(shared): State<Arc<Shared>>) -> Response {
+pub async fn health(State(shared): State<Arc<Shared>>, who: Who) -> Response {
+    if shared.protections.controls_access() && who.is_none() {
+        return Json(json!({ "status": "ok" })).into_response();
+    }
     let genes = corpus_size(shared.clone()).await;
     let (status, message) = match genes {
         Some(_) => ("ok", "Cymatix answered readiness checks."),

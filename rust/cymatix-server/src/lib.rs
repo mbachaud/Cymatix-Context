@@ -3,8 +3,10 @@
 //!
 //! There is no sign-in yet, so it only serves this computer.
 
+mod late_body;
 pub mod mcp;
 mod plugins;
+mod protect;
 mod proxy;
 mod routes;
 pub mod tokens;
@@ -23,6 +25,7 @@ use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::store_settings::StoreSettings;
 
+use protect::Protections;
 use proxy::Upstream;
 use routes::Seats;
 use tokens::TokenCounter;
@@ -71,6 +74,7 @@ pub(crate) struct Shared {
     /// Chats are saved.
     pub learns: bool,
     pub seats: Seats,
+    pub protections: Arc<Protections>,
     /// `CYMATIX_STAGE_DUMP=1`: requests may ask for the retrieval stages.
     pub may_dump: bool,
     /// The moment `CYMATIX_TEST_NOW` froze the clock at.
@@ -99,7 +103,7 @@ pub struct Server {
 
 impl Server {
     pub fn open(options: &Options, env: Env<'_>) -> Result<Self, ServerError> {
-        let host = loopback(&options.host)?;
+        let host = address_of(&options.host)?;
         let failed = |e: &dyn fmt::Display| ServerError(e.to_string());
         let (mut config, warnings) =
             Config::load(options.config.as_deref(), env).map_err(|e| failed(&e))?;
@@ -110,7 +114,7 @@ impl Server {
             let path = &config.source.path;
             return Err(ServerError(format!("no such config file: {path}")));
         }
-        refuse_missing_protections(&config)?;
+        let protections = Protections::new(&config, host)?;
         plugins::refuse_guards(&config.plugins, env)?;
 
         let store = match &options.store {
@@ -152,7 +156,10 @@ impl Server {
                     !options.read_only,
                 ),
                 seats: Seats::new(WORKERS),
-                may_dump: env("CYMATIX_STAGE_DUMP").is_some_and(|v| v.trim() == "1"),
+                // A dump shows the whole candidate pool.
+                may_dump: !protections.controls_access()
+                    && env("CYMATIX_STAGE_DUMP").is_some_and(|v| v.trim() == "1"),
+                protections: Arc::new(protections),
                 frozen_at,
             }),
         })
@@ -279,6 +286,15 @@ fn in_background(name: &str, work: impl FnOnce() + Send + 'static) -> bool {
     started.is_ok()
 }
 
+fn address_of(host: &str) -> Result<IpAddr, ServerError> {
+    match host {
+        "localhost" => Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        host => host
+            .parse()
+            .map_err(|_| ServerError(format!("'{host}' is no address to serve on"))),
+    }
+}
+
 pub(crate) fn loopback(host: &str) -> Result<IpAddr, ServerError> {
     let address = match host {
         "localhost" => Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
@@ -290,28 +306,4 @@ pub(crate) fn loopback(host: &str) -> Result<IpAddr, ServerError> {
              loopback address such as 127.0.0.1"
         ))
     })
-}
-
-/// A protection that is configured must work or stop the server.
-fn refuse_missing_protections(config: &Config) -> Result<(), ServerError> {
-    let s = &config.server;
-    let set: Vec<&str> = [
-        ("server.require_auth", s.require_auth),
-        ("server.rate_limit_rpm", s.rate_limit_rpm > 0),
-        ("server.trusted_hosts", !s.trusted_hosts.is_empty()),
-        (
-            "server.cors_allowed_origins",
-            !s.cors_allowed_origins.is_empty(),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(key, set)| set.then_some(key))
-    .collect();
-    if set.is_empty() {
-        return Ok(());
-    }
-    Err(ServerError(format!(
-        "not supported by this version yet: {}",
-        set.join(", ")
-    )))
 }
