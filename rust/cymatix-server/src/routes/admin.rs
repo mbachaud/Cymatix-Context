@@ -1,21 +1,22 @@
 //! Looking after the store (`server/routes_admin.py`).
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
-use cymatix_core::files::{is_network_path, real_path};
-use cymatix_core::pytext::round_to;
+use cymatix_core::files::{is_network_path, real_path, seconds};
+use cymatix_core::pytext::{char_prefix, round_to};
 use cymatix_core::signals::is_true;
 use cymatix_core::store::StoreError;
 use cymatix_core::store_settings::StoreSettings;
 use cymatix_core::writer::Checkpoint;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::about::refuse_stranger;
 use super::params::{Params, RawParams};
@@ -207,4 +208,159 @@ fn leave(engine: Arc<Engine>) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// What this server is made of, for the dashboard. Python also lists parts
+/// that this server never has.
+pub async fn components(State(shared): App, headers: HeaderMap) -> Response {
+    if let Some(refused) = refuse_stranger(&shared, &headers) {
+        return refused;
+    }
+    let active = shared.active.lock();
+    let quiet = active.unwrap_or_else(PoisonError::into_inner).elapsed();
+    let status = match quiet < IDLE_AFTER {
+        true => "running",
+        false => "idle",
+    };
+    // Python looks whether spaCy is loaded, which the rules tagger never does.
+    let mut parts = vec![json!({
+        "name": "cpu_tagger",
+        "kind": "encoder",
+        "status": "idle (not loaded)",
+        "loaded": false,
+    })];
+    if shared.engine().config().ingestion.entity_graph {
+        let part = json!({
+            "name": "entity_graph",
+            "kind": "encoder",
+            "status": status,
+            "loaded": true,
+        });
+        parts.push(part);
+    }
+    Json(json!({
+        "count": parts.len(),
+        "components": parts,
+        "last_activity_s_ago": round_to(quiet.as_secs_f64(), 1),
+        "idle_threshold_s": IDLE_AFTER.as_secs_f64(),
+    }))
+    .into_response()
+}
+
+const IDLE_AFTER: Duration = Duration::from_secs(60);
+
+/// Which file is open, so that the launcher can see when it is not the one
+/// that was chosen.
+pub async fn store_file(State(shared): App, headers: HeaderMap) -> Response {
+    done(shared, &headers, "looking at the store", |engine| {
+        let path = real_path(engine.store().path());
+        let mut shown = json!({
+            "path": path.to_string_lossy(),
+            "configured_path": engine.config().genome.path,
+            "env_override": std::env::var("CYMATIX_GENOME_PATH").ok(),
+        });
+        match std::fs::metadata(&path) {
+            Ok(file) => {
+                shown["size_bytes"] = file.len().into();
+                let changed = file.modified().ok().map(seconds);
+                shown["mtime"] = json!(changed);
+            }
+            Err(e) => shown["error"] = format!("stat failed: {e}").into(),
+        }
+        shown["total_genes"] = engine.corpus_size()?.into();
+        Ok(shown)
+    })
+    .await
+}
+
+/// Goes on with the settings as the file has them now. What a running server
+/// cannot change is named, and stays.
+pub async fn reload(State(shared): App, headers: HeaderMap) -> Response {
+    if let Some(refused) = refuse_stranger(&shared, &headers) {
+        return refused;
+    }
+    let seat = shared.seats.upkeep.clone();
+    match seated(&seat, move || reloaded(&shared)).await {
+        Ok(body) => Json(body).into_response(),
+        Err(e) => {
+            log::error!("reading the settings again crashed: {e}");
+            error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+        }
+    }
+}
+
+fn reloaded(shared: &Shared) -> Value {
+    let env = |name: &str| std::env::var(name).ok();
+    let old = shared.engine();
+    let (mut changes, mut fixed) = (Map::new(), Vec::new());
+    let load = || {
+        let loaded = Config::load(shared.settings.as_deref(), &env);
+        let (mut config, warnings) = loaded.map_err(|e| e.to_string())?;
+        for warning in warnings {
+            log::warn!("{warning}");
+        }
+        if shared.settings.is_some() && config.source.status == "missing" {
+            return Err(format!("no such config file: {}", config.source.path));
+        }
+        // The store was named when this server started.
+        config.genome.path = old.config().genome.path.clone();
+        StoreSettings::load(old.store().path()).apply_to(&mut config.sync);
+        let fixed = config.keep_fixed(old.config());
+        let new = old.with_config(config, &env).map_err(|e| e.to_string())?;
+        Ok((new, fixed))
+    };
+    match load() {
+        Ok((new, differ)) => {
+            let size = |engine: &Engine| engine.config().budget.max_genes_per_turn;
+            if size(&old) == size(&new) {
+                let text = "reloaded (no visible changes)";
+                changes.insert("config".into(), text.into());
+            } else {
+                let sizes = json!({"old": size(&old), "new": size(&new)});
+                changes.insert("max_genes_per_turn".into(), sizes);
+            }
+            fixed = differ;
+            shared.go_on_with(Arc::new(new));
+        }
+        Err(e) => {
+            log::warn!("the settings stay as they were: {e}");
+            let text = char_prefix(&e, 200);
+            changes.insert("config_error".into(), text.into());
+        }
+    }
+    let engine = shared.engine();
+    engine.forget_file_times();
+    match engine.corpus_size() {
+        Ok(count) => changes.insert("genome_genes".into(), count.into()),
+        Err(e) => changes.insert("genome_error".into(), e.to_string().into()),
+    };
+    log::info!("read the settings again");
+    let mut body = json!({"reloaded": true, "changes": changes});
+    if !fixed.is_empty() {
+        body["restart_required"] = fixed.into();
+    }
+    body
+}
+
+/// Answers, then ends this server as Ctrl+C does.
+pub async fn shut_down(State(shared): App, headers: HeaderMap, body: Body) -> Response {
+    if let Some(refused) = refuse_stranger(&shared, &headers) {
+        return refused;
+    }
+    let fields = fields_of(body).unwrap_or_default();
+    let said = |name: &str, default: &str| match fields.get(name).filter(|v| is_true(v)) {
+        Some(value) => value.clone(),
+        None => default.into(),
+    };
+    let actor = said("actor", "unknown");
+    let reason = said("reason", "manual shutdown");
+    log::warn!("asked to end by {actor}: {reason}");
+    shared.ends.notify_one();
+    Json(json!({
+        "shutting_down": true,
+        "actor": actor,
+        "reason": reason,
+        "hint": "Poll GET /stats -- connection refused means shutdown complete.",
+    }))
+    .into_response()
 }

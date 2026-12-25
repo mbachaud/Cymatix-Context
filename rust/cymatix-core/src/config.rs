@@ -1052,6 +1052,43 @@ impl Config {
     ///
     /// Without `path` it takes `CYMATIX_CONFIG`, then `cymatix.toml` in the
     /// working folder. No file means the defaults.
+    /// Puts back what a running server cannot change. Returns the names of
+    /// those settings that differ.
+    pub fn keep_fixed(&mut self, running: &Config) -> Vec<String> {
+        let sections = |config: &Config| {
+            serde_json::json!({
+                "server": config.server,
+                "sync": config.sync,
+                "plugins": config.plugins,
+                "trace": config.trace,
+                "knowledge_store": {"path": config.genome.path},
+                "ingestion": {
+                    "build_sidecars_on_ingest": config.ingestion.build_sidecars_on_ingest,
+                    "sidecar_refresh_quiet_s": config.ingestion.sidecar_refresh_quiet_s,
+                },
+            })
+        };
+        let (new, old) = (sections(self), sections(running));
+        let mut differ = Vec::new();
+        for (section, keys) in new.as_object().into_iter().flatten() {
+            for (key, value) in keys.as_object().into_iter().flatten() {
+                if old[section][key] != *value {
+                    differ.push(format!("{section}.{key}"));
+                }
+            }
+        }
+        self.server = running.server.clone();
+        self.sync = running.sync.clone();
+        self.plugins = running.plugins.clone();
+        self.trace = running.trace.clone();
+        self.genome.path = running.genome.path.clone();
+        self.sqlite_memory = running.sqlite_memory.clone();
+        let (new, old) = (&mut self.ingestion, &running.ingestion);
+        new.build_sidecars_on_ingest = old.build_sidecars_on_ingest;
+        new.sidecar_refresh_quiet_s = old.sidecar_refresh_quiet_s;
+        differ
+    }
+
     pub fn load(path: Option<&Path>, env: Env) -> Result<(Self, Vec<String>), ConfigError> {
         let (requested, via) = match (path, env("CYMATIX_CONFIG")) {
             (Some(path), _) => (path.to_path_buf(), "argument"),

@@ -13,6 +13,7 @@ use crate::dump::StageDump;
 use crate::health::Health;
 use crate::learning::{harmonic_weights, Weight};
 use crate::pytext::{self, char_len, estimate_tokens};
+use crate::recent::Stages;
 use crate::refine::{follow_topic, peak_width, refine};
 use crate::retrieve::{retrieve, RetrieveRequest};
 use crate::signals;
@@ -40,6 +41,8 @@ pub struct WindowRequest<'a> {
     pub has_session: bool,
     /// The session whose earlier documents are left out.
     pub delivery_session: Option<&'a str>,
+    /// Where the parts of the work are timed.
+    pub stages: Option<&'a Stages>,
 }
 
 /// What was delivered out of how much, and what set the limit.
@@ -116,8 +119,14 @@ fn build(
             dump.put(stage, value);
         }
     };
+    let ended = |stage: &'static str| {
+        if let Some(stages) = request.stages {
+            stages.done(stage);
+        }
+    };
     let query = request.query;
     let class = config.classifier.enabled.then(|| signals::classify(query));
+    ended("classify");
     if let Some(c) = &class {
         let value = json!({"cls": c.cls, "cap": c.cap, "decoder": c.decoder});
         note("classify", value);
@@ -139,6 +148,7 @@ fn build(
     let (domains, entities) = signals::extract(query);
     let entities = signals::with_session_context(entities, request.session_context);
     note("signals", json!({"domains": domains, "entities": entities}));
+    ended("extract");
 
     let r = &config.retrieval;
     let name = class.as_ref().map(|c| c.cls);
@@ -159,6 +169,7 @@ fn build(
         links: Links::Direct,
     };
     let found = retrieve(reader, &retrieval, config, now, dump.as_deref_mut())?;
+    ended("express");
     let (mut scores, contrib) = (found.scores, found.contrib);
     let pool_total = Some(found.pool_total).filter(|n| *n > 0);
     let bare = |text: String, health: Health, tier, scores, contrib| Window {
@@ -203,6 +214,7 @@ fn build(
         Some(topic) => follow_topic(documents, &scores, topic, config),
         None => documents,
     };
+    ended("rerank");
     if let Some(dump) = dump.as_deref_mut() {
         let pairs = documents.iter().map(|d| {
             let score = scores.get(&d.gene_id).copied().unwrap_or(0.0);
@@ -271,9 +283,17 @@ fn build(
         party: request.party,
         session: request.delivery_session,
         now,
+        stages: request.stages,
     };
     let done = assemble(reader, input, config, dump)?;
     let count = done.documents.len();
+    if let Some(stages) = request.stages {
+        let delivered = [
+            ("delivered_chunks".into(), count.into()),
+            ("delivered_chars".into(), char_len(&done.text).into()),
+        ];
+        stages.done_with("assemble", delivered.into_iter().collect());
+    }
     let cap_binding = if done.evicted > 0 {
         "token_budget"
     } else if kept.applied_cap == Some(count) && kept.pool_size > count {

@@ -313,15 +313,12 @@ class TestAdminShutdownEndpoint:
     """The /admin/shutdown endpoint should return 200 and stamp the
     signal file. We can't actually test the SIGINT-on-self path
     without spawning a real subprocess — in-process TestClient would
-    die if we sent SIGINT here. Instead, patch os.kill and verify
-    it was called."""
+    die if we sent SIGINT here. Instead, patch signal.raise_signal and
+    verify it was called; tests/test_parity_dashboard.py ends a real one."""
 
     def test_shutdown_returns_200_and_fires_signal(self, client):
-        # The endpoint imports os lazily inside the handler, so we patch
-        # the os module's kill attribute directly — TestClient would die
-        # if we actually let SIGINT reach this process.
-        import os
-        with patch.object(os, "kill") as mock_kill:
+        import signal
+        with patch.object(signal, "raise_signal") as mock_kill:
             resp = client.post("/admin/shutdown", json={
                 "actor": "test",
                 "reason": "unit test",
@@ -331,11 +328,11 @@ class TestAdminShutdownEndpoint:
         assert data["shutting_down"] is True
         assert data["actor"] == "test"
         assert data["reason"] == "unit test"
-        mock_kill.assert_called_once()
+        mock_kill.assert_called_once_with(signal.SIGINT)
 
     def test_shutdown_with_empty_body_uses_defaults(self, client):
-        import os
-        with patch.object(os, "kill"):
+        import signal
+        with patch.object(signal, "raise_signal"):
             resp = client.post("/admin/shutdown", json={})
         assert resp.status_code == 200
         data = resp.json()

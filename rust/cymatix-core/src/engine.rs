@@ -30,6 +30,7 @@ use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWri
 use crate::packet::{build_packet, PacketRequest};
 use crate::party;
 use crate::pytext::{self, fmt_fixed, round_to};
+use crate::recent::{Recent, Stages};
 use crate::registry;
 use crate::signals::{is_true, py_int as whole, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
@@ -138,25 +139,26 @@ pub enum NotIngested {
 /// One store and its settings, shared by all requests.
 pub struct Engine {
     config: Config,
-    store: Store,
+    store: Arc<Store>,
     /// `None` when the store was opened read-only.
-    writer: Option<Writer>,
+    writer: Option<Arc<Writer>>,
     access: Access,
     clock: Arc<dyn Clock>,
     /// Who an anonymous caller is.
     local_party: Option<String>,
-    modified: MtimeCache,
-    sessions: Sessions,
+    modified: Arc<MtimeCache>,
+    sessions: Arc<Sessions>,
     gate: Arc<GateRules>,
     /// Or which setting keeps this engine from ingesting.
     ingestor: Arc<Result<Ingestor, String>>,
     /// Who ingests when a request does not say.
     local: Local,
     /// Keeps the store in step with folders, when `[sync]` is on.
-    sync: Option<Sync>,
+    sync: Option<Arc<Sync>>,
     /// How many exchanges were saved.
-    learned: AtomicI64,
+    learned: Arc<AtomicI64>,
     tracer: Arc<Tracer>,
+    recent: Arc<Recent>,
 }
 
 impl Engine {
@@ -183,15 +185,16 @@ impl Engine {
             gate,
             ingestor: Arc::new(ingestor),
             local: Local::new(local_party.clone(), env),
-            sync: sync.and_then(|writer| folder_sync(&config, writer)),
-            store: Store::open(store, &config)?,
-            writer,
+            sync: sync.and_then(|writer| folder_sync(&config, writer).map(Arc::new)),
+            store: Arc::new(Store::open(store, &config)?),
+            writer: writer.map(Arc::new),
             local_party,
             config,
             clock,
-            modified: MtimeCache::default(),
-            sessions: Sessions::default(),
-            learned: AtomicI64::new(0),
+            modified: Arc::default(),
+            sessions: Arc::default(),
+            learned: Arc::default(),
+            recent: Arc::new(Recent::new(env)),
         })
     }
 
@@ -206,15 +209,55 @@ impl Engine {
             ingestor: self.ingestor.clone(),
             local: self.local.clone(),
             sync: None,
-            store: Store::open(store, &self.config)?,
-            writer,
+            store: Arc::new(Store::open(store, &self.config)?),
+            writer: writer.map(Arc::new),
             local_party: self.local_party.clone(),
             config: self.config.clone(),
             clock: self.clock.clone(),
-            modified: MtimeCache::default(),
-            sessions: Sessions::default(),
-            learned: AtomicI64::new(self.learned.load(Ordering::Relaxed)),
+            modified: Arc::default(),
+            sessions: Arc::default(),
+            learned: self.learned.clone(),
+            recent: self.recent.clone(),
         })
+    }
+
+    /// The same engine with other settings, on the store it has open. Those
+    /// that a running server cannot change must be the same in both.
+    pub fn with_config(
+        &self,
+        config: Config,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self, StoreError> {
+        let gate = Arc::new(GateRules::new(&config)?);
+        let ingestor = config
+            .check_ingest(env)
+            .map_err(|e| e.to_string())
+            .map(|()| {
+                let config = Arc::new(config.clone());
+                Ingestor::new(config, gate.clone(), self.clock.clone(), env)
+            });
+        Ok(Self {
+            tracer: self.tracer.clone(),
+            access: self.access,
+            gate,
+            ingestor: Arc::new(ingestor),
+            local: self.local.clone(),
+            sync: self.sync.clone(),
+            store: self.store.clone(),
+            writer: self.writer.clone(),
+            local_party: self.local_party.clone(),
+            config,
+            clock: self.clock.clone(),
+            modified: self.modified.clone(),
+            sessions: self.sessions.clone(),
+            learned: self.learned.clone(),
+            recent: self.recent.clone(),
+        })
+    }
+
+    /// How long the parts of the last answers took.
+    pub fn recent(&self) -> &Recent {
+        &self.recent
     }
 
     pub fn config(&self) -> &Config {
@@ -362,7 +405,7 @@ impl Engine {
 
     /// Seconds between two passes of the folder sync, when it is on.
     pub fn sync_interval_s(&self) -> Option<f64> {
-        self.sync.as_ref().map(Sync::interval_s)
+        self.sync.as_deref().map(Sync::interval_s)
     }
 
     /// `POST /admin/genes/tombstone`: hides everything from one source.
@@ -415,7 +458,7 @@ impl Engine {
 
     /// The writer, when what the store knows may change.
     fn content_writer(&self) -> Option<&Writer> {
-        let writer = self.writer.as_ref();
+        let writer = self.writer.as_deref();
         writer.filter(|_| self.access == Access::ReadWrite)
     }
 
@@ -922,8 +965,20 @@ impl Engine {
     ///
     /// Takes the question's view of the store and gives it up first: the
     /// writer may be waiting for the last reader to leave.
-    fn record(&self, reader: Reader<'_>, mut tail: TailWrites) {
+    fn record(&self, reader: Reader<'_>, tail: TailWrites, stages: Stages) {
         drop(reader);
+        stages.skip();
+        let has_answer = tail.health.is_some();
+        self.store_tail(tail);
+        if has_answer {
+            let commits = i64::from(self.writer.is_some());
+            let what = [("commits".into(), commits.into())];
+            stages.done_with("tail_writes", what.into_iter().collect());
+        }
+        self.recent.add(stages);
+    }
+
+    fn store_tail(&self, mut tail: TailWrites) {
         if self.access == Access::Frozen {
             (tail.used, tail.health) = (None, None);
         }
@@ -946,17 +1001,20 @@ impl Engine {
         let class = CALLER_CLASSES.into_iter().find(|c| *c == class);
         let party = party.and_then(identity);
         let party = party.or_else(|| self.local_party.clone());
+        let stages = Stages::default();
         let request = WindowRequest {
             query,
             party: party.as_deref(),
             caller_class: class.unwrap_or("generic"),
             model: Some(model).filter(|m| !m.is_empty()),
             learns: self.writer.is_some(),
+            stages: Some(&stages),
             ..WindowRequest::default()
         };
         let reader = self.store.reader()?;
         let now = self.clock.now();
         let mut window = build_window(&reader, &request, &self.config, now, None)?;
+        stages.skip();
         let (used, weights) = match window.lesson.take() {
             Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
             None => (None, Vec::new()),
@@ -971,7 +1029,7 @@ impl Engine {
             label: None,
         };
         let is_new_store = reader.corpus_size()? < self.config.genome.cold_start_threshold;
-        self.record(reader, tail);
+        self.record(reader, tail, stages);
         Ok(ChatContext {
             text: window.text,
             prompt: window.decoder_prompt,
@@ -1052,6 +1110,7 @@ impl Engine {
             false => fields.get("downstream_model"),
         });
         let party = self.party(fields);
+        let stages = Stages::default();
         let request = WindowRequest {
             query,
             session_context: fields.get("session_context"),
@@ -1063,6 +1122,7 @@ impl Engine {
             topic: topic.as_ref(),
             has_session: session.is_some(),
             delivery_session: delivery_session.as_deref(),
+            stages: Some(&stages),
         };
 
         let reader = self.store.reader().map_err(EngineError::from)?;
@@ -1070,6 +1130,7 @@ impl Engine {
         let mut dump = dump;
         let mut window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
             .map_err(EngineError::from)?;
+        stages.skip();
         let (used, weights) = match window.lesson.take() {
             Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
             None => (None, Vec::new()),
@@ -1198,7 +1259,7 @@ impl Engine {
             };
             self.tracer.emit(&traced, &reader);
         }
-        self.record(reader, tail);
+        self.record(reader, tail, stages);
         Ok((json!([body]), packet_id))
     }
 }

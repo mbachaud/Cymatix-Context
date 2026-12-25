@@ -22,6 +22,7 @@ pub async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body:
     if let Some(refused) = refuse_stranger(&shared, &headers) {
         return refused;
     }
+    shared.is_active();
     if shared.engine().access() != Access::ReadWrite {
         return error(StatusCode::CONFLICT, FROZEN);
     }

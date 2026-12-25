@@ -18,6 +18,7 @@ use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::{measure, Health};
 use crate::pytext::{self, char_len, char_prefix, estimate_tokens, html_escape};
+use crate::recent::Stages;
 use crate::store::{placeholders, Reader, StoreError};
 use crate::tiers::Contributions;
 
@@ -329,6 +330,7 @@ pub struct AssembleInput<'a> {
     /// The session whose earlier documents are left out.
     pub session: Option<&'a str>,
     pub now: f64,
+    pub stages: Option<&'a Stages>,
 }
 
 pub struct Assembled {
@@ -416,6 +418,9 @@ pub fn assemble(
     let terms: IndexSet<&String> = input.domains.iter().chain(input.entities).collect();
     let terms: Vec<String> = terms.into_iter().cloned().collect();
     let target = splice_target(b.splice_target_chars, b.expression_tokens, chosen.len());
+    if let Some(stages) = input.stages {
+        stages.skip();
+    }
     let trimmed: IndexMap<String, String> = chosen
         .iter()
         .map(|d| {
@@ -432,6 +437,13 @@ pub fn assemble(
             (d.gene_id.clone(), text)
         })
         .collect();
+    if let Some(stages) = input.stages {
+        let what = [
+            ("n_candidates".into(), chosen.len().into()),
+            ("splice_target".into(), target.into()),
+        ];
+        stages.done_with("splice", what.into_iter().collect());
+    }
     if let Some(dump) = dump {
         let stages = trimmed
             .iter()

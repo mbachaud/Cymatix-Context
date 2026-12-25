@@ -35,6 +35,7 @@ pub mod provenance;
 pub mod pyrandom;
 pub mod pytext;
 pub mod rank;
+pub mod recent;
 pub mod refine;
 pub mod registry;
 pub mod retrieve;
