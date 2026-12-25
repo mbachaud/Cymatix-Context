@@ -260,11 +260,11 @@ The tables are not written twice: `scripts/parity/schema_vectors.py` exports the
 - Produces:
 
 ```rust
-pub struct Item { pub text: String, pub kind: String, pub metadata: Map<String, Value> }
-pub struct Owner { pub party: String, pub org: Option<String>, pub reads_unowned: bool }
+pub struct Item<'a> { pub text: &'a str, pub content_type: &'a str, pub metadata: Option<&'a Map<String, Value>> }
+pub struct Owner { pub party: String, pub org: Option<String>, pub reads_unowned: bool }   // ownership.rs
 pub struct Tagged;                                                         // no store needed to make one
-pub fn prepare(item: &Item, tagger: &Tagger, now: f64) -> Tagged;
-pub fn store(tx: &Transaction<'_>, tagged: &Tagged, owner: Option<&Owner>, rules: &GateRules, config: &Config, now: f64)
+pub fn prepare(item: &Item<'_>, tagger: &Tagger, now: f64) -> Result<Tagged, String>;
+pub fn store(tx: &Transaction<'_>, tagged: Tagged, owner: Option<&Owner>, rules: &GateRules, config: &Config, now: f64)
     -> Result<Vec<String>, StoreError>;
 ```
 

@@ -14,6 +14,8 @@ use crate::store::{placeholders, StoreError};
 const MAX_ENTITIES: usize = 15;
 /// `StructuralRelation.COVER`: the two documents share entities.
 const COVER: i64 = 5;
+/// What a shrunk document has instead of its text, before the source.
+const SHRUNK: &str = "[COMPRESSED:euchromatin] source=";
 
 /// A document that is about to be stored. What is `None` gets Python's
 /// default.
@@ -202,7 +204,7 @@ pub fn upsert(
     // The index keeps no text, so what stands in it has to be read before
     // anything it was made from changes.
     let indexed = match (index, prior) {
-        (TextIndex::WithoutText, true) => indexed_row(tx, &id)?,
+        (TextIndex::WithoutText, true) => really_indexed_row(tx, &id, &new.content)?,
         _ => None,
     };
     write_row(tx, &id, &new, now)?;
@@ -242,6 +244,18 @@ pub fn upsert(
         .execute([&stem, &id])?;
     }
     Ok(id)
+}
+
+/// `compress_to_euchromatin`: of a document in the middle tier that has a
+/// summary, only that and the way to the source are kept. The text index
+/// keeps every word, so searches still find it.
+pub(crate) fn shrink(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "UPDATE genes SET content = ?1 || COALESCE(NULLIF(source_id, ''), 'unknown'), \
+         compression_tier = 1 WHERE gene_id = ?2 AND chromatin = 1 AND complement != ''",
+    )?
+    .execute([SHRUNK, id])?;
+    Ok(())
 }
 
 fn write_row(
@@ -346,6 +360,54 @@ fn indexed_row(tx: &Transaction<'_>, id: &str) -> Result<Option<IndexedRow>, Sto
     Ok(row.optional()?)
 }
 
+/// The same with the text that was indexed, also when the document was shrunk
+/// since (`fetch_indexed_fts_row`). `incoming` is the text that replaces it.
+fn really_indexed_row(
+    tx: &Transaction<'_>,
+    id: &str,
+    incoming: &str,
+) -> Result<Option<IndexedRow>, StoreError> {
+    let Some(row) = indexed_row(tx, id)? else {
+        return Ok(None);
+    };
+    let (stored, hash): (Option<String>, Option<String>) = tx
+        .prepare_cached("SELECT content, content_hash FROM genes WHERE gene_id = ?")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let stored = stored.unwrap_or_default();
+    if !stored.starts_with(SHRUNK) || !is_indexed(tx, row.0)? {
+        return Ok(Some(row));
+    }
+    // An imported or rebuilt row can have the pointer line itself indexed, and
+    // a text can quote one: only a miss proves that the full text is indexed.
+    // A NUL would cut the question short, so it counts as a hit.
+    let maybe_pointer = stored.contains('\0') || {
+        let phrase = format!("content : \"{}\"", stored.replace('"', "\"\""));
+        tx.prepare_cached("SELECT 1 FROM genes_fts WHERE genes_fts MATCH ? AND rowid = ?")?
+            .exists(params![phrase, row.0])?
+    };
+    let is_same = !maybe_pointer && !incoming.is_empty() && Some(sha256(incoming)) == hash;
+    let text = if is_same {
+        let before = row.2.strip_suffix(&stored).unwrap_or(&row.2);
+        format!("{before}{incoming}")
+    } else {
+        // Reads the whole index once.
+        let words: Vec<String> = tx
+            .prepare_cached(
+                "SELECT term FROM genes_fts_vocab WHERE doc = ? AND col = 'content' \
+                 ORDER BY offset",
+            )?
+            .query_map([row.0], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        words.join(" ")
+    };
+    Ok(Some((row.0, row.1, text, row.3)))
+}
+
+fn is_indexed(tx: &Transaction<'_>, rowid: i64) -> rusqlite::Result<bool> {
+    tx.prepare_cached("SELECT 1 FROM genes_fts_docsize WHERE id = ?")?
+        .exists([rowid])
+}
+
 fn index_text(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
     if let Some((rowid, id, text, summary)) = indexed_row(tx, id)? {
         tx.prepare_cached(
@@ -358,10 +420,7 @@ fn index_text(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
 
 /// Removing words the index does not hold would damage it.
 fn forget_text(tx: &Transaction<'_>, old: &IndexedRow) -> Result<(), StoreError> {
-    let is_indexed = tx
-        .prepare_cached("SELECT 1 FROM genes_fts_docsize WHERE id = ?")?
-        .exists([old.0])?;
-    if is_indexed {
+    if is_indexed(tx, old.0)? {
         tx.prepare_cached(
             "INSERT INTO genes_fts(genes_fts, rowid, gene_id, content, complement) \
              VALUES ('delete', ?, ?, ?, ?)",

@@ -49,19 +49,24 @@ fn hinted_kind(content_type: &str) -> Option<String> {
     known.or_else(|| (!kind.is_empty()).then_some(kind))
 }
 
-/// The kind a path stands for, when no content type says it.
-fn kind_of_path(source: &str) -> Option<&'static str> {
-    if !source.contains(['/', '\\']) {
-        return None;
-    }
+/// `infer_source_kind`
+fn kind_of(source: Option<&str>, content_type: &str) -> Option<String> {
+    let hinted = hinted_kind(content_type);
+    // A name without a folder is no path.
+    let Some(source) = source.filter(|s| s.contains(['/', '\\'])) else {
+        return hinted;
+    };
     let path = source.replace('\\', "/");
     let small = lower(&path);
     let holds = |hints: &[String]| hints.iter().any(|hint| small.contains(hint.as_str()));
     if holds(&KINDS.benchmark_paths) {
-        return Some("benchmark");
+        return Some("benchmark".into());
     }
     if holds(&KINDS.log_paths) {
-        return Some("log");
+        return Some("log".into());
+    }
+    if hinted.as_ref().is_some_and(|kind| kind != "doc") {
+        return hinted;
     }
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let name = path
@@ -72,7 +77,7 @@ fn kind_of_path(source: &str) -> Option<&'static str> {
         (!stem.is_empty()).then(|| lower(&name[stem.len()..]))
     });
     let kind = suffix.and_then(|suffix| KINDS.by_extension.get(&suffix));
-    Some(kind.map_or("doc", String::as_str))
+    Some(kind.cloned().unwrap_or_else(|| "doc".into()))
 }
 
 /// Which part of its source a document is.
@@ -132,7 +137,7 @@ pub fn apply_provenance(new: &mut NewDocument, content_type: &str, now: f64) {
     }
     let seen = new.observed_at.unwrap_or(now);
     if new.source_kind.is_none() {
-        new.source_kind = source.and_then(kind_of_path).map(String::from);
+        new.source_kind = kind_of(source, content_type);
     }
     let kind = new.source_kind.as_deref().unwrap_or_default();
     let by_kind = |table: &HashMap<String, String>, default: &str| {

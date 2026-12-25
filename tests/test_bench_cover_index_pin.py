@@ -69,6 +69,7 @@ PINNED = [
     "scripts/cross_compare_genomes.py",
     "scripts/fresh_genome_build.py",
     "scripts/bench_trace_e2e.py",
+    "scripts/parity/ingest_vectors.py",
     "scripts/parity/learning_vectors.py",
     "scripts/parity/upsert_vectors.py",
 ]
