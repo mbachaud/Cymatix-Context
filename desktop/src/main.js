@@ -245,6 +245,8 @@ async function poll() {
 function pluginAction(name, id) {
   sidecar.request('POST', `/api/plugins/${encodeURIComponent(name)}/actions/${encodeURIComponent(id)}`,
     undefined, { 'X-Cymatix-Action': '1' })
+    // The panel it wants to show is on the dashboard.
+    .then((body) => { if (body && body.result && body.result.show) showWindow(); })
     .catch((err) => log(`plugin ${name} action ${id} failed`, err.message))
     .finally(poll);
 }

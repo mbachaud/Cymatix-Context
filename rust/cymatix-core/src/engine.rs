@@ -622,8 +622,28 @@ impl Engine {
         if self.access == Access::Frozen {
             return Ok(Vec::new());
         }
+        let (bound, scope) = (self.viewer.bound(), self.viewer.scope.clone());
         self.write(move |tx, _| {
-            let ids = upkeep::live_documents(tx, &source)?;
+            let mut ids = upkeep::live_documents(tx, &source)?;
+            // Only what the caller may see, of their own organisation.
+            match bound {
+                Bound::Nothing => {}
+                Bound::NoOrg => ids.clear(),
+                Bound::Org(org) => {
+                    let of_org = Selection {
+                        ids: Some(ids),
+                        org: Some(org),
+                        ..Selection::default()
+                    };
+                    ids = of_org.find(tx)?;
+                }
+            }
+            if let Some(scope) = scope {
+                let has_owners = "SELECT 1 FROM sqlite_master WHERE name = 'gene_attribution'";
+                let has_owners = tx.prepare_cached(has_owners)?.exists([])?;
+                let visible = scope.visible(tx, has_owners, &ids)?;
+                ids.retain(|id| visible.contains(id));
+            }
             upkeep::tombstone(tx, &ids)
         })
     }
@@ -831,10 +851,36 @@ impl Engine {
                 return Ok(Heard::Denied(why));
             }
         }
-        let stored = self.store_document(note, Gate::Bypass);
+        let stored = self.store_note(participant, note);
         // The heartbeat itself has worked.
         let stored = stored.map_err(|e| log::warn!("a presence note was not stored: {e}"));
         Ok(Heard::Noted(stored.ok()))
+    }
+
+    /// Everybody finds the note of somebody; that of a caller who is bound to
+    /// an organisation belongs to their party.
+    fn store_note(&self, participant: &str, note: NewDocument) -> Result<String, StoreError> {
+        let Bound::Org(org) = self.viewer.bound() else {
+            return self.store_document(note, Gate::Bypass);
+        };
+        if self.access == Access::Frozen {
+            return self.store_document(note, Gate::Bypass);
+        }
+        let (rules, config) = (self.gate.clone(), self.config.clone());
+        let participant = participant.to_string();
+        self.write(move |tx, now| {
+            let id = upsert(tx, note, Gate::Bypass, &rules, &config, now)?;
+            if let Some(party) = registry::party_of(tx, &participant)? {
+                let whose = registry::Attribution {
+                    party: &party,
+                    participant: Some(&participant),
+                    org: Some(&org),
+                    ..registry::Attribution::default()
+                };
+                registry::attribute(tx, &id, &whose, now)?;
+            }
+            Ok(id)
+        })
     }
 
     /// Whether this engine writes to its store.
@@ -1193,7 +1239,15 @@ impl Engine {
 
     /// `GET /health/history`
     pub fn health_history(&self, limit: i64) -> Result<Value, StoreError> {
-        inspect::health_history(&self.reader()?, limit)
+        let mut rows = inspect::health_history(&self.reader()?, limit)?;
+        // It is not known who asked what, so nobody is told but those who may
+        // know everything.
+        if self.viewer.bound() != Bound::Nothing || self.viewer.scope.is_some() {
+            for row in rows.as_array_mut().into_iter().flatten() {
+                row["query"] = Value::Null;
+            }
+        }
+        Ok(rows)
     }
 
     /// Turns a refusal into its answer and gives the fields their configured

@@ -134,6 +134,10 @@ struct McpServe {
     host: String,
     #[arg(long, default_value_t = 11441, requires = "http")]
     port: u16,
+    /// End when stdin is closed, as it is when the program that started this
+    /// one ends
+    #[arg(long, requires = "http")]
+    until_stdin_closes: bool,
     /// The tools to offer [default: lean, or full if CYMATIX_MCP_FULL is set]
     #[arg(long, value_enum)]
     profile: Option<Profile>,
@@ -352,6 +356,7 @@ fn serve_mcp(options: McpServe) -> Result<(), ServerError> {
         "ERROR" | "CRITICAL" => "error",
         _ => "info",
     });
+    let ends_with_stdin = options.until_stdin_closes;
     let options = mcp::Options {
         url: options.url,
         http: options.http.then_some((options.host, options.port)),
@@ -361,5 +366,24 @@ fn serve_mcp(options: McpServe) -> Result<(), ServerError> {
             Profile::RemoteRead => mcp::Profile::RemoteRead,
         }),
     };
-    mcp::serve(&options, &env, interrupted())
+    let stop = async move {
+        match ends_with_stdin {
+            true => tokio::select! {
+                () = interrupted() => {}
+                () = stdin_closed() => {}
+            },
+            false => interrupted().await,
+        }
+    };
+    mcp::serve(&options, &env, stop)
+}
+
+async fn stdin_closed() {
+    let (closed, is_closed) = tokio::sync::oneshot::channel();
+    // A thread of its own, as nothing can call off a read from stdin.
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        let _ = closed.send(());
+    });
+    let _ = is_closed.await;
 }

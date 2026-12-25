@@ -381,17 +381,17 @@ def test_storing(tmp_path):
         assert same(servers, "POST", "/ingest", {"content": "A forbidden word."}, headers=as_("ann"))[2] == {"error": "not that"}
         python, rust = asked
         assert rust.told("ingest_policy") == python.told("ingest_policy")
-    import sqlite3
-    rows = []
-    for engine in ("python", "rust"):
-        conn = sqlite3.connect(tmp_path / engine / "store.db")
-        rows.append(conn.execute(
-            "SELECT gene_id, org_id, party_id, participant_id IS NULL, agent_id, content, json_extract(promoter, '$.metadata') "
-            "FROM gene_attribution JOIN genes USING (gene_id) ORDER BY 1").fetchall())
-        conn.close()
-    assert rows[0] == rows[1]
-    new = [row for row in rows[1] if row[0] in stored]
-    assert len(new) == 4 and all("[number]" in row[5] and '"seen_by":"policy"' in row[6].replace(" ", "") for row in new)
+        import sqlite3
+        rows = []
+        for engine in ("python", "rust"):
+            conn = sqlite3.connect(tmp_path / engine / "store.db")
+            rows.append(conn.execute(
+                "SELECT gene_id, org_id, party_id, participant_id IS NULL, agent_id, content, json_extract(promoter, '$.metadata') "
+                "FROM gene_attribution JOIN genes USING (gene_id) ORDER BY 1").fetchall())
+            conn.close()
+        assert rows[0] == rows[1]
+        new = [row for row in rows[1] if row[0] in stored]
+        assert len(new) == 4 and all("[number]" in row[5] and '"seen_by":"policy"' in row[6].replace(" ", "") for row in new)
 
 
 def test_the_record(tmp_path):
@@ -494,7 +494,7 @@ def test_without_a_record_nothing_happens(tmp_path):
         assert ask("GET", "/stats", headers=as_("root"))[0] == 200
         asked.rules["audit"] = "error"
         note = {"content": "Nobody may know that this was stored."}
-        assert ask("POST", "/ingest", note, headers=as_("root"))[::2] == (503, {"error": "Audit service unavailable"})
+        assert ask("POST", "/ingest", note, headers=as_("ann"))[::2] == (503, {"error": "Audit service unavailable"})
         before = len(asked.told("authorize"))
         for request in EVERYTHING:
             assert ask(*request, headers=as_("root"))[0] == 503, request
@@ -514,7 +514,7 @@ def test_the_policy_must_answer_too(tmp_path):
         folder = tmp_path / str(len(str(wrong)))
         folder.mkdir()
         with alone(folder, {**ALL, "ingest_policy": wrong}) as (ask, _):
-            assert ask("POST", "/ingest", {"content": "a text"}, headers=as_("root"))[0] == 403
+            assert ask("POST", "/ingest", {"content": "a text"}, headers=as_("ann"))[::2] == (403, {"error": "Ingest policy check failed"})
             assert ask("GET", "/stats", headers=as_("root"))[0] == 200
 
 
@@ -566,4 +566,42 @@ def test_a_required_plugin(tmp_path):
     (tmp_path / "again").mkdir()
     with pytest.raises(Exception, match="required names other"):
         with alone(tmp_path / "again", ALL, more='required = ["other"]'):
+            pass
+
+
+def test_who_hangs_up_is_still_recorded(tmp_path):
+    import socket
+
+    def slow(question):
+        time.sleep(0.6)
+        return {"allowed": True}
+
+    with alone(tmp_path, {**ALL, "ingest_policy": slow}) as (ask, asked):
+        data = json.dumps({"content": "Stored by somebody who did not wait for the answer."}).encode()
+        with socket.create_connection(("127.0.0.1", ask.port)) as conn:
+            conn.sendall(b"POST /ingest HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ann\r\n"
+                         b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
+            deadline = time.monotonic() + 5
+            while not asked.told("ingest_policy"):
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+        while not any(event["path"] == "/ingest" for told in asked.told("audit") for event in told["events"]):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+
+
+def test_signing_in_alone_makes_nobody_an_admin(tmp_path):
+    """Without a plugin that authorizes, and without an admin token to ask for."""
+    with alone(tmp_path, {"authenticate": by_token}) as (ask, _):
+        for method, path, body in EVERYTHING:
+            if path.startswith("/admin/") and path != "/admin/shutdown" or path == "/sync/rescan":
+                assert ask(method, path, body, headers=as_("ann"))[0] == 401, path
+                assert ask(method, path, body, headers=as_("boss"))[0] == 401, path
+                assert ask(method, path, body, headers=as_("root"))[0] != 401, path
+        assert ask("POST", "/ingest", {"content": "Ann may store this."}, headers=as_("ann"))[0] == 200
+
+
+def test_any_web_page_and_a_sign_in_do_not_go_together(tmp_path):
+    with pytest.raises(Exception, match="cors_allowed_origins"):
+        with alone(tmp_path, {"authenticate": by_token}, settings='cors_allowed_origins = ["*"]'):
             pass

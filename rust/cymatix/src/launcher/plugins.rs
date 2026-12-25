@@ -132,7 +132,7 @@ impl Plugins {
                 let id = panel["id"].as_str().filter(|id| is_word(id))?;
                 let items = panel["items"].as_array()?.iter().take(MOST_ITEMS);
                 Some(json!({
-                    "id": format!("plugin-{name}-{id}"),
+                    "id": panel_id(name, id),
                     "title": panel["title"].as_str()?,
                     "plugin": name,
                     "rows": items.filter_map(item).collect::<Vec<_>>(),
@@ -152,6 +152,9 @@ impl Plugins {
         if let Some(url) = answer["open"].as_str().filter(|url| is_https(url)) {
             shown["open"] = url.into();
         }
+        if let Some(panel) = answer["show"].as_str().filter(|panel| is_word(panel)) {
+            shown["show"] = panel_id(name, panel).into();
+        }
         Ok(shown)
     }
 
@@ -159,6 +162,11 @@ impl Plugins {
     pub fn page(&self, name: &str, request: &Value) -> Result<Page, Problem> {
         Page::read(&self.host.call(name, Part::Pages, request)?)
     }
+}
+
+/// The element of the page that is this panel.
+fn panel_id(plugin: &str, panel: &str) -> String {
+    format!("plugin-{plugin}-{panel}")
 }
 
 /// It becomes a part of an address or of an element's name.

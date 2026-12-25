@@ -527,12 +527,22 @@
       const result = body.result || {};
       if (result.open) window.open(result.open, "_blank", "noopener,noreferrer");
       if (result.message) alert(result.message);
+      if (result.show) showPluginPanel(result.show);
     } catch (err) {
       alert(plugin + ": " + err);
     } finally {
       btn.disabled = false;
       fetchPanels();
     }
+  }
+
+  function showPluginPanel(id) {
+    const overview = document.querySelector("[data-tab='overview']");
+    if (overview) overview.click();
+    setTimeout(() => {
+      const panel = document.getElementById(id);
+      if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
   }
 
   async function postGenome(url, payload, btn) {

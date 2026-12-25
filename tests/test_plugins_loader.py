@@ -197,5 +197,25 @@ def test_a_required_plugin_must_run():
     for found, why in (([], "it is not there"), ([skipped], "unsigned")):
         with pytest.raises(RuntimeError, match=f"required names guard.*{why}"):
             refuse_without_required(config, found)
+    # One that has switched its checks off protects nothing.
+    idle = LoadedPlugin(name="guard", version="1", source="directory", signed=True, status="loaded", reason=None,
+                        obj=type("Idle", (), {"security_enabled": False})())
+    with pytest.raises(RuntimeError, match="its checks are off"):
+        refuse_without_required(config, [idle])
     with pytest.raises(RuntimeError, match="enabled = false"):
         refuse_without_required(PluginsConfig(required=["guard"], enabled=False), [])
+
+
+def test_the_required_plugins_of_the_settings_file_count(tmp_path):
+    from cymatix_context.server import create_app
+
+    path = tmp_path / "cymatix.toml"
+    path.write_text(f"[plugins]\nrequired = ['guard']\ndir = '{(tmp_path / 'none').as_posix()}'\n"
+                    f"[genome]\npath = '{(tmp_path / 'store.db').as_posix()}'\n", encoding="utf-8")
+    config = load_config(str(path))
+    assert config.plugins.required == ["guard"]
+    with pytest.raises(RuntimeError, match="required names guard"):
+        create_app(config)
+    path.write_text("[plugins]\nrequired = 'guard'\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="required"):
+        load_config(str(path))

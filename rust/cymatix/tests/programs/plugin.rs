@@ -39,7 +39,7 @@ fn main() {
             "/v1/menu" => json!({"items": [{"id": "press", "label": "Press"}, {"id": 5}]}),
             "/v1/action" if question["id"] == "press" => {
                 presses += 1;
-                json!({"message": "thanks", "open": "http://plain.example/"})
+                json!({"message": "thanks", "open": "http://plain.example/", "show": "main"})
             }
             "/v1/panels" => json!({"panels": [
                 {"id": "main", "title": "<b>bold</b>", "items": [

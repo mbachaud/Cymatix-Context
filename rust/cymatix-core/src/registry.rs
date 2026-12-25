@@ -166,7 +166,7 @@ fn known_party(conn: &Connection, party: &str) -> Result<Option<Option<String>>,
     Ok(org.optional()?.map(|org| org.filter(|org| !org.is_empty())))
 }
 
-fn party_of(conn: &Connection, participant: &str) -> Result<Option<String>, StoreError> {
+pub fn party_of(conn: &Connection, participant: &str) -> Result<Option<String>, StoreError> {
     let sql = "SELECT party_id FROM participants WHERE participant_id = ?";
     let mut find = conn.prepare_cached(sql)?;
     Ok(find.query_row([participant], |row| row.get(0)).optional()?)

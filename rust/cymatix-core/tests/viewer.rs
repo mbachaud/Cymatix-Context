@@ -536,3 +536,62 @@ fn saved_chats_and_notes_keep_to_the_policy() {
     );
     assert!(matches!(say("all is well"), Heard::Noted(Some(_))));
 }
+
+#[test]
+fn what_belongs_to_nobody_in_particular_tells_other_organisations_nothing() {
+    let dir = TempDir::new("viewer-shared");
+    let engine = engine(&dir);
+    let ann = json!({"party_id": "acme-lab", "org_id": "acme", "participant_handle": "ann",
+                     "metadata": {"path": "shared.md"}});
+    let id = store(&engine, "The acme kiln is ultramarine.", ann).unwrap();
+    let (acme, other) = (
+        engine.seen_by(of_org("acme", None)),
+        engine.seen_by(of_org("other", None)),
+    );
+    let nobody = Viewer {
+        principal: Some(Arc::new(
+            Principal::read(&json!({"subject": "eve"})).unwrap(),
+        )),
+        ..Viewer::default()
+    };
+
+    // The note of somebody of an organisation is their party's.
+    let sql = "SELECT participant_id FROM participants WHERE handle = 'ann'";
+    let who: String = engine
+        .read(|conn, _| Ok(conn.query_row(sql, [], |r| r.get(0))?))
+        .unwrap();
+    let note = fields(json!({"current_focus": "the glaze"}));
+    let Heard::Noted(Some(note)) = acme.heartbeat(&who, &note).unwrap() else {
+        panic!("no note");
+    };
+    assert_eq!(
+        owner_of(&engine, &note),
+        ("acme-lab".into(), Some("acme".into()))
+    );
+    assert!(other.document(&note, None).unwrap().is_none());
+
+    // The log of questions does not say who asked.
+    engine
+        .context(&fields(json!({"query": QUERY})), false)
+        .unwrap();
+    let asked = |engine: &Engine| engine.health_history(5).unwrap()[0]["query"].clone();
+    assert_eq!(asked(&engine), QUERY);
+    assert_eq!(
+        (asked(&acme), asked(&engine.seen_by(party("party-b")))),
+        (Value::Null, Value::Null)
+    );
+
+    // Nor can anybody hide what is not theirs.
+    let source = engine.any_document(&id).unwrap().unwrap()["source_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for stranger in [
+        other,
+        engine.seen_by(nobody),
+        engine.seen_by(party("party-b")),
+    ] {
+        assert!(stranger.hide_source(source.clone()).unwrap().is_empty());
+    }
+    assert_eq!(acme.hide_source(source).unwrap(), [id]);
+}

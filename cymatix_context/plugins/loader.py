@@ -39,9 +39,12 @@ def refuse_without_required(config: Any, found: List[LoadedPlugin]) -> None:
     """Raise when a plugin that ``[plugins] required`` names does not run."""
     for name in getattr(config, "required", None) or ():
         one = next((plugin for plugin in found if plugin.name == name), None)
-        if one is not None and one.status == "loaded":
+        is_loaded = one is not None and one.status == "loaded" and one.obj is not None
+        if is_loaded and bool(getattr(one.obj, "security_enabled", True)):
             continue
-        if one is not None:
+        if is_loaded:
+            why = "its checks are off"
+        elif one is not None:
             why = one.reason or one.status
         else:
             why = "it is not there" if config.enabled else "[plugins] enabled = false"

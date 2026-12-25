@@ -77,8 +77,9 @@ impl Protections {
                  set [server] require_auth and admin_token to serve other computers",
             );
         }
-        if s.require_auth && s.cors_allowed_origins.iter().any(|o| o == "*") {
-            return refuse("cors_allowed_origins = [\"*\"] cannot go with require_auth = true");
+        let has_sign_in = s.require_auth || plugins_sign_in;
+        if has_sign_in && s.cors_allowed_origins.iter().any(|o| o == "*") {
+            return refuse("cors_allowed_origins = [\"*\"] cannot go with require_auth = true or a plugin that signs in");
         }
         let is_pattern = |host: &String| match host.strip_prefix('*') {
             Some(rest) => rest.is_empty() || (rest.starts_with('.') && !rest.contains('*')),
@@ -316,7 +317,7 @@ fn plain(status: StatusCode, text: String) -> Response {
 pub(crate) async fn guard(
     State(protections): State<Arc<Protections>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
     let p = &*protections;
@@ -344,11 +345,49 @@ pub(crate) async fn guard(
         method: request.method().to_string(),
         path,
     };
-    let address = p.address(request.headers(), peer.ip());
+    let answered = answered(
+        protections.clone(),
+        request,
+        asked,
+        peer.ip(),
+        id.clone(),
+        next,
+    );
+    // Whoever hangs up early cannot keep what they did out of the record.
+    let mut answer = match p.plugins.is_some() {
+        true => match tokio::spawn(answered).await {
+            Ok(answer) => answer,
+            Err(e) => {
+                log::error!("a request crashed: {e}");
+                error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+            }
+        },
+        false => answered.await,
+    };
+    if let Some(id) = id {
+        answer.headers_mut().entry("x-request-id").or_insert(id);
+    }
+    if let Some(origin) = origin.filter(|_| !p.origins.is_empty()) {
+        share(p, &origin, answer.headers_mut());
+    }
+    answer
+}
+
+/// Checks a request, has it answered, and records both.
+async fn answered(
+    protections: Arc<Protections>,
+    mut request: Request,
+    asked: Asked,
+    peer: IpAddr,
+    id: Option<HeaderValue>,
+    next: Next,
+) -> Response {
+    let p = &*protections;
+    let address = p.address(request.headers(), peer);
     let head = Head {
         headers: request.headers(),
     };
-    let checked = p.check(head, &asked, peer.ip()).await;
+    let checked = p.check(head, &asked, peer).await;
     let mut principal = None;
     let mut note = Note::default();
     let mut is_recorded = true;
@@ -390,12 +429,6 @@ pub(crate) async fn guard(
         if !plugins.record(event, waits).await && waits {
             answer = error(StatusCode::SERVICE_UNAVAILABLE, UNRECORDED);
         }
-    }
-    if let Some(id) = id {
-        answer.headers_mut().entry("x-request-id").or_insert(id);
-    }
-    if let Some(origin) = origin.filter(|_| !p.origins.is_empty()) {
-        share(p, &origin, answer.headers_mut());
     }
     answer
 }

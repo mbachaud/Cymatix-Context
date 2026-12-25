@@ -14,7 +14,7 @@ use cymatix_core::engine::Engine;
 use cymatix_core::principal::Viewer;
 use serde_json::Value;
 
-use crate::routes::about::knows_admin_token;
+use crate::routes::about::{has_admin_token, knows_admin_token};
 use crate::routes::{detail, error};
 use crate::Shared;
 
@@ -109,7 +109,14 @@ impl Caller {
                 return None;
             }
         }
-        let is_fine = knows_admin_token(shared, headers);
+        let is_fine = match &self.viewer.principal {
+            // That no token is set opens nothing to somebody known who is no
+            // admin, but for what keeps to their organisation anyway.
+            Some(_) if roles == ["admin"] => {
+                has_admin_token(shared) && knows_admin_token(shared, headers)
+            }
+            _ => knows_admin_token(shared, headers),
+        };
         (!is_fine).then(|| detail(StatusCode::UNAUTHORIZED, "admin token required"))
     }
 }

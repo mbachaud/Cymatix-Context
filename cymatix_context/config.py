@@ -2113,7 +2113,11 @@ def load_config(path: Optional[str] = None) -> CymatixConfig:
         pl = raw["plugins"]
         _warn_unknown("plugins", pl, PluginsConfig)
         d = PluginsConfig()
+        required = pl.get("required", d.required)
+        if not isinstance(required, list) or not all(isinstance(n, str) for n in required):
+            raise ValueError("[plugins] required must be a list of plugin names")
         cfg.plugins = PluginsConfig(
+            required=list(required),
             enabled=bool(pl.get("enabled", d.enabled)),
             disabled=[str(n) for n in pl.get("disabled", d.disabled)],
             dir=str(pl.get("dir", d.dir)),

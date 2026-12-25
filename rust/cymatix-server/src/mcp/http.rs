@@ -23,25 +23,35 @@ use crate::{loopback, Env, ServerError};
 pub struct Listener {
     listener: TcpListener,
     address: SocketAddr,
-    token: Option<String>,
+    admits: Admits,
+}
+
+/// Who may call.
+enum Admits {
+    /// Any program on this computer.
+    Everybody,
+    /// Who knows this.
+    Token(String),
+    /// Who brings a sign-in for Cymatix, which judges it.
+    SignedIn,
 }
 
 impl Listener {
     /// `lends_a_token`: calls to Cymatix carry a token of this program.
+    /// `forwards`: they carry the caller's own sign-in.
     pub fn open(
         host: &str,
         port: u16,
-        lends_a_token: bool,
+        (lends_a_token, forwards): (bool, bool),
         env: Env<'_>,
     ) -> Result<Self, ServerError> {
         // Protections and permissions that cannot be honoured must not look
         // as if they were.
-        for name in ["CYMATIX_MCP_FORWARD_AUTH", "CYMATIX_MCP_ALLOW_NON_LOOPBACK"] {
-            if env(name).is_some_and(|v| is_on(&v)) {
-                return Err(ServerError(format!(
-                    "{name} is not supported by this version yet"
-                )));
-            }
+        let name = "CYMATIX_MCP_ALLOW_NON_LOOPBACK";
+        if env(name).is_some_and(|v| is_on(&v)) {
+            return Err(ServerError(format!(
+                "{name} is not supported by this version yet"
+            )));
         }
         let name = "CYMATIX_MCP_ALLOWED_HOSTS";
         if env(name).is_some_and(|v| !v.trim().is_empty()) {
@@ -57,6 +67,16 @@ impl Listener {
                            CYMATIX_MCP_HTTP_TOKEN too";
             return Err(ServerError(problem.into()));
         }
+        let admits = match (token, forwards) {
+            (Some(_), true) => {
+                let problem = "CYMATIX_MCP_HTTP_TOKEN and CYMATIX_MCP_FORWARD_AUTH both want the \
+                               Authorization header. Set only one";
+                return Err(ServerError(problem.into()));
+            }
+            (Some(token), false) => Admits::Token(token),
+            (None, true) => Admits::SignedIn,
+            (None, false) => Admits::Everybody,
+        };
         let address = SocketAddr::new(loopback(host)?, port);
         let taken = |e| ServerError(format!("cannot listen on {address}: {e}"));
         let listener = TcpListener::bind(address).map_err(taken)?;
@@ -64,7 +84,7 @@ impl Listener {
         Ok(Self {
             address: listener.local_addr().map_err(taken)?,
             listener,
-            token,
+            admits,
         })
     }
 
@@ -82,7 +102,7 @@ impl Listener {
         let service = StreamableHttpService::new(move || Ok(server.clone()), sessions, config);
         let app = Router::new()
             .route_service("/mcp", service)
-            .layer(middleware::from_fn_with_state(Arc::new(self.token), admit))
+            .layer(middleware::from_fn_with_state(Arc::new(self.admits), admit))
             .layer(middleware::from_fn(read_the_rest));
         let failed = |e| ServerError(format!("the MCP server failed: {e}"));
         let listener = tokio::net::TcpListener::from_std(self.listener).map_err(failed)?;
@@ -93,13 +113,16 @@ impl Listener {
 
 /// Lets in who knows the token, if there is one, and no web page from
 /// elsewhere.
-async fn admit(State(token): State<Arc<Option<String>>>, request: Request, next: Next) -> Response {
+async fn admit(State(admits): State<Arc<Admits>>, request: Request, next: Next) -> Response {
     let headers = request.headers();
-    if token
-        .as_ref()
-        .as_ref()
-        .is_some_and(|token| !knows(headers, token))
-    {
+    let is_welcome = match &*admits {
+        Admits::Everybody => true,
+        Admits::Token(token) => {
+            bearer(headers).is_some_and(|given| same_bytes(given, token.as_bytes()))
+        }
+        Admits::SignedIn => bearer(headers).is_some_and(|given| !given.is_empty()),
+    };
+    if !is_welcome {
         return error(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     if !names_this_computer(headers) {
@@ -111,12 +134,10 @@ async fn admit(State(token): State<Arc<Option<String>>>, request: Request, next:
     next.run(request).await
 }
 
-fn knows(headers: &HeaderMap, token: &str) -> bool {
-    let given = headers.get(header::AUTHORIZATION);
-    let given = given.map(|v| v.as_bytes()).unwrap_or_default();
-    let Some(space) = given.iter().position(|b| *b == b' ') else {
-        return false;
-    };
+fn bearer(headers: &HeaderMap) -> Option<&[u8]> {
+    let given = headers.get(header::AUTHORIZATION)?.as_bytes();
+    let space = given.iter().position(|b| *b == b' ')?;
     let (scheme, given) = given.split_at(space);
-    scheme.eq_ignore_ascii_case(b"bearer") && same_bytes(given.trim_ascii(), token.as_bytes())
+    let is_bearer = scheme.eq_ignore_ascii_case(b"bearer");
+    is_bearer.then(|| given.trim_ascii())
 }

@@ -92,6 +92,11 @@ pub async fn config_dump(
     Json(body).into_response()
 }
 
+pub(crate) fn has_admin_token(shared: &Shared) -> bool {
+    let engine = shared.whole_engine();
+    !engine.config().server.admin_token.is_empty()
+}
+
 /// Whether a request brings the admin token. Without one in the settings,
 /// everybody does.
 pub(crate) fn knows_admin_token(shared: &Shared, headers: &HeaderMap) -> bool {

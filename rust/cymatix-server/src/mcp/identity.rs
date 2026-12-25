@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap, HeaderValue};
 use cymatix_core::party;
 
 use crate::{Env, ServerError};
@@ -23,6 +23,8 @@ pub struct Settings {
     pub caller_class: String,
     /// Sent to the server, which may guard some addresses.
     pub api_token: Option<String>,
+    /// Calls over HTTP carry the caller's own sign-in to the server instead.
+    pub forwards_sign_in: bool,
     pub agent: Option<String>,
     pub party: Option<String>,
     pub org: Option<String>,
@@ -63,6 +65,7 @@ impl Settings {
             timeout,
             caller_class: class,
             api_token: trimmed("CYMATIX_API_TOKEN").or_else(|| trimmed("CYMATIX_ADMIN_TOKEN")),
+            forwards_sign_in: env("CYMATIX_MCP_FORWARD_AUTH").is_some_and(|v| super::is_on(&v)),
             agent: set("CYMATIX_AGENT").or_else(|| handle.clone()),
             handle: handle.unwrap_or_else(|| format!("mcp-{}", std::process::id())),
             party: party::from_env(env),
@@ -103,6 +106,8 @@ pub struct Identity {
     pub party: Option<String>,
     /// The caller is one of many, and shares no session with the others.
     pub is_remote: bool,
+    /// The proof of who they are, if they sent one. Only Cymatix judges it.
+    pub authorization: Option<HeaderValue>,
 }
 
 impl Identity {
@@ -114,6 +119,7 @@ impl Identity {
             user: label(headers, "x-cymatix-user", &USER_WARNED),
             party: label(headers, "x-cymatix-party", &PARTY_WARNED),
             is_remote: true,
+            authorization: headers.get(header::AUTHORIZATION).cloned(),
         }
     }
 
