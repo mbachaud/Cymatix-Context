@@ -1,7 +1,7 @@
 //! Finding and ending the processes of servers.
 
 use std::ffi::OsString;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -69,6 +69,7 @@ pub fn detached(command: &mut Command) -> &mut Command {
 /// Ends a process and those it started.
 #[cfg(windows)]
 pub fn end(pid: u32) {
+    use std::process::Stdio;
     // By its full path: a program of that name could lie in this folder.
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let mut command = Command::new(std::path::Path::new(&root).join("System32\\taskkill.exe"));
