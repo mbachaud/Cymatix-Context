@@ -343,8 +343,8 @@ def differences(case: Case, python: Ran, rust: Ran) -> List[str]:
     if a != b:
         found.append(f"output\n--- python\n{_part(a, b)}\n--- rust\n{_part(b, a)}")
     errors = [[line for line in ran.err.splitlines() if not WARNING.match(line)] for ran in (python, rust)]
-    # Python's warnings look like any other line; what a command says itself comes last.
-    if python.code and errors[0][-1:] != errors[1][-1:]:
+    # Python's warnings look like any other line; what a command says itself comes last, or with --json in the output.
+    if python.code and "--json" not in case.args and errors[0][-1:] != errors[1][-1:]:
         found.append(f"error {errors[0][-1:]} against {errors[1][-1:]}")
     files = [_files(ran) for ran in (python, rust)]
     if files[0] != files[1]:
