@@ -472,12 +472,17 @@ fn link_by_entity(
     Ok(())
 }
 
-/// The name of a file without its ending, when it is worth looking for.
-pub fn filename_stem(source: &str) -> Option<String> {
-    const NOISE: [&str; 18] = [
+/// Whether so many files have this name that it says nothing.
+pub(crate) fn is_common_stem(stem: &str) -> bool {
+    const COMMON: [&str; 18] = [
         "__init__", "__main__", "index", "main", "test", "tests", "config", "setup", "readme",
         "license", "notice", "package", "mod", "lib", "util", "utils", "helper", "helpers",
     ];
+    COMMON.contains(&stem)
+}
+
+/// The name of a file without its ending, when it is worth looking for.
+pub fn filename_stem(source: &str) -> Option<String> {
     let name = source.rsplit(['/', '\\']).next()?;
     let (stem, ending) = name.rsplit_once('.')?;
     let is_ending =
@@ -490,5 +495,5 @@ pub fn filename_stem(source: &str) -> Option<String> {
     }
     let stem = stem.to_ascii_lowercase();
     let stem = stem.split('.').next().unwrap_or_default();
-    (stem.len() >= 2 && !NOISE.contains(&stem)).then(|| stem.to_string())
+    (stem.len() >= 2 && !is_common_stem(stem)).then(|| stem.to_string())
 }

@@ -11,7 +11,7 @@ use crate::pytext::{is_space, is_word, lower, strip};
 
 /// Python's word lists, exported by `scripts/parity/tagger_vectors.py`.
 #[derive(Deserialize)]
-struct Words {
+pub(super) struct Words {
     abbreviations: HashSet<String>,
     /// Capitalised words that name nothing on their own.
     not_entity: HashSet<String>,
@@ -23,11 +23,17 @@ struct Words {
     /// Words that are capitalised only because they start a sentence.
     openers: HashSet<String>,
     org_suffixes: HashSet<String>,
+    pub(super) topics: HashSet<String>,
+    /// Words before `=` that name no setting.
+    pub(super) skipped_keys: HashSet<String>,
+    pub(super) type_names: HashSet<String>,
+    pub(super) mail_headers: HashSet<String>,
+    pub(super) stop_words: HashSet<String>,
     /// Label to names.
     entities: IndexMap<String, Vec<String>>,
 }
 
-static WORDS: LazyLock<Words> =
+pub(super) static WORDS: LazyLock<Words> =
     LazyLock::new(|| serde_json::from_str(include_str!("words.json")).expect("valid words.json"));
 
 /// Words the operator adds.

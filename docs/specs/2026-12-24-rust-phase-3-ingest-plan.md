@@ -200,7 +200,7 @@ impl ExtraWords { pub fn from_env(env: Env<'_>) -> ExtraWords; }   // CYMATIX_TA
 ### Task 6: The tagger
 
 **Files:**
-- Create: `rust/cymatix-core/src/tagger/mod.rs`, `rust/cymatix-core/src/provenance.rs`
+- Create: `rust/cymatix-core/src/tagger/mod.rs`, `rust/cymatix-core/src/provenance.rs`, `rust/cymatix-core/src/provenance.json` (Python's tables, exported like `words.json`)
 - Modify: `rust/cymatix-core/src/upsert.rs` (`NewDocument` gets what is missing)
 - Test: `rust/cymatix-core/tests/tagger.rs`
 
@@ -209,13 +209,13 @@ impl ExtraWords { pub fn from_env(env: Env<'_>) -> ExtraWords; }   // CYMATIX_TA
 - Produces:
 
 ```rust
+pub struct Origin<'a> { pub content_type: &'a str, pub source: Option<&'a str>, pub metadata: Option<&'a Map<String, Value>>, pub total: usize }
 pub struct Tagger;                                   // Send + Sync
 impl Tagger {
     pub fn new(config: &Config, env: Env<'_>) -> Tagger;
-    pub fn tag(&self, chunk: &Chunk, kind: Kind, source: Option<&str>, now: f64) -> NewDocument;
+    /// `_tag_pass` for one block. Err: the metadata's tags are no list, which Python refuses too.
+    pub fn document(&self, chunk: &Chunk, origin: &Origin, now: f64) -> Result<NewDocument, String>;
 }
-pub fn apply_metadata(new: &mut NewDocument, metadata: &Map<String, Value>, kind: &str, total: usize);
-pub fn apply_provenance(new: &mut NewDocument, source: Option<&str>, kind: &str, now: f64);
 ```
 
 Order matters and is `_tag_pass`'s: tag, sequence index, metadata, metadata hints, the caller's own tags, source path, provenance. Caps: 10 topics, 15 entities, 15 facts, 30 phrases, 200 characters for intent and summary.
