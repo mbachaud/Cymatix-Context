@@ -390,7 +390,8 @@ autostart = false
 - `program = "path/to/cymatix-rs"` *(experimental, 0.15.0)* runs the lane
   with another server program instead of Python: `<program> serve --store ...
   --host ... --port ...`, plus `--config` when `config_path` is set. It is there
-  to try the Rust version, which cannot ingest yet, on a copy of a store. It
+  to try the Rust version on a copy of a store. The program of 0.15.0 cannot
+  ingest; one built from source after 0.15.0 can. `program`
   cannot be combined with `python_executable` or `engine_path`, and the primary
   lane cannot have one. If an enabled plugin controls access (sign-in, retrieval
   scope, audit, ingest policy), no extra lane starts, because such a program runs
