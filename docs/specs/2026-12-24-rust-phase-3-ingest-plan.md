@@ -66,7 +66,6 @@ Everything marked **(my call)** can be changed. These six matter most.
 | `rust/cymatix-server/src/routes/{ingest,admin,sync}.rs` | the endpoints | `server/routes_*.py` |
 | `rust/cymatix/src/ingest.rs` | the `ingest` command | `cli/cmd_ingest.py` |
 | `scripts/parity/ingest_check.py` | builds one folder with both engines and compares the stores | new |
-| `tests/parity/ingest/` | that folder | new |
 
 ---
 
@@ -95,19 +94,19 @@ This task is a PR of its own and is worth merging even if the rest waits.
 ### Task 2: The ingest check
 
 **Files:**
-- Create: `scripts/parity/ingest_check.py`, `tests/parity/ingest/`
-- Modify: `scripts/parity/write_check.py` (share `compare_stores`)
+- Create: `scripts/parity/ingest_check.py`
+- Modify: `scripts/parity/write_check.py` (compare the words of the text indexes)
 - Test: `tests/test_parity_ingest_check.py`
 
 **Interfaces:**
 - Consumes: `compare_stores(a: Path, b: Path) -> List[Difference]`.
-- Produces: `ingest_check.py build --engine python|rust [--rust BINARY] --folder DIR --out STORE`, `ingest_check.py compare A B`, `ingest_check.py vectors`.
+- Produces: `ingest_check.py folder DIR`, `build --engine python|rust [--rust BINARY] --folder DIR --out STORE`, `compare A B`, `check [--rust BINARY]`; `write_folder(folder: Path) -> Path`, `folder_files()`.
 
-The folder holds, a few files each: Markdown, plain text, JSON, TOML, YAML; code in Python, Rust, JavaScript, TypeScript, TSX, Go and SQL; an empty file, one of only spaces, one of 3,999, 4,000 and 4,001 characters without a line break; Windows line endings; a byte order mark; bytes that are not UTF-8; accents, Chinese, emoji and `İ`; two files with the same text; a deny-listed name; a file with few tags, which the gate shrinks; a 60 KB file; names that sort differently in upper and lower case.
+The script writes the folder; it is not kept in git, which would change line ends and bytes that are no text. It holds, a few files each: Markdown, plain text, JSON, TOML, YAML; code in Python, Rust, JavaScript, TypeScript, TSX, Go and SQL; an empty file, one of only spaces, one of 3,999, 4,000 and 4,001 characters without a line break; Windows line endings; a byte order mark; bytes that are not UTF-8; accents, Chinese, emoji and `İ`; two files with the same text; a deny-listed name; a file with few tags, which the gate shrinks; a 60 KB file; names that sort differently in upper and lower case.
 
 - [ ] **Step 1: Write the failing tests:** `one_changed_tag_is_reported`; `a_missing_parent_is_reported`; `row_order_matters` (documents compared in `rowid` order); `python_against_itself_is_equal`.
 - [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement,** and add the folder.
+- [ ] **Step 3: Implement.** A shrunk document fails SQLite's strict index check by design, since only the index has its full text; the word comparison covers it.
 - [ ] **Step 4: Run again.** Expected: PASS.
 - [ ] **Step 5: Commit** `test: compare two engines' stores built from one folder`
 
