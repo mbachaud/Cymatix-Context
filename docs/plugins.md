@@ -137,8 +137,9 @@ had twelve seconds for it.
 `denied_source_kinds` and `deny_all`. Of several plugins the narrowest counts. Here an unknown field is refused: a limit
 with a wrong name would be none. A document outside the scope looks the same as one that does not exist.
 
-**Somebody with an `org_id`** who is no `admin` only ever reads and writes for parties of that organisation, also without a
-scope. Without one they do so for nobody.
+**Somebody with an `org_id`** who is no `admin` can only act as a party of that organisation, also without a scope, and
+somebody without one as none but the party of the settings. Both still find documents that nobody owns, unless a scope says
+otherwise.
 
 **Ingest policy.** It is asked for everything that is stored: ingests, saved chats (`"content_type": "chat"`, question and
 answer apart), notes about who does what, and files of synced folders, with `"principal": null`. A synced file that is not

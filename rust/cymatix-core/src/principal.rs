@@ -102,8 +102,10 @@ impl Principal {
 
     /// The session as the store knows it: two callers may use one name for it.
     pub fn session(&self, named: &str) -> String {
-        let org = self.org_id.as_deref().unwrap_or("default");
-        format!("{org}:{}:{named}", self.subject)
+        // Or `a` with the session `b:x` would be `a:b` with the session `x`.
+        let part = |name: &str| name.replace('%', "%25").replace(':', "%3A");
+        let org = part(self.org_id.as_deref().unwrap_or("default"));
+        format!("{org}:{}:{named}", part(&self.subject))
     }
 }
 
@@ -121,5 +123,29 @@ impl Viewer {
     pub fn bound(&self) -> Bound {
         let principal = self.principal.as_ref();
         principal.map_or(Bound::Nothing, |principal| principal.bound())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_callers_never_share_a_session() {
+        let who = |org: Option<&str>, subject: &str| Principal {
+            org_id: org.map(String::from),
+            subject: subject.into(),
+            ..Principal::default()
+        };
+        assert_eq!(who(Some("acme"), "ann").session("x"), "acme:ann:x");
+        assert_eq!(who(None, "ann").session("x"), "default:ann:x");
+        let clashes = [
+            who(Some("acme"), "a").session("b:x"),
+            who(Some("acme"), "a:b").session("x"),
+            who(Some("acme:a"), "b").session("x"),
+            who(Some("acme"), "a%3Ab").session("x"),
+        ];
+        let unique: BTreeSet<&String> = clashes.iter().collect();
+        assert_eq!(unique.len(), clashes.len(), "{clashes:?}");
     }
 }

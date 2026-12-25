@@ -605,3 +605,17 @@ def test_any_web_page_and_a_sign_in_do_not_go_together(tmp_path):
     with pytest.raises(Exception, match="cors_allowed_origins"):
         with alone(tmp_path, {"authenticate": by_token}, settings='cors_allowed_origins = ["*"]'):
             pass
+
+
+def test_nobody_puts_actions_into_the_session_of_another(tmp_path):
+    """Also not by its full name. Python takes any that begins with the organisation."""
+    with alone(tmp_path, dict(ALL)) as (ask, _):
+        def acts(name, session):
+            action = {"tool_name": "open", "session_id": session, "args": {}}
+            status, _, body = ask("POST", "/trace/action", action, headers=as_(name))
+            assert status == 200
+            return body["packet_id"]
+        packet = ask("POST", "/context", QUERY, headers=as_("bob"))[2][0]["packet_id"]
+        assert acts("bob", "chat-1") == acts("bob", "local:bob:chat-1") == packet
+        for session in ("chat-1", "local:bob:chat-1", "local:ann", "local:ann:x"):
+            assert acts("ann", session) is None, session

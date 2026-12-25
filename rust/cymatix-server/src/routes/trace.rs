@@ -73,7 +73,8 @@ pub async fn action(State(shared): App, who: Caller, headers: HeaderMap, body: B
         Bound::Nothing => None,
     };
     let session = match &org {
-        Some(org) => session.map(|named| match named.starts_with(&format!("{org}:")) {
+        // Its full name also counts, but only for one's own.
+        Some(_) => session.map(|named| match named.starts_with(&who.session("")) {
             true => named,
             false => who.session(&named),
         }),

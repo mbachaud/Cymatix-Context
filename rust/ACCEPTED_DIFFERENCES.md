@@ -67,6 +67,7 @@ Where plugins control access, this version is stricter:
   asked.
 - With sign-in and no `admin_token`, `/admin/*` is for admins and those a plugin allows. Python lets in everybody who
   signed in.
+- Nobody adds actions to the traced session of somebody else in their organisation by writing out its full name.
 - A note about what somebody of an organisation does belongs to their party. In Python it belongs to nobody.
 - The ingest policy is also asked for saved chats and synced folders. A note it would change is not stored.
 - `/health` tells nobody more than that the server is there until they sign in, also when only a plugin asks for that.
