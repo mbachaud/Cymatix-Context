@@ -6,7 +6,7 @@ use rusqlite::Transaction;
 use crate::config::Config;
 use crate::document::Tags;
 use crate::pytext::char_prefix;
-use crate::registry::{attribute, ensure_party};
+use crate::registry::{attribute, ensure_party, Attribution};
 use crate::store::StoreError;
 use crate::upsert::{gene_id, upsert, Gate, GateRules, NewDocument};
 
@@ -38,7 +38,11 @@ pub fn save(
     };
     if let Some(party) = party {
         ensure_party(tx, party, now)?;
-        attribute(tx, &id, party, None, now)?;
+        let to = Attribution {
+            party,
+            ..Attribution::default()
+        };
+        attribute(tx, &id, &to, now)?;
     }
     let (asked, answered) = (char_prefix(query, 200), char_prefix(response, 300));
     let new = NewDocument {

@@ -25,6 +25,8 @@ pub struct Settings {
     pub api_token: Option<String>,
     pub agent: Option<String>,
     pub party: Option<String>,
+    pub org: Option<String>,
+    pub user: Option<String>,
     pub agent_kind: Option<String>,
     pub host: Option<String>,
     /// The program around this one, and how that is known.
@@ -64,6 +66,8 @@ impl Settings {
             agent: set("CYMATIX_AGENT").or_else(|| handle.clone()),
             handle: handle.unwrap_or_else(|| format!("mcp-{}", std::process::id())),
             party: party::from_env(env),
+            org: set("CYMATIX_ORG"),
+            user: set("CYMATIX_USER"),
             agent_kind: set("CYMATIX_AGENT_KIND"),
             host: set("CYMATIX_MCP_HOST"),
             ide: ide(&trimmed),
@@ -95,6 +99,7 @@ fn ide(set: &dyn Fn(&str) -> Option<String>) -> (Option<String>, &'static str) {
 #[derive(Default)]
 pub struct Identity {
     pub agent: Option<String>,
+    pub user: Option<String>,
     pub party: Option<String>,
     /// The caller is one of many, and shares no session with the others.
     pub is_remote: bool,
@@ -104,11 +109,9 @@ impl Identity {
     /// From the headers of a call over HTTP. They are labels anybody can
     /// choose, not a proof.
     pub fn from_headers(headers: &HeaderMap) -> Self {
-        // Nothing is done for a person's name in this version; it is checked
-        // so that a caller learns of a mistake.
-        let _ = label(headers, "x-cymatix-user", &USER_WARNED);
         Self {
             agent: label(headers, "x-cymatix-agent", &AGENT_WARNED),
+            user: label(headers, "x-cymatix-user", &USER_WARNED),
             party: label(headers, "x-cymatix-party", &PARTY_WARNED),
             is_remote: true,
         }
@@ -123,6 +126,24 @@ impl Identity {
     pub fn party_or_host(&self, settings: &Settings) -> String {
         let party = self.named_party(settings);
         party.unwrap_or_else(|| settings.party_or_host())
+    }
+
+    /// What an ingest says about who it is from.
+    pub fn for_ingest(&self, settings: &Settings) -> Vec<(&'static str, String)> {
+        let user = self.user.as_ref().or(settings.user.as_ref());
+        let kind = settings.agent_kind.as_ref().or(settings.host.as_ref());
+        let named = |text: Option<&String>| party::name(text?);
+        let fields = [
+            ("org_id", named(settings.org.as_ref())),
+            ("party_id", self.named_party(settings)),
+            ("participant_handle", named(user)),
+            ("agent_handle", self.agent(settings).and_then(party::name)),
+            ("agent_kind", named(kind)),
+        ];
+        let fields = fields.into_iter();
+        fields
+            .filter_map(|(name, value)| Some((name, value?)))
+            .collect()
     }
 
     pub fn agent<'a>(&'a self, settings: &'a Settings) -> Option<&'a str> {

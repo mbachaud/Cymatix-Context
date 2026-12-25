@@ -5,6 +5,9 @@
 - **`cymatix-rs ingest` adds files to a store without Python,** with the flags,
   report and exit codes of `cymatix ingest`. From the same files both build the
   same store. Not built yet: `--okf` and `[ingestion] symbol_graph`.
+- The Rust server takes `POST /ingest`, its MCP server offers `cymatix_ingest`,
+  and it builds existing search indexes again once writes have paused, all as in
+  Python.
 - `cymatix-rs serve` creates the store when there is none, as the Python server
   does, and brings a store last opened by 0.14.0 or later up to date. An older
   one it still refuses: open that once with Python.

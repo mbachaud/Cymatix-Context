@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Args;
-use cymatix_core::build_sidecars::build_sidecars;
+use cymatix_core::build_sidecars::{build_sidecars, Which};
 use cymatix_core::bulk::{ingest_many, Many};
 use cymatix_core::chunk::{decode, Kind, Newlines};
 use cymatix_core::clock;
@@ -229,7 +229,7 @@ fn ingest(options: &Options, files: Vec<PathBuf>, env: Env<'_>) -> Result<Done, 
         }
     }
     if !options.no_sidecars && settings.build_sidecars_on_ingest && done.files > 0 {
-        done.sidecars = Some(build_sidecars(&writer, &store, &config).to_json());
+        done.sidecars = Some(build_sidecars(&writer, &store, &config, Which::BOTH).to_json());
     }
     writer.close();
     Ok(done)

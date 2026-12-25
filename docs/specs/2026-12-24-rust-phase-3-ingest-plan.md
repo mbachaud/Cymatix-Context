@@ -317,7 +317,7 @@ Flags, default extensions, skipped folders, exit codes and the `--json` output a
 
 **Interfaces:**
 - Consumes: `prepare`, `store`, `registry::{ensure_party, attribute}`.
-- Produces: `POST /ingest` and the MCP tool `cymatix_ingest`; `pub struct Refresher` with `fn tick(&self, now: f64) -> Option<SidecarReport>`.
+- Produces: `POST /ingest` and the MCP tool `cymatix_ingest`; `Engine::ingest(&self, fields: &Fields) -> Result<Value, NotIngested>`; `filing.rs` (who a document is filed under); `pub struct Refresher` with `fn tick(&mut self, writer: &Writer, store: &Path, config: &Config, now: f64) -> Option<SidecarReport>`.
 
 Splitting and tagging run on a blocking thread, so a large document does not hold up questions. The branches of `/ingest` for signed-in callers and plugins wait for phase 4: startup already refuses those settings. Refresh rules are Python's: rebuild after `sidecar_refresh_quiet_s` without writes, both files together, never on a read-only store.
 

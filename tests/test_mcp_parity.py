@@ -27,7 +27,7 @@ from scripts.parity.mcp_tools import GONE, plain_result, plain_tool  # noqa: E40
 
 REPO = Path(__file__).resolve().parents[1]
 #: Listed, and answered with an error until the Rust server can do it.
-LATER = {"cymatix_ingest", "cymatix_swap_db"}
+LATER = {"cymatix_swap_db"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -231,6 +231,9 @@ CALLS = [
     ("cymatix_document_preview", {"query": "a"}),
     ("cymatix_fingerprint", {"query": "q"}),
     ("cymatix_document_fingerprint", {"query": "q", "max_results": 4, "profile": "fast"}),
+    ("cymatix_ingest", {"content": "Grüße"}),
+    ("cymatix_ingest", {"content": "x", "content_type": "python", "metadata": {"source_id": "a", "n": [1, None]}}),
+    ("cymatix_ingest", {"content": "x", "metadata": {}}),
     ("nope", {}),
 ]
 
@@ -238,7 +241,7 @@ CALLS = [
 @pytest.mark.parametrize("env", [
     {},
     {"CYMATIX_PARTY_ID": " Lab-1 ", "CYMATIX_AGENT": "codex", "CYMATIX_API_TOKEN": "t0ken",
-     "CYMATIX_CALLER_MODEL_CLASS": "small_moe"},
+     "CYMATIX_CALLER_MODEL_CLASS": "small_moe", "CYMATIX_ORG": " Acme ", "CYMATIX_USER": "Ada", "CYMATIX_MCP_HOST": "Cursor"},
     {"CYMATIX_DEVICE": "cpu", "CYMATIX_PARTY": "third"},
 ], ids=["plain", "named", "hardware"])
 def test_every_tool_sends_and_returns_the_same(env):
@@ -282,11 +285,10 @@ def test_wrong_arguments_are_explained_alike(name, arguments, problem):
 
 def test_what_rust_cannot_do_yet_says_so():
     with recording() as server, Stdio("rust", server.url, CYMATIX_MCP_FULL="1") as mcp:
-        for name, arguments in (("cymatix_ingest", {"content": "x"}), ("cymatix_swap_db", {"path": "x"})):
-            result = mcp.call(name, **arguments)
-            assert result["isError"] is True
-            assert "Use the stable lane." in result["content"][0]["text"]
-        assert not [s for s in server.seen if s[1] in ("/ingest", "/admin/swap-db")]
+        result = mcp.call("cymatix_swap_db", path="x")
+        assert result["isError"] is True
+        assert "Use the stable lane." in result["content"][0]["text"]
+        assert not [s for s in server.seen if s[1] == "/admin/swap-db"]
 
 
 def test_the_program_registers_and_stays_registered():
@@ -436,6 +438,9 @@ def test_http_identity_and_sessions(engine, tmp_path):
         assert (named["agent"], named["party_id"]) == ("agent-x", "lab@home")
         odd = sent(X_Cymatix_Agent="a b", X_Cymatix_Party="p" * 65)
         assert odd["agent"] == "env-agent" and "party_id" not in odd
+        mcp.call("cymatix_ingest", {"content": "x"}, X_Cymatix_User="Ada", X_Cymatix_Agent="Agent-X", X_Cymatix_Party="Lab")
+        ingested = next(s[2] for s in server.seen if s[1] == "/ingest")
+        assert ingested == {"content": "x", "content_type": "text", "party_id": "lab", "participant_handle": "ada", "agent_handle": "agent-x"}
 
 
 @pytest.mark.parametrize("engine", ENGINES)

@@ -97,6 +97,12 @@ pub fn running(server: Server, dir: PathBuf) -> Running {
     }
 }
 
+pub fn start_read_only() -> Running {
+    let dir = scratch();
+    let server = open_as(true, &dir, "127.0.0.1", "", &ENV).unwrap();
+    running(server, dir)
+}
+
 pub fn start() -> Running {
     start_with("", &ENV)
 }

@@ -2,6 +2,7 @@
 
 pub(crate) mod about;
 mod context;
+mod ingest;
 mod inspect;
 mod params;
 mod sessions;
@@ -52,6 +53,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/trace/recent", get(trace::recent))
         .route("/trace/{id}", get(trace::packet))
         .route("/v1/chat/completions", post(proxy::chat))
+        .route("/ingest", post(ingest::ingest))
         .route("/session/{id}/manifest", get(sessions::manifest))
         .route("/sessions", get(sessions::list))
         .route("/sessions/register", post(sessions::register))
@@ -126,17 +128,19 @@ pub(crate) fn error(status: StatusCode, text: &str) -> Response {
 /// health check never waits for questions or for a long count.
 pub(crate) struct Seats {
     pub questions: Arc<Semaphore>,
+    ingests: Arc<Semaphore>,
     stats: Arc<Semaphore>,
     health: Arc<Semaphore>,
 }
 
 impl Seats {
     /// Seats that are not for questions.
-    pub const OTHERS: usize = 2;
+    pub const OTHERS: usize = 4;
 
     pub fn new(questions: usize) -> Self {
         Self {
             questions: Arc::new(Semaphore::new(questions)),
+            ingests: Arc::new(Semaphore::new(2)),
             stats: Arc::new(Semaphore::new(1)),
             health: Arc::new(Semaphore::new(1)),
         }
@@ -194,26 +198,44 @@ async fn answer_from(
 
 // -- Requests ----------------------------------------------------------------
 
-/// The fields of a JSON body, or the answer that refuses it.
+/// Why a body is no JSON.
+enum Unread {
+    /// It did not arrive.
+    Refused(Response),
+    NoJson(serde_json::Error),
+}
+
 #[allow(clippy::result_large_err)]
-pub(crate) fn fields_of(body: Body) -> Result<Fields, Response> {
+fn json_of(body: Body) -> Result<Value, Unread> {
     let body = match body {
         Ok(body) => body,
         Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return Err(error(e.status(), "Request body too large"))
+            return Err(Unread::Refused(error(e.status(), "Request body too large")))
         }
-        Err(e) => return Err(error(e.status(), "the body could not be read")),
+        Err(e) => {
+            let refused = error(e.status(), "the body could not be read");
+            return Err(Unread::Refused(refused));
+        }
     };
     // Python also skips this mark, which some Windows tools write first.
     let json = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
     let parsed = serde_json::from_slice(json);
-    match parsed.or_else(|_| serde_json::from_slice(&whole_characters(json))) {
+    parsed
+        .or_else(|_| serde_json::from_slice(&whole_characters(json)))
+        .map_err(Unread::NoJson)
+}
+
+/// The fields of a JSON body, or the answer that refuses it.
+#[allow(clippy::result_large_err)]
+pub(crate) fn fields_of(body: Body) -> Result<Fields, Response> {
+    match json_of(body) {
         Ok(Value::Object(fields)) => Ok(fields),
         Ok(_) => Err(error(
             StatusCode::BAD_REQUEST,
             "the body must be a JSON object",
         )),
-        Err(e) => {
+        Err(Unread::Refused(refused)) => Err(refused),
+        Err(Unread::NoJson(e)) => {
             let text = format!("the body must be a JSON object: {e}");
             Err(error(StatusCode::BAD_REQUEST, &text))
         }

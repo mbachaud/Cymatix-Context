@@ -13,9 +13,10 @@ use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
+use cymatix_core::build_sidecars::Refresher;
 use cymatix_core::clock;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
@@ -144,6 +145,7 @@ impl Server {
     /// Serves until `stop` completes and the open requests are answered, or
     /// have had a moment for it.
     pub fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> Result<(), ServerError> {
+        let refreshing = refresh_indexes(&self.shared);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .max_blocking_threads(WORKERS + Seats::OTHERS)
@@ -180,8 +182,36 @@ impl Server {
             served
         });
         shared.tokens.flush();
+        // A build that has begun may go on; it ends with the program.
+        drop(refreshing);
         shared.engine.close();
         served.map_err(|e| ServerError(format!("the server failed: {e}")))
+    }
+}
+
+/// Looks every few seconds whether the search indexes beside the store are
+/// due to be built again, until what it returns is dropped.
+fn refresh_indexes(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
+    if shared.engine.access() == Access::ReadOnly {
+        return None;
+    }
+    let mut refresher = Refresher::new(shared.engine.config())?;
+    let (stop, stopped) = mpsc::channel::<()>();
+    let shared = shared.clone();
+    let look = move || {
+        let started = Instant::now();
+        while stopped.recv_timeout(refresher.pause()) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let now = started.elapsed().as_secs_f64();
+            shared.engine.refresh_indexes(&mut refresher, now);
+        }
+    };
+    let name = "cymatix-refresh".to_string();
+    match std::thread::Builder::new().name(name).spawn(look) {
+        Ok(_) => Some(stop),
+        Err(e) => {
+            log::warn!("the search indexes are not built again after changes: {e}");
+            None
+        }
     }
 }
 

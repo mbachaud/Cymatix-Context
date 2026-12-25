@@ -13,11 +13,14 @@ use indexmap::IndexMap;
 use rusqlite::{params_from_iter, Connection, Transaction};
 use serde_json::{json, Map, Value};
 
+use crate::build_sidecars::{Refresher, SidecarReport};
 use crate::clock::Clock;
 use crate::config::{Config, ProfileError};
 use crate::delivery::{delivery_session, manifest};
 use crate::dump::StageDump;
 use crate::exchange::{self, Exchange};
+use crate::filing::{Local, Who};
+use crate::ingest::{self, Ingestor, Item};
 use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
     calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, KnowBlock,
@@ -117,6 +120,14 @@ pub enum Access {
     ReadWrite,
 }
 
+/// Why nothing was stored.
+#[derive(Debug)]
+pub enum NotIngested {
+    /// The request says who ingests, but that is nobody known.
+    Nobody,
+    Failed(String),
+}
+
 /// One store and its settings, shared by all requests.
 pub struct Engine {
     config: Config,
@@ -129,6 +140,10 @@ pub struct Engine {
     modified: MtimeCache,
     sessions: Sessions,
     gate: Arc<GateRules>,
+    /// Or which setting keeps this engine from ingesting.
+    ingestor: Result<Ingestor, String>,
+    /// Who ingests when a request does not say.
+    local: Local,
     /// How many exchanges were saved.
     learned: AtomicI64,
     tracer: Tracer,
@@ -153,12 +168,20 @@ impl Engine {
         };
         let mut traces = Settings::new(&config, store, env);
         traces.enabled &= access == Access::ReadWrite;
+        let gate = Arc::new(GateRules::new(&config)?);
+        let local_party = local_party(&config, env);
+        let ingestor = config
+            .check_ingest(env)
+            .map_err(|e| e.to_string())
+            .map(|()| Ingestor::new(Arc::new(config.clone()), gate.clone(), clock.clone(), env));
         Ok(Self {
             tracer: Tracer::open(traces, &config),
-            gate: Arc::new(GateRules::new(&config)?),
+            gate,
+            ingestor,
+            local: Local::new(local_party.clone(), env),
             store: Store::open(store, &config)?,
             writer,
-            local_party: local_party(&config, env),
+            local_party,
             config,
             clock,
             modified: MtimeCache::default(),
@@ -217,6 +240,71 @@ impl Engine {
         let (rules, config) = (self.gate.clone(), self.config.clone());
         let clock = self.clock.clone();
         writer.submit(move |tx| exchange::save(tx, &exchange, &rules, &config, clock.now()));
+    }
+
+    /// `POST /ingest`, for a `content` that is text with something in it.
+    pub fn ingest(&self, fields: &Fields) -> Result<Value, NotIngested> {
+        let failed = |e: StoreError| NotIngested::Failed(e.to_string());
+        let ingestor = self.ingestor.as_ref();
+        let ingestor = ingestor.map_err(|e| NotIngested::Failed(e.clone()))?;
+        let who = Arc::new(Who::read(fields));
+        let filing = if who.is_open() {
+            let (asked, local) = (who.clone(), self.local.clone());
+            let filing = self.write(move |tx, now| asked.complete(tx, &local, now));
+            filing.unwrap_or_else(|e| {
+                log::warn!("who ingests could not be recorded: {e}");
+                who.as_said_here(&self.local)
+            })
+        } else {
+            who.as_said(&self.local)
+        };
+        let owner = {
+            let reader = self.store.reader().map_err(failed)?;
+            let owner = who.owner(&filing, reader.connection());
+            owner.map_err(|_| NotIngested::Nobody)?
+        };
+
+        let metadata = match fields.get("metadata").filter(|value| is_true(value)) {
+            None => None,
+            Some(Value::Object(metadata)) => Some(metadata),
+            Some(_) => return Err(NotIngested::Failed("metadata is not an object".into())),
+        };
+        let content_type = match fields.get("content_type") {
+            None => "text".into(),
+            Some(Value::Null) => String::new(),
+            Some(value) => py_str(value),
+        };
+        let item = Item {
+            text: fields
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            content_type: &content_type,
+            metadata,
+        };
+        let tagged = ingestor.prepare(&item).map_err(NotIngested::Failed)?;
+        let names_anyone = filing.names_anyone();
+        let (rules, config) = (ingestor.rules.clone(), ingestor.config.clone());
+        let stored = self.write(move |tx, now| {
+            let ids = ingest::store(tx, tagged, owner.as_ref(), &rules, &config, now)?;
+            let filed = match &owner {
+                Some(owner) => filing.record(tx, owner, &ids, now)?,
+                None => 0,
+            };
+            Ok((ids, filed))
+        });
+        let (ids, filed) = stored.map_err(failed)?;
+        let mut done = json!({"gene_ids": ids, "count": ids.len()});
+        if names_anyone {
+            done["attributed"] = filed.into();
+        }
+        Ok(done)
+    }
+
+    /// Builds the search indexes again when they are due. See [`Refresher`].
+    pub fn refresh_indexes(&self, refresher: &mut Refresher, now: f64) -> Option<SidecarReport> {
+        let writer = self.writer.as_ref()?;
+        refresher.tick(writer, self.store.path(), &self.config, now)
     }
 
     /// Moves what was written from the log into the store.
