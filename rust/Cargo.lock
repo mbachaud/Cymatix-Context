@@ -748,6 +748,7 @@ dependencies = [
  "indexmap",
  "log",
  "md-5",
+ "memmap2",
  "regex",
  "rusqlite",
  "rustc-hash 2.1.5",

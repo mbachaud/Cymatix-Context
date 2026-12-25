@@ -37,5 +37,6 @@ rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 flate2 = "1"
+memmap2 = "0.9"
 rusqlite = { workspace = true, features = ["limits"] }
 sha2 = "0.10"

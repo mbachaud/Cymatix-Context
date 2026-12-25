@@ -125,6 +125,33 @@ fn documents_come_back_in_the_order_asked() {
     assert!(reader.documents(&[], NOW).unwrap().is_empty());
 }
 
+/// Windows does not shorten a file that is mapped, and a large server that was
+/// ended keeps its files mapped for a moment longer.
+#[cfg(windows)]
+#[test]
+fn a_store_opens_right_after_another_server_was_ended() {
+    use std::time::Duration;
+    let dir = TempDir::new("ended-server");
+    let (first, second) = (dir.copy_fixture("store"), dir.path("b.db"));
+    let conn = Connection::open(&first).unwrap();
+    conn.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE left_over (x);")
+        .unwrap();
+    // As an ended server leaves them.
+    let beside = |store: &std::path::Path, ending: &str| format!("{}{ending}", store.display());
+    for ending in ["", "-wal", "-shm"] {
+        std::fs::copy(beside(&first, ending), beside(&second, ending)).unwrap();
+    }
+    let file = std::fs::File::open(beside(&second, "-shm")).unwrap();
+    let held = unsafe { memmap2::Mmap::map(&file).unwrap() };
+    let lets_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
+    let store = Store::open(&second, &config());
+    lets_go.join().unwrap();
+    store.unwrap();
+}
+
 #[test]
 fn a_store_from_an_older_version_opens() {
     let dir = TempDir::new("older");

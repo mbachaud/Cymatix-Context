@@ -38,7 +38,7 @@ use crate::pytext::{self, fmt_fixed, round_to};
 use crate::recent::{Recent, Stages};
 use crate::registry;
 use crate::signals::{is_true, py_int as whole, py_str};
-use crate::store::{placeholders, Reader, Store, StoreError};
+use crate::store::{placeholders, wait_for_the_last_server, Reader, Store, StoreError};
 use crate::sync::{self, PassReport, Sync};
 use crate::tcm::Sessions;
 use crate::trace::{self, Chunk, Parent, Settings, Tracer};
@@ -227,6 +227,7 @@ impl Engine {
         clock: Arc<dyn Clock>,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, StoreError> {
+        wait_for_the_last_server(store);
         let writer = open_writer(store, &config, access, &clock)?;
         let mut traces = Settings::new(&config, store, env);
         traces.enabled &= access != Access::ReadOnly;

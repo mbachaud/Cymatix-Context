@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags};
@@ -17,6 +18,9 @@ use crate::document::Document;
 use crate::scope::Scope;
 use crate::sidecars::{self, SidecarState};
 use crate::SQLITE_VARIABLE_LIMIT;
+
+/// How long a server that was ended may take to let go of its store.
+const LETS_GO: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -125,6 +129,7 @@ impl Store {
         if !path.is_file() {
             return Err(failed("no such file".into()));
         }
+        wait_for_the_last_server(path);
         let store = Self {
             path: path.to_path_buf(),
             cache_size: config.sqlite_memory.cache_size,
@@ -193,6 +198,24 @@ impl Store {
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.set_prepared_statement_cache_capacity(64);
         Ok(conn)
+    }
+}
+
+/// The first to open a store shortens the index of its log. Windows refuses that
+/// while the server before still has it mapped, and a large one that was ended
+/// needs a moment to let go. Other errors are for who opens it next.
+pub(crate) fn wait_for_the_last_server(path: &Path) {
+    let look = || {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
+    };
+    let is_held = |e: &rusqlite::Error| {
+        let code = e.sqlite_error().map(|code| code.extended_code);
+        code == Some(rusqlite::ffi::SQLITE_IOERR_TRUNCATE)
+    };
+    let until = Instant::now() + LETS_GO;
+    while path.is_file() && look().is_err_and(|e| is_held(&e)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
