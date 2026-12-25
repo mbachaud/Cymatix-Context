@@ -35,12 +35,14 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from itertools import islice
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from cymatix_context.storage.indexes import COMPRESSED_PREFIX
 from scripts.parity.build_fixture import ENV, NOW, OUT, REPO
 from scripts.parity.client import request, start_python_server, start_rust_server
 from scripts.parity.goldens import _MISSING as MISSING
@@ -267,17 +269,44 @@ def _compare_order(a: sqlite3.Connection, b: sqlite3.Connection, translate: _Tra
             return
 
 
-def _compare_text_index(a: sqlite3.Connection, b: sqlite3.Connection) -> Iterator[Difference]:
+def _compare_text_index(a: sqlite3.Connection, b: sqlite3.Connection, translate: _Translate) -> Iterator[Difference]:
     counts = [c.execute("SELECT COUNT(*) FROM genes_fts_docsize").fetchone()[0] for c in (a, b)]
     if counts[0] != counts[1]:
         yield Difference("-", "genes_fts", "rows", *counts)
     for conn, side in ((a, "expected"), (b, "actual")):
         try:
-            # 1: also compare the index with the text it was made from.
-            conn.execute("INSERT INTO genes_fts(genes_fts, rank) VALUES ('integrity-check', 1)")
+            # 1: also compare the index with the text it was made from. A shrunk
+            # document fails that by design: only the index has its full text.
+            shrunk = conn.execute("SELECT EXISTS (SELECT 1 FROM genes WHERE substr(content, 1, ?) = ?)",
+                                  (len(COMPRESSED_PREFIX), COMPRESSED_PREFIX)).fetchone()[0]
+            conn.execute("INSERT INTO genes_fts(genes_fts, rank) VALUES ('integrity-check', ?)", (1 - shrunk,))
             conn.rollback()
         except sqlite3.DatabaseError as exc:
             yield Difference(side, "genes_fts", "integrity-check", "an intact index", str(exc))
+            return
+    yield from islice(_compare_words(a, b, translate), SHOWN)
+
+
+def _compare_words(a: sqlite3.Connection, b: sqlite3.Connection, translate: _Translate) -> Iterator[Difference]:
+    """Every indexed word, in how many documents and how often."""
+    if translate.ids:
+        return  # a random id is indexed as words that differ between the runs
+    for conn in (a, b):
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.words USING fts5vocab(main, genes_fts, row)")
+    left, right = (conn.execute("SELECT term, doc, cnt FROM temp.words ORDER BY term") for conn in (a, b))
+    x, y = left.fetchone(), right.fetchone()
+    while x or y:
+        if x == y:
+            x, y = left.fetchone(), right.fetchone()
+        elif y is None or (x and x[0].encode() < y[0].encode()):
+            yield Difference(x[0], "genes_fts", "word", list(x[1:]), MISSING)
+            x = left.fetchone()
+        elif x is None or y[0].encode() < x[0].encode():
+            yield Difference(y[0], "genes_fts", "word", MISSING, list(y[1:]))
+            y = right.fetchone()
+        else:
+            yield Difference(x[0], "genes_fts", "word", list(x[1:]), list(y[1:]))
+            x, y = left.fetchone(), right.fetchone()
 
 
 def compare_stores(a: Path, b: Path) -> List[Difference]:
@@ -295,7 +324,7 @@ def compare_stores(a: Path, b: Path) -> List[Difference]:
                 continue
             out += [d for d, _ in zip(_compare_table(table, left, right, translate), range(SHOWN))]
         out += _compare_order(left, right, translate)
-        out += _compare_text_index(left, right)
+        out += _compare_text_index(left, right, translate)
     return out
 
 
