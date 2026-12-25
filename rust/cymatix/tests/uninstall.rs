@@ -555,6 +555,73 @@ fn a_link_out_of_a_project_is_left_alone() {
     assert!(!text.contains("cymatix"), "{text}");
 }
 
+/// The same for a skill and a plugin that were noted, with the link further up.
+#[test]
+fn a_noted_skill_or_plugin_behind_a_link_is_left_alone() {
+    const SKILL_AT: &str = ".claude/skills/cymatix-context/SKILL.md";
+    const PLUGIN_AT: &str = ".agents/plugins/cymatix-context";
+    let home = Home::new();
+    let note = |project: &str| {
+        let skill = under(&home.at(project), SKILL_AT);
+        let plugin = under(&home.at(project), PLUGIN_AT);
+        let wrote = entries::Wrote::Skill(&skill, SKILL);
+        entries::record(&home.places.roots, "claude-code", &wrote).unwrap();
+        let wrote = entries::Wrote::Plugin(&plugin);
+        entries::record(&home.places.roots, "antigravity", &wrote).unwrap();
+        (skill, plugin)
+    };
+    let fill = |claude: &str, agents: &str| {
+        let skill = home.put(&format!("{claude}/skills/cymatix-context/SKILL.md"), SKILL);
+        let plugin = format!("{agents}/plugins/cymatix-context/plugin.json");
+        let plugin = home.put(&plugin, r#"{"name": "cymatix-context"}"#);
+        (skill, plugin)
+    };
+    let far = fill("far/claude", "far/agents");
+    let (skill, plugin) = note("project");
+    link(&home.at("project/.claude"), &home.at("far/claude"));
+    link(&home.at("project/.agents"), &home.at("far/agents"));
+    let found = home.list();
+    for path in [&skill, &plugin] {
+        assert_eq!(
+            fate(&found, path).unwrap(),
+            (Action::Keep, "is a link".into())
+        );
+    }
+    assert!(home.uninstall().0.is_complete());
+    assert!(far.0.exists() && far.1.exists());
+
+    // Links that came after the list was made.
+    let near = fill("other/.claude", "other/.agents");
+    let (skill, plugin) = note("other");
+    let listed = home.list();
+    assert_eq!(action(&listed, &skill), Some(Action::Remove));
+    assert_eq!(action(&listed, &plugin), Some(Action::Remove));
+    std::fs::remove_dir_all(home.at("other")).unwrap();
+    link(&home.at("other/.claude"), &home.at("far/claude"));
+    link(&home.at("other/.agents"), &home.at("far/agents"));
+    let report = execute(&listed, &|| home.list(), &home, &mut |_| {});
+    let refused = report
+        .failed
+        .iter()
+        .filter(|line| line.contains("leads out"));
+    assert_eq!(refused.count(), 2, "{:?}", report.failed);
+    assert!(far.0.exists() && far.1.exists());
+
+    // Without links they go, and in the home folder a link is the user's own.
+    std::fs::remove_dir(home.at("other/.claude"))
+        .or_else(|_| std::fs::remove_file(home.at("other/.claude")))
+        .unwrap();
+    std::fs::remove_dir(home.at("other/.agents"))
+        .or_else(|_| std::fs::remove_file(home.at("other/.agents")))
+        .unwrap();
+    fill("other/.claude", "other/.agents");
+    note("other");
+    let own = home.put("dotfiles/skills/cymatix-context/SKILL.md", SKILL);
+    link(&home.at("home/.claude"), &home.at("dotfiles"));
+    assert!(home.uninstall().0.is_complete());
+    assert!(!near.0.exists() && !near.1.exists() && !own.exists());
+}
+
 #[test]
 fn a_store_whose_tables_are_in_the_log_is_one() {
     let home = Home::new();

@@ -156,7 +156,14 @@ impl Run<'_> {
     fn files(&mut self, item: &Item, keeps_record: bool) {
         let paths = item.paths.iter();
         let paths = paths.filter(|path| !(keeps_record && name_of(path) == entries::RECORD));
-        let problems: Vec<String> = paths.flat_map(|path| remove(path)).collect();
+        // A link can have come since it was listed.
+        let checked = |path: &PathBuf| {
+            let mut project = item.project.iter();
+            project.try_for_each(|project| entries::stays_inside(path, "workspace", project))
+        };
+        let problems: Vec<String> = paths
+            .flat_map(|path| checked(path).map_or_else(|why| vec![why], |()| remove(path)))
+            .collect();
         match problems.is_empty() {
             true => self.ok(format!("removed {}", item.label)),
             false => {

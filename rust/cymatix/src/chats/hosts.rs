@@ -144,11 +144,22 @@ pub struct Target {
     pub project: Option<PathBuf>,
 }
 
-/// The project of a file that was noted, by where a chat program has it there.
-pub fn project_of(host: &str, path: &Path) -> Option<PathBuf> {
-    let place = all().get(host)?.config.get("workspace")?;
-    let above = path.ancestors().nth(place.split('/').count())?;
-    Some(above.into())
+/// The project that settings, a skill or a plugin of ours is in, by where chat
+/// programs have them there. `None` for what is at its place in the home folder.
+pub fn project_of(path: &Path, home: &Path) -> Option<PathBuf> {
+    let places = |scope: &'static str| {
+        let hosts = all().values();
+        let places = hosts.flat_map(|host| [&host.config, &host.skill, &host.plugin]);
+        places.filter_map(move |places| places.get(scope))
+    };
+    if places("user").any(|place| path == under(home, place)) {
+        return None;
+    }
+    let parts = |place: &String| place.split('/').count();
+    let fits = places("workspace").filter(|place| path.ends_with(under(Path::new(""), place)));
+    // The longest one is the most that can be checked.
+    let depth = fits.map(parts).max().unwrap_or(1);
+    path.ancestors().nth(depth).map(PathBuf::from)
 }
 
 /// Every file a chat program reads, in the home folder and in the project.

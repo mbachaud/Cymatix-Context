@@ -75,6 +75,8 @@ pub struct Item {
     pub size: u64,
     pub reason: String,
     pub subject: Subject,
+    /// The project it is in: a link must not lead out of it.
+    pub project: Option<PathBuf>,
     /// It could not be checked, and there are signs that something is there:
     /// the uninstall is not complete.
     pub is_blocking: bool,
@@ -288,6 +290,7 @@ impl<'a> Collector<'a> {
             paths,
             reason: reason.into(),
             subject: Subject::Files,
+            project: None,
             is_blocking: false,
         });
     }
@@ -396,6 +399,7 @@ impl<'a> Collector<'a> {
                 size: 0,
                 reason: reason.into(),
                 subject: Subject::Process(one.clone()),
+                project: None,
                 is_blocking: action == Action::Unchecked,
             });
         }
@@ -459,7 +463,7 @@ impl<'a> Collector<'a> {
                 out.push(Target {
                     host,
                     scope: "workspace".into(),
-                    project: hosts::project_of(host, &row.path),
+                    project: hosts::project_of(&row.path, &roots.home),
                     path: row.path,
                 });
             }
@@ -513,6 +517,7 @@ impl<'a> Collector<'a> {
                 }
                 .into(),
                 subject: Subject::Entry(entry.clone()),
+                project: entry.project.clone(),
                 is_blocking: false,
             });
         }
@@ -563,13 +568,13 @@ impl<'a> Collector<'a> {
         out
     }
 
-    /// Whether a link in a project that was named leads this path out of it.
-    fn leads_out(&self, path: &Path) -> bool {
-        let mut projects = self.look.projects.iter();
-        projects.any(|project| {
-            let is_in_it = path.starts_with(project);
-            is_in_it && entries::stays_inside(path, "workspace", project).is_err()
-        })
+    /// The project a skill or a plugin is in, and whether a link leads it out.
+    fn project_of(&self, path: &Path) -> (Option<PathBuf>, bool) {
+        let project = hosts::project_of(path, &self.roots().home);
+        let leads_out = project
+            .as_ref()
+            .is_some_and(|project| entries::stays_inside(path, "workspace", project).is_err());
+        (project, leads_out)
     }
 
     /// Whether this file is what an install of ours wrote.
@@ -597,10 +602,12 @@ impl<'a> Collector<'a> {
             }
             seen.push(path.clone());
             let label = format!("skill {}", self.short(&path));
-            if is_link(&path) || path.parent().is_some_and(is_link) || self.leads_out(&path) {
+            let (project, leads_out) = self.project_of(&path);
+            if is_link(&path) || path.parent().is_some_and(is_link) || leads_out {
                 self.keep("skill", label, &path, IS_LINK);
             } else if self.is_known_skill(&path) {
                 self.shared("skill", label, vec![path]);
+                self.items.last_mut().expect("it was just added").project = project;
             } else {
                 let why = "changed since it was installed, or from another version";
                 self.keep("skill", label, &path, why);
@@ -623,7 +630,8 @@ impl<'a> Collector<'a> {
             let label = format!("chat plugin {}", self.short(&folder));
             let inside = entries.iter().filter(|e| is_inside(&e.path, &folder));
             let inside: Vec<&Entry> = inside.collect();
-            if is_link(&folder) || self.leads_out(&folder) {
+            let (project, leads_out) = self.project_of(&folder);
+            if is_link(&folder) || leads_out {
                 self.keep("host-plugin", label, &folder, IS_LINK);
             } else if inside.iter().any(|entry| !self.is_ours(entry)) {
                 self.keep("host-plugin", label, &folder, "belongs to another install");
@@ -635,6 +643,7 @@ impl<'a> Collector<'a> {
                     vec![folder.clone()],
                     "",
                 );
+                self.items.last_mut().expect("it was just added").project = project;
                 whole.push(folder);
             } else {
                 self.keep(

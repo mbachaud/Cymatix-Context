@@ -366,7 +366,7 @@ pub fn stays_inside(path: &Path, scope: &str, project: &Path) -> Result<(), Stri
     }
     let (path, real) = (path.display(), real.display());
     Err(format!(
-        "{path} leads out of the project, to {real}; not writing there"
+        "{path} leads out of the project, to {real}, so it is left alone"
     ))
 }
 
