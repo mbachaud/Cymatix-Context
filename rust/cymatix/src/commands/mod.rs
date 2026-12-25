@@ -13,6 +13,7 @@ pub mod report;
 pub mod status;
 pub mod trace;
 pub mod trace_switch;
+pub mod update;
 
 use std::path::PathBuf;
 use std::time::Duration;

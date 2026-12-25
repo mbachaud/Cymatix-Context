@@ -25,6 +25,9 @@ rusqlite = { workspace = true, features = ["backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.10"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 toml_edit = "0.25"
 tokio = { version = "1", default-features = false, features = ["macros", "signal"] }
@@ -39,9 +42,21 @@ rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # A plugin for the tests, which `cargo test` builds with them.
 [[example]]
 name = "demo-plugin"
 path = "tests/programs/plugin.rs"
+
+# Releases for the tests of `update`.
+[[example]]
+name = "release-old"
+path = "tests/programs/release_old.rs"
+
+[[example]]
+name = "release-new"
+path = "tests/programs/release_new.rs"
+
+[[example]]
+name = "release-broken"
+path = "tests/programs/release_broken.rs"

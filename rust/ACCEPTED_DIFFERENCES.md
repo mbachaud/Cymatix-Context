@@ -46,6 +46,9 @@ The launcher (`cymatix-rs launcher`):
 - It is for this computer only: another `--host` is refused, and so is a request that names another host. Python serves
   any address and logs nothing about it.
 - It looks for stores, and starts the servers, in the folder it was started in. Python takes the folder of its source.
+- `update` is new. It looks for a newer version only when it is asked to. It replaces the program only if the install
+  script put it there; for pip, pipx, uv and the desktop app it says what to do. Programs that are built without a
+  release key, as all are until there is one, cannot update themselves.
 - The dashboard has a Support tab with the bug report and the switch of the packet trace. Python has neither.
 - `--tray` and `--native` say that the desktop app has both, and end with exit code 2.
 - The file `install-service` writes starts `cymatix-rs launcher`; on Windows the advice names it.
@@ -93,8 +96,8 @@ Where plugins control access, this version is stricter:
 
 Not there:
 
-- In the dashboard: the panels for the compressor, Headroom, Grafana and benchmarks (decision 5 of the phase 4 plan). The
-  look for updates comes with a later task of that phase.
+- In the dashboard: the panels for the compressor, Headroom, Grafana and benchmarks (decision 5 of the phase 4 plan),
+  and the look for updates.
 - Everything in the plan's phase 4, `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
   `/admin/*` for tables and features the design drops (`compact-pki`, `ribosome/*`). The MCP tools `cymatix_neighbors`, `cymatix_document_neighbors`,
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
