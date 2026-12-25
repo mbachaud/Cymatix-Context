@@ -119,6 +119,9 @@ const CALLER_CLASSES: [&str; 3] = ["generic", "small_moe", "frontier"];
 pub enum Access {
     /// Writes nothing at all, and also opens stores of an older version.
     ReadOnly,
+    /// What the store knows does not change. Who works with it, and what they
+    /// were sent, is still written down.
+    Frozen,
     ReadWrite,
 }
 
@@ -136,6 +139,7 @@ pub struct Engine {
     store: Store,
     /// `None` when the store was opened read-only.
     writer: Option<Writer>,
+    access: Access,
     clock: Arc<dyn Clock>,
     /// Who an anonymous caller is.
     local_party: Option<String>,
@@ -143,14 +147,14 @@ pub struct Engine {
     sessions: Sessions,
     gate: Arc<GateRules>,
     /// Or which setting keeps this engine from ingesting.
-    ingestor: Result<Ingestor, String>,
+    ingestor: Arc<Result<Ingestor, String>>,
     /// Who ingests when a request does not say.
     local: Local,
     /// Keeps the store in step with folders, when `[sync]` is on.
     sync: Option<Sync>,
     /// How many exchanges were saved.
     learned: AtomicI64,
-    tracer: Tracer,
+    tracer: Arc<Tracer>,
 }
 
 impl Engine {
@@ -161,31 +165,23 @@ impl Engine {
         clock: Arc<dyn Clock>,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, StoreError> {
-        let writer = match access {
-            Access::ReadOnly => None,
-            Access::ReadWrite => {
-                let now = clock.now();
-                let clock = clock.clone();
-                let upkeep = move |tx: &Transaction<'_>| registry::sweep(tx, clock.now());
-                Some(Writer::with_upkeep(store, &config, now, Box::new(upkeep))?)
-            }
-        };
+        let writer = open_writer(store, &config, access, &clock)?;
         let mut traces = Settings::new(&config, store, env);
-        traces.enabled &= access == Access::ReadWrite;
+        traces.enabled &= access != Access::ReadOnly;
         let gate = Arc::new(GateRules::new(&config)?);
         let local_party = local_party(&config, env);
         let ingestor = config
             .check_ingest(env)
             .map_err(|e| e.to_string())
             .map(|()| Ingestor::new(Arc::new(config.clone()), gate.clone(), clock.clone(), env));
+        let sync = writer.as_ref().filter(|_| access == Access::ReadWrite);
         Ok(Self {
-            tracer: Tracer::open(traces, &config),
+            tracer: Arc::new(Tracer::open(traces, &config)),
+            access,
             gate,
-            ingestor,
+            ingestor: Arc::new(ingestor),
             local: Local::new(local_party.clone(), env),
-            sync: writer
-                .as_ref()
-                .and_then(|writer| folder_sync(&config, writer)),
+            sync: sync.and_then(|writer| folder_sync(&config, writer)),
             store: Store::open(store, &config)?,
             writer,
             local_party,
@@ -194,6 +190,28 @@ impl Engine {
             modified: MtimeCache::default(),
             sessions: Sessions::default(),
             learned: AtomicI64::new(0),
+        })
+    }
+
+    /// An engine with the same settings on another store. It keeps no folders
+    /// in step: those belong to the store this server was started with.
+    pub fn with_store(&self, store: &Path, access: Access) -> Result<Self, StoreError> {
+        let writer = open_writer(store, &self.config, access, &self.clock)?;
+        Ok(Self {
+            tracer: self.tracer.clone(),
+            access,
+            gate: self.gate.clone(),
+            ingestor: self.ingestor.clone(),
+            local: self.local.clone(),
+            sync: None,
+            store: Store::open(store, &self.config)?,
+            writer,
+            local_party: self.local_party.clone(),
+            config: self.config.clone(),
+            clock: self.clock.clone(),
+            modified: MtimeCache::default(),
+            sessions: Sessions::default(),
+            learned: AtomicI64::new(self.learned.load(Ordering::Relaxed)),
         })
     }
 
@@ -231,13 +249,19 @@ impl Engine {
     /// Stores a document, or replaces the one with its id. Returns the id.
     pub fn store_document(&self, new: NewDocument, gate: Gate) -> Result<String, StoreError> {
         let (rules, config) = (self.gate.clone(), self.config.clone());
+        if self.access == Access::Frozen {
+            let id = new.gene_id.clone().filter(|id| !id.is_empty());
+            return Ok(id.unwrap_or_else(|| crate::upsert::gene_id(&new.content)));
+        }
         self.write(move |tx, now| upsert(tx, new, gate, &rules, &config, now))
     }
 
     /// Saves a question and its answer. Returns at once; the writer does the
     /// work when it comes to it.
     pub fn learn(&self, query: String, response: String, party: Option<String>) {
-        let Some(writer) = &self.writer else { return };
+        let Some(writer) = self.content_writer() else {
+            return;
+        };
         self.learned.fetch_add(1, Ordering::Relaxed);
         let exchange = Exchange {
             query,
@@ -252,7 +276,7 @@ impl Engine {
     /// `POST /ingest`, for a `content` that is text with something in it.
     pub fn ingest(&self, fields: &Fields) -> Result<Value, NotIngested> {
         let failed = |e: StoreError| NotIngested::Failed(e.to_string());
-        let ingestor = self.ingestor.as_ref();
+        let ingestor = self.ingestor.as_ref().as_ref();
         let ingestor = ingestor.map_err(|e| NotIngested::Failed(e.clone()))?;
         let who = Arc::new(Who::read(fields));
         let filing = if who.is_open() {
@@ -313,7 +337,7 @@ impl Engine {
         let (Some(sync), Some(writer)) = (&self.sync, &self.writer) else {
             return Ok(None);
         };
-        let ingestor = self.ingestor.as_ref();
+        let ingestor = self.ingestor.as_ref().as_ref();
         let ingestor = ingestor.map_err(|e| StoreError::Write(e.clone()))?;
         let clock = || self.clock.now();
         let report = sync.run_pass(writer, ingestor, &clock, allow_mass_delete)?;
@@ -338,6 +362,9 @@ impl Engine {
 
     /// `POST /admin/genes/tombstone`: hides everything from one source.
     pub fn hide_source(&self, source: String) -> Result<Vec<String>, StoreError> {
+        if self.access == Access::Frozen {
+            return Ok(Vec::new());
+        }
         self.write(move |tx, _| {
             let ids = upkeep::live_documents(tx, &source)?;
             upkeep::tombstone(tx, &ids)
@@ -346,7 +373,7 @@ impl Engine {
 
     /// Builds the search indexes again when they are due. See [`Refresher`].
     pub fn refresh_indexes(&self, refresher: &mut Refresher, now: f64) -> Option<SidecarReport> {
-        let writer = self.writer.as_ref()?;
+        let writer = self.content_writer()?;
         refresher.tick(writer, self.store.path(), &self.config, now)
     }
 
@@ -359,13 +386,84 @@ impl Engine {
     /// Stores what is still waiting, for a few seconds at most, and stops
     /// writing. What does not fit in that time is lost, and nothing else.
     pub fn close(&self) {
+        self.close_store();
+        self.tracer.close();
+    }
+
+    fn close_store(&self) {
         if let Some(writer) = &self.writer {
             if let Some(sync) = &self.sync {
                 sync.stop(writer);
             }
             writer.close();
         }
-        self.tracer.close();
+    }
+
+    /// Closes the store and every file of it, for an engine that goes on with
+    /// another.
+    pub fn leave_store(self) {
+        self.close_store();
+        let path = self.store.path().to_path_buf();
+        drop(self);
+        crate::store::release(&path);
+    }
+
+    /// The writer, when what the store knows may change.
+    fn content_writer(&self) -> Option<&Writer> {
+        let writer = self.writer.as_ref();
+        writer.filter(|_| self.access == Access::ReadWrite)
+    }
+
+    pub fn corpus_size(&self) -> Result<i64, StoreError> {
+        self.store.reader()?.corpus_size()
+    }
+
+    /// Looks at the source files again when a question needs to know them.
+    pub fn forget_file_times(&self) {
+        self.modified.clear();
+    }
+
+    /// `POST /admin/vacuum`
+    pub fn vacuum(&self) -> Result<(), StoreError> {
+        let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
+        self.store.close_idle();
+        writer.vacuum()
+    }
+
+    /// `POST /admin/compact`. A frozen store is only judged.
+    pub fn compact(&self, dry_run: bool) -> Result<upkeep::Compacted, StoreError> {
+        if self.access == Access::ReadOnly && !dry_run {
+            return Err(StoreError::ReadOnly);
+        }
+        let reader = self.store.reader()?;
+        let writer = self.content_writer().filter(|_| !dry_run);
+        let now = self.clock.now();
+        let done = upkeep::compact(reader.connection(), writer, &self.gate, now)?;
+        drop(reader);
+        if let Some(writer) = writer {
+            writer.checkpoint(Checkpoint::Passive)?;
+        }
+        Ok(done)
+    }
+
+    /// `POST /admin/kv-backfill`
+    pub fn backfill_facts(&self) -> Result<usize, StoreError> {
+        let writer = self.content_writer().ok_or(StoreError::ReadOnly)?;
+        let reader = self.store.reader()?;
+        upkeep::backfill_facts(reader.connection(), writer)
+    }
+
+    /// Marks the documents whose source files have changed.
+    pub fn mark_changed_sources(&self) -> Result<usize, StoreError> {
+        let Some(writer) = self.content_writer() else {
+            return Ok(0);
+        };
+        let reader = self.store.reader()?;
+        upkeep::mark_changed_sources(reader.connection(), writer, self.clock.now())
+    }
+
+    pub fn now(&self) -> f64 {
+        self.clock.now()
     }
 
     /// `POST /sessions/{id}/heartbeat`. With a note about what somebody is
@@ -392,10 +490,7 @@ impl Engine {
 
     /// Whether this engine writes to its store.
     pub fn access(&self) -> Access {
-        match self.writer {
-            Some(_) => Access::ReadWrite,
-            None => Access::ReadOnly,
-        }
+        self.access
     }
 
     /// `POST /context`, asked from this computer. `may_dump` allows a request
@@ -821,8 +916,11 @@ impl Engine {
     ///
     /// Takes the question's view of the store and gives it up first: the
     /// writer may be waiting for the last reader to leave.
-    fn record(&self, reader: Reader<'_>, tail: TailWrites) {
+    fn record(&self, reader: Reader<'_>, mut tail: TailWrites) {
         drop(reader);
+        if self.access == Access::Frozen {
+            (tail.used, tail.health) = (None, None);
+        }
         let Some(writer) = &self.writer else { return };
         if let Err(e) = writer.write(move |tx| write_tail(tx, &tail)) {
             log::warn!("what a question left behind was not stored: {e}");
@@ -1226,6 +1324,21 @@ fn asked_dump(fields: &Fields) -> Option<StageDump> {
 
 /// `_anonymous_party_id`: the configured party, else the name of this device,
 /// which is also what documents added without a party get.
+fn open_writer(
+    store: &Path,
+    config: &Config,
+    access: Access,
+    clock: &Arc<dyn Clock>,
+) -> Result<Option<Writer>, StoreError> {
+    if access == Access::ReadOnly {
+        return Ok(None);
+    }
+    let now = clock.now();
+    let clock = clock.clone();
+    let upkeep = move |tx: &Transaction<'_>| registry::sweep(tx, clock.now());
+    Writer::with_upkeep(store, config, now, Box::new(upkeep)).map(Some)
+}
+
 /// Without it the store still answers.
 fn folder_sync(config: &Config, writer: &Writer) -> Option<Sync> {
     if !config.sync.enabled {

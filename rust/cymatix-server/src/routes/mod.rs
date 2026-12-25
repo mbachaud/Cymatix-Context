@@ -1,6 +1,7 @@
 //! What each address answers: one file per group, and here what they share.
 
 pub(crate) mod about;
+mod admin;
 mod context;
 mod ingest;
 mod inspect;
@@ -32,7 +33,7 @@ pub(crate) type Fields = Map<String, Value>;
 pub(crate) type Body = Result<Bytes, BytesRejection>;
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
-    let limit = match shared.engine.config().server.max_request_bytes {
+    let limit = match shared.engine().config().server.max_request_bytes {
         bytes if bytes > 0 => DefaultBodyLimit::max(bytes as usize),
         _ => DefaultBodyLimit::disable(),
     };
@@ -68,6 +69,12 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/sync/rescan", post(sync::rescan))
         .route("/admin/config-dump", get(about::config_dump))
         .route("/admin/genes/tombstone", post(sync::hide_source))
+        .route("/admin/refresh", post(admin::refresh))
+        .route("/admin/checkpoint", post(admin::checkpoint))
+        .route("/admin/vacuum", post(admin::vacuum))
+        .route("/admin/compact", post(admin::compact))
+        .route("/admin/kv-backfill", post(admin::backfill_facts))
+        .route("/admin/swap-db", post(admin::swap))
         .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
         .method_not_allowed_fallback(|| async {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -133,18 +140,20 @@ pub(crate) fn error(status: StatusCode, text: &str) -> Response {
 pub(crate) struct Seats {
     pub questions: Arc<Semaphore>,
     ingests: Arc<Semaphore>,
+    upkeep: Arc<Semaphore>,
     stats: Arc<Semaphore>,
     health: Arc<Semaphore>,
 }
 
 impl Seats {
     /// Seats that are not for questions.
-    pub const OTHERS: usize = 4;
+    pub const OTHERS: usize = 5;
 
     pub fn new(questions: usize) -> Self {
         Self {
             questions: Arc::new(Semaphore::new(questions)),
             ingests: Arc::new(Semaphore::new(2)),
+            upkeep: Arc::new(Semaphore::new(1)),
             stats: Arc::new(Semaphore::new(1)),
             health: Arc::new(Semaphore::new(1)),
         }
@@ -182,8 +191,8 @@ async fn answer_from(
     what: &'static str,
     work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
 ) -> Response {
-    let canonical = shared.engine.config().budget.wire_format == "canonical";
-    let done = seated(&seat, move || work(&shared.engine)).await;
+    let canonical = shared.engine().config().budget.wire_format == "canonical";
+    let done = seated(&seat, move || work(&shared.engine())).await;
     let failed = |cause: &dyn std::fmt::Display| {
         log::error!("{what} failed: {cause}");
         error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")

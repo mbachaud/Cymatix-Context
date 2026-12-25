@@ -26,8 +26,6 @@ pytest.importorskip("mcp.server.mcpserver", reason="mcp SDK extra not installed"
 from scripts.parity.mcp_tools import GONE, plain_result, plain_tool  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
-#: Listed, and answered with an error until the Rust server can do it.
-LATER = {"cymatix_swap_db"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -234,6 +232,8 @@ CALLS = [
     ("cymatix_ingest", {"content": "Grüße"}),
     ("cymatix_ingest", {"content": "x", "content_type": "python", "metadata": {"source_id": "a", "n": [1, None]}}),
     ("cymatix_ingest", {"content": "x", "metadata": {}}),
+    ("cymatix_swap_db", {"path": "F:/a b.db"}),
+    ("cymatix_swap_db", {"path": "x", "read_only": True}),
     ("nope", {}),
 ]
 
@@ -256,7 +256,7 @@ def test_every_tool_sends_and_returns_the_same(env):
             return results
 
     python, rust = both(run)
-    assert len({name for name, *_ in CALLS}) == 21 - len(LATER) + 1
+    assert len({name for name, *_ in CALLS}) == 21 + 1
     for ours, theirs in zip(rust, python):
         assert ours == theirs
 
@@ -281,14 +281,6 @@ def test_wrong_arguments_are_explained_alike(name, arguments, problem):
         assert result["isError"] is True
         assert text.startswith(f"Error executing tool {name}: 1 validation error for {name}Arguments\n")
         assert problem in text
-
-
-def test_what_rust_cannot_do_yet_says_so():
-    with recording() as server, Stdio("rust", server.url, CYMATIX_MCP_FULL="1") as mcp:
-        result = mcp.call("cymatix_swap_db", path="x")
-        assert result["isError"] is True
-        assert "Use the stable lane." in result["content"][0]["text"]
-        assert not [s for s in server.seen if s[1] == "/admin/swap-db"]
 
 
 def test_the_program_registers_and_stays_registered():

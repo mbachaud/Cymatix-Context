@@ -55,7 +55,7 @@ pub async fn action(State(shared): App, headers: HeaderMap, body: Body) -> Respo
             return (StatusCode::UNPROCESSABLE_ENTITY, body).into_response();
         }
     };
-    if !shared.engine.tracer().is_enabled() {
+    if !shared.engine().tracer().is_enabled() {
         return error(StatusCode::NOT_FOUND, "tracing disabled");
     }
     let parent = headers.get("traceparent").and_then(|v| v.to_str().ok());

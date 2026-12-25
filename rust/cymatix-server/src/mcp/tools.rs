@@ -204,8 +204,6 @@ pub enum Step {
     /// Tells the server which model this is, under the name this program
     /// registered with.
     Announce(Object),
-    /// Nothing, for the reason given.
-    Cannot(&'static str),
 }
 
 pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Step {
@@ -333,9 +331,9 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
             return Step::Announce(body);
         }
         "cymatix_swap_db" => {
-            return Step::Cannot(
-                "This Cymatix server cannot swap its store yet. Use the stable lane.",
-            )
+            let read_only = args.value("read_only") == Some(&Value::Bool(true));
+            let body = json!({"path": args.text("path"), "read_only": read_only});
+            Request::post("/admin/swap-db", object(body))
         }
         // `cymatix_ingest`
         _ => {

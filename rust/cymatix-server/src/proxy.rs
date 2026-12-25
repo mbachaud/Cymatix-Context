@@ -94,7 +94,7 @@ impl Exchange {
             tokens.add(estimate(&self.question), estimate(&answer), true);
         }
         if self.shared.learns && !answer.is_empty() {
-            let engine = &self.shared.engine;
+            let engine = &self.shared.engine();
             engine.learn(self.question, answer, self.party);
         }
     }
@@ -141,7 +141,7 @@ async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response>
         let model = model.clone();
         let seat = shared.seats.questions.clone();
         let look = move || {
-            let engine = &shared.engine;
+            let engine = &shared.engine();
             engine.context_window(&question, &model, class.as_ref(), party.as_ref())
         };
         seated(&seat, look).await

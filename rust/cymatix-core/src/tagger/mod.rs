@@ -28,7 +28,7 @@ const LINE_CHARS: usize = 200;
 /// A Python pattern. Its `\w` counts no combining marks, its `\s` also the
 /// separators `\x1c` to `\x1f`. Where Python ignores case, `i` also matches
 /// the Turkish `İ` and `ı`: those patterns spell their `i` as `ı`.
-fn python(pattern: &str) -> Regex {
+pub(crate) fn python(pattern: &str) -> Regex {
     let pattern = pattern
         .replace(r"\w", r"[\p{L}\p{N}_]")
         .replace(r"\s", r"[\s\x1c-\x1f]")

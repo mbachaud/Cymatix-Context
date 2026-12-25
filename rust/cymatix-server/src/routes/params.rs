@@ -55,6 +55,22 @@ impl Params {
         })
     }
 
+    pub fn flag(&self, name: &str, default: bool) -> Result<bool, Refused> {
+        let Some(text) = self.text(name) else {
+            return Ok(default);
+        };
+        match text.to_lowercase().as_str() {
+            "1" | "true" | "t" | "yes" | "y" | "on" => Ok(true),
+            "0" | "false" | "f" | "no" | "n" | "off" => Ok(false),
+            _ => Err(refuse(json!({
+                "type": "bool_parsing",
+                "loc": ["query", name],
+                "msg": "Input should be a valid boolean, unable to interpret input",
+                "input": text,
+            }))),
+        }
+    }
+
     pub fn number(&self, name: &str) -> Result<Option<f64>, Refused> {
         let Some(text) = self.text(name) else {
             return Ok(None);

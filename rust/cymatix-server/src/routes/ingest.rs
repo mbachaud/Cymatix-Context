@@ -19,7 +19,7 @@ pub async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body:
     if let Some(refused) = refuse_stranger(&shared, &headers) {
         return refused;
     }
-    if shared.engine.access() == Access::ReadOnly {
+    if shared.engine().access() != Access::ReadWrite {
         return error(
             StatusCode::CONFLICT,
             "This knowledge store is frozen (read-only). Unfreeze it from the dashboard to ingest.",
