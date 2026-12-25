@@ -213,7 +213,7 @@ fn programs_that_open_a_new_store_at_once_all_succeed() {
             for n in 0..6 {
                 let path = &path;
                 scope.spawn(move || {
-                    let writer = Writer::open(path, &config()).unwrap();
+                    let writer = Writer::open(path, &config(), NOW).unwrap();
                     let sql = "INSERT INTO health_log (query) VALUES (?)";
                     writer.write(move |tx| Ok(tx.execute(sql, [n])?)).unwrap();
                 });
@@ -234,12 +234,12 @@ fn a_locked_store_is_waited_for_only_as_long_as_asked() {
     let mut config = config();
     config.sqlite_memory.writer_wait = Duration::from_millis(20);
     config.schema.wait = Duration::ZERO;
-    let error = Writer::open(&path, &config).err().unwrap().to_string();
+    let error = Writer::open(&path, &config, NOW).err().unwrap().to_string();
     assert!(error.contains("locked"), "{error}");
 
     config.schema.wait = Duration::from_secs(20);
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| Writer::open(&path, &config).map(drop));
+        let waiting = scope.spawn(|| Writer::open(&path, &config, NOW).map(drop));
         std::thread::sleep(Duration::from_millis(100));
         other.execute_batch("COMMIT").unwrap();
         drop(other);

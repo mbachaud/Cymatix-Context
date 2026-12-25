@@ -283,7 +283,7 @@ A file of two or more blocks gets a parent document and one link from each block
 **Files:**
 - Create: `rust/cymatix/src/ingest.rs`, `rust/cymatix-core/src/bulk.rs`, `rust/cymatix-core/src/build_sidecars.rs`
 - Modify: `rust/cymatix/src/main.rs`
-- Test: `rust/cymatix/tests/ingest.rs`, `rust/cymatix-core/tests/bulk.rs`
+- Test: `tests/test_rust_ingest_command.py` (the two commands side by side), `rust/cymatix-core/tests/bulk.rs`
 
 **Interfaces:**
 - Consumes: `prepare`, `store`.
@@ -291,8 +291,11 @@ A file of two or more blocks gets a parent document and one link from each block
 
 ```rust
 pub struct Many { pub workers: usize, pub defer_indexes: bool }
-pub fn ingest_many(engine: &Engine, items: impl Iterator<Item = Item> + Send, how: Many) -> Result<Vec<Result<Vec<String>, String>>, EngineError>;
-pub fn build_sidecars(store: &Path, config: &Config, which: Which) -> SidecarReport;
+pub struct Ingestor;                                                        // tagger, gate rules, settings, clock
+impl Ingestor { pub fn prepare(&self, item: &Item) -> Result<Tagged, String>; pub fn store(&self, writer: &Writer, tagged: Tagged, owner: Option<Owner>) -> Result<Vec<String>, StoreError>; }
+pub fn ingest_many<J: Send>(writer: &Writer, ingestor: &Ingestor, jobs: impl Iterator<Item = J>, prepare: impl Fn(J) -> Result<Tagged, String> + Sync, how: Many)
+    -> Result<Vec<Result<Vec<String>, String>>, StoreError>;                // `prepare` also reads the file, on a worker thread
+pub fn build_sidecars(writer: &Writer, store: &Path, config: &Config) -> SidecarReport;
 ```
 
 Flags, default extensions, skipped folders, exit codes and the `--json` output are Python's. Worker threads split and tag; the writer stores in input order; at most `4 * workers` documents wait at once. Files are sorted as Python sorts paths, which on Windows ignores case. Indexes are dropped from 50 files on.

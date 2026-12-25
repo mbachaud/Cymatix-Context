@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
-use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
 use crate::schema::{self, Prepared};
 use crate::store::StoreError;
@@ -52,8 +51,8 @@ pub struct Writer {
 type Upkeep = Box<dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + Send>;
 
 impl Writer {
-    pub fn open(path: &Path, config: &Config) -> Result<Self, StoreError> {
-        Self::with_upkeep(path, config, SystemClock.now(), Box::new(|_| Ok(())))
+    pub fn open(path: &Path, config: &Config, now: f64) -> Result<Self, StoreError> {
+        Self::with_upkeep(path, config, now, Box::new(|_| Ok(())))
     }
 
     /// Creates the store when there is none, and adds what one of an older

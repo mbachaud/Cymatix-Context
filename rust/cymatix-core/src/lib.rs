@@ -7,6 +7,8 @@
 pub mod assemble;
 pub mod boosts;
 pub mod budget;
+pub mod build_sidecars;
+pub mod bulk;
 pub mod chat;
 pub mod chunk;
 mod chunk_code;

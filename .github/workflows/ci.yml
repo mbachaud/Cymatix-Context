@@ -339,6 +339,14 @@ jobs:
           python -m pytest tests/test_mcp_parity.py -q -p no:cacheprovider
           python -c "import sys; from pathlib import Path; import tests.test_mcp_parity as t; sys.exit(t.BINARY is None)"
 
+      - name: Same store from the same files
+        shell: bash
+        working-directory: .
+        run: |
+          python -m pip install -e ".[ast]"
+          python scripts/parity/ingest_check.py check --rust "$CYMATIX_RS"
+          python -m pytest tests/test_rust_ingest_command.py -q -p no:cacheprovider
+
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch
   # protection or in a ruleset, so the guard is this status check, required on

@@ -1454,6 +1454,31 @@ impl Config {
         }
     }
 
+    /// Refuses settings that would change what an ingest stores and are not
+    /// built. How questions are answered does not matter to it.
+    pub fn check_ingest(&self, env: Env) -> Result<(), ConfigError> {
+        let by_model = !["cpu", "hybrid"].contains(&self.ingestion.backend.as_str());
+        let found: Vec<String> = [
+            ("ingestion.symbol_graph", self.ingestion.symbol_graph),
+            ("ingestion.backend", self.ribosome.enabled && by_model),
+            (
+                "CYMATIX_USE_SHARDS",
+                env_text(env, "CYMATIX_USE_SHARDS").is_some_and(|v| is_on(&v)),
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, set)| *set)
+        .map(|(name, _)| name.to_string())
+        .collect();
+        if self.ingestion.tagger_impl == "spacy" {
+            log::warn!("[ingestion] tagger_impl = \"spacy\" is not built in; tagging by rules");
+        }
+        match found.is_empty() {
+            true => Ok(()),
+            false => Err(ConfigError::Unsupported(found)),
+        }
+    }
+
     fn unsupported_switches(&self, env: Env) -> Vec<String> {
         let r = &self.retrieval;
         let reranks = r.rerank_enabled || r.rerank_enabled_by_class.values().any(|on| *on);

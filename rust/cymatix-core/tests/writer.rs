@@ -33,7 +33,7 @@ fn notes(path: &Path) -> Vec<String> {
 fn jobs_run_in_order() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     for n in 1..=5 {
         assert_eq!(writer.write(move |tx| note(tx, &n.to_string())).unwrap(), n);
         // Another connection sees it as soon as the call returns.
@@ -46,7 +46,7 @@ fn jobs_run_in_order() {
 fn eight_threads_lose_nothing() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     std::thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
@@ -63,7 +63,7 @@ fn eight_threads_lose_nothing() {
 fn an_error_rolls_the_job_back() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     let failed = writer.write(|tx| {
         note(tx, "half")?;
         tx.execute("INSERT INTO no_such_table VALUES (1)", [])?;
@@ -78,7 +78,7 @@ fn an_error_rolls_the_job_back() {
 fn a_panicking_job_does_not_stop_the_writer() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     let crashed = writer.write(|tx| -> Result<(), StoreError> {
         note(tx, "half")?;
         panic!("on purpose")
@@ -106,7 +106,10 @@ fn a_store_without_current_tables_is_refused() {
             .execute_batch(change)
             .unwrap();
         let before = sha256(&std::fs::read(&path).unwrap());
-        let refused = Writer::open(&path, &config()).err().unwrap().to_string();
+        let refused = Writer::open(&path, &config(), NOW)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(refused.contains(missing), "{refused}");
         assert!(refused.contains("once with Python"), "{refused}");
         assert_eq!(before, sha256(&std::fs::read(&path).unwrap()), "{change}");
@@ -149,7 +152,7 @@ fn read_only_leaves_the_file_unchanged() {
 fn close_finishes_queued_jobs() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     let (started, wait) = mpsc::channel();
     writer.submit(move |tx| {
         started.send(()).unwrap();
@@ -174,7 +177,7 @@ fn close_finishes_queued_jobs() {
 fn foreign_keys_are_not_enforced() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     let done = writer.write(|tx| {
         tx.execute(
             "INSERT INTO gene_attribution (gene_id, party_id, authored_at) VALUES ('g', 'p', 1.0)",
@@ -191,7 +194,7 @@ fn a_store_locked_by_another_program_is_an_error_after_the_wait() {
     let path = dir.copy_fixture("store");
     let mut config = config();
     config.sqlite_memory.writer_wait = Duration::from_millis(150);
-    let writer = Writer::open(&path, &config).unwrap();
+    let writer = Writer::open(&path, &config, NOW).unwrap();
     let other = Connection::open(&path).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     let started = Instant::now();
@@ -207,7 +210,7 @@ fn a_store_locked_by_another_program_is_an_error_after_the_wait() {
 fn a_checkpoint_empties_the_log() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     writer.write(|tx| note(tx, "x")).unwrap();
     let log = dir.path("store.db-wal");
     assert!(std::fs::metadata(&log).unwrap().len() > 0);
@@ -220,7 +223,7 @@ fn a_checkpoint_empties_the_log() {
 fn a_routine_checkpoint_leaves_a_short_log_alone() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     writer.write(|tx| note(tx, "x")).unwrap();
     let log = dir.path("store.db-wal");
     let before = std::fs::metadata(&log).unwrap().len();
@@ -234,7 +237,7 @@ fn a_routine_checkpoint_leaves_a_short_log_alone() {
 fn a_routine_checkpoint_empties_a_long_log_between_overlapping_readers() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     let (stop, stopped) = mpsc::channel::<()>();
     let (started, reading) = mpsc::channel();
     let readers = {
@@ -279,7 +282,7 @@ fn a_routine_checkpoint_empties_a_long_log_between_overlapping_readers() {
 fn a_routine_checkpoint_gives_up_on_a_reader_that_stays() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     writer.write(|tx| note(tx, "first")).unwrap();
     let reader = Connection::open(&path).unwrap();
     let sql = "BEGIN; SELECT COUNT(*) FROM health_log;";

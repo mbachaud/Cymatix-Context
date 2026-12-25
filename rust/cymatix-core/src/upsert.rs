@@ -207,6 +207,7 @@ pub fn upsert(
         (TextIndex::WithoutText, true) => really_indexed_row(tx, &id, &new.content)?,
         _ => None,
     };
+    let old = Old::of(tx, &id, prior)?;
     write_row(tx, &id, &new, now)?;
     write_tags(tx, &id, &new.tags)?;
     match index {
@@ -231,12 +232,12 @@ pub fn upsert(
         }
     }
     if config.ingestion.entity_graph && !new.tags.entities.is_empty() {
+        old.forget_entities(tx, &id)?;
         write_entities(tx, &id, &new.tags.entities)?;
         let cutoff = config.ingestion.entity_autolink_hub_cutoff;
         link_by_entity(tx, &id, &new.tags.entities, cutoff, now)?;
     }
-    tx.prepare_cached("DELETE FROM filename_index WHERE gene_id = ?")?
-        .execute([&id])?;
+    old.forget_file_name(tx, &id)?;
     if let Some(stem) = new.source_id.as_deref().and_then(filename_stem) {
         tx.prepare_cached(
             "INSERT OR IGNORE INTO filename_index (filename_stem, gene_id) VALUES (?, ?)",
@@ -462,9 +463,77 @@ fn forget_text_by_id(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
 
 // -- Entities and file names -------------------------------------------------
 
+/// Where the entities and the file name of the document that is replaced are
+/// found. A big ingest drops the indexes for that (`bulk.rs`), and without
+/// them looking for the document's id would read both tables.
+enum Old {
+    ById,
+    /// Its entities and its source.
+    ByKey(Vec<String>, Option<String>),
+}
+
+impl Old {
+    /// Before the row and its tags change.
+    fn of(tx: &Transaction<'_>, id: &str, exists: bool) -> Result<Self, StoreError> {
+        let indexes: i64 = tx
+            .prepare_cached(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+                 AND name IN ('idx_entity_graph_gene', 'idx_filename_gene')",
+            )?
+            .query_row([], |row| row.get(0))?;
+        if indexes == 2 {
+            return Ok(Self::ById);
+        }
+        if !exists {
+            return Ok(Self::ByKey(Vec::new(), None));
+        }
+        let entities = tx
+            .prepare_cached(
+                "SELECT tag_value FROM promoter_index WHERE gene_id = ? AND tag_type = 'entity'",
+            )?
+            .query_map([id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let source = tx
+            .prepare_cached("SELECT source_id FROM genes WHERE gene_id = ?")?
+            .query_row([id], |row| row.get(0))?;
+        Ok(Self::ByKey(entities, source))
+    }
+
+    fn forget_entities(&self, tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+        match self {
+            Self::ById => {
+                tx.prepare_cached("DELETE FROM entity_graph WHERE gene_id = ?")?
+                    .execute([id])?;
+            }
+            Self::ByKey(entities, _) => {
+                let sql = "DELETE FROM entity_graph WHERE entity = ? AND gene_id = ?";
+                let mut delete = tx.prepare_cached(sql)?;
+                for entity in entities {
+                    delete.execute([entity.as_str(), id])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn forget_file_name(&self, tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+        match self {
+            Self::ById => {
+                tx.prepare_cached("DELETE FROM filename_index WHERE gene_id = ?")?
+                    .execute([id])?;
+            }
+            Self::ByKey(_, source) => {
+                if let Some(stem) = source.as_deref().and_then(filename_stem) {
+                    let sql = "DELETE FROM filename_index WHERE filename_stem = ? AND gene_id = ?";
+                    tx.prepare_cached(sql)?.execute([stem.as_str(), id])?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn write_entities(tx: &Transaction<'_>, id: &str, entities: &[String]) -> Result<(), StoreError> {
-    tx.prepare_cached("DELETE FROM entity_graph WHERE gene_id = ?")?
-        .execute([id])?;
     let mut write =
         tx.prepare_cached("INSERT OR IGNORE INTO entity_graph (entity, gene_id) VALUES (?, ?)")?;
     for entity in entities.iter().take(MAX_ENTITIES) {
