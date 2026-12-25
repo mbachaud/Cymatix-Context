@@ -189,7 +189,7 @@ fn resource(env: Env<'_>) -> Resource {
     let lane = lane.filter(|lane| !lane.is_empty());
     let lane = lane.unwrap_or_else(|| "stable".into());
     let host = env("COMPUTERNAME").filter(|name| !name.is_empty());
-    let host = host.or_else(cymatix_core::party::host).unwrap_or_default();
+    let host = host.unwrap_or_else(cymatix_core::party::computer);
     Resource::builder_empty()
         .with_attributes([
             KeyValue::new("service.name", "cymatix-context"),
