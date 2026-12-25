@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Ingesting the same files again gives the same tags.** Topic tags that are
+  equally frequent in a text were put in a random order, new for every process.
+  With more than ten of them, that also decided which were stored: of 523 chunks
+  of this repository, 124 got different tags on a second run. They now keep
+  their order in the text. `TAGGER_VERSION` is 3. Existing stores keep working;
+  a file gets its new tags when it is ingested again
+  (`docs/benchmarks/BASELINES.md`, row `2026-12-24-repeatable-tags`).
+- **Fixed: `POST /admin/compact` answered 500 on every call.** It passed two
+  settings that `compact_genome()` no longer takes. They had no effect and are
+  gone; `dry_run` stays.
+
 - **Only a real title counts extra in a long question.** Since 0.14.2 the first
   line of a long, multi-line question is searched again with extra weight, which
   helps with pasted bug reports. It also boosted opening paragraphs and stock

@@ -1,0 +1,116 @@
+{
+ "what": "equally frequent topic tags keep their order in the text (TAGGER_VERSION 3)",
+ "date": "2026-12-24",
+ "code": "branch fix/repeatable-ingest on 8a9de0be, uncommitted when built",
+ "tagger_sha256": "db64989c6663d0132d881101009d150c39b332865741d7b70100d970e3b3eac1",
+ "config_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "engine": "cymatix-rs 747dc7f1, the program of board_v0150_release_2026-12-24.json",
+ "before": "the new stores of the v0.15.0 board: one random draw of the old order",
+ "beds": {
+  "cosqa": {
+   "questions": 500,
+   "before": 247,
+   "after": 247,
+   "gained": 0,
+   "lost": 0,
+   "p": 1.0,
+   "packets_changed": 62,
+   "documents": 6277,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "answers_sha256": "dca0dcae29f6a4e6a1f8fab4ed31cbc14977355413a22aa3f245224b15bb6041"
+  },
+  "musique": {
+   "questions": 2417,
+   "before": 2169,
+   "after": 2169,
+   "gained": 0,
+   "lost": 0,
+   "p": 1.0,
+   "packets_changed": 52,
+   "documents": 21100,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "answers_sha256": "0865a2cdbccd26f996399c37965e0d684912651f4569ddf6845f61ded8df800c"
+  },
+  "multihoprag": {
+   "questions": 2255,
+   "before": 2243,
+   "after": 2243,
+   "gained": 0,
+   "lost": 0,
+   "p": 1.0,
+   "packets_changed": 6,
+   "documents": 2560,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "answers_sha256": "0c9390b9eabd9150a00fce7e0291e7572e1a10bca3663a03dc7bcda5da4b39c9"
+  },
+  "financebench": {
+   "questions": 150,
+   "before": 23,
+   "after": 23,
+   "gained": 0,
+   "lost": 0,
+   "p": 1.0,
+   "packets_changed": 3,
+   "documents": 93467,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "answers_sha256": "69d8292e1e11f4708ed1a269372603036921fb127ac97f12a1a5a553bca4f9e6"
+  },
+  "locomo": {
+   "questions": 2378,
+   "before": 1344,
+   "after": 1344,
+   "gained": 0,
+   "lost": 0,
+   "p": 1.0,
+   "packets_changed": 12,
+   "documents": 6276,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "answers_sha256": "9cd09e1e8aac11b914d208ad81c2c475d34e59588a99259c4abe6c26fdca9593"
+  },
+  "coderag_docs": {
+   "questions": 709,
+   "before": 203,
+   "after": 203,
+   "gained": 0,
+   "lost": 0,
+   "p": 1.0,
+   "packets_changed": 29,
+   "documents": 35415,
+   "sidecars": [
+    ".tagidx",
+    ".tantivy"
+   ],
+   "answers_sha256": "4f206dbd8869d053271beed2f08dfe39215ebd2f9697dd0400c02eef1968c72c"
+  }
+ },
+ "built_twice": {
+  "cosqa": "hash seeds 1 and 2: equal stores",
+  "multihoprag": "hash seeds 1 and 2: equal stores"
+ },
+ "tags_of_this_repository": {
+  "chunks": 523,
+  "before": {
+   "order_differs": 281,
+   "tags_differ": 124
+  },
+  "after": {
+   "seeds": 6,
+   "differ": 0
+  }
+ }
+}

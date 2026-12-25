@@ -57,8 +57,8 @@ def _tagger() -> CpuTagger:
 class TestTaggerVersion:
     """Entity extraction changed → bed content changed → version bump."""
 
-    def test_tagger_version_is_2(self):
-        assert tagger_mod.TAGGER_VERSION == 2
+    def test_tagger_version_is_3(self):
+        assert tagger_mod.TAGGER_VERSION == 3
 
     def test_manifest_records_tagger_version(self, tmp_path):
         import build_fixture_matrix as bfm

@@ -151,7 +151,9 @@ for the full contract. (There is no separate `/replicate` route.)
 
 Compact the knowledge store — run the density gate over all OPEN
 documents and demote low-signal ones to EUCHROMATIN/HETEROCHROMATIN.
-Admin-auth gated. (There is no separate top-level `/compact` route.)
+`?dry_run=true` only counts. Returns `scanned`, `kept_open`,
+`to_euchromatin`, `to_heterochromatin`, `skipped_no_embedding` and
+`by_reason`. Admin-auth gated. (There is no separate top-level `/compact` route.)
 
 ## Admin / Maintenance
 

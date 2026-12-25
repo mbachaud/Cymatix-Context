@@ -22,9 +22,10 @@ See also:
 
 from __future__ import annotations
 
-import time
 from pathlib import PurePosixPath
 from typing import Any, Optional
+
+from .. import clock
 
 
 # Extension -> source_kind. Unknown extensions fall through to "doc"
@@ -375,7 +376,7 @@ def apply_provenance(
         else getattr(gene, "observed_at", None)
     )
     if now_ts is None:
-        now_ts = time.time()
+        now_ts = clock.now()
 
     if getattr(gene, "source_kind", None) is None:
         kind = infer_source_kind(sid, content_type=content_type)

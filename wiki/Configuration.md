@@ -311,7 +311,7 @@ entity_autolink_hub_cutoff = 200  # default since 0.9.2 (#425, closes #411); 0 =
   headers, or MIME transport artifacts as entities. It fixes the EnronQA
   entity-graph hub problem at the source.
 - There is **no config knob**. The version is the module constant
-  `TAGGER_VERSION = 2` in `cymatix_context/tagger.py`.
+  `TAGGER_VERSION` in `cymatix_context/tagger.py`, 2 since this change.
 - **Comparability rule:** the tagger determines document boundaries and tags,
   so beds built under different tagger versions are **not cross-comparable**.
   Every bed built before 2026-08-30 is `tagger_version = 1`.
@@ -319,6 +319,12 @@ entity_autolink_hub_cutoff = 200  # default since 0.9.2 (#425, closes #411); 0 =
   and [`docs/benchmarks/BASELINES.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/BASELINES.md)
   requires matching versions for a cross-bed claim. See
   [Benchmarks and Receipts](Benchmarks-and-Receipts).
+- **Tagger v3 (after 0.15.0): the same files give the same tags.** Topic tags
+  that are equally frequent in a text keep the order in which they appear.
+  In 0.15.0 and earlier their order was random for each process, and it also
+  decided which tags were kept when a text had more than ten. Existing stores
+  keep working and need no rebuild; a file gets its new tags when it is
+  ingested again.
 
 ## Opt-in since 0.9.2
 

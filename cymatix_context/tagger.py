@@ -53,7 +53,9 @@ log = logging.getLogger("cymatix.tagger")
 #      rejected; standard email/MIME header field names, x-* extension
 #      headers, and MIME transport artifacts no longer emitted as
 #      entities (EnronQA entity_graph hub fix).
-TAGGER_VERSION = 2
+#   3: equally frequent topic terms keep their order in the text. Before, it
+#      was a random one per process, which also decided which made the cut.
+TAGGER_VERSION = 3
 
 
 # ── Minimal stop words for fragment filtering ────────────────────────
@@ -510,7 +512,9 @@ class CpuTagger:
         lower_content = content[:20_000].lower()
 
         # Scan for tech terms in content
-        words = set(re.findall(r'\b[a-z_][a-z0-9_]+\b', lower_content))
+        # In text order, not a set's: that changes with every process, and the
+        # sort below keeps the order of equally frequent terms.
+        words = dict.fromkeys(re.findall(r'\b[a-z_][a-z0-9_]+\b', lower_content))
         for word in words:
             if word in _TECH_TERMS and word not in seen:
                 seen.add(word)
