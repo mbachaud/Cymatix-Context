@@ -39,9 +39,11 @@
       <label class="desktop-rail__check">
         <input type="checkbox" data-action="desktop-login-toggle"> Start at login
       </label>
+      {% if not lacks_bench %}
       <label class="desktop-rail__check">
         <input type="checkbox" data-action="bench-tab-toggle" checked> Show Benchmark tab
       </label>
+      {% endif %}
       <label class="desktop-rail__check">
         <input type="checkbox" data-action="desktop-minimize-tray-toggle" checked> Minimize to tray
       </label>
@@ -93,7 +95,11 @@
   </div>
 
   <script src="/static/launcher.js?v=dashboard-ui-20261214" defer></script>
+  {% if not lacks_bench %}
   <script src="/static/bench.js?v=bench-ui-20261204" defer></script>
+  {% endif %}
+  {% if not lacks_plugins %}
   <script src="/static/plugins.js?v=plugins-ui-20261214b" defer></script>
+  {% endif %}
 </body>
 </html>

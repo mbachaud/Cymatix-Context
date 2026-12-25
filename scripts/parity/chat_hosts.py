@@ -41,8 +41,11 @@ def tables() -> dict:
     status = [
         {
             "host": profile.id,
+            "name": profile.display_name,
             "is_fallback": profile.id in host_profiles._FALLBACK_PROFILES,
             "configs": [] if profile.id == BY_SYSTEM else [[c.scope, c.relative_path] for c in profile.config_candidates],
+            "skills": [[c.scope, c.relative_path] for c in profile.skill_candidates],
+            "activation_record": profile.activation_record,
         }
         for profile in host_profiles.HOST_PROFILES
     ]

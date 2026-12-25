@@ -66,9 +66,10 @@ pub fn client(patience: Duration) -> Result<reqwest::blocking::Client, String> {
 }
 
 /// `20261224-231500`. SQLite knows the time zone of this computer.
-pub fn local_time() -> Result<String, String> {
-    let sql = "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime')";
+pub fn local_time(since_1970: Duration) -> Result<String, String> {
+    let sql = "SELECT strftime('%Y%m%d-%H%M%S', ?, 'unixepoch', 'localtime')";
+    let seconds = i64::try_from(since_1970.as_secs()).map_err(|e| e.to_string())?;
     let time = rusqlite::Connection::open_in_memory()
-        .and_then(|conn| conn.query_row(sql, [], |row| row.get(0)));
+        .and_then(|conn| conn.query_row(sql, [seconds], |row| row.get(0)));
     time.map_err(|e| e.to_string())
 }

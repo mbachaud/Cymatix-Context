@@ -306,3 +306,11 @@ class TestCLIIntegration:
                    return_value=(True, "dry")) as mock_install:
             app_mod.main(["install-service", "--dry-run"])
         mock_install.assert_called_once_with(dry_run=True, port=11438)
+
+
+def test_the_launchd_template_is_valid_xml():
+    """`--` is not allowed in an XML comment."""
+    import plistlib
+
+    template = Path(__file__).resolve().parents[1] / "deploy" / "launchd" / "io.cymatix.launcher.plist"
+    assert plistlib.loads(template.read_bytes())["Label"] == "io.cymatix.launcher"

@@ -104,6 +104,12 @@ impl State {
         self.set(json!({"last_restart_reason": reason, "last_restart_at": now()}));
     }
 
+    /// Why it was last stopped or started again, and when.
+    pub fn last_restart(&self) -> (Value, Value) {
+        let field = |name: &str| self.fields[name].clone();
+        (field("last_restart_reason"), field("last_restart_at"))
+    }
+
     pub fn note_launcher(&mut self) {
         self.set(json!({"launcher_pid": std::process::id(), "launcher_start_time": now()}));
     }

@@ -257,6 +257,11 @@ pub struct Setting<'a> {
 /// Works out all lanes, the primary one first, or says why they do not fit.
 pub fn plan(lanes: &[Lane], setting: &Setting<'_>) -> Result<Vec<Plan>, String> {
     validate(lanes, setting.base)?;
+    Ok(unchecked(lanes, setting))
+}
+
+/// The same for lanes that are known to fit.
+pub fn unchecked(lanes: &[Lane], setting: &Setting<'_>) -> Vec<Plan> {
     let plans = lanes.iter().map(|lane| {
         let base = setting.base;
         let (state, log) = state_files(&lane.name, setting.state);
@@ -279,7 +284,7 @@ pub fn plan(lanes: &[Lane], setting: &Setting<'_>) -> Result<Vec<Plan>, String> 
             lane: lane.clone(),
         }
     });
-    Ok(plans.collect())
+    plans.collect()
 }
 
 // -- Copies of a store ---------------------------------------------------------

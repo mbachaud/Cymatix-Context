@@ -44,13 +44,17 @@ struct Tables {
     claude_desktop: IndexMap<String, String>,
 }
 
-/// One that `status` asks which server it uses.
+/// One whose settings `status` and the dashboard look at.
 #[derive(Deserialize)]
-struct StatusHost {
-    host: String,
+pub struct StatusHost {
+    pub host: String,
+    pub name: String,
     /// Counts only when no other one is set up.
     is_fallback: bool,
     configs: Vec<(String, String)>,
+    skills: Vec<(String, String)>,
+    /// Where in the home folder it notes which servers are switched off.
+    pub activation_record: Option<String>,
 }
 
 static TABLES: LazyLock<Tables> = LazyLock::new(|| {
@@ -167,13 +171,51 @@ pub fn targets(roots: &Roots) -> Vec<Target> {
     out
 }
 
-// -- Which server the chat here uses -------------------------------------------
+// -- Which chat program is set up here ----------------------------------------
 
-/// The address the only chat program that is set up here uses, project before
-/// home folder (`discover_profile`). `None` when there is none, or several.
-pub fn configured_url(roots: &Roots) -> Option<String> {
+/// What was found by looking at the settings of all of them.
+pub enum Chosen {
+    None,
+    /// It is not known which one is meant.
+    Several,
+    One(&'static StatusHost, Setup),
+}
+
+/// The entry for us in the settings of a chat program.
+pub struct Setup {
+    pub path: PathBuf,
+    /// It starts our tools and names a server.
+    pub is_canonical: bool,
+    /// `Null` when only something like it is there.
+    pub entry: Value,
+}
+
+impl Setup {
+    /// A text in the environment it gives to our tools.
+    pub fn env(&self, name: &str) -> Option<&str> {
+        self.entry["env"][name].as_str()
+    }
+}
+
+impl StatusHost {
+    /// Its text about how to use Cymatix: the one that is there, else where
+    /// it would be looked for first.
+    pub fn skill(&self, roots: &Roots) -> PathBuf {
+        let paths = self.skills.iter();
+        let mut paths = paths.map(|(scope, path)| under(base(roots, scope), path));
+        let first = paths.next().expect("each has a place for it");
+        match first.is_file() {
+            true => first,
+            false => paths.find(|path| path.is_file()).unwrap_or(first),
+        }
+    }
+}
+
+/// The only chat program that is set up here, project before home folder
+/// (`discover_profile`).
+pub fn chosen(roots: &Roots) -> Chosen {
     for scope in ["workspace", "user"] {
-        let mut found: Vec<(&StatusHost, Option<String>)> = Vec::new();
+        let mut found: Vec<(&StatusHost, Setup)> = Vec::new();
         for profile in &TABLES.status {
             let configs = profile.configs.iter().filter(|(s, _)| s == scope);
             let mut paths: Vec<_> = configs.map(|(_, p)| under(base(roots, scope), p)).collect();
@@ -181,49 +223,82 @@ pub fn configured_url(roots: &Roots) -> Option<String> {
                 paths.push(under(&roots.home, &TABLES.claude_desktop[roots.platform]));
             }
             // The first file that knows us counts.
-            let entry = paths.iter().find_map(|path| entry_in(path, &profile.host));
-            found.extend(entry.map(|url| (profile, url)));
+            let setup = paths.iter().find_map(|path| setup_in(path, &profile.host));
+            found.extend(setup.map(|setup| (profile, setup)));
         }
         if found.iter().any(|(profile, _)| !profile.is_fallback) {
             found.retain(|(profile, _)| !profile.is_fallback);
         }
         match found.len() {
             0 => {}
-            1 => return found.remove(0).1,
-            _ => return None,
+            1 => {
+                let (host, setup) = found.remove(0);
+                return Chosen::One(host, setup);
+            }
+            _ => return Chosen::Several,
         }
     }
-    None
+    Chosen::None
 }
 
-/// Whether this file has an entry for us, and the address in it.
-fn entry_in(path: &Path, host: &str) -> Option<Option<String>> {
+/// The address the chat program that is set up here uses.
+pub fn configured_url(roots: &Roots) -> Option<String> {
+    match chosen(roots) {
+        Chosen::One(_, setup) => setup.env("CYMATIX_MCP_URL").map(String::from),
+        _ => None,
+    }
+}
+
+fn setup_in(path: &Path, host: &str) -> Option<Setup> {
     let format = all()[host].format;
     if !path.is_file() {
         return None;
     }
-    let data = load(path, format)
-        .map_err(|e| log::warn!("a chat program's settings were not read: {e}"))
+    let mut data = load(path, format)
+        // Without the reason, which can hold a part of the file.
+        .map_err(|_| log::warn!("the settings of {host} were not read"))
         .ok()?;
-    let servers = data.get(match format {
+    let servers = data.get_mut(match format {
         Format::Json => "mcpServers",
         Format::Toml => "mcp_servers",
     })?;
-    // One of the wrong shape was meant for us just the same.
-    let Value::Object(servers) = servers else {
-        return Some(None);
+    let setup = |entry: Value| {
+        Some(Setup {
+            path: path.to_path_buf(),
+            is_canonical: is_canonical(&entry),
+            entry,
+        })
     };
-    match servers.get("cymatix-context").filter(|e| !e.is_null()) {
-        Some(entry) => {
-            let url = entry["env"]["CYMATIX_MCP_URL"].as_str();
-            Some(url.map(String::from))
-        }
+    // What has the wrong shape was meant for us just the same.
+    let servers = match servers {
+        Value::Null => return None,
+        Value::Object(servers) => servers,
+        _ => return setup(Value::Null),
+    };
+    match servers.get_mut("cymatix-context").map(Value::take) {
+        Some(entry @ Value::Object(_)) => setup(entry),
+        Some(_) => setup(Value::Null),
         None => {
             let is_ours = |name: &String| {
                 let name = name.to_lowercase().replace('_', "-");
                 name.starts_with("cymatix")
             };
-            servers.keys().any(is_ours).then_some(None)
+            servers.keys().any(is_ours).then(|| setup(Value::Null))?
         }
     }
+}
+
+/// Whether it starts the tools of either version, and names a server.
+fn is_canonical(entry: &Value) -> bool {
+    let args: Option<Vec<&str>> = entry["args"]
+        .as_array()
+        .and_then(|args| args.iter().map(Value::as_str).collect());
+    let args = args.unwrap_or_default();
+    let command = entry["command"].as_str().unwrap_or_default();
+    let is_python = command == "python" && args == ["-m", "cymatix_context.mcp_server"];
+    let program = command.rsplit(['/', '\\']).next().unwrap_or_default();
+    let is_rust = ["cymatix-rs", "cymatix-rs.exe"].contains(&program.to_lowercase().as_str())
+        && args.starts_with(&["mcp", "serve"]);
+    let url = entry["env"]["CYMATIX_MCP_URL"].as_str();
+    (is_python || is_rust) && url.is_some_and(|url| !url.is_empty())
 }

@@ -41,8 +41,18 @@ Chat programs (`cymatix-rs mcp install` and `remove`):
   elsewhere, starts this one from then on. The output says so when it was the Python version. Python keeps the command that is there.
 - TOML is changed in place, so comments and the order stay. Python writes the file anew.
 
+The launcher (`cymatix-rs launcher`):
+
+- It is for this computer only: another `--host` is refused, and so is a request that names another host. Python serves
+  any address and logs nothing about it.
+- It looks for stores, and starts the servers, in the folder it was started in. Python takes the folder of its source.
+- `--tray` and `--native` say that the desktop app has both, and end with exit code 2.
+- The file `install-service` writes starts `cymatix-rs launcher`; on Windows the advice names it.
+
 Not there:
 
+- In the dashboard: the panels for the compressor, Headroom, Grafana and benchmarks (decision 5 of the phase 4 plan). The
+  Plugins page and the look for updates come with later tasks of that phase.
 - Everything in the plan's phase 4, `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
   `/admin/*` for tables and features the design drops (`compact-pki`, `ribosome/*`). The MCP tools `cymatix_neighbors`, `cymatix_document_neighbors`,
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.

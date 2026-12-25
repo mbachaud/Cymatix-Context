@@ -297,7 +297,7 @@ pub fn presence_note(participant: &str, note: &Map<String, Value>, now: f64) -> 
     let mut lines = vec![
         format!("# Participant presence: {handle} ({party})"),
         String::new(),
-        format!("Last heartbeat: {} UTC", utc(now)),
+        format!("Last heartbeat: {} UTC", crate::clock::utc(now)),
     ];
     lines.extend(focus.iter().map(|focus| format!("Current focus: {focus}")));
     for (label, name) in [("Blocked on", "blocked_on"), ("In flight", "in_flight")] {
@@ -336,28 +336,6 @@ pub fn presence_note(participant: &str, note: &Map<String, Value>, now: f64) -> 
         key_values: facts,
         ..NewDocument::new(content, now)
     }
-}
-
-/// `2026-12-23 04:26:40`
-fn utc(now: f64) -> String {
-    let seconds = now.floor() as i64;
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Years that start in March put the leap day last.
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let day = days.rem_euclid(146_097);
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let (month, next) = if month < 10 {
-        (month + 3, 0)
-    } else {
-        (month - 9, 1)
-    };
-    let year = year + era * 400 + next;
-    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
 }
 
 /// Who a document belongs to, and who added it.

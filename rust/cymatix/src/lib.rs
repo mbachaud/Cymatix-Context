@@ -69,6 +69,8 @@ enum Command {
     },
     /// Check the store, the settings and the servers.
     Status(status::Options),
+    /// Show the dashboard and look after the servers.
+    Launcher(launcher::Options),
     /// Write one file to attach to a bug report. Nothing is sent.
     Report(report::Options),
     /// Turn the packet trace on or off, and work with it.
@@ -153,7 +155,8 @@ pub fn main() -> ExitCode {
             command: McpCommand::Serve(_)
         }
     );
-    if !is_serving_tools {
+    // The launcher writes its log to a file too.
+    if !is_serving_tools && !matches!(command, Command::Launcher(_)) {
         log_from("warn");
     }
     let done = match command {
@@ -180,6 +183,7 @@ pub fn main() -> ExitCode {
         Command::Diag { target } => return diag::run(&target, &env),
         Command::Config { action } => return config::run(&action, &env),
         Command::Status(options) => return status::run(&options, &env),
+        Command::Launcher(options) => return launcher::run(options, env),
         Command::Report(options) => return report::run(&options, &env),
         Command::Compare(options) => return compare::run(&options, &env),
         Command::Trace { action } => {

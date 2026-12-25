@@ -211,7 +211,7 @@ fn look_at_servers(env: Env<'_>) -> (Value, Value) {
     )
 }
 
-fn patience(env: Env<'_>) -> Duration {
+pub fn patience(env: Env<'_>) -> Duration {
     let Some(asked) = env("CYMATIX_STATUS_TIMEOUT_S") else {
         return Duration::from_secs_f64(PATIENCE_S);
     };
@@ -240,6 +240,22 @@ pub(super) fn ask_as(
     patience: Duration,
     max_reply: usize,
 ) -> Option<Value> {
+    send(url, posts, token, patience, max_reply).flatten()
+}
+
+/// `None` when nobody is there, `Some(None)` when the answer is no object of
+/// JSON (`_probe_json`).
+pub fn probe(url: &str, patience: Duration) -> Option<Option<Value>> {
+    send(url, false, None, patience, MAX_REPLY)
+}
+
+fn send(
+    url: &str,
+    posts: bool,
+    token: Option<&str>,
+    patience: Duration,
+    max_reply: usize,
+) -> Option<Option<Value>> {
     use std::io::Read;
     let client = client(patience).ok()?;
     let mut request = match posts {
@@ -255,17 +271,18 @@ pub(super) fn ask_as(
     }
     let mut body = Vec::new();
     let limit = max_reply as u64 + 1;
-    reply.take(limit).read_to_end(&mut body).ok()?;
-    let body = Some(body).filter(|body| body.len() <= max_reply)?;
-    serde_json::from_slice(&body).ok().filter(Value::is_object)
+    let is_whole = reply.take(limit).read_to_end(&mut body).is_ok() && body.len() <= max_reply;
+    let answer = is_whole.then(|| serde_json::from_slice(&body).ok());
+    Some(answer.flatten().filter(Value::is_object))
 }
 
-pub(super) struct Target {
+pub struct Target {
     /// `None` when it must not be asked.
     pub request: Option<String>,
     pub is_local: bool,
     /// Without anything secret an address can hold.
     shown: String,
+    port: Option<u16>,
 }
 
 impl Target {
@@ -275,6 +292,7 @@ impl Target {
             request: None,
             is_local: false,
             shown: "<invalid URL>".into(),
+            port: None,
         };
         let Some((scheme, rest)) = url.split_once("://").filter(|_| url.len() <= 2048) else {
             return bad;
@@ -294,6 +312,8 @@ impl Target {
         }
         let path = after.split(['?', '#']).next().unwrap_or_default();
         let (scheme, host) = (scheme.to_lowercase(), host.to_lowercase());
+        let usual = if scheme == "https" { 443 } else { 80 };
+        let number = port.map_or(Some(usual), |port| port.parse().ok());
         let port = port.map(|port| format!(":{port}")).unwrap_or_default();
         let is_fine = ["http", "https"].contains(&scheme.as_str())
             && user.is_none()
@@ -303,11 +323,17 @@ impl Target {
             request: is_fine.then(|| url.to_string()),
             is_local: is_loopback(&host),
             shown: format!("{scheme}://{host}{port}{path}"),
+            port: number,
         }
+    }
+
+    /// Both are on this computer and have the same port.
+    pub fn is_same_local(&self, other: &Self) -> bool {
+        self.is_local && other.is_local && self.port == other.port
     }
 }
 
-fn is_loopback(host: &str) -> bool {
+pub fn is_loopback(host: &str) -> bool {
     let host = host.trim_end_matches('.');
     let address = host.trim_start_matches('[').trim_end_matches(']').parse();
     host == "localhost"

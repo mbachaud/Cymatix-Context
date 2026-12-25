@@ -35,6 +35,7 @@ from ..plugins.loader import get_plugins
 from ..plugins.services import PluginServiceSupervisor
 from ..lanes import BENCH_LANE, PRIMARY_LANE, LaneConfigError
 from .collector import StateCollector
+from .loopback import is_loopback_host_header
 from .lane_supervisors import LaneRuntime, build_lane_runtimes, ensure_snapshot
 from .snapshot import SnapshotError
 from .state import StateStore
@@ -118,6 +119,7 @@ def create_app(
     plugin_services: Optional["PluginServiceSupervisor"] = None,
     bench_runner: Optional["BenchRunner"] = None,
     plugin_manager: Optional["PluginManager"] = None,
+    local_only: bool = False,
 ) -> FastAPI:
     """Build the launcher FastAPI app.
 
@@ -130,6 +132,10 @@ def create_app(
     cookie; ``ready_info`` is printed once, when the app starts serving, as
     the stdout line ``CYMATIX_LAUNCHER_READY {json}`` that the desktop app
     waits for.
+
+    ``local_only``: the dashboard listens on a loopback address, so a request
+    that names another host comes from a page whose name was made to lead here
+    (DNS rebinding) and is refused.
     """
     templates = _get_templates()
 
@@ -288,16 +294,22 @@ def create_app(
                 plugin_services.stop_all()  # idempotent
             except Exception:
                 log.warning("Plugin service stop failed during launcher shutdown", exc_info=True)
-        # On shutdown, stop only processes this launcher spawned itself.
-        # Adopted Cymatix instances should keep running when the launcher exits.
-        if supervisor.is_running() and supervisor.owns_process():
+        # On shutdown, stop only processes this launcher spawned itself, in
+        # every lane. Adopted Cymatix instances should keep running when the
+        # launcher exits.
+        for name, sup in [(primary_lane.name, supervisor)] + [
+            (rt.config.name, rt.supervisor) for rt in lane_runtimes
+        ]:
+            if not sup.is_running():
+                continue
+            if not sup.owns_process():
+                log.info("Launcher shutting down — leaving adopted cymatix running (lane %s)", name)
+                continue
             try:
-                log.info("Launcher shutting down — stopping cymatix")
-                supervisor.stop(reason="launcher shutdown")
+                log.info("Launcher shutting down — stopping cymatix (lane %s)", name)
+                sup.stop(reason="launcher shutdown")
             except Exception:
-                log.warning("Graceful cymatix stop failed during launcher shutdown", exc_info=True)
-        elif supervisor.is_running():
-            log.info("Launcher shutting down — leaving adopted cymatix running")
+                log.warning("Graceful cymatix stop failed during launcher shutdown (lane %s)", name, exc_info=True)
 
     app = FastAPI(title="Cymatix Launcher", version="0.1.0", lifespan=lifespan)
     app.state.store = store
@@ -315,7 +327,19 @@ def create_app(
         app, plugin_manager or build_default_manager(plugin_list), plugin_list,
     )
 
-    if token:  # added after the plugin & bench guards, so it is the outermost middleware
+    @app.middleware("http")
+    async def _own_pages_only(request: Request, call_next):
+        # A page of another site that is open in the same browser can send a
+        # POST without asking; the browser says where it comes from.
+        if local_only and not is_loopback_host_header(request.headers.get("host")):
+            return JSONResponse({"error": "non-loopback host"}, status_code=403)
+        origin = request.headers.get("origin")
+        if (request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None
+                and urlparse(origin).netloc != request.headers.get("host", "")):
+            return JSONResponse({"error": "request from another site"}, status_code=403)
+        return await call_next(request)
+
+    if token:  # added after the other guards, so it is the outermost middleware
         expected = f"Bearer {token}"
 
         @app.middleware("http")
@@ -540,6 +564,7 @@ def create_app(
         except FileNotFoundError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
         genome_registry.clear_cache()
+        primary_lane.genome_path = str(resolved)
 
         def _worker() -> None:
             try:
@@ -740,6 +765,7 @@ def create_app(
                 g.close()
                 resolved = genome_registry.select_genome(target)
                 genome_registry.clear_cache()
+                primary_lane.genome_path = str(resolved)
                 if supervisor.is_running():
                     supervisor.restart(
                         reason=f"create+switch genome {resolved.name} (dashboard)",
@@ -1895,6 +1921,7 @@ def main(argv: Optional[list] = None) -> int:
         primary_lane=primary_lane,
         observability_control=observability_control,
         token=headless_token,
+        local_only=_is_loopback_host(args.host),
         ready_info=(
             {"host": args.host, "port": headless_sock.getsockname()[1]}
             if headless_sock is not None else None

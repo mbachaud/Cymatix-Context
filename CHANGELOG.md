@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **`cymatix-rs launcher` shows the dashboard and looks after the servers
+  without Python.** It looks and works as before: 112 answers, pages and files
+  of both launchers were compared without a difference. The panels for the
+  compressor, Headroom, Grafana and benchmarks are gone.
+- The dashboard refuses requests from pages of other sites, and those that
+  reach it under another name while it listens on this computer only.
+- The dashboard says that a newer version is available. The notice was never
+  shown.
+- The login file for macOS is valid XML. A comment in it was not allowed.
+- Leaving the launcher stops the servers of all lanes it started, not only the
+  main one, and `/api/lanes` names the store that was switched to.
 - **`cymatix-rs report` writes one file to attach to a bug report.** Nothing is
   sent. The usual report has no question, text, path, address, key or name:
   versions, settings, the state of the store and the server, known problems from

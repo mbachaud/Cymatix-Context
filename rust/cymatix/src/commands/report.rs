@@ -178,7 +178,8 @@ impl Report {
     /// A name that says when it was made, and whether it is private.
     pub fn file_name(&self) -> Result<String, String> {
         let private = if self.is_private { "PRIVATE-" } else { "" };
-        let time = super::local_time()?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let time = super::local_time(now.unwrap_or_default())?;
         Ok(format!("cymatix-report-{private}{time}.json"))
     }
 }
