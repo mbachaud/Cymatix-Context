@@ -20,7 +20,7 @@ use crate::roots::Roots;
 
 pub const NAME: &str = "cymatix-context";
 /// Which files `mcp install` wrote. Those of projects are not found otherwise.
-const RECORD: &str = "mcp_targets.json";
+pub const RECORD: &str = "mcp_targets.json";
 
 /// As Python writes settings.
 const SETTINGS: Style = Style {
@@ -451,21 +451,27 @@ fn stem(program: &str) -> String {
     name.strip_suffix(".exe").unwrap_or(&name).into()
 }
 
+/// The program an entry starts, and the words for it.
+fn line_of(entry: &Map<String, Value>) -> Vec<String> {
+    let words = |value: Option<&Value>| -> Vec<String> {
+        let words = value.and_then(Value::as_array).into_iter().flatten();
+        words.filter_map(|w| w.as_str().map(String::from)).collect()
+    };
+    let mut line = match entry.get("command") {
+        Some(Value::String(command)) => vec![command.clone()],
+        command => words(command),
+    };
+    line.extend(words(entry.get("args")));
+    line.retain(|word| !word.is_empty());
+    if line.len() > 2 && stem(&line[0]) == "cmd" && line[1].eq_ignore_ascii_case("/c") {
+        line.drain(..2);
+    }
+    line
+}
+
 impl Starts {
     pub fn of(entry: &Map<String, Value>) -> Self {
-        let words = |value: Option<&Value>| -> Vec<String> {
-            let words = value.and_then(Value::as_array).into_iter().flatten();
-            words.filter_map(|w| w.as_str().map(String::from)).collect()
-        };
-        let mut line = match entry.get("command") {
-            Some(Value::String(command)) => vec![command.clone()],
-            command => words(command),
-        };
-        line.extend(words(entry.get("args")));
-        line.retain(|word| !word.is_empty());
-        if line.len() > 2 && stem(&line[0]) == "cmd" && line[1].eq_ignore_ascii_case("/c") {
-            line.drain(..2);
-        }
+        let line = line_of(entry);
         let runs_module = line.windows(2).any(|pair| {
             let module = pair[1].strip_prefix("cymatix_context");
             pair[0] == "-m" && module.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
@@ -507,11 +513,14 @@ fn leads_here(entry: &Map<String, Value>) -> bool {
 
 // -- Finding and removing ------------------------------------------------------
 
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub host: &'static str,
     pub path: PathBuf,
     pub name: String,
     pub starts: Starts,
+    /// As it is written there.
+    pub program: Option<String>,
 }
 
 /// `cymatix-context`, or that and the name of a lane.
@@ -548,12 +557,15 @@ pub fn scan(targets: &[Target]) -> (Vec<Entry>, Vec<String>) {
         let servers = servers(&data, host, &target.path).ok().flatten();
         for (name, entry) in servers.into_iter().flatten() {
             if is_our_name(name) {
-                let starts = entry.as_object().map_or(Starts::Other, Starts::of);
+                let entry = entry.as_object();
+                let starts = entry.map_or(Starts::Other, Starts::of);
+                let program = entry.and_then(|entry| line_of(entry).into_iter().next());
                 entries.push(Entry {
                     host: target.host,
                     path: target.path.clone(),
                     name: name.clone(),
                     starts,
+                    program,
                 });
             }
         }
@@ -621,12 +633,62 @@ pub enum Wrote<'a> {
     Plugin(&'a Path),
 }
 
+/// The hash of a text, however its lines end.
+pub fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.replace("\r\n", "\n")))
+}
+
+/// One line of the record.
+pub struct Written {
+    /// `None` for settings, else `skill` or `plugin`.
+    pub kind: Option<String>,
+    pub host: String,
+    pub path: PathBuf,
+    /// Of a skill.
+    pub digest: String,
+}
+
+/// What was noted so far.
+pub fn recorded(roots: &Roots) -> Vec<Written> {
+    let text = fs::read(roots.state.join(RECORD)).unwrap_or_default();
+    let rows: Vec<Value> = serde_json::from_slice(&text).unwrap_or_default();
+    let text = |row: &Value, name: &str| row[name].as_str().map(String::from);
+    let rows = rows.iter().filter_map(|row| {
+        Some(Written {
+            kind: text(row, "kind"),
+            host: text(row, "host")?,
+            path: text(row, "path")?.into(),
+            digest: text(row, "sha256").unwrap_or_default(),
+        })
+    });
+    rows.collect()
+}
+
+/// The copies `mcp install` left beside a file.
+pub fn backups_of(path: &Path) -> Vec<PathBuf> {
+    let begin = path.file_name().unwrap_or_default().to_string_lossy() + ".bak-";
+    let is_stamp = |text: &str| {
+        let parts: Vec<&str> = text.split('-').collect();
+        let digits = |part: &&str| part.bytes().all(|b| b.is_ascii_digit());
+        parts.iter().map(|part| part.len()).eq([8, 6, 6]) && parts.iter().all(digits)
+    };
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = files.filter(|file| {
+        let name = file.file_name().to_string_lossy().into_owned();
+        name.strip_prefix(&*begin).is_some_and(is_stamp)
+    });
+    let mut files: Vec<PathBuf> = files.map(|file| file.path()).collect();
+    files.sort();
+    files
+}
+
 /// Notes what was written, so that an uninstall finds it.
 pub fn record(roots: &Roots, host: &str, wrote: &Wrote<'_>) -> io::Result<()> {
     let row = match wrote {
         Wrote::Config(path) => json!({"host": host, "path": absolute(path)}),
         Wrote::Skill(path, text) => {
-            let digest = format!("{:x}", Sha256::digest(text.replace("\r\n", "\n")));
+            let digest = digest(text);
             json!({"kind": "skill", "host": host, "path": absolute(path), "sha256": digest})
         }
         Wrote::Plugin(path) => json!({"kind": "plugin", "host": host, "path": absolute(path)}),

@@ -285,6 +285,11 @@ stores, traces, vault exports and `cymatix.toml` are kept unless
 Exit codes: `0` done, `1` something is left, could not be checked, or you
 declined, `2` no terminal to ask on and no `--yes`.
 
+`cymatix-rs uninstall` (Rust program, not released yet) takes the same options.
+It also removes what a Python version that is gone left behind, and the program
+itself if the install script put it there. The data folders of plugins stay
+unless `--delete-data` is given.
+
 ### `cymatix plugins list`
 
 List the add-ons (plugins) found in the `cymatix.plugins` entry-point group

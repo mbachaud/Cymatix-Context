@@ -372,7 +372,7 @@ pub fn in_units(bytes: u64) -> String {
 }
 
 /// The files and folders that belong to a store (`store_companions`).
-fn beside(store: &Path) -> Vec<PathBuf> {
+pub fn beside(store: &Path) -> Vec<PathBuf> {
     const ENDINGS: [&str; 8] = [
         "-wal",
         "-shm",

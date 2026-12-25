@@ -40,6 +40,7 @@
 | `cymatix compare --lanes A,B --queries FILE` | Run the same queries against two lanes and write a diff receipt (0.11.0) |
 | `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
+| `cymatix-rs uninstall [--dry-run] [--delete-data]` | The same for the Rust program, and for what a Python version that is gone left behind (not released yet) |
 | `cymatix-rs trace on\|off\|full\|status` | Turn the packet trace on or off (Rust program, not released yet) |
 | `cymatix-rs report [PACKET_ID] [--full]` | Write one file to attach to a bug report; nothing is sent (Rust program, not released yet) |
 | `cymatix plugins list` | The add-ons found, with source, signature check and status (0.12.0) |

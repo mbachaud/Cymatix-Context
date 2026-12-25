@@ -14,6 +14,8 @@ use reqwest::Url;
 use serde_json::{json, Value};
 
 pub const DEFAULT_SERVICE: &str = "https://cymatix.tech";
+/// All that is ever in the keyring.
+pub const KEYS: [&str; 3] = [TOKEN, EMAIL, ORIGIN];
 const TOKEN: &str = "account-token";
 const EMAIL: &str = "account-email";
 /// The service that gave the token. Without it that is the usual one.
@@ -395,9 +397,7 @@ impl Account {
     /// Drops the token, for example one the service does not know any more.
     pub fn forget(&self) -> Result<(), String> {
         let _pair = held(&self.keeping);
-        [TOKEN, EMAIL, ORIGIN]
-            .iter()
-            .try_for_each(|key| self.safe.delete(key))
+        KEYS.iter().try_for_each(|key| self.safe.delete(key))
     }
 
     pub fn sign_out(&self) -> Result<Value, Trouble> {

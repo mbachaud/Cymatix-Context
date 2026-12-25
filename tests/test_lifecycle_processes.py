@@ -40,6 +40,7 @@ def raw(pid, exe, *args, ppid=1):
     (("python", "-m", "cymatix_context.mcp.mcp_server"), "mcp"),
     (("/v/bin/cymatix", "mcp", "serve", "--http"), "mcp"),
     (("F:/bin/cymatix-rs.exe", "serve", "--port", "11442"), "server"),
+    (("/v/bin/cymatix-rs", "launcher", "--no-browser"), "launcher"),
     (("/v/bin/cymatix-rs", "mcp", "serve"), "mcp"),
     (("/v/bin/cymatix-rs", "--version"), None),
     (("/otel/loki/loki", "-config.file=x"), "telemetry"),
