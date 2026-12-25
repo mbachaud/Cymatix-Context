@@ -78,7 +78,7 @@ pub fn system() -> String {
 }
 
 /// The name is a folder and a part of addresses.
-fn is_good_name(name: &str) -> bool {
+pub fn is_good_name(name: &str) -> bool {
     let is_plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     let bytes = name.as_bytes();
     (1..=64).contains(&bytes.len())

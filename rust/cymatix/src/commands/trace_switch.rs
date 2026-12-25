@@ -58,7 +58,7 @@ pub struct StatusOptions {
 // -- The file ----------------------------------------------------------------
 
 /// The settings in use, and whether somebody named them.
-fn settings_file(named: Option<&Path>, env: Env<'_>) -> (PathBuf, bool) {
+pub(crate) fn settings_file(named: Option<&Path>, env: Env<'_>) -> (PathBuf, bool) {
     let chosen = named.map(Path::to_path_buf);
     let chosen = chosen.or_else(|| env("CYMATIX_CONFIG").map(PathBuf::from));
     let is_named = chosen.is_some();

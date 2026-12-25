@@ -53,6 +53,11 @@ impl Plugins {
         self.host.stop();
     }
 
+    /// Ends one for good: its files are about to change.
+    pub fn end(&self, name: &str) {
+        self.host.end(name);
+    }
+
     /// Asks one for something the page shows.
     fn ask(&self, name: &str, part: Part) -> Option<Value> {
         let resting = || self.resting.lock().unwrap_or_else(PoisonError::into_inner);

@@ -177,6 +177,29 @@ which hold questions and texts at the level `full`.
 start without. It does not start either beside a plugin that controls access and cannot run, or one whose `plugin.json`
 cannot be read, as nobody knows then what it was for.
 
+## Offering a plugin for download
+
+The Plugins page of the dashboard asks the account service (`[plugins] account_base`). It signs in with a code the user
+approves in the browser.
+
+`GET /api/plugins/catalog` needs no sign-in:
+
+```json
+{"plugins": [{"name": "pro", "title": "Cymatix Pro", "summary": "…", "requires": "pro",
+              "latest": {"version": "1.2.0", "minCore": "0.16", "programs": ["windows-x64", "linux-x64"]}}]}
+```
+
+`programs` names the systems it has a program for, as in the manifest. Without this one the page shows the plugin as not
+available for this computer. `requires` is `null` for a free one.
+
+`GET /api/plugins/<name>/bundle?system=windows-x64` is asked with the token of the account, if there is one. The answer is
+a ZIP of the plugin folder, up to 64 MB, 256 MB unpacked. It may hold only the program for that system, with a manifest
+signed for exactly these files. `X-Plugin-Version` says which version it is. `401` signs the user out; `403` with
+`{"error": "no_entitlement"}` shows where to get it.
+
+The bundle is checked beside the plugin folder as it is before every start, and moved in only then. It always needs a
+signature, also with `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`. Changes count from the next start of the launcher.
+
 ## What a plugin may do
 
 It runs with the rights of the user. The signature says who made it, not that it is harmless. Cymatix gives it no

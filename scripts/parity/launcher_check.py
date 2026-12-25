@@ -80,7 +80,7 @@ def serve_python(argv: List[str]) -> int:
 
     def templates() -> Any:
         env = real_templates()
-        env.globals.update(lacks_bench=True, lacks_plugins=True)
+        env.globals.update(lacks_bench=True)
         return env
 
     def switchboard(self: Any) -> Dict[str, Any]:
@@ -278,7 +278,7 @@ PAGES = [get(path) for path in ("/", "/?embedded=1", "/api/state/panels", "/api/
 READ: List[Step] = [
     *PAGES,
     get("/api/state/panels", {"Sec-Fetch-Mode": "navigate"}),
-    *[get(f"/static/{name}") for name in ("launcher.css", "launcher.js", "icons/favicon.ico", "nothing.js", "../app.py", "%2e%2e/app.py")],
+    *[get(f"/static/{name}") for name in ("launcher.css", "launcher.js", "plugins.js", "icons/favicon.ico", "nothing.js", "../app.py", "%2e%2e/app.py")],
     get("/nothing"), get("/api/control/start"), post("/api/state"),
     # Who may ask.
     *[get(path, NOBODY) for path in ("/", "/api/state", "/static/launcher.js", "/api/plugins", "/nothing")],
@@ -286,6 +286,10 @@ READ: List[Step] = [
     get("/api/lanes", {**NOBODY, "Cookie": f"a=b; cymatix_launcher_token={TOKEN}"}), get("/api/lanes", {**NOBODY, "Cookie": "cymatix_launcher_token=x"}),
     post("/api/control/restart", None, NOBODY), *[get(path, {"Host": "evil.example"}) for path in ("/", "/api/state", "/api/plugins")], post("/api/plugins/x/actions/y"),
     post("/api/plugins/x/actions/y", None, {"X-Cymatix-Action": "1"}),
+    # Not what is about the account: Python looks into the keyring of this computer.
+    get("/api/plugin-manager/state", NOBODY), get("/api/plugin-manager/state", {"Host": "evil.example"}),
+    post("/api/plugin-manager/account/signin/start"), post("/api/plugin-manager/plugins/x/enable"),
+    *[post(f"/api/plugin-manager/plugins/x/{action}", None, {"X-Cymatix-Action": "1"}) for action in ("enable", "disable", "uninstall", "dance")],
     post("/api/control/restart", None, {"Origin": "http://evil.example"}),
     # What makes no sense.
     post("/api/control/lanes/none/start"), post("/api/control/lanes/staging/dance"), post("/api/control/lanes/stable/snapshot"),

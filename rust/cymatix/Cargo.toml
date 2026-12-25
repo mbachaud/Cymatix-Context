@@ -18,6 +18,7 @@ cymatix-server.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 env_logger = { version = "0.11", default-features = false }
 log = "0.4"
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 indexmap = { version = "2", features = ["serde"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
 rusqlite = { workspace = true, features = ["backup"] }
@@ -35,6 +36,10 @@ minijinja = { version = "3.1.0", default-features = false, features = ["builtins
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # A plugin for the tests, which `cargo test` builds with them.
 [[example]]

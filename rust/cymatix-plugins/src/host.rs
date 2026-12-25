@@ -96,7 +96,7 @@ pub struct Host {
     /// All that may run, also those that offer nothing for this role.
     plugins: Vec<Plugin>,
     runners: Vec<Arc<Runner>>,
-    threads: Mutex<Vec<JoinHandle<()>>>,
+    threads: Mutex<Vec<(String, JoinHandle<()>)>>,
 }
 
 /// One plugin and its process.
@@ -161,7 +161,7 @@ impl Host {
             let (this, name) = (runner.clone(), &runner.plugin.manifest.name);
             let thread = std::thread::Builder::new().name(format!("plugin {name}"));
             match thread.spawn(move || this.run()) {
-                Ok(thread) => threads.push(thread),
+                Ok(thread) => threads.push((name.clone(), thread)),
                 Err(e) => log::error!("plugin {name} cannot be started: {e}"),
             }
         }
@@ -239,7 +239,24 @@ impl Host {
             held(&runner.now).is_ending = true;
             runner.changed.notify_all();
         }
-        for thread in held(&self.threads).drain(..) {
+        for (_, thread) in held(&self.threads).drain(..) {
+            let _ = thread.join();
+        }
+    }
+
+    /// Ends one for good, so that its files can be replaced, and waits for it.
+    pub fn end(&self, name: &str) {
+        let Some(runner) = self.runner(name) else {
+            return;
+        };
+        held(&runner.now).is_ending = true;
+        runner.changed.notify_all();
+        let thread = {
+            let mut threads = held(&self.threads);
+            let at = threads.iter().position(|(other, _)| other == name);
+            at.map(|at| threads.swap_remove(at).1)
+        };
+        if let Some(thread) = thread {
             let _ = thread.join();
         }
     }
