@@ -356,7 +356,7 @@ jobs:
         working-directory: .
         run: |
           python scripts/parity/cli_check.py check --rust "$CYMATIX_RS"
-          python -m pytest tests/test_rust_cli.py -q -p no:cacheprovider
+          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py -q -p no:cacheprovider
 
       - name: Same store from the same files
         shell: bash

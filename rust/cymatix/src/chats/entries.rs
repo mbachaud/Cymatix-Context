@@ -1,0 +1,623 @@
+//! Our entries in the settings of chat programs: writing, finding and removing
+//! them (`cli/cmd_mcp.py`, `lifecycle/mcp_entries.py`).
+//!
+//! These files belong to others. Each is copied before it changes, replaced in
+//! one step, and left alone when it cannot be read.
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use super::hosts::{self, Format, Host, Target};
+use super::toml;
+use crate::output::Style;
+use crate::roots::Roots;
+
+pub const NAME: &str = "cymatix-context";
+/// Which files `mcp install` wrote. Those of projects are not found otherwise.
+const RECORD: &str = "mcp_targets.json";
+
+/// As Python writes settings.
+const SETTINGS: Style = Style {
+    sorts: false,
+    indents: true,
+    is_tight: false,
+    is_ascii: true,
+};
+
+// -- Reading -------------------------------------------------------------------
+
+/// The settings in a file; none when there is no file.
+pub fn load(path: &Path, format: Format) -> Result<Map<String, Value>, String> {
+    let shown = path.display();
+    let (label, kind) = match format {
+        Format::Json => ("JSON", "JSON object"),
+        Format::Toml => ("TOML", "TOML table"),
+    };
+    let unreadable =
+        |why: String| format!("{shown} is not readable {label} ({why}); not modifying it");
+    let text = match fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|e| unreadable(e.to_string()))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(e) => return Err(unreadable(e.to_string())),
+    };
+    if format == Format::Toml {
+        return toml::read(&text).map_err(unreadable);
+    }
+    if text.is_empty() {
+        return Ok(Map::new());
+    }
+    if let Some(number) = too_long_number(&text) {
+        return Err(unreadable(format!("this version cannot keep {number}")));
+    }
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(settings)) => Ok(settings),
+        Ok(_) => Err(format!("{shown} is not a {kind}; not modifying it")),
+        Err(e) => Err(unreadable(e.to_string())),
+    }
+}
+
+/// A whole number that would be rounded, outside of texts.
+fn too_long_number(json: &str) -> Option<&str> {
+    let (mut in_text, mut is_escaped, mut start) = (false, false, None);
+    for (at, c) in json.char_indices() {
+        if in_text {
+            (in_text, is_escaped) = match c {
+                _ if is_escaped => (true, false),
+                '\\' => (true, true),
+                c => (c != '"', false),
+            };
+            continue;
+        }
+        in_text = c == '"';
+        match (c, start) {
+            ('0'..='9' | '-' | '+' | '.' | 'e' | 'E', None) => start = Some(at),
+            ('0'..='9' | '-' | '+' | '.' | 'e' | 'E', Some(_)) => {}
+            (_, Some(from)) => {
+                start = None;
+                let number = &json[from..at];
+                let is_whole = number
+                    .trim_start_matches('-')
+                    .bytes()
+                    .all(|b| b.is_ascii_digit());
+                let fits = number.parse::<i64>().is_ok() || number.parse::<u64>().is_ok();
+                if is_whole && number.len() > 18 && !fits {
+                    return Some(number);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The table of servers. `Ok(None)` when there is none yet.
+fn servers<'a>(
+    data: &'a Map<String, Value>,
+    host: &Host,
+    path: &Path,
+) -> Result<Option<&'a Map<String, Value>>, String> {
+    let mut fields = data;
+    for (depth, key) in host.container.iter().enumerate() {
+        fields = match fields.get(key) {
+            None => return Ok(None),
+            Some(Value::Object(inner)) => inner,
+            Some(_) => {
+                let (shown, name) = (path.display(), host.container[..=depth].join("."));
+                let kind = match host.container.len() {
+                    1 => "a table/object",
+                    _ => "an object",
+                };
+                return Err(format!("{shown}: {name} is not {kind}; not modifying it"));
+            }
+        };
+    }
+    Ok(Some(fields))
+}
+
+// -- Writing -------------------------------------------------------------------
+
+/// Which program an entry starts, instead of this one.
+#[derive(Default)]
+pub struct Program {
+    pub command: Option<String>,
+    pub args: Vec<String>,
+}
+
+pub struct Edit {
+    pub path: PathBuf,
+    /// The entry alone, as the file will have it.
+    pub preview: String,
+    content: String,
+    /// The entry started the Python version.
+    pub replaces_python: bool,
+}
+
+/// `cymatix-context` for the primary lane, else with the lane's name.
+pub fn entry_name(lane: &str) -> String {
+    match lane {
+        cymatix_core::lanes::PRIMARY => NAME.into(),
+        lane => format!("{NAME}-{lane}"),
+    }
+}
+
+/// Works out what the file will hold with an entry for this lane.
+pub fn edit(
+    host_name: &str,
+    path: &Path,
+    lane: &str,
+    url: &str,
+    program: &Program,
+    roots: &Roots,
+) -> Result<Edit, String> {
+    let host = &hosts::all()[host_name];
+    let mut data = load(path, host.format)?;
+    let name = entry_name(lane);
+    let there = servers(&data, host, path)?.and_then(|servers| servers.get(&name));
+    let there = there.and_then(Value::as_object).cloned();
+    let old = there.clone().unwrap_or_default();
+    let starts = Starts::of(&old);
+    let new = updated(old.clone(), url, host_name, program, starts, roots);
+
+    let mut keys: Vec<&str> = host.container.iter().map(String::as_str).collect();
+    keys.push(&name);
+    let mut alone = Map::new();
+    put(&mut alone, &keys, new.clone());
+    let (content, preview) = match host.format {
+        Format::Json => {
+            put(&mut data, &keys, new);
+            let text = |data: Map<String, Value>| SETTINGS.text(&data.into()) + "\n";
+            (native(&text(data)), text(alone))
+        }
+        Format::Toml => {
+            let write = |text: &str, old| toml::update(text, &keys, old, &new);
+            let text = match fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+                Err(e) => return Err(format!("could not read {}: {e}", path.display())),
+            };
+            let changed = write(&text, &old)?;
+            let changed = if text.is_empty() {
+                native(&changed)
+            } else {
+                changed
+            };
+            (changed, write("", &Map::new())?)
+        }
+    };
+    Ok(Edit {
+        path: path.to_path_buf(),
+        preview,
+        content,
+        replaces_python: starts == Starts::Python && program.command.is_none(),
+    })
+}
+
+impl Edit {
+    /// Writes it, and returns where the file from before is.
+    pub fn write(&self) -> io::Result<Option<PathBuf>> {
+        write_file(&self.path, &self.content)
+    }
+}
+
+fn put(fields: &mut Map<String, Value>, keys: &[&str], entry: Map<String, Value>) {
+    match keys {
+        [] => {}
+        [last] => {
+            fields.insert((*last).into(), entry.into());
+        }
+        [first, rest @ ..] => {
+            let inner = fields.entry(*first).or_insert_with(|| json!({}));
+            if let Value::Object(inner) = inner {
+                put(inner, rest, entry);
+            }
+        }
+    }
+}
+
+/// `_updated_entry`: the address and what names the chat program are set, and
+/// all else in an entry stays. One that started a Cymatix of its own starts
+/// this one from now on; a program somebody chose instead stays.
+fn updated(
+    mut entry: Map<String, Value>,
+    url: &str,
+    host_name: &str,
+    program: &Program,
+    starts: Starts,
+    roots: &Roots,
+) -> Map<String, Value> {
+    let host = &hosts::all()[host_name];
+    let (command, args) = match &program.command {
+        Some(command) => (command.clone(), program.args.clone()),
+        None => {
+            let ours = roots.program.to_string_lossy().into_owned();
+            (ours, vec!["mcp".into(), "serve".into()])
+        }
+    };
+    let is_replaced = program.command.is_some() || matches!(starts, Starts::Python | Starts::Rust);
+    let kind = match host_name {
+        "opencode" => Some("local"),
+        _ => host.entry_type.as_deref(),
+    };
+    if let Some(kind) = kind {
+        entry.insert("type".into(), kind.into());
+    }
+    let mut set = |name: &str, value: Value| {
+        if is_replaced || !entry.contains_key(name) {
+            entry.insert(name.into(), value);
+        }
+    };
+    let env = if host_name == "opencode" {
+        let line: Vec<String> = std::iter::once(command).chain(args).collect();
+        set("command", line.into());
+        "environment"
+    } else {
+        set("command", command.into());
+        set("args", args.into());
+        match host_name {
+            "codex" => _ = entry.entry("enabled").or_insert(true.into()),
+            "antigravity" | "cline" => _ = entry.entry("disabled").or_insert(false.into()),
+            _ => {}
+        }
+        "env"
+    };
+    let vars = entry.entry(env).or_insert_with(|| json!({}));
+    if !vars.is_object() {
+        *vars = json!({});
+    }
+    if let Value::Object(vars) = vars {
+        vars.insert("CYMATIX_MCP_URL".into(), url.into());
+        vars.insert("CYMATIX_MCP_HOST".into(), host_name.into());
+        let kind = vars.entry("CYMATIX_AGENT_KIND");
+        kind.or_insert(host.agent_kind.as_str().into());
+    }
+    entry
+}
+
+/// With the line ends of this system, as Python writes text.
+pub fn native(text: &str) -> String {
+    match cfg!(windows) {
+        true => text.replace('\n', "\r\n"),
+        false => text.into(),
+    }
+}
+
+/// Copies the file that is there, then puts the new one in its place. A link
+/// stays a link, and who may read the file stays the same.
+pub fn write_file(path: &Path, content: &str) -> io::Result<Option<PathBuf>> {
+    let path = &through_links(path);
+    let folder = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(folder)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let mut backup = None;
+    if path.exists() {
+        let time = crate::commands::local_time().map_err(io::Error::other)?;
+        let copy = folder.join(format!("{name}.bak-{time}-{:06}", now.subsec_micros()));
+        fs::copy(path, &copy)?;
+        backup = Some(copy);
+    }
+    let (id, nanos) = (std::process::id(), now.as_nanos());
+    let half = folder.join(format!(".{name}.{id}-{nanos}.tmp"));
+    let written = write_new(&half, content, backup.is_some().then_some(path));
+    if let Err(e) = written.and_then(|()| fs::rename(&half, path)) {
+        let _ = fs::remove_file(&half);
+        return Err(e);
+    }
+    Ok(backup)
+}
+
+/// A file only its owner can read, or whoever could read `like`.
+fn write_new(path: &Path, content: &str, like: Option<&PathBuf>) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    // On Windows this would copy "read-only" only, and the folder decides.
+    #[cfg(unix)]
+    if let Some(like) = like {
+        fs::set_permissions(path, fs::metadata(like)?.permissions())?;
+    }
+    #[cfg(not(unix))]
+    let _ = like;
+    Ok(())
+}
+
+/// The file a link leads to; any other path as it is.
+fn through_links(path: &Path) -> PathBuf {
+    let mut at = path.to_path_buf();
+    // More than any chain of links that is no circle.
+    for _ in 0..40 {
+        let Ok(to) = fs::read_link(&at) else {
+            break;
+        };
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    at
+}
+
+// -- Whose an entry is ---------------------------------------------------------
+
+/// What an entry starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Starts {
+    Python,
+    Rust,
+    /// The desktop app's own server.
+    Desktop,
+    /// Nothing: it leads to a server on this computer.
+    Address,
+    Other,
+}
+
+/// `C:/x/Cymatix-Server.exe` is `cymatix-server`.
+fn stem(program: &str) -> String {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).into()
+}
+
+impl Starts {
+    pub fn of(entry: &Map<String, Value>) -> Self {
+        let words = |value: Option<&Value>| -> Vec<String> {
+            let words = value.and_then(Value::as_array).into_iter().flatten();
+            words.filter_map(|w| w.as_str().map(String::from)).collect()
+        };
+        let mut line = match entry.get("command") {
+            Some(Value::String(command)) => vec![command.clone()],
+            command => words(command),
+        };
+        line.extend(words(entry.get("args")));
+        line.retain(|word| !word.is_empty());
+        if line.len() > 2 && stem(&line[0]) == "cmd" && line[1].eq_ignore_ascii_case("/c") {
+            line.drain(..2);
+        }
+        let runs_module = line.windows(2).any(|pair| {
+            let module = pair[1].strip_prefix("cymatix_context");
+            pair[0] == "-m" && module.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        });
+        let program = line
+            .first()
+            .map(|program| stem(program))
+            .unwrap_or_default();
+        let is_script = program.strip_prefix("cymatix").is_some_and(|rest| {
+            let mut parts = rest.split('-');
+            let is_word =
+                |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase());
+            parts.next() == Some("") && parts.all(is_word)
+        });
+        match program.as_str() {
+            "cymatix-engine" => Self::Desktop,
+            "cymatix-rs" => Self::Rust,
+            _ if runs_module || is_script => Self::Python,
+            _ if leads_here(entry) => Self::Address,
+            _ => Self::Other,
+        }
+    }
+}
+
+fn leads_here(entry: &Map<String, Value>) -> bool {
+    let urls = ["url", "httpUrl", "serverUrl"].into_iter();
+    let mut urls = urls.filter_map(|name| entry.get(name)?.as_str());
+    urls.any(|url| {
+        let place = url.split_once("://").map_or("", |(_, rest)| rest);
+        let place = place.split(['/', '?', '#']).next().unwrap_or_default();
+        let place = place.rsplit('@').next().unwrap_or_default().to_lowercase();
+        let host = match place.strip_prefix('[') {
+            Some(rest) => rest.split(']').next().unwrap_or_default(),
+            None => place.split(':').next().unwrap_or_default(),
+        };
+        ["127.0.0.1", "localhost", "::1"].contains(&host)
+    })
+}
+
+// -- Finding and removing ------------------------------------------------------
+
+pub struct Entry {
+    pub host: &'static str,
+    pub path: PathBuf,
+    pub name: String,
+    pub starts: Starts,
+}
+
+/// `cymatix-context`, or that and the name of a lane.
+fn is_our_name(name: &str) -> bool {
+    name.strip_prefix(NAME).is_some_and(|rest| {
+        let lane = rest.strip_prefix('-').filter(|lane| !lane.is_empty());
+        let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"_-".contains(&b);
+        rest.is_empty() || lane.is_some_and(|lane| lane.bytes().all(is_plain))
+    })
+}
+
+/// Every entry named like ours in these files, and what could not be read.
+pub fn scan(targets: &[Target]) -> (Vec<Entry>, Vec<String>) {
+    let (mut entries, mut problems) = (Vec::new(), Vec::new());
+    let mut seen = HashSet::new();
+    for target in targets {
+        let key = absolute(&target.path);
+        let key = if cfg!(windows) {
+            key.to_lowercase()
+        } else {
+            key
+        };
+        if !seen.insert(key) {
+            continue;
+        }
+        let host = &hosts::all()[target.host];
+        let data = match load(&target.path, host.format) {
+            Ok(data) => data,
+            Err(problem) => {
+                problems.push(problem);
+                continue;
+            }
+        };
+        let servers = servers(&data, host, &target.path).ok().flatten();
+        for (name, entry) in servers.into_iter().flatten() {
+            if is_our_name(name) {
+                let starts = entry.as_object().map_or(Starts::Other, Starts::of);
+                entries.push(Entry {
+                    host: target.host,
+                    path: target.path.clone(),
+                    name: name.clone(),
+                    starts,
+                });
+            }
+        }
+    }
+    (entries, problems)
+}
+
+/// Takes one entry out of its file, which is read again.
+pub fn remove(entry: &Entry) -> Result<(String, Option<PathBuf>), String> {
+    let host = &hosts::all()[entry.host];
+    let (name, shown) = (&entry.name, entry.path.display());
+    let mut data = load(&entry.path, host.format)?;
+    let is_there = servers(&data, host, &entry.path)
+        .ok()
+        .flatten()
+        .is_some_and(|servers| servers.contains_key(name));
+    if !is_there {
+        return Ok((format!("{name} is already gone from {shown}"), None));
+    }
+    let mut keys: Vec<&str> = host.container.iter().map(String::as_str).collect();
+    keys.push(name);
+    let failed = |e: io::Error| format!("could not write {shown}: {e}");
+    let raw = fs::read_to_string(&entry.path).map_err(failed)?;
+    let content = match host.format {
+        Format::Toml => toml::cut(&raw, &keys).map_err(|e| {
+            let key = keys.join(".");
+            format!("could not edit {shown} safely ({e}); delete {key} from it yourself")
+        })?,
+        Format::Json => {
+            let mut fields = &mut data;
+            for key in &host.container {
+                let Some(Value::Object(inner)) = fields.get_mut(key) else {
+                    unreachable!("the entry was just found there");
+                };
+                fields = inner;
+            }
+            fields.shift_remove(name);
+            let style = Style {
+                is_ascii: false,
+                ..SETTINGS
+            };
+            let text = style.text(&data.into()) + "\n";
+            match raw.contains("\r\n") {
+                true => text.replace('\n', "\r\n"),
+                false => text,
+            }
+        }
+    };
+    let backup = write_file(&entry.path, &content).map_err(failed)?;
+    Ok((format!("removed {name} from {shown}"), backup))
+}
+
+// -- The record of what was written --------------------------------------------
+
+/// A whole path, without following links.
+fn absolute(path: &Path) -> String {
+    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    whole.to_string_lossy().into_owned()
+}
+
+pub enum Wrote<'a> {
+    Config(&'a Path),
+    /// Its text tells later whether somebody has changed it.
+    Skill(&'a Path, &'a str),
+    Plugin(&'a Path),
+}
+
+/// Notes what was written, so that an uninstall finds it.
+pub fn record(roots: &Roots, host: &str, wrote: &Wrote<'_>) -> io::Result<()> {
+    let row = match wrote {
+        Wrote::Config(path) => json!({"host": host, "path": absolute(path)}),
+        Wrote::Skill(path, text) => {
+            let digest = format!("{:x}", Sha256::digest(text.replace("\r\n", "\n")));
+            json!({"kind": "skill", "host": host, "path": absolute(path), "sha256": digest})
+        }
+        Wrote::Plugin(path) => json!({"kind": "plugin", "host": host, "path": absolute(path)}),
+    };
+    let to = roots.state.join(RECORD);
+    let mut rows = match fs::read_to_string(&to) {
+        Ok(text) => serde_json::from_str::<Vec<Value>>(&text).unwrap_or_else(|e| {
+            log::warn!("{} is damaged and is begun again: {e}", to.display());
+            Vec::new()
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    rows.retain(|row| row["host"].is_string() && row["path"].is_string());
+    if rows.contains(&row) {
+        return Ok(());
+    }
+    rows.push(row);
+    fs::create_dir_all(&roots.state)?;
+    let half = roots.state.join(format!("{RECORD}.tmp"));
+    fs::write(&half, native(&(SETTINGS.text(&rows.into()) + "\n")))?;
+    fs::rename(&half, &to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn starts(entry: Value) -> Starts {
+        Starts::of(entry.as_object().unwrap())
+    }
+
+    #[test]
+    fn it_is_known_what_an_entry_starts() {
+        let module = json!(["-m", "cymatix_context.mcp_server"]);
+        let python = [
+            json!({"command": "python", "args": module}),
+            json!({"command": "cmd", "args": ["/c", "C:\\x\\Python.exe", "-m", "cymatix_context"]}),
+            json!({"command": ["/v/bin/cymatix-mcp"]}),
+            json!({"command": "C:/v/Scripts/Cymatix.EXE"}),
+        ];
+        for entry in python {
+            assert_eq!(starts(entry.clone()), Starts::Python, "{entry}");
+        }
+        assert_eq!(
+            starts(json!({"command": "C:/x/cymatix-rs.exe"})),
+            Starts::Rust
+        );
+        assert_eq!(
+            starts(json!({"command": "cymatix-engine"})),
+            Starts::Desktop
+        );
+        let url = json!({"serverUrl": "http://me@[::1]:11441/mcp"});
+        assert_eq!(starts(url), Starts::Address);
+        for other in [
+            json!({}),
+            json!({"command": "docker"}),
+            json!({"command": "cymatixer"}),
+            json!({"command": "python", "args": ["-m", "cymatix_contextual"]}),
+            json!({"url": "http://localhost.example.org/"}),
+        ] {
+            assert_eq!(starts(other.clone()), Starts::Other, "{other}");
+        }
+    }
+
+    #[test]
+    fn long_numbers_are_noticed_outside_of_texts() {
+        let long = "123456789012345678901";
+        assert_eq!(too_long_number(&format!("{{\"a\": {long}}}")), Some(long));
+        for fine in [
+            format!("{{\"{long}\": \"\\\"{long}\", \"b\": 18446744073709551615}}"),
+            "[-9223372036854775808, 1234567890123456789012.5, 1e300]".into(),
+        ] {
+            assert_eq!(too_long_number(&fine), None, "{fine}");
+        }
+    }
+}

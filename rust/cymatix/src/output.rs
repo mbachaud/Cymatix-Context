@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 /// What a command was asked for makes no sense.
 pub const BAD_ARGUMENTS: u8 = 2;
 
-/// `json.dumps`, which writes only ASCII.
+/// `json.dumps`
 #[derive(Clone, Copy)]
 pub struct Style {
     pub sorts: bool,
@@ -19,6 +19,8 @@ pub struct Style {
     pub indents: bool,
     /// No spaces at all.
     pub is_tight: bool,
+    /// Other letters are written as `\u00fc`.
+    pub is_ascii: bool,
 }
 
 /// As other programs read it: sorted and indented.
@@ -26,6 +28,7 @@ const REPORT: Style = Style {
     sorts: true,
     indents: true,
     is_tight: false,
+    is_ascii: true,
 };
 
 impl Style {
@@ -43,7 +46,7 @@ impl Style {
                 Some(x) if n.is_f64() => out.push_str(&repr_f64(x)),
                 _ => out.push_str(&n.to_string()),
             },
-            Value::String(text) => quote(text, out),
+            Value::String(text) => quote(text, self.is_ascii, out),
             Value::Array(items) if items.is_empty() => out.push_str("[]"),
             Value::Object(fields) if fields.is_empty() => out.push_str("{}"),
             Value::Array(items) => {
@@ -63,7 +66,7 @@ impl Style {
                 out.push('{');
                 for (at, (name, value)) in fields.into_iter().enumerate() {
                     self.next(at, depth + 1, out);
-                    quote(name, out);
+                    quote(name, self.is_ascii, out);
                     out.push_str(if self.is_tight { ":" } else { ": " });
                     self.write(value, depth + 1, out);
                 }
@@ -92,7 +95,7 @@ impl Style {
     }
 }
 
-fn quote(text: &str, out: &mut String) {
+fn quote(text: &str, is_ascii: bool, out: &mut String) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -104,6 +107,7 @@ fn quote(text: &str, out: &mut String) {
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             ' '..='~' => out.push(c),
+            c if !is_ascii && c > '~' => out.push(c),
             c => {
                 for unit in c.encode_utf16(&mut [0; 2]) {
                     let _ = write!(out, "\\u{unit:04x}");
@@ -152,6 +156,7 @@ mod tests {
             sorts: false,
             indents: false,
             is_tight: false,
+            is_ascii: true,
         };
         let value = json!({"b": [1, 2], "a": true});
         assert_eq!(line.text(&value), r#"{"b": [1, 2], "a": true}"#);

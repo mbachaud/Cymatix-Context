@@ -14,7 +14,7 @@ use reqwest::blocking::{Client, RequestBuilder};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::{client, load_config, Env};
+use super::{client, load_config, local_time, Env};
 use crate::ingest::plain;
 use crate::output::{Style, BAD_ARGUMENTS};
 
@@ -148,7 +148,7 @@ fn compare(options: &Options, env: Env<'_>) -> Result<(), Refusal> {
     let to = match options.out.as_deref() {
         Some(out) => plain(out),
         None => {
-            let at = local_time().map_err(|e| failed(e.to_string()))?;
+            let at = local_time().map_err(failed)?;
             format!("compare-{one}-vs-{two}-{at}.json").into()
         }
     };
@@ -172,6 +172,7 @@ fn write(to: &Path, receipt: &Value) -> std::io::Result<()> {
         sorts: false,
         indents: true,
         is_tight: false,
+        is_ascii: true,
     };
     std::fs::write(to, style.text(receipt))
 }
@@ -181,12 +182,6 @@ fn resolved(path: &Path) -> String {
     let whole = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let whole = whole.to_string_lossy();
     whole.strip_prefix(r"\\?\").unwrap_or(&whole).to_string()
-}
-
-/// `20261224-231500`. SQLite knows the time zone of this computer.
-fn local_time() -> rusqlite::Result<String> {
-    let sql = "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime')";
-    rusqlite::Connection::open_in_memory()?.query_row(sql, [], |row| row.get(0))
 }
 
 // -- Questions -----------------------------------------------------------------

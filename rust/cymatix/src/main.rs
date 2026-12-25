@@ -1,8 +1,10 @@
 //! The `cymatix-rs` command.
 
+mod chats;
 mod commands;
 mod ingest;
 mod output;
+mod roots;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,6 +12,8 @@ use std::process::ExitCode;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use commands::{compare, config, diag, document, packet, query, status, trace};
 use cymatix_server::{mcp, Options, Server, ServerError};
+
+use commands::mcp as chats_mcp;
 
 /// The Rust version of Cymatix (in development; use the Python `cymatix`).
 #[derive(Parser)]
@@ -86,6 +90,16 @@ enum Command {
 enum McpCommand {
     /// Speak the Model Context Protocol over stdin and stdout, or over HTTP.
     Serve(McpServe),
+    /// List the lanes and the address of each.
+    Lanes,
+    /// Connect a chat program.
+    Install(chats_mcp::Install),
+    /// Give a chat program the text that tells how to use Cymatix.
+    InstallSkill(chats_mcp::InstallSkill),
+    /// Connect a chat program with a plugin of its own kind.
+    InstallPlugin(chats_mcp::InstallPlugin),
+    /// Disconnect chat programs.
+    Remove(chats_mcp::Remove),
 }
 
 /// Whatever such a command was given.
@@ -98,8 +112,11 @@ struct Gone {
 #[derive(Args)]
 struct McpServe {
     /// The Cymatix server [default: CYMATIX_MCP_URL, else http://127.0.0.1:11437]
-    #[arg(long)]
+    #[arg(long, conflicts_with = "lane")]
     url: Option<String>,
+    /// The lane whose server to use; see `mcp lanes`
+    #[arg(long)]
+    lane: Option<String>,
     /// Listen on HTTP instead of stdin
     #[arg(long)]
     http: bool,
@@ -126,7 +143,13 @@ fn main() -> ExitCode {
     let Some(command) = Cli::parse().command else {
         return ask_for_more(&mut Cli::command());
     };
-    if !matches!(command, Command::Mcp { .. }) {
+    let is_serving_tools = matches!(
+        command,
+        Command::Mcp {
+            command: McpCommand::Serve(_)
+        }
+    );
+    if !is_serving_tools {
         log_from("warn");
     }
     let done = match command {
@@ -170,9 +193,25 @@ fn main() -> ExitCode {
         Command::Bench(_) => {
             return gone("bench", "the page it opened is not part of this version")
         }
-        Command::Mcp {
-            command: McpCommand::Serve(options),
-        } => serve_mcp(options),
+        Command::Mcp { command } => match command {
+            McpCommand::Serve(mut options) => {
+                if let Some(lane) = &options.lane {
+                    match chats_mcp::lane_url(lane, &env) {
+                        Ok((_, url)) => options.url = Some(url),
+                        Err((problem, code)) => {
+                            eprintln!("{problem}");
+                            return code.into();
+                        }
+                    }
+                }
+                serve_mcp(options)
+            }
+            McpCommand::Lanes => return chats_mcp::show_lanes(&env),
+            McpCommand::Install(options) => return chats_mcp::install(&options, &env),
+            McpCommand::InstallSkill(options) => return chats_mcp::install_skill(&options, &env),
+            McpCommand::InstallPlugin(options) => return chats_mcp::install_plugin(&options, &env),
+            McpCommand::Remove(options) => return chats_mcp::remove(&options, &env),
+        },
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

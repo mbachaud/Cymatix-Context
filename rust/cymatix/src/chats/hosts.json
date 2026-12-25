@@ -1,0 +1,366 @@
+{
+  "hosts": {
+    "claude-code": {
+      "config": {
+        "workspace": ".mcp.json",
+        "user": ".claude.json"
+      },
+      "default_scope": "workspace",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "claude-code",
+      "skill": {
+        "workspace": ".claude/skills/cymatix-context/SKILL.md",
+        "user": ".claude/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "cursor": {
+      "config": {
+        "workspace": ".cursor/mcp.json",
+        "user": ".cursor/mcp.json"
+      },
+      "default_scope": "workspace",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "cursor",
+      "skill": {
+        "workspace": ".cursor/skills/cymatix-context/SKILL.md",
+        "user": ".cursor/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "gemini-cli": {
+      "config": {
+        "workspace": ".gemini/settings.json",
+        "user": ".gemini/settings.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "gemini",
+      "skill": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".gemini/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "claude-desktop": {
+      "config": {},
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "claude-desktop",
+      "skill": {
+        "user": ".claude/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "antigravity": {
+      "config": {
+        "workspace": ".agents/mcp_config.json",
+        "user": ".gemini/config/mcp_config.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "gemini",
+      "skill": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".gemini/config/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {
+        "workspace": ".agents/plugins/cymatix-context",
+        "user": ".gemini/config/plugins/cymatix-context"
+      },
+      "plugin_default_scope": "user"
+    },
+    "codex": {
+      "config": {
+        "workspace": ".codex/config.toml",
+        "user": ".codex/config.toml"
+      },
+      "default_scope": "user",
+      "format": "toml",
+      "container": [
+        "mcp_servers"
+      ],
+      "type": null,
+      "agent_kind": "codex",
+      "skill": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "vscode": {
+      "config": {
+        "workspace": ".vscode/mcp.json"
+      },
+      "default_scope": "workspace",
+      "format": "json",
+      "container": [
+        "servers"
+      ],
+      "type": "stdio",
+      "agent_kind": "vscode",
+      "skill": {},
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "windsurf": {
+      "config": {
+        "user": ".codeium/windsurf/mcp_config.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "windsurf",
+      "skill": {},
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "qwen-code": {
+      "config": {
+        "workspace": ".qwen/settings.json",
+        "user": ".qwen/settings.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "qwen-code",
+      "skill": {},
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "kimi-code": {
+      "config": {
+        "user": ".kimi/mcp.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "kimi-code",
+      "skill": {},
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "t3-code": {
+      "config": {
+        "user": ".t3/userdata/settings.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "t3-code",
+      "skill": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "grok-build": {
+      "config": {
+        "workspace": ".grok/config.toml",
+        "user": ".grok/config.toml"
+      },
+      "default_scope": "user",
+      "format": "toml",
+      "container": [
+        "mcp_servers"
+      ],
+      "type": null,
+      "agent_kind": "grok",
+      "skill": {
+        "workspace": ".grok/skills/cymatix-context/SKILL.md",
+        "user": ".grok/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "pi": {
+      "config": {
+        "workspace": ".pi/mcp.json",
+        "user": ".pi/agent/mcp.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "pi",
+      "skill": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "opencode": {
+      "config": {
+        "workspace": "opencode.json",
+        "user": ".config/opencode/opencode.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcp",
+        "servers"
+      ],
+      "type": null,
+      "agent_kind": "opencode",
+      "skill": {
+        "workspace": ".agents/skills/cymatix-context/SKILL.md",
+        "user": ".agents/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "roo-code": {
+      "config": {
+        "workspace": ".roo/mcp.json"
+      },
+      "default_scope": "workspace",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "roo-code",
+      "skill": {
+        "workspace": ".roo/skills/cymatix-context/SKILL.md",
+        "user": ".roo/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    },
+    "cline": {
+      "config": {
+        "user": ".cline/data/settings/cline_mcp_settings.json"
+      },
+      "default_scope": "user",
+      "format": "json",
+      "container": [
+        "mcpServers"
+      ],
+      "type": null,
+      "agent_kind": "cline",
+      "skill": {
+        "workspace": ".cline/skills/cymatix-context/SKILL.md",
+        "user": ".cline/skills/cymatix-context/SKILL.md"
+      },
+      "plugin": {},
+      "plugin_default_scope": "user"
+    }
+  },
+  "status": [
+    {
+      "host": "claude-code",
+      "is_fallback": false,
+      "configs": [
+        [
+          "workspace",
+          ".mcp.json"
+        ],
+        [
+          "user",
+          ".claude.json"
+        ]
+      ]
+    },
+    {
+      "host": "claude-desktop",
+      "is_fallback": true,
+      "configs": []
+    },
+    {
+      "host": "codex",
+      "is_fallback": false,
+      "configs": [
+        [
+          "workspace",
+          ".codex/config.toml"
+        ],
+        [
+          "user",
+          ".codex/config.toml"
+        ]
+      ]
+    },
+    {
+      "host": "gemini-cli",
+      "is_fallback": false,
+      "configs": [
+        [
+          "workspace",
+          ".gemini/settings.json"
+        ],
+        [
+          "user",
+          ".gemini/settings.json"
+        ]
+      ]
+    },
+    {
+      "host": "antigravity",
+      "is_fallback": false,
+      "configs": [
+        [
+          "workspace",
+          ".agents/mcp_config.json"
+        ],
+        [
+          "workspace",
+          ".agents/plugins/cymatix-context/mcp_config.json"
+        ],
+        [
+          "user",
+          ".gemini/config/mcp_config.json"
+        ],
+        [
+          "user",
+          ".gemini/config/plugins/cymatix-context/mcp_config.json"
+        ]
+      ]
+    }
+  ],
+  "claude_desktop": {
+    "win32": "AppData/Roaming/Claude/claude_desktop_config.json",
+    "darwin": "Library/Application Support/Claude/claude_desktop_config.json",
+    "linux": ".config/Claude/claude_desktop_config.json"
+  }
+}

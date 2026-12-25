@@ -508,7 +508,9 @@ def _load_existing(path: Path, fmt: str) -> Tuple[Optional[Dict[str, Any]], Opti
 
 def _write_atomic(path: Path, content: str, newline: Optional[str] = None) -> Optional[Path]:
     """Back up *path* (if present), then replace it atomically. Returns the
-    backup path. ``newline=""`` writes *content*'s own line endings."""
+    backup path. ``newline=""`` writes *content*'s own line endings. A linked
+    file stays linked, and a file keeps who may read it."""
+    path = Path(os.path.realpath(path))
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = None
     if path.exists():
@@ -519,6 +521,8 @@ def _write_atomic(path: Path, content: str, newline: Optional[str] = None) -> Op
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
             fh.write(content)
+        if backup is not None:
+            shutil.copymode(path, tmp)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
