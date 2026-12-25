@@ -61,6 +61,14 @@ static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| {
 static KEY_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("-----END [A-Z ]*PRIVATE KEY-----").expect("the pattern is fixed"));
 
+/// The rest of a private key that began in another document: its lines, with
+/// the gaps an answer leaves, up to its end.
+static KEY_REST: LazyLock<Regex> = LazyLock::new(|| {
+    let line = r"[A-Za-z0-9+/=]{40,}\s+|\[?\.\.\.\]?\s+|^[ \t]*[A-Za-z0-9+/=]+[ \t]*\r?\n\s*";
+    let look = format!("(?m)(?:{line})*{}", KEY_END.as_str());
+    Regex::new(&look).expect("the pattern is fixed")
+});
+
 /// The end of a log without the rest of a private key that began before it.
 pub fn without_cut_key(text: &str) -> String {
     match KEY_END.find(text) {
@@ -237,7 +245,8 @@ fn cleaned(value: &Value, known: Option<&Regex>) -> Value {
 }
 
 fn clean_text(text: &str, known: Option<&Regex>) -> String {
-    let mut text = KEYS.replace_all(text, NoExpand(REMOVED)).into_owned();
+    let text = KEYS.replace_all(text, NoExpand(REMOVED));
+    let mut text = KEY_REST.replace_all(&text, NoExpand(REMOVED)).into_owned();
     if let Some(known) = known {
         text = known.replace_all(&text, NoExpand(REMOVED)).into_owned();
     }
@@ -417,6 +426,31 @@ mod tests {
         let hidden = json!({"a": "http://<redacted>@host/", "b": "<redacted>"});
         let shown = Scrubber::new(None, &|_| None).clean(&hidden);
         assert_eq!(shown["b"], "<redacted>");
+    }
+
+    #[test]
+    fn the_rest_of_a_key_that_began_in_another_document_is_taken_out() {
+        let line = "bWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXkabcd";
+        let end = "-----END RSA PRIVATE KEY-----";
+        for text in [
+            format!("ZXk=\n{line}\n{line}\nbGFzdA==\n{end}\nThe end stays."),
+            format!("A line before stays.\r\n  {line}\r\n\r\n  ...\r\n  {line}\r\n  {end}\r\nThe end stays."),
+            format!("A line before stays.\n{line} {line} {end} The end stays."),
+        ] {
+            let shown = clean(json!([text]));
+            for secret in ["bWlk", "bGFzdA", "ZXk="] {
+                assert!(!shown.contains(secret), "{shown}");
+            }
+            assert!(shown.contains("The end stays."), "{shown}");
+            assert_eq!(shown.contains("A line before stays."), text.contains("before"), "{shown}");
+        }
+        // Whole keys take nothing else with them.
+        let whole =
+            format!("one\n-----BEGIN PRIVATE KEY-----\n{line}\n-----END PRIVATE KEY-----\ntwo");
+        assert_eq!(
+            clean(json!(whole)),
+            json!("one\n[removed]\ntwo").to_string()
+        );
     }
 
     #[test]
