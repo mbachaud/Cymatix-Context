@@ -16,7 +16,7 @@ param(
 # Everything is in a function, so that half a download does nothing.
 function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
     $ErrorActionPreference = "Stop"
-    # Else each download draws a slow progress bar.
+    # Else unpacking draws a slow progress bar.
     $ProgressPreference = "SilentlyContinue"
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -28,6 +28,34 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
     $base = $env:CYMATIX_RELEASES_URL
     if (-not $base) { $base = "https://github.com/mbachaud/Cymatix-Context/releases" }
     if ($base -notmatch '^(https://|http://(127\.0\.0\.1|localhost):)') { throw "$base is not a safe address" }
+    # Windows PowerShell itself follows to addresses that are not encrypted.
+    $get = {
+        param([string]$Url, [string]$File)
+        for ($n = 0; $n -lt 6; $n++) {
+            $request = [Net.HttpWebRequest]::Create($Url)
+            $request.AllowAutoRedirect = $false
+            $request.UserAgent = "cymatix-install"
+            $request.Timeout = 60000
+            $request.ReadWriteTimeout = 60000
+            $answer = $request.GetResponse()
+            try {
+                if ([int]$answer.StatusCode -ge 300) {
+                    $Url = (New-Object Uri($request.RequestUri, $answer.Headers["Location"])).AbsoluteUri
+                    if ($Url -notmatch '^https://') { throw "the release leads to an address that is not safe" }
+                    continue
+                }
+                $out = [IO.File]::Create($File)
+                try { $answer.GetResponseStream().CopyTo($out) } finally { $out.Close() }
+                if ($answer.ContentLength -ge 0 -and (Get-Item -LiteralPath $File).Length -ne $answer.ContentLength) {
+                    throw "the connection broke off"
+                }
+                return
+            } finally {
+                $answer.Close()
+            }
+        }
+        throw "the release leads from one address to the next"
+    }
     $from = if ($Version) { "$base/download/v$Version" } else { "$base/latest/download" }
 
     if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA "Programs\Cymatix" }
@@ -38,13 +66,13 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
     $null = New-Item -ItemType Directory -Path $work
     try {
         $list = Join-Path $work "manifest.json"
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -Uri "$from/manifest.json" -OutFile $list
+        & $get "$from/manifest.json" $list
         $one = (Get-Content -LiteralPath $list -Raw | ConvertFrom-Json).archives.$system
         if (-not $one -or $one.file -notmatch '^[0-9A-Za-z.+-]+\.zip$') { throw "this release has no program for $system" }
 
         Write-Output "Downloading $($one.file)"
         $archive = Join-Path $work $one.file
-        Invoke-WebRequest -UseBasicParsing -TimeoutSec 1200 -Uri "$from/$($one.file)" -OutFile $archive
+        & $get "$from/$($one.file)" $archive
         $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         if ($hash -ne $one.sha256) { throw "$($one.file) has another hash than the release says" }
         Expand-Archive -LiteralPath $archive -DestinationPath $work

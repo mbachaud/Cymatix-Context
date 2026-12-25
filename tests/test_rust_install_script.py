@@ -32,6 +32,15 @@ NAME = "cymatix-rs" + (".exe" if WINDOWS else "")
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        # As if a release led to an address that is not encrypted.
+        if self.path.startswith("/latest/download/") and (Path(self.directory) / "leads-away").exists():
+            self.send_response(302)
+            self.send_header("Location", self.path.replace("/latest/download/", "/download/v0.0.1/"))
+            self.end_headers()
+        else:
+            super().do_GET()
+
     def log_message(self, *args):
         pass
 
@@ -93,6 +102,11 @@ def test_what_is_wrong_installs_nothing(world):
         code, said = install()
         assert code != 0 and word in said, said
         assert there(target) == []
+    listed.write_text(good, encoding="utf-8")
+    (folder.parents[1] / "leads-away").touch()
+    assert install()[0] != 0
+    (folder.parents[1] / "leads-away").unlink()
+    assert there(target) == []
     assert install(CYMATIX_RELEASES_URL="http://example.com")[0] != 0
     assert install("-Version" if WINDOWS else "--version", "../x")[0] != 0
     assert install("-Version" if WINDOWS else "--version", "9.9.9")[0] != 0

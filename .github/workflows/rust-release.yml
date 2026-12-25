@@ -97,11 +97,8 @@ jobs:
         with:
           path: out
           merge-multiple: true
-      - name: List them, and sign the list if there is a key
-        env:
-          CYMATIX_RELEASE_SIGNING_KEY: ${{ github.event_name == 'workflow_dispatch' && secrets.CYMATIX_RELEASE_SIGNING_KEY || '' }}
+      - name: List them
         run: |
-          python3 -m pip install --quiet cryptography
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
           python3 scripts/rust_release.py manifest out --version "$version"
           cat out/manifest.json
@@ -109,4 +106,35 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cymatix-rs-manifest
+          path: out/manifest.json
+
+  # Apart from all that builds, and only from where releases are made. The key
+  # belongs into the environment `release`, which only lets these branches and
+  # tags in and asks a person first; not into the secrets of the repository.
+  sign:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))
+    needs: manifest
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      # A package of the system, and before the key is there.
+      - name: What signing needs
+        run: sudo apt-get install -y python3-cryptography
+      - name: Sign the list
+        env:
+          CYMATIX_RELEASE_SIGNING_KEY: ${{ secrets.CYMATIX_RELEASE_SIGNING_KEY }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          /usr/bin/python3 scripts/rust_release.py manifest out --version "$version"
+          test -s out/manifest.sig
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cymatix-rs-signed-manifest
           path: out/manifest.*

@@ -6,6 +6,7 @@
 //! one, the old one comes back. Chats keep what they run until they end.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -143,12 +144,20 @@ enum Role {
 
 /// The processes of this program, besides the one that asks.
 pub fn running(program: &Path) -> Vec<Running> {
+    look(program).0
+}
+
+/// The same, and the numbers of those of other accounts. What they were
+/// started with is not to be trusted, above all not by an administrator, so
+/// nothing of that is started again.
+fn look(program: &Path) -> (Vec<Running>, Vec<u32>) {
     let mut system = System::new();
     let what = ProcessRefreshKind::nothing()
         .with_exe(UpdateKind::Always)
         .with_cmd(UpdateKind::Always)
         .with_cwd(UpdateKind::Always)
-        .with_environ(UpdateKind::Always);
+        .with_environ(UpdateKind::Always)
+        .with_user(UpdateKind::Always);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     let program = real(program);
@@ -163,7 +172,12 @@ pub fn running(program: &Path) -> Vec<Running> {
             .map(|one| one.to_string_lossy().into_owned())
             .collect()
     };
-    ours.map(|(pid, one)| Running {
+    let me = system.process(sysinfo::Pid::from_u32(std::process::id()));
+    let me = me.and_then(|me| me.user_id());
+    let (own, foreign): (Vec<_>, Vec<_>) =
+        ours.partition(|(_, one)| me.is_some() && one.user_id() == me);
+    let foreign = foreign.iter().map(|(pid, _)| pid.as_u32()).collect();
+    let own = own.into_iter().map(|(pid, one)| Running {
         pid: pid.as_u32(),
         args: texts(one.cmd()).into_iter().skip(1).collect(),
         env: texts(one.environ())
@@ -173,8 +187,8 @@ pub fn running(program: &Path) -> Vec<Running> {
             .map(|(name, value)| (name.into(), value.into()))
             .collect(),
         folder: one.cwd().map(PathBuf::from),
-    })
-    .collect()
+    });
+    (own.collect(), foreign)
 }
 
 impl Running {
@@ -362,10 +376,17 @@ fn check(new: &Path, version: &str) -> Result<(), String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let cannot = |why: String| format!("the new program can not be started here: {why}");
-    let mut child = detached(&mut command)
-        .spawn()
-        .map_err(|e| cannot(e.to_string()))?;
     let until = Instant::now() + Duration::from_secs(30);
+    let mut child = loop {
+        match detached(&mut command).spawn() {
+            // A process that was started while the file was written holds it
+            // open for a moment, and Linux does not start such a program.
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            started => break started.map_err(|e| cannot(e.to_string()))?,
+        }
+    };
     while matches!(child.try_wait(), Ok(None)) {
         if Instant::now() > until {
             let _ = child.kill();
@@ -411,7 +432,7 @@ pub fn update(wanted: &Wanted, setup: &Setup<'_>) -> Result<Done, String> {
         return Ok(Done::Available(version));
     }
 
-    let all = running(program);
+    let (all, foreign) = look(program);
     let of = |role: Role| -> Vec<&Running> {
         let some = all.iter().filter(|one| one.role() == role);
         some.collect()
@@ -426,6 +447,11 @@ pub fn update(wanted: &Wanted, setup: &Setup<'_>) -> Result<Done, String> {
             "Goes on with {current} until it ends: {what} (process {}). Start your chat program \
              again to change that.",
             one.pid
+        ));
+    }
+    if !foreign.is_empty() {
+        say(&format!(
+            "Other accounts run it, too, and have to start it again themselves: processes {foreign:?}"
         ));
     }
     if wanted.is_dry {

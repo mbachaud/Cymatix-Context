@@ -16,13 +16,10 @@ get() { # URL FILE
     https://* | http://127.0.0.1:* | http://localhost:*) ;;
     *) fail "$1 is not a safe address" ;;
   esac
-  if command -v curl >/dev/null 2>&1; then
-    curl --fail --silent --show-error --location --connect-timeout 15 --max-time 1200 -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -T 60 -O "$2" "$1"
-  else
-    fail "curl or wget is needed"
-  fi || fail "$1 could not be downloaded"
+  # Other tools can be led to an address that is not encrypted.
+  command -v curl >/dev/null 2>&1 || fail "curl is needed"
+  curl --fail --silent --show-error --location --proto-redir '=https' --connect-timeout 15 --max-time 1200 \
+    -o "$2" "$1" || fail "$1 could not be downloaded"
 }
 
 hash_of() {
