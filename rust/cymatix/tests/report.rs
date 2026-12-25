@@ -306,6 +306,76 @@ fn a_full_report_explains_the_answer_and_holds_no_secret() {
 }
 
 #[test]
+fn a_key_of_many_lines_in_a_log_is_taken_out_whole() {
+    let place = planted("level = \"full\"");
+    let logs = place.home.join(".cymatix").join("launcher");
+    let mut log = String::from("c3RhcnRpc2N1dG9mZg==\n-----END RSA PRIVATE KEY-----\nafter one\n");
+    log += "the key is\n-----BEGIN PRIVATE KEY-----\nbWlkZGxlb2ZrZXk=\nbGFzdGxpbmU=\n";
+    log +=
+        "-----END PRIVATE KEY-----\nafter two\npassword:\n  nextline-4411\nfound nextline-4411\n";
+    std::fs::write(logs.join("cymatix-other.log"), &log).unwrap();
+    // The beginning of this one is further up than the lines that are told.
+    let mut long = String::from("-----BEGIN PRIVATE KEY-----\n");
+    (0..300).for_each(|_| long += "bG9uZ2tleWxpbmU=\n");
+    long += "-----END PRIVATE KEY-----\nafter three\n";
+    (0..250).for_each(|n| long += &format!("line {n}\n"));
+    std::fs::write(logs.join("cymatix-long.log"), &long).unwrap();
+
+    let made = make(&place, &["--full", "--no-network"]);
+    let secrets = [
+        "c3RhcnRpc2N1dG9mZg",
+        "bWlkZGxlb2ZrZXk",
+        "bGFzdGxpbmU",
+        "bG9uZ2tleWxpbmU",
+        "nextline-4411",
+    ];
+    holds_none(&made.text, &secrets);
+    let ends = made.report["full"]["ends_of_the_logs"].as_array().unwrap();
+    let lines = |at: usize| ends[at]["lines"].as_array().unwrap();
+    assert_eq!(ends.len(), 3);
+    assert_eq!((lines(0).len(), &lines(0)[199]), (200, &json!("line 249")));
+    for line in ["after one", "after two"] {
+        assert!(lines(1).contains(&json!(line)), "{:?}", lines(1));
+    }
+}
+
+#[test]
+fn a_server_elsewhere_is_only_asked_when_it_is_named() {
+    let place = Place::new("");
+    let far = "http://elsewhere.invalid:11437";
+    let path = place.dir.join("far.json");
+    let run = |args: &[&str]| {
+        let done = place
+            .command(args)
+            .env("CYMATIX_STATUS_URL", far)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{}", text(&done.stderr));
+        text(&done.stdout)
+    };
+    let report = |more: &[&str]| -> Value {
+        let _ = std::fs::remove_file(&path);
+        let shown = path.display().to_string();
+        run(&[&["report", "--out", &shown], more].concat());
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    };
+    let problem = "it is on another computer, so it is only asked when --url names it";
+    assert_eq!(
+        report(&[])["server"],
+        json!({"asked": false, "problem": problem})
+    );
+    let named = report(&["--url", far]);
+    assert_eq!(named["server"], json!({"asked": true, "answers": false}));
+
+    let status: Value = serde_json::from_str(&run(&["trace", "status", "--json"])).unwrap();
+    assert_eq!(status["server"], json!({"is_on_another_computer": true}));
+    for args in [["trace", "status"], ["trace", "off"]] {
+        let out = run(&args);
+        assert!(out.contains("on another computer"), "{out}");
+    }
+}
+
+#[test]
 fn a_metadata_trace_needs_the_question_for_a_full_report() {
     let place = planted("level = \"metadata\"");
     let server = place.serve(&[]);

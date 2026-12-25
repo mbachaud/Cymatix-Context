@@ -29,6 +29,11 @@
   `cymatix.toml` and keeps the rest of the file. `/admin/reload` of the Rust
   server now applies `[trace]`, and its `/admin/config-dump` says whether it
   records. The trace stays on by default, without questions and texts.
+- `cymatix-rs trace` and `cymatix-rs report` look up the settings file a server
+  names only when it lies on a drive of this computer. A server on another
+  computer is asked only when `--url` names it.
+- `cymatix-rs report --full` also goes by the names of fields when it takes out
+  keys and passwords, and looks at a log as a whole.
 - **`cymatix-rs ingest` adds files to a store without Python,** with the flags,
   report and exit codes of `cymatix ingest`. From the same files both build the
   same store: 292,882 documents from nine folders without a difference. Rust took

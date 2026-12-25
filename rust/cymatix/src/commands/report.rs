@@ -16,7 +16,7 @@ use cymatix_core::trace::{files_newest_first, is_question, newest, utc_stamp, Se
 use cymatix_core::{report as safe, report_full};
 use serde_json::{json, Value};
 
-use super::status::{ask_as, server_url, Target};
+use super::status::{ask_as, server_to_ask, ServerToAsk, Target};
 use super::trace_switch::{dump, token, uses, PATIENCE};
 use super::Env;
 use crate::ingest::plain;
@@ -81,7 +81,7 @@ pub struct Asked {
     pub full: Option<Full>,
     pub config: Option<PathBuf>,
     /// `None` asks no server.
-    pub server: Option<String>,
+    pub server: Option<ServerToAsk>,
     pub logs: Vec<PathBuf>,
 }
 
@@ -137,7 +137,7 @@ fn written(options: &Options, env: Env<'_>) -> Result<(), String> {
         config: options.config.clone(),
         server: match options.no_network {
             true => None,
-            false => Some(options.url.clone().unwrap_or_else(|| server_url(env))),
+            false => Some(server_to_ask(options.url.as_deref(), env)),
         },
         logs: options.logs.clone(),
     };
@@ -247,7 +247,11 @@ pub fn make(asked: &Asked, roots: &Roots, env: Env<'_>) -> Result<Report, String
     }
     let server = match &asked.server {
         None => json!({"asked": false}),
-        Some(url) => about_server(url, config, values.as_ref()),
+        Some(ServerToAsk::Elsewhere) => json!({
+            "asked": false,
+            "problem": "it is on another computer, so it is only asked when --url names it",
+        }),
+        Some(ServerToAsk::At(url)) => about_server(url, config, values.as_ref()),
     };
     let logs = read_logs(roots, &asked.logs);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
@@ -280,6 +284,19 @@ pub fn make(asked: &Asked, roots: &Roots, env: Env<'_>) -> Result<Report, String
         report["full"] = everything(full, asked, &parts, &mut notes, env);
         let scrubber = report_full::Scrubber::new(config, env);
         report = scrubber.clean(&report);
+        // Not before: a key can have many lines.
+        for log in report["full"]["ends_of_the_logs"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            let text = log["text"].as_str().unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            *log = json!({
+                "of": log["of"],
+                "lines": lines[lines.len().saturating_sub(LOG_LINES)..],
+            });
+        }
     }
     const STYLE: Style = Style {
         sorts: false,
@@ -571,8 +588,8 @@ fn everything(
         is_question(folder, question, packet["query_hash"].as_str()?)
     });
     let ends = parts.logs.iter().map(|log| {
-        let lines: Vec<&str> = log.text.as_deref().unwrap_or_default().lines().collect();
-        json!({"of": log.of, "lines": lines[lines.len().saturating_sub(LOG_LINES)..]})
+        let text = log.text.as_deref().unwrap_or_default();
+        json!({"of": log.of, "text": report_full::without_cut_key(text)})
     });
     json!({
         "question": question,

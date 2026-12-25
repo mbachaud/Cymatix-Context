@@ -219,7 +219,8 @@ machine-readable summary.
   server has to be restarted, and the command says so. A `CYMATIX_TRACE_*`
   variable goes before the file; that is said too.
 - Flags: `--config FILE`, `--url URL` of the server, `--no-network`; `status`
-  also takes `--json`.
+  also takes `--json`. A server on another computer is asked only when `--url`
+  names it. That goes for `report` too.
 
 **`cymatix-rs report [PACKET_ID] [--full] [--out FILE]`** (Rust program, not released yet)
 
