@@ -122,13 +122,19 @@ jobs:
       - name: Install, use, update, remove
         if: ${{ matrix.arch == 'x64' && matrix.target != 'mac' }}
         timeout-minutes: 20
-        run: ${{ matrix.target == 'linux' && 'xvfb-run -a ' || '' }}python scripts/smoke_desktop.py
+        run: ${{ matrix.target == 'linux' && 'xvfb-run -a ' || '' }}python scripts/smoke_desktop.py --pictures pictures
 
       # Without a signature macOS installs no updates (#477).
       - name: It starts
         if: ${{ matrix.target == 'mac' && matrix.arch == 'arm64' }}
         timeout-minutes: 10
-        run: python scripts/smoke_desktop.py --only-start desktop/dist/mac-arm64/Cymatix.app
+        run: python scripts/smoke_desktop.py --only-start desktop/dist/mac-arm64/Cymatix.app --pictures pictures
+
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('pictures/*.png') != ''
+        with:
+          name: pictures-${{ matrix.target }}-${{ matrix.arch }}
+          path: pictures
 
       - uses: actions/upload-artifact@v4
         with:
