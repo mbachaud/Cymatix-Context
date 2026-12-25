@@ -418,14 +418,19 @@ async fn answered(
     };
     // Whether the server is there is looked at all the time, by anybody. With
     // a token it is a sign-in, or somebody guessing.
-    let is_probe = is_health(&asked.path) && principal.is_none() && !brings_token;
+    // One that was refused for asking too often tells nothing new.
+    let is_probe = is_health(&asked.path)
+        && principal.is_none()
+        && (!brings_token || answer.status() == StatusCode::TOO_MANY_REQUESTS);
     let recorders = p.plugins.as_ref().filter(|_| is_recorded && !is_probe);
     if let Some(plugins) = recorders {
         let (who, status) = (principal.as_deref(), answer.status());
         let event = event(&asked, who, status, &note, id.as_ref(), address);
-        // Nobody gets an answer that nobody knows of.
-        let waits = !is_health(&asked.path);
-        if !plugins.record(event, waits).await && waits {
+        // Nobody gets an answer that nobody knows of. Health answers anyway,
+        // but not faster than records arrive, while they do.
+        let is_health = is_health(&asked.path);
+        let waits = !is_health || plugins.can_record();
+        if !plugins.record(event, waits).await && !is_health {
             answer = error(StatusCode::SERVICE_UNAVAILABLE, UNRECORDED);
         }
     }

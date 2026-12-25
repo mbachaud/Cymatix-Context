@@ -169,12 +169,13 @@ pub fn erase(tx: &Transaction<'_>, ids: &[String]) -> Result<usize, StoreError> 
         }
     }
     let mut logs = Vec::new();
+    // `?2` is whose the chat was, `?3` whether it is certain that it was one.
     for (table, whose) in [
         // Does not say who asked.
-        ("health_log", "?2 IS ?2"),
+        ("health_log", "?3 AND ?2 IS ?2"),
         (
             "cwola_log",
-            "(?2 IS NULL OR party_id IS NULL OR party_id = ?2)",
+            "(party_id = ?2 OR (?3 AND (?2 IS NULL OR party_id IS NULL)))",
         ),
     ] {
         if has.exists([table])? {
@@ -187,11 +188,15 @@ pub fn erase(tx: &Transaction<'_>, ids: &[String]) -> Result<usize, StoreError> 
     for id in ids {
         // The question of a saved chat was written down there, too.
         // Anybody can store a text that looks like one, but not its codons.
+        // Python gives some chats others.
         let text = tx
-            .prepare_cached("SELECT content FROM genes WHERE gene_id = ? AND codons = ?")?
-            .query_row([id.as_str(), CODONS], |row| row.get::<_, Option<String>>(0))
+            .prepare_cached("SELECT content, codons IS ? FROM genes WHERE gene_id = ?")?
+            .query_row([CODONS, id.as_str()], |row| {
+                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?))
+            })
             .optional()?;
-        let text = text.flatten().unwrap_or_default();
+        let (text, is_saved) = text.unwrap_or_default();
+        let text = text.unwrap_or_default();
         if let Some(question) = question_of(&text) {
             let party: Option<String> = match has_owners {
                 true => tx
@@ -202,7 +207,8 @@ pub fn erase(tx: &Transaction<'_>, ids: &[String]) -> Result<usize, StoreError> 
                 false => None,
             };
             for sql in &logs {
-                tx.prepare_cached(sql)?.execute(params![question, party])?;
+                tx.prepare_cached(sql)?
+                    .execute(params![question, party, is_saved])?;
             }
         }
         // Before the text is gone: the index is told what it had.

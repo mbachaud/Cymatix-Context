@@ -863,10 +863,11 @@ fn erasing_touches_only_the_log_of_ones_own_chats() {
         };
         assert_eq!(acme.erase(&one, false).unwrap().unwrap().deleted, 1);
     };
-    // Looks like a saved chat, but somebody stored it.
+    // Looks like a saved chat. It can be one that Python saved, or a text that
+    // somebody stored, so only the log of their own party counts.
     let forged = "User query: Who asks?\n\nAssistant response: Nobody at all.";
     erase(store(&acme, forged, json!({})).unwrap());
-    assert_eq!((left("health_log"), left("cwola_log")), (1, 2));
+    assert_eq!((left("health_log"), left("cwola_log")), (1, 1));
 
     acme.learn("Who asks?".into(), "Nobody at all.".into(), None);
     let find = "SELECT gene_id FROM genes WHERE content LIKE 'User query: Who asks?%'";

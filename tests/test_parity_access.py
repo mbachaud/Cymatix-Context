@@ -567,7 +567,12 @@ def test_erasing(tmp_path):
 def test_a_required_plugin(tmp_path):
     with alone(tmp_path, ALL, more='required = ["guard"]') as (ask, _):
         assert ask("GET", "/health")[0] == 200
-    shutil.rmtree(data_folder(tmp_path / "home") / "plugins" / "guard")
+    # Windows keeps the program until it has ended, which it does by itself.
+    folder, deadline = data_folder(tmp_path / "home") / "plugins" / "guard", time.monotonic() + 10
+    while folder.exists():
+        assert time.monotonic() < deadline, "the plugin did not end with its server"
+        shutil.rmtree(folder, ignore_errors=True)
+        time.sleep(0.05)
     (tmp_path / "again").mkdir()
     with pytest.raises(Exception, match="required names other"):
         with alone(tmp_path / "again", ALL, more='required = ["other"]'):
@@ -721,3 +726,22 @@ def test_a_trace_shows_no_more_than_a_scope_allows(tmp_path):
         assert ask("POST", "/trace/action", action, headers=as_("far"))[0] == 200
         time.sleep(0.3)
         assert seen("bob")["event"] == whole["event"]
+
+
+def test_guesses_at_health_do_not_crowd_out_the_record(tmp_path):
+    def slow(question):
+        time.sleep(0.5)
+        return {}
+
+    with alone(tmp_path, {**ALL, "audit": slow}, settings="rate_limit_rpm = 3") as (ask, asked):
+        started = time.monotonic()
+        assert ask("GET", "/health", headers=as_("a-guess"))[0] == 200
+        assert time.monotonic() - started > 0.4, "whoever guesses waits for the record"
+        statuses = [ask("GET", "/health", headers=as_("a-guess"))[0] for _ in range(6)]
+        assert statuses == [200, 200, 429, 429, 429, 429]
+        time.sleep(1.2)
+        events = [event for told in asked.told("audit") for event in told["events"] if event["path"] == "/health"]
+        assert [event["status_code"] for event in events] == [200, 200, 200]
+        asked.rules["audit"] = "error"
+        ask("GET", "/stats", headers=as_("root"))
+        assert ask("GET", "/health")[0] == 200
