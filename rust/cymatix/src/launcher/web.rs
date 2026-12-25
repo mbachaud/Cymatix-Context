@@ -30,6 +30,7 @@ use super::plugins::Plugins;
 use super::state::now;
 use super::stores::{change, Stores};
 use super::supervisor::{Failure, Spec, Started, Supervisor};
+use super::support::Support;
 use super::{expanded, pages, panels, OwnEnv};
 use crate::chats::hosts;
 use crate::commands::client;
@@ -49,6 +50,7 @@ pub struct Launcher {
     pub stores: Stores,
     pub plugins: Arc<Plugins>,
     pub plugin_page: PluginPage,
+    pub support: Support,
     pub host_status: Arc<HostStatus>,
     /// Where to ask for the models that are loaded.
     pub ollama: String,
@@ -244,6 +246,24 @@ fn router(launcher: Arc<Launcher>) -> Router {
         .route("/plugins/{name}/{*path}", any(plugin_page))
         .nest("/api/plugin-manager", plugin_manager())
         .route(
+            "/api/support/trace",
+            get(without_body!(|it: &Arc<Launcher>| {
+                let (status, body) = it.support.trace(it.base_url());
+                answer(status, body)
+            }))
+            .post(with_body!(|it: &Arc<Launcher>, asked: &Value| {
+                let (status, body) = it.support.switch(&it.base_url(), asked);
+                answer(status, body)
+            })),
+        )
+        .route(
+            "/api/support/report",
+            post(with_body!(|it: &Arc<Launcher>, asked: &Value| {
+                let (status, body) = it.support.report(it.base_url(), asked);
+                answer(status, body)
+            })),
+        )
+        .route(
             "/static/{*name}",
             get(|Part(name): Part<String>| async move {
                 match pages::file(&name) {
@@ -276,7 +296,8 @@ fn plugin_manager() -> Router<Arc<Launcher>> {
     ) -> axum::routing::MethodRouter<Arc<Launcher>> {
         post(|State(launcher): Shared| {
             on_thread(launcher, move |launcher| {
-                let (status, body) = work(launcher);
+                let refused = launcher.support.refuse_stranger();
+                let (status, body) = refused.unwrap_or_else(|| work(launcher));
                 answer(status, body)
             })
         })
@@ -303,6 +324,9 @@ fn plugin_manager() -> Router<Arc<Launcher>> {
     let act = |State(launcher): Shared, Part((name, action)): Part<(String, String)>| {
         on_thread(launcher, move |launcher| {
             let page = &launcher.plugin_page;
+            if let Some((status, body)) = launcher.support.refuse_stranger() {
+                return answer(status, body);
+            }
             let (status, body) = match action.as_str() {
                 "enable" => page.set_enabled(&name, true),
                 "disable" => page.set_enabled(&name, false),
@@ -465,6 +489,7 @@ async fn guard(State(launcher): Shared, request: Request, next: Next) -> Respons
     let what = match path {
         path if path.starts_with("/api/plugins") => Some("plugin"),
         path if path.starts_with("/api/plugin-manager") => Some("plugin manager"),
+        path if path.starts_with("/api/support") => Some("support"),
         _ => None,
     };
     let is_meant = headers.get("x-cymatix-action").is_some_and(|is| is == "1");
@@ -547,6 +572,7 @@ impl Launcher {
             "embedded": is_embedded,
             "mcp_hosts": hosts::with_config(),
             "lacks_bench": true,
+            "has_support": true,
             "plugin_panels": self.plugins.panels(),
         });
         html(pages::render("dashboard.html", &context))

@@ -539,6 +539,185 @@ fn the_plugins_page_works_without_a_keyring() {
     assert!(page.contains("data-tab=\"plugins\"") && page.contains("id=\"plugins-view\""));
 }
 
+/// Something of the Support tab.
+fn support(it: &Launcher, what: &str, body: &Value) -> (u16, Value) {
+    press(it, &format!("/api/support/{what}"), body)
+}
+
+fn press(it: &Launcher, path: &str, body: &Value) -> (u16, Value) {
+    let request = it.request("POST", path).bearer_auth(TOKEN);
+    let request = request.header("X-Cymatix-Action", "1");
+    let reply = request.body(body.to_string()).send().unwrap();
+    let status = reply.status().as_u16();
+    (
+        status,
+        serde_json::from_slice(&reply.bytes().unwrap()).unwrap(),
+    )
+}
+
+#[test]
+fn a_report_can_be_made_in_the_dashboard() {
+    let it = Launcher::start(&[], &[]);
+    it.until("the server", |state| state["cymatix"]["running"] == true);
+    assert_eq!(it.ask("POST", "/api/support/report", json!({})).0, 403);
+    let (status, made) = support(&it, "report", &json!({"packet_id": " "}));
+    assert_eq!((status, &made["private"]), (200, &json!(false)), "{made}");
+    let name = made["file_name"].as_str().unwrap();
+    assert!(name.starts_with("cymatix-report-2") && name.ends_with(".json"));
+    let text = made["text"].as_str().unwrap();
+    let folder = it.folder.file_name().unwrap().to_str().unwrap();
+    assert!(!text.contains(folder), "it has a path");
+    let report: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(report["report"]["private"], false);
+    assert_eq!(report["server"]["asked"], true, "{}", report["server"]);
+    let files = std::fs::read_dir(&it.folder).unwrap().flatten();
+    let mut names = files.map(|file| file.file_name().into_string().unwrap());
+    assert!(names.all(|name| !name.contains("report")), "it writes none");
+
+    // A question must not be left out in silence.
+    let asked = json!({"question": "Where is the zebra?"});
+    assert_eq!(support(&it, "report", &asked).0, 400);
+    let asked = json!({"question": "Where is the zebra?", "private": true});
+    let (status, made) = support(&it, "report", &asked);
+    assert_eq!((status, &made["private"]), (200, &json!(true)), "{made}");
+    assert!(made["file_name"].as_str().unwrap().contains("PRIVATE"));
+    assert!(made["text"].as_str().unwrap().contains("zebra"));
+    let long = json!({"question": "x".repeat(300_000), "private": true});
+    assert_eq!(support(&it, "report", &long).0, 400);
+}
+
+/// Without a token of its own the launcher does not know who asks. It must not
+/// lend them the rights that the server asks for.
+#[test]
+fn who_cannot_ask_the_server_gets_no_help_from_the_dashboard() {
+    for (sign_in, has_token, is_let) in [
+        ("admin_token = 'x'", false, false),
+        ("require_auth = true", false, false),
+        ("admin_token = 'x'", true, true),
+        ("", false, true),
+        // A plugin that signs people in.
+        ("guard", false, false),
+        ("guard", true, true),
+    ] {
+        let folder = folder();
+        let mut settings = format!("[trace]\nenabled = false\n[server]\n{sign_in}\n");
+        if sign_in == "guard" {
+            settings = "[trace]\nenabled = false\n[plugins]\ndir = 'plugins'\n".into();
+            let guard = folder.join("plugins/guard");
+            std::fs::create_dir_all(&guard).unwrap();
+            let manifest = r#"{"protocol": 1, "provides": ["authenticate"]}"#;
+            std::fs::write(guard.join("plugin.json"), manifest).unwrap();
+        }
+        std::fs::write(folder.join("cymatix.toml"), &settings).unwrap();
+        let token = if has_token { TOKEN } else { "" };
+        let env = [
+            ("CYMATIX_LAUNCHER_TOKEN", token.to_string()),
+            ("CYMATIX_NO_KEYRING", "1".into()),
+        ];
+        let it = Launcher::start_in(folder, &["--no-autostart"], &env);
+        let private = support(&it, "report", &json!({"private": true}));
+        let switched = support(&it, "trace", &json!({"to": "full"}));
+        let wanted = if is_let { 200 } else { 403 };
+        assert_eq!(
+            (private.0, switched.0),
+            (wanted, wanted),
+            "{sign_in}: {private:?}"
+        );
+        let now = std::fs::read_to_string(it.folder.join("cymatix.toml")).unwrap();
+        assert_eq!(now != settings, is_let, "{now}");
+        if !is_let {
+            assert!(private.1["message"]
+                .as_str()
+                .unwrap()
+                .contains("cymatix-rs report"));
+        }
+        // Or they could switch off the plugin that asks for sign-in.
+        for action in ["disable", "uninstall", "install", "enable"] {
+            let path = format!("/api/plugin-manager/plugins/guard/{action}");
+            let status = press(&it, &path, &json!({})).0;
+            assert_eq!(status == 403, !is_let, "{sign_in} {action}: {status}");
+        }
+        for action in ["signin/start", "signin/poll", "signin/cancel", "signout"] {
+            let path = format!("/api/plugin-manager/account/{action}");
+            let status = press(&it, &path, &json!({})).0;
+            assert_eq!(status == 403, !is_let, "{sign_in} {action}: {status}");
+        }
+        // What anybody may read is no secret.
+        assert_eq!(support(&it, "report", &json!({})).0, 200);
+    }
+}
+
+#[test]
+fn whether_the_server_asks_for_sign_in_is_looked_up_each_time() {
+    let folder = folder();
+    let start = "[trace]\nenabled = false\n[plugins]\ndir = 'plugins'\n";
+    std::fs::write(folder.join("cymatix.toml"), start).unwrap();
+    let env = [("CYMATIX_LAUNCHER_TOKEN", String::new())];
+    let it = Launcher::start_in(folder, &["--no-autostart"], &env);
+    let status = || support(&it, "report", &json!({"private": true})).0;
+    assert_eq!(status(), 200);
+    let settings = it.folder.join("cymatix.toml");
+    for later in [
+        "[server]\nadmin_token = 'x'\n",
+        "[plugins]\nrequired = ['guard']\n",
+        "[plugins\n",
+    ] {
+        std::fs::write(&settings, later).unwrap();
+        assert_eq!(status(), 403, "{later}");
+    }
+    // A folder that cannot be read may hold one.
+    std::fs::write(&settings, start).unwrap();
+    std::fs::write(it.folder.join("plugins"), "no folder").unwrap();
+    assert_eq!(status(), 403);
+    std::fs::remove_file(it.folder.join("plugins")).unwrap();
+    assert_eq!(status(), 200);
+    let guard = it.folder.join("plugins/guard");
+    std::fs::create_dir_all(&guard).unwrap();
+    std::fs::write(guard.join("plugin.json"), r#"{"provides": ["audit"]}"#).unwrap();
+    assert_eq!(status(), 403);
+}
+
+#[test]
+fn the_trace_is_switched_in_the_dashboard() {
+    let it = Launcher::start(&[], &[]);
+    let trace = || it.ask("GET", "/api/support/trace", Value::Null).1;
+    let started = Instant::now();
+    while !trace()["server"].is_object() {
+        assert!(started.elapsed() < Duration::from_secs(20), "{}", trace());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        (&trace()["recording"], &trace()["server"]["recording"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(
+        it.ask("POST", "/api/support/trace", json!({"to": "on"})).0,
+        403
+    );
+    assert_eq!(support(&it, "trace", &json!({"to": "loud"})).0, 400);
+    for (to, recording, level) in [
+        ("on", true, "metadata"),
+        ("full", true, "full"),
+        ("off", false, "full"),
+    ] {
+        let (status, done) = support(&it, "trace", &json!({ "to": to }));
+        assert_eq!(
+            (status, &done["server"]),
+            (200, &json!("The running server follows.")),
+            "{done}"
+        );
+        let now = trace();
+        assert_eq!(
+            (&now["recording"], &now["server"]["recording"]),
+            (&json!(recording), &json!(recording))
+        );
+        assert_eq!(now["level"], level, "{to}");
+    }
+    let page = it.request("GET", "/").bearer_auth(TOKEN).send().unwrap();
+    let page = page.text().unwrap();
+    assert!(page.contains("data-tab=\"support\"") && page.contains("/static/support.js"));
+}
+
 #[test]
 fn a_plugin_ends_with_the_launcher() {
     let folder = with_plugin(&["status"]);

@@ -89,7 +89,7 @@
     panels.dataset.activeTab = nextTab;
     // Tabs with their own view outside #panels (the 2 s poll never touches them).
     let ownView = false;
-    [["benchmark", "bench-view"], ["plugins", "plugins-view"]].forEach(([tabName, id]) => {
+    [["benchmark", "bench-view"], ["plugins", "plugins-view"], ["support", "support-view"]].forEach(([tabName, id]) => {
       const view = document.getElementById(id);
       if (!view) return;
       view.hidden = nextTab !== tabName;
@@ -109,7 +109,7 @@
     }
   }
 
-  const knownTabs = ["overview", "agents", "genome", "monitoring", "benchmark", "plugins"];
+  const knownTabs = ["overview", "agents", "genome", "monitoring", "benchmark", "plugins", "support"];
 
   function hashTabName() {
     const rawHash = window.location && typeof window.location.hash === "string"
@@ -135,7 +135,8 @@
     }
     try {
       const saved = window.localStorage.getItem(tabStorageKey);
-      if (saved) {
+      // Another launcher at this address may have had a tab that this one lacks.
+      if (saved && document.querySelector("[data-tab='" + saved + "']")) {
         setActiveTab(saved);
         return;
       }
@@ -881,8 +882,8 @@
     if (next === "simple") {
       const panelsEl = document.getElementById("panels");
       const curTab = panelsEl && panelsEl.dataset ? panelsEl.dataset.activeTab : "overview";
-      // Simple mode keeps Overview, Benchmark and Plugins (where add-ons such as Pro are turned on).
-      if (curTab !== "overview" && curTab !== "benchmark" && curTab !== "plugins") {
+      // Simple mode keeps Overview, Benchmark, Plugins (where add-ons such as Pro are turned on) and Support.
+      if (["overview", "benchmark", "plugins", "support"].indexOf(curTab) === -1) {
         const overviewBtn = document.querySelector("[data-tab='overview']");
         if (overviewBtn && typeof overviewBtn.click === "function") overviewBtn.click();
       }

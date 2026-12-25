@@ -46,6 +46,7 @@ The launcher (`cymatix-rs launcher`):
 - It is for this computer only: another `--host` is refused, and so is a request that names another host. Python serves
   any address and logs nothing about it.
 - It looks for stores, and starts the servers, in the folder it was started in. Python takes the folder of its source.
+- The dashboard has a Support tab with the bug report and the switch of the packet trace. Python has neither.
 - `--tray` and `--native` say that the desktop app has both, and end with exit code 2.
 - The file `install-service` writes starts `cymatix-rs launcher`; on Windows the advice names it.
 
@@ -59,7 +60,8 @@ Plugins (`docs/plugins.md`):
 - On the Plugins page: a catalog entry without a program for this system is shown and cannot be installed. That is also
   so for those of the Python version. The account token goes only to the service that gave it, so other settings cannot
   send it elsewhere. A plugin that `[plugins] required` names cannot be disabled or uninstalled there. Before a running
-  plugin is replaced or removed the launcher ends it. `CYMATIX_NO_KEYRING=1` leaves the keyring alone.
+  plugin is replaced or removed the launcher ends it. If the server asks for sign-in and the launcher has no token of its
+  own, as in a browser, it changes no plugins and makes no private report, since it cannot tell who asks. `CYMATIX_NO_KEYRING=1` leaves the keyring alone.
 
 Where plugins control access, this version is stricter:
 

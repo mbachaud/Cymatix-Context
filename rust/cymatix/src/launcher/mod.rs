@@ -14,6 +14,7 @@ pub mod service;
 pub mod state;
 pub mod stores;
 pub mod supervisor;
+pub mod support;
 pub mod web;
 
 use std::io::Write as _;
@@ -247,6 +248,7 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
     let asked = host_status::Asked::new(roots.clone(), &env);
     let url = format!("http://{}:{}", options.cymatix_host, options.cymatix_port);
     let found = plugins::find(&config, &env);
+    let had_guard = support::has_guard(&found, &config);
     let plugins = plugins::Plugins::start(found.clone(), url, &config, &roots);
     let plugins = Arc::new(plugins);
     let runs = plugins.clone();
@@ -270,6 +272,13 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
         lanes: plans.into_iter().map(Extra::new).collect(),
         plugins,
         plugin_page,
+        support: support::Support {
+            roots: roots.clone(),
+            env,
+            knows_who_asks: token.is_some(),
+            had_guard,
+            busy: std::sync::Mutex::default(),
+        },
         stores,
         ollama: options.ollama_base_url.clone(),
         token,
