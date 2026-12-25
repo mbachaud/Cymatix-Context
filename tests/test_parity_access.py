@@ -8,6 +8,7 @@ systems.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sys
 import threading
@@ -19,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.parity.goldens import REL_TOL
 from tests.test_parity_security import QUERY, Asked, both, same
 from tests.test_rust_ingest_command import BINARY
 
@@ -232,6 +234,9 @@ def differences(ours, theirs, at="") -> list:
         return [d for k in {**ours, **theirs} for d in differences(ours.get(k, "-"), theirs.get(k, "-"), f"{at}.{k}")]
     if isinstance(ours, list) and isinstance(theirs, list) and len(ours) == len(theirs):
         return [d for n, (a, b) in enumerate(zip(ours, theirs)) for d in differences(a, b, f"{at}[{n}]")]
+    if isinstance(ours, float) and isinstance(theirs, float):
+        # Their SQLite may round the last digit differently, as on macOS.
+        return [] if math.isclose(ours, theirs, rel_tol=REL_TOL) else [(at, ours, theirs)]
     return [] if ours == theirs else [(at, ours, theirs)]
 
 
@@ -279,7 +284,7 @@ def test_what_everybody_sees(tmp_path):
             for one in list(owner)[::4] + ["not-there"]:
                 for path in (f"/genes/{one}", f"/documents/{one}?party_id=party-c", f"/context/expand?gene_id={one}&direction=sideways&k=20"):
                     python, rust = (ask("GET", path, headers=as_(name)) for ask in servers)
-                    assert not is_alike or (rust[0], steady(rust[2])) == (python[0], steady(python[2])), (name, path)
+                    assert not is_alike or rust[0] == python[0] and not differences(steady(rust[2]), steady(python[2])), (name, path)
                 own = party or {"boss": "org:local"}.get(name, "parity-caller")
                 is_found = one in may_see and owner[one] in (own, None)
                 assert servers[1]("GET", f"/genes/{one}", headers=as_(name))[0] == (200 if is_found else 404), (name, one, owner.get(one, "-"))
