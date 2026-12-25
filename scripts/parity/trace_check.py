@@ -15,9 +15,10 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Callable, List
 
 if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -59,18 +60,17 @@ def run(engine: str, level: str, folder: Path, work: Path, binary: Path) -> List
         for action in ACTIONS:
             assert request(server.url + "/trace/action", action)["status"] == 200
         expected = before + sum(1 for r in asked if str(r["body"].get("query") or "").strip()) + len(ACTIONS)
-        found = request(server.url + "/trace/recent?limit=500")["body"]
-        assert expected - len(found) <= 5, f"{len(found)} of {expected} records"
-        _wait_for(folder, expected)
+        # Records are written behind the answers, so both views may lag.
+        _wait_for(lambda: len(records(folder)), expected, str(folder))
+        _wait_for(lambda: len(request(server.url + "/trace/recent?limit=500")["body"]), expected, "/trace/recent")
     return records(folder)[before:]
 
 
-def _wait_for(folder: Path, count: int) -> None:
-    import time
+def _wait_for(count: Callable[[], int], expected: int, where: str) -> None:
     deadline = time.monotonic() + 20
-    while len(records(folder)) < count:
+    while (found := count()) < expected:
         if time.monotonic() > deadline:
-            raise RuntimeError(f"{len(records(folder))} of {count} records in {folder}")
+            raise RuntimeError(f"{found} of {expected} records in {where}")
         time.sleep(0.05)
 
 
