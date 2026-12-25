@@ -263,12 +263,15 @@ def test_what_everybody_sees(tmp_path):
                 "boss": set(owner), "root": set(owner), "far": set(), "eve": set(),
             }[name]
             seen = set()
+            # In Python who names no party reads as the one of the settings,
+            # which would be one for all organisations.
+            is_alike = name != "boss"
             for path, more in (("/context", {}), ("/context", {"response_mode": "packet"}), ("/context/packet", {}),
                                ("/context/refresh-plan", {}), ("/fingerprint", {"profile": "quality"}),
                                ("/fingerprint", {"party_id": "party-c"})):
                 python, rust = (ask("POST", path, {**BODY, **more}, headers=as_(name)) for ask in servers)
                 assert rust[0] == python[0] == 200, (name, path)
-                assert not differences(steady(rust[2]), steady(python[2])), (name, path)
+                assert not is_alike or not differences(steady(rust[2]), steady(python[2])), (name, path)
                 found = ids_in(rust[2], owner)
                 assert found <= may_see, (name, path)
                 seen |= found
@@ -276,9 +279,9 @@ def test_what_everybody_sees(tmp_path):
             for one in list(owner)[::4] + ["not-there"]:
                 for path in (f"/genes/{one}", f"/documents/{one}?party_id=party-c", f"/context/expand?gene_id={one}&direction=sideways&k=20"):
                     python, rust = (ask("GET", path, headers=as_(name)) for ask in servers)
-                    assert (rust[0], steady(rust[2])) == (python[0], steady(python[2])), (name, path)
-                # Who has no party is the one of the settings, unless one is named.
-                is_found = one in may_see and owner[one] in (party or "parity-caller", None)
+                    assert not is_alike or (rust[0], steady(rust[2])) == (python[0], steady(python[2])), (name, path)
+                own = party or {"boss": "org:local"}.get(name, "parity-caller")
+                is_found = one in may_see and owner[one] in (own, None)
                 assert servers[1]("GET", f"/genes/{one}", headers=as_(name))[0] == (200 if is_found else 404), (name, one, owner.get(one, "-"))
 
 
@@ -408,13 +411,15 @@ def test_the_record(tmp_path):
                 ask(method, path, body, headers={**headers, "X-Request-Id": "r-1"})
         time.sleep(0.3)
         python, rust = ([event for told in rules.told("audit") for event in told["events"]] for rules in asked)
-        assert len(rust) == len(python) == len(requests)
+        # Python also records who only looks whether the server is there.
+        assert python.pop(0)["path"] == "/health"
+        assert len(rust) == len(python) == len(requests) - 1
         shown = ("action", "outcome", "method", "path", "status_code", "subject", "org_id", "party_id", "agent_id",
                  "auth_method", "request_id", "client_ip")
         for ours, theirs in zip(rust, python):
             assert {k: ours[k] for k in shown} == {k: theirs[k] for k in shown}
             assert set(theirs["resource_ids"]) <= set(ours["resource_ids"])
-        assert rust[3]["resource_ids"] and len({event["event_id"] for event in rust}) == len(rust)
+        assert rust[2]["resource_ids"] and len({event["event_id"] for event in rust}) == len(rust)
         text = json.dumps(rust)
         assert QUERY["query"] not in text and BODY["query"] not in text
 
@@ -619,3 +624,99 @@ def test_nobody_puts_actions_into_the_session_of_another(tmp_path):
         assert acts("bob", "chat-1") == acts("bob", "local:bob:chat-1") == packet
         for session in ("chat-1", "local:bob:chat-1", "local:ann", "local:ann:x"):
             assert acts("ann", session) is None, session
+
+
+MEMBERS = {"a": {"subject": "a", "org_id": "A-Corp", "roles": ["member"]},
+           "b": {"subject": "b", "org_id": "b-corp", "roles": ["member"]},
+           "eve": PEOPLE["eve"], "root": PEOPLE["root"]}
+
+
+def members(question):
+    given = question["headers"].get("authorization", [""])[0]
+    return {"principal": MEMBERS.get(given.removeprefix("Bearer "))}
+
+
+def test_organisations_share_nothing_without_scopes(tmp_path):
+    """A plugin that only signs people in, and says nothing about parties."""
+    with alone(tmp_path, {"authenticate": members}) as (ask, _):
+        ids = {}
+        for name in ("a", "b"):
+            note = {"content": f"The quarterly forecast of {name}: the margin is {len(ids) + 41} percent."}
+            status, _, body = ask("POST", "/ingest", note, headers=as_(name))
+            assert status == 200
+            ids[name] = body["gene_ids"][0]
+        for name, other in (("a", "b"), ("b", "a")):
+            assert ask("GET", f"/genes/{ids[name]}", headers=as_(name))[0] == 200
+            for party in ("", "?party_id=org:b-corp", "?party_id=org:a-corp", "?party_id=default", "?party_id=parity-caller"):
+                assert ask("GET", f"/genes/{ids[other]}{party}", headers=as_(name))[0] == 404, party
+            for path in ("/context", "/context/packet", "/fingerprint"):
+                found = ask("POST", path, {"query": "quarterly forecast margin", "read_only": True, "verbose": True}, headers=as_(name))
+                assert found[0] == 200 and ids_in(found[2], ids.values()) <= {ids[name]}, (name, path)
+        for party in ("org:b-corp", "org:new", "default", "parity-caller"):
+            assert ask("POST", "/sessions/register", {"party_id": party, "handle": "mole"}, headers=as_("a"))[0] == 403, party
+        assert ask("POST", "/sessions/register", {"party_id": "org:a-corp", "handle": "ada"}, headers=as_("a"))[0] == 200
+        # Who belongs to none gets nothing and leaves nothing.
+        assert ask("POST", "/ingest", {"content": "A text of nobody."}, headers=as_("eve"))[0] == 403
+        assert ask("POST", "/fingerprint", BODY, headers=as_("eve"))[2]["count"] == 0
+        # Counts and paths of the whole store are not for one organisation.
+        for path in ("/stats", "/metrics/tokens", "/debug/pipeline/recent", "/sync/status"):
+            assert [ask("GET", path, headers=as_(name))[0] for name in MEMBERS] == [403, 403, 403, 200], path
+        assert ask("GET", "/health", headers=as_("a"))[2]["genes"] is None
+        assert ask("GET", "/health", headers=as_("root"))[2]["genes"] > 0
+
+
+def test_strangers_do_not_fill_the_record(tmp_path):
+    with alone(tmp_path, dict(ALL)) as (ask, asked):
+        for _ in range(20):
+            assert ask("GET", "/health")[0] == 200
+        assert ask("GET", "/nowhere/%0A%1b" + "x" * 5000)[0] == 401
+        assert ask("GET", "/health", headers=as_("root"))[0] == 200
+        deadline = time.monotonic() + 5
+        while not any(event["subject"] == "root" for told in asked.told("audit") for event in told["events"]):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        paths = [event["path"] for told in asked.told("audit") for event in told["events"]]
+        assert paths.count("/health") == 1
+        [long] = [path for path in paths if path.startswith("/nowhere")]
+        assert len(long) <= 2000 and long.isprintable()
+
+
+def test_one_record_that_is_refused_does_not_hold_up_the_others(tmp_path):
+    def picky(question):
+        time.sleep(0.05)
+        return "error" if len(question["events"]) > 1 else {}
+
+    with alone(tmp_path, {**ALL, "audit": picky}) as (ask, asked):
+        with ThreadPoolExecutor(12) as pool:
+            list(pool.map(lambda n: ask("GET", f"/genes/{n}", headers=as_("root")), range(12)))
+        deadline = time.monotonic() + 15
+        while ask("GET", "/stats", headers=as_("root"))[0] != 200:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+
+
+def test_a_trace_shows_no_more_than_a_scope_allows(tmp_path):
+    with alone(tmp_path, dict(ALL), more="\n[trace]\nenabled = true\nlevel = 'full'") as (ask, _):
+        owner = {}
+        import sqlite3
+        conn = sqlite3.connect(tmp_path / "store.db")
+        owner = dict(conn.execute("SELECT gene_id, party_id FROM gene_attribution"))
+        conn.close()
+        packet = ask("POST", "/context", QUERY, headers=as_("bob"))[2][0]["packet_id"]
+
+        def seen(name):
+            deadline = time.monotonic() + 5
+            while (found := ask("GET", f"/trace/{packet}", headers=as_(name)))[0] != 200:
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            return found[2]
+        whole, part = seen("root"), seen("ann")
+        assert whole["query"] == QUERY["query"] and "pool" in whole and len(whole["chunks"]) > 0
+        assert not {"query", "args", "pool"} & set(part)
+        assert {chunk["chunk_id"] for chunk in part["chunks"]} == {
+            chunk["chunk_id"] for chunk in whole["chunks"] if owner.get(chunk["chunk_id"]) == "parity-caller"}
+        # What another organisation writes about the packet hides nothing.
+        action = {"tool_name": "open", "packet_id": packet, "args": {}}
+        assert ask("POST", "/trace/action", action, headers=as_("far"))[0] == 200
+        time.sleep(0.3)
+        assert seen("bob")["event"] == whole["event"]

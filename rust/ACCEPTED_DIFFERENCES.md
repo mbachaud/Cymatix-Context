@@ -61,6 +61,11 @@ Where plugins control access, this version is stricter:
 
 - An answer goes out only once its audit event has arrived, also when the caller hangs up. Python sends events once and
   goes on when that fails.
+- Somebody of an organisation sees only its documents and those nobody owns, also when no plugin sets a scope. Who has no
+  party there reads and stores as `org:<organisation>`. Python uses the party of the computer for them.
+- Somebody without an organisation who is no admin finds and stores nothing.
+- Names of organisations and parties are compared in lower case and have at most 64 characters.
+- An organisation cannot register parties that begin with `org:`, or the one of the computer or of the settings.
 - Somebody of an organisation cannot name a party of another one, list what its people added, register for a party that
   owns documents though nobody registered it, or hide its documents. Python checks this only with a scope or not at all.
 - The question log (`/health/history`) shows no questions to anybody with a scope or an organisation. It does not say who
@@ -71,6 +76,12 @@ Where plugins control access, this version is stricter:
 - A note about what somebody of an organisation does belongs to their party. In Python it belongs to nobody.
 - The ingest policy is also asked for saved chats and synced folders. A note it would change is not stored.
 - `/health` tells nobody more than that the server is there until they sign in, also when only a plugin asks for that.
+  Until then it is not recorded either.
+- For somebody with a limit: `/stats`, `/metrics/tokens`, `/debug/pipeline/recent` and `/sync/status` need a plugin that
+  allows them, a document does not name linked ones they may not see, a source file outside the synced folders counts as
+  missing, and a trace leaves out hidden documents and, below the whole organisation, the question.
+- A saved chat of somebody in an organisation belongs to that organisation.
+- A plugin whose `plugin.json` cannot be read stops the start until it is disabled or deleted. Python goes on without it.
 - Unknown fields in a scope, `"auth_method": "bearer_admin"` or `"anonymous"`, and a sign-in plugin together with
   `cors_allowed_origins = ["*"]` are refused.
 

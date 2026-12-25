@@ -102,10 +102,17 @@ const OLD_GUARDS: [&str; 6] = [
     "classify_route",
 ];
 
-/// A manifest that cannot be read is no guard; Python skips such a plugin too.
+/// With a manifest that is there and cannot be read nobody can tell, so it
+/// counts as one. A folder without any is no plugin.
 fn is_guard(plugin: &Path) -> bool {
-    let manifest = fs::read(plugin.join(MANIFEST)).unwrap_or_default();
-    let manifest: Value = serde_json::from_slice(&manifest).unwrap_or_default();
+    let manifest = match fs::read(plugin.join(MANIFEST)) {
+        Ok(manifest) => manifest,
+        Err(e) => return e.kind() != ErrorKind::NotFound,
+    };
+    let manifest: Value = match serde_json::from_slice(&manifest) {
+        Ok(Value::Object(fields)) => fields.into(),
+        _ => return true,
+    };
     let list = |name: &str| manifest[name].as_array().cloned().unwrap_or_default();
     let is_old = |offer: &Value| {
         offer
@@ -202,7 +209,12 @@ fn look(dir: &Path, config: &Plugins, rules: &Rules<'_>) -> Found {
     };
     found.plugin = check(dir, config, rules, &mut found).map_err(|refused| refused.0);
     if let Err(why) = &found.plugin {
-        log::info!("plugin {} does not run: {why}", found.name);
+        // Unless somebody wanted that.
+        let level = match config.disabled.contains(&found.name) {
+            true => log::Level::Info,
+            false => log::Level::Warn,
+        };
+        log::log!(level, "plugin {} does not run: {why}", found.name);
     }
     found
 }

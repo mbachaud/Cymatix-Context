@@ -157,7 +157,6 @@ fn a_plugin_that_controls_access_stops_the_server() {
         std::fs::write(plugins.join(name).join("plugin.json"), manifest).unwrap();
     };
     add("dashboard", r#"{"capabilities": ["panels", "status"]}"#);
-    add("damaged", "{");
     let settings = |more: &str| {
         let folder = plugins.display().to_string().replace('\\', "/");
         format!("[plugins]\ndir = '{folder}'\n{more}")
@@ -180,6 +179,13 @@ fn a_plugin_that_controls_access_stops_the_server() {
     for off in ["enabled = false", "disabled = ['guard']"] {
         assert!(open(&dir, "127.0.0.1", &settings(off), &[]).is_ok());
     }
+    // Nobody can tell what this one was for.
+    add("damaged", "{");
+    let off = settings("disabled = ['guard']");
+    let error = open(&dir, "127.0.0.1", &off, &[]).err().unwrap();
+    assert!(error.contains("damaged"), "{error}");
+    let off = settings("disabled = ['guard', 'damaged']");
+    assert!(open(&dir, "127.0.0.1", &off, &[]).is_ok());
     // Not knowing is no reason to start either.
     std::fs::remove_dir_all(&plugins).unwrap();
     std::fs::write(&plugins, "no folder").unwrap();

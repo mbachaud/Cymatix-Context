@@ -190,9 +190,44 @@ pub fn document(
     let found = find
         .query_row([id], |row| Ok(whole_document(row, now)))
         .optional()?;
-    found
+    let mut found = found
         .transpose()
-        .map_err(|e| StoreError::Unreadable(format!("document {id}: {}", e.0)))
+        .map_err(|e| StoreError::Unreadable(format!("document {id}: {}", e.0)))?;
+    if let Some(document) = found.as_mut().filter(|_| reader.is_limited()) {
+        forget_hidden(reader, document, party)?;
+    }
+    Ok(found)
+}
+
+/// Takes out of a document what it says about others the caller may not see,
+/// and about when it was used.
+fn forget_hidden(
+    reader: &Reader<'_>,
+    document: &mut Value,
+    party: Option<&str>,
+) -> Result<(), StoreError> {
+    let sees = |id: &Value| match id.as_str() {
+        Some(id) => may_see(reader, id, party),
+        None => Ok(false),
+    };
+    let signals = &mut document["epigenetics"];
+    for (list, name) in [
+        ("co_activated_with", None),
+        ("typed_co_activated", Some("gene_id")),
+    ] {
+        let mut kept = Vec::new();
+        for item in signals[list].as_array().into_iter().flatten() {
+            if sees(name.map_or(item, |name| &item[name]))? {
+                kept.push(item.clone());
+            }
+        }
+        signals[list] = kept.into();
+    }
+    signals["recent_accesses"] = json!([]);
+    if !sees(&document["supersedes"])? {
+        document["supersedes"] = Value::Null;
+    }
+    Ok(())
 }
 
 fn may_see(reader: &Reader<'_>, id: &str, party: Option<&str>) -> Result<bool, StoreError> {

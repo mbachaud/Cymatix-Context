@@ -20,7 +20,8 @@ use crate::delivery::{delivery_session, manifest};
 use crate::dump::StageDump;
 use crate::erase::{self, Erased, Selection};
 use crate::exchange::{self, Exchange};
-use crate::filing::{Local, Refused, Who};
+use crate::files::resolved;
+use crate::filing::{party_of_org, Local, Refused, Who};
 use crate::ingest::{self, Ingestor, Item};
 use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
@@ -330,6 +331,18 @@ impl Engine {
     /// The same engine for one caller: it answers with nothing they may not
     /// see. For a request, not to be kept.
     pub fn seen_by(&self, viewer: Viewer) -> Self {
+        let modified = match viewer.limit() {
+            None => self.modified.clone(),
+            // Whoever stores a document names its file, and would be told
+            // whether there is one.
+            Some(_) => {
+                let roots = self.config.sync.roots.iter();
+                let roots = roots.filter(|_| self.config.sync.enabled);
+                Arc::new(MtimeCache::below(
+                    roots.map(|root| resolved(root)).collect(),
+                ))
+            }
+        };
         Self {
             config: self.config.clone(),
             store: self.store.clone(),
@@ -337,7 +350,7 @@ impl Engine {
             access: self.access,
             clock: self.clock.clone(),
             local_party: self.local_party.clone(),
-            modified: self.modified.clone(),
+            modified,
             sessions: self.sessions.clone(),
             gate: self.gate.clone(),
             ingestor: self.ingestor.clone(),
@@ -365,7 +378,7 @@ impl Engine {
     }
 
     fn reader(&self) -> Result<Reader<'_>, StoreError> {
-        self.store.reader_for(self.viewer.scope.clone())
+        self.store.reader_for(self.viewer.limit())
     }
 
     /// The organisation a record of this caller is filed under.
@@ -425,13 +438,19 @@ impl Engine {
     /// Saves a question and its answer. Returns at once; the writer does the
     /// work when it comes to it, after the policy has seen both.
     pub fn learn(&self, query: String, response: String, party: Option<String>) {
-        if self.content_writer().is_none() {
+        let bound = self.viewer.bound();
+        if self.content_writer().is_none() || bound == Bound::NoOrg {
             return;
         }
+        let party = match bound {
+            Bound::Org(_) => self.party_or(party),
+            _ => party,
+        };
         let exchange = Exchange {
             query,
             response,
             party,
+            org: self.bound_org(),
         };
         let Some(policy) = self.policy.clone() else {
             return self.save(exchange);
@@ -455,6 +474,7 @@ impl Engine {
                     query,
                     response,
                     party: exchange.party,
+                    org: exchange.org,
                 }),
                 _ => log::info!("a chat was not saved: the policy does not allow it"),
             }
@@ -622,7 +642,7 @@ impl Engine {
         if self.access == Access::Frozen {
             return Ok(Vec::new());
         }
-        let (bound, scope) = (self.viewer.bound(), self.viewer.scope.clone());
+        let (bound, scope) = (self.viewer.bound(), self.viewer.limit());
         self.write(move |tx, _| {
             let mut ids = upkeep::live_documents(tx, &source)?;
             // Only what the caller may see, of their own organisation.
@@ -709,6 +729,11 @@ impl Engine {
                 tx.pragma_update(None, "secure_delete", "ON")?;
                 erase::erase(tx, &part)
             })?;
+        }
+        // In steps for the same reason: for a million documents it takes minutes.
+        let mut is_first = true;
+        while done.deleted > 0 && self.write(move |tx, _| erase::forget_words(tx, is_first))? {
+            is_first = false;
         }
         if let Err(e) = self.checkpoint(Checkpoint::Truncate) {
             log::warn!("what was erased is still in the log of the store: {e}");
@@ -1333,10 +1358,63 @@ impl Engine {
             Some(own) => party::name(own),
             None => named.filter(|party| self.may_act_as(party)),
         };
-        named.or_else(|| match principal.is_operator() {
-            true => self.local_party.clone(),
-            false => Some(self.config.session.default_party_id.clone()),
+        named.or_else(|| match principal.bound() {
+            // What they store without naming a party is this one's.
+            Bound::Org(org) => Some(party_of_org(&org)),
+            _ if principal.is_operator() => self.local_party.clone(),
+            _ => Some(self.config.session.default_party_id.clone()),
         })
+    }
+
+    /// Those that callers act as who name none: nobody can claim them.
+    pub fn reserved_parties(&self) -> Vec<String> {
+        let named = party::name(&self.config.session.default_party_id);
+        let named = named.into_iter().chain(["default".to_string()]);
+        self.local.parties().cloned().chain(named).collect()
+    }
+
+    /// The newest records of packets this caller may read.
+    pub fn traces(
+        &self,
+        session: Option<&str>,
+        limit: i64,
+        event: Option<&str>,
+    ) -> Result<Vec<Value>, StoreError> {
+        let bound = self.viewer.bound();
+        let mut found = self.tracer.recent(session, limit, event, &bound);
+        for record in &mut found {
+            self.narrow(record)?;
+        }
+        Ok(found)
+    }
+
+    /// The newest record about one packet.
+    pub fn trace(&self, packet_id: &str) -> Result<Option<Value>, StoreError> {
+        let mut found = self.tracer.get(packet_id, &self.viewer.bound());
+        if let Some(record) = &mut found {
+            self.narrow(record)?;
+        }
+        Ok(found)
+    }
+
+    /// Takes out of a record what a scope hides. What somebody asked or did
+    /// goes, too: it could tell of what they saw.
+    fn narrow(&self, record: &mut Value) -> Result<(), StoreError> {
+        if !self.viewer.is_narrowed() {
+            return Ok(());
+        }
+        if let Some(chunks) = record["chunks"].as_array_mut() {
+            let id = |chunk: &Value| chunk["chunk_id"].as_str().unwrap_or_default().to_string();
+            let ids: Vec<String> = chunks.iter().map(id).collect();
+            let visible = self.reader()?.visible(&ids)?.unwrap_or_default();
+            chunks.retain(|chunk| visible.contains(&id(chunk)));
+        }
+        for name in ["query", "args", "pool"] {
+            if let Some(fields) = record.as_object_mut() {
+                fields.remove(name);
+            }
+        }
+        Ok(())
     }
 
     /// Whether a caller without a party of their own may name this one.

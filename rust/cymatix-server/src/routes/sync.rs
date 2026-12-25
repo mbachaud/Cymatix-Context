@@ -16,6 +16,9 @@ use crate::Shared;
 type App = State<Arc<Shared>>;
 
 pub async fn status(State(shared): App, who: Caller) -> Response {
+    if let Some(refused) = who.refuse_limited() {
+        return refused;
+    }
     answer_with(shared, who, "the state of the folder sync", |engine| {
         let status = engine.sync_status()?;
         let off = json!({"enabled": false});

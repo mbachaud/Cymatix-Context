@@ -16,7 +16,7 @@ use cymatix_core::config::Config;
 use cymatix_core::principal::{Principal, Viewer};
 use cymatix_core::registry::random_id;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::access::{action_of, Access, Asked};
 use crate::caller::{Caller, Note};
@@ -270,6 +270,8 @@ struct Head<'a> {
 }
 
 const UNRECORDED: &str = "Audit service unavailable";
+/// Characters of a path in a record.
+const LONGEST_RECORDED: usize = 2000;
 
 /// The path as the routes see its parts, so that no spelling of it is taken
 /// for another one.
@@ -340,6 +342,7 @@ pub(crate) async fn guard(
 
     let id = request_id(request.headers());
     let path = decoded(request.uri().path());
+    let address = p.address(request.headers(), peer.ip());
     let asked = Asked {
         action: action_of(request.method().as_str(), &path),
         method: request.method().to_string(),
@@ -348,21 +351,28 @@ pub(crate) async fn guard(
     let answered = answered(
         protections.clone(),
         request,
-        asked,
+        asked.clone(),
         peer.ip(),
         id.clone(),
         next,
     );
     // Whoever hangs up early cannot keep what they did out of the record.
-    let mut answer = match p.plugins.is_some() {
-        true => match tokio::spawn(answered).await {
+    let mut answer = match &p.plugins {
+        Some(plugins) => match tokio::spawn(answered).await {
             Ok(answer) => answer,
             Err(e) => {
                 log::error!("a request crashed: {e}");
-                error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+                let status = StatusCode::INTERNAL_SERVER_ERROR;
+                let note = Note {
+                    reason: Some("crashed".into()),
+                    ..Note::default()
+                };
+                let event = event(&asked, None, status, &note, id.as_ref(), address);
+                plugins.record(event, false).await;
+                error(status, "Internal Server Error")
             }
         },
-        false => answered.await,
+        None => answered.await,
     };
     if let Some(id) = id {
         answer.headers_mut().entry("x-request-id").or_insert(id);
@@ -405,25 +415,12 @@ async fn answered(
             answer
         }
     };
-    if let Some(plugins) = p.plugins.as_ref().filter(|_| is_recorded) {
-        let event = json!({
-            "event_id": random_id().unwrap_or_default(),
-            "ts": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
-            "action": note.action.as_deref().unwrap_or(&asked.action),
-            "outcome": outcome(answer.status()),
-            "method": asked.method,
-            "path": asked.path,
-            "status_code": answer.status().as_u16(),
-            "subject": principal.as_ref().map(|p| &p.subject),
-            "org_id": principal.as_ref().and_then(|p| p.org_id.as_ref()),
-            "party_id": principal.as_ref().and_then(|p| p.party_id.as_ref()),
-            "agent_id": principal.as_ref().and_then(|p| p.agent_id.as_ref()),
-            "auth_method": principal.as_ref().map(|p| &p.auth_method),
-            "request_id": id.as_ref().and_then(|id| id.to_str().ok()),
-            "client_ip": address.to_string(),
-            "resource_ids": note.resource_ids,
-            "reason": note.reason,
-        });
+    // Whether the server is there is looked at all the time, by anybody.
+    let is_probe = is_health(&asked.path) && principal.is_none();
+    let recorders = p.plugins.as_ref().filter(|_| is_recorded && !is_probe);
+    if let Some(plugins) = recorders {
+        let (who, status) = (principal.as_deref(), answer.status());
+        let event = event(&asked, who, status, &note, id.as_ref(), address);
         // Nobody gets an answer that nobody knows of.
         let waits = !is_health(&asked.path);
         if !plugins.record(event, waits).await && waits {
@@ -431,6 +428,41 @@ async fn answered(
         }
     }
     answer
+}
+
+/// What the record says about a request.
+fn event(
+    asked: &Asked,
+    who: Option<&Principal>,
+    status: StatusCode,
+    note: &Note,
+    id: Option<&HeaderValue>,
+    address: IpAddr,
+) -> Value {
+    json!({
+        "event_id": random_id().unwrap_or_default(),
+        "ts": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
+        "action": note.action.as_deref().unwrap_or(&asked.action),
+        "outcome": outcome(status),
+        "method": recorded(&asked.method),
+        "path": recorded(&asked.path),
+        "status_code": status.as_u16(),
+        "subject": who.map(|p| &p.subject),
+        "org_id": who.and_then(|p| p.org_id.as_ref()),
+        "party_id": who.and_then(|p| p.party_id.as_ref()),
+        "agent_id": who.and_then(|p| p.agent_id.as_ref()),
+        "auth_method": who.map(|p| &p.auth_method),
+        "request_id": id.and_then(|id| id.to_str().ok()),
+        "client_ip": address.to_string(),
+        "resource_ids": note.resource_ids,
+        "reason": note.reason,
+    })
+}
+
+/// What a stranger wrote, so that it fits into one line of a record.
+fn recorded(text: &str) -> String {
+    let shown = |c: char| if c.is_control() { '\u{fffd}' } else { c };
+    text.chars().take(LONGEST_RECORDED).map(shown).collect()
 }
 
 fn outcome(status: StatusCode) -> &'static str {

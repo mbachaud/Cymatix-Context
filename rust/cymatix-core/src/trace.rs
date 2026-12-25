@@ -454,9 +454,9 @@ impl Tracer {
 
     /// The newest record about this packet, if it may be read.
     pub fn get(&self, packet_id: &str, bound: &Bound) -> Option<Value> {
-        self.find(1, |record| record["packet_id"] == packet_id)
-            .pop()
-            .filter(|record| is_within(record, bound))
+        // In the search: one of somebody else must not hide the caller's own.
+        let is_it = |record: &Value| record["packet_id"] == packet_id && is_within(record, bound);
+        self.find(1, is_it).pop()
     }
 
     /// The newest records, at most 500, of one session or kind if asked.

@@ -8,12 +8,13 @@
 use std::collections::{BTreeSet, HashSet};
 
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, Connection, Transaction};
+use rusqlite::{params_from_iter, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 
+use crate::exchange::question_of;
 use crate::ownership::CHUNK_OF;
 use crate::store::{placeholders, StoreError};
-use crate::upsert::forget_indexed;
+use crate::upsert::{forget_indexed, has_text_index};
 
 /// Which documents: those that are all of this. With nothing set, none.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -119,6 +120,28 @@ pub fn files_of(conn: &Connection, ids: &[String]) -> Result<Vec<String>, StoreE
         .collect())
 }
 
+/// So many pages of the full-text index are written before others may write.
+const PAGES_AT_ONCE: i64 = 2000;
+
+/// A deleted text leaves its words in the full-text index, marked as gone,
+/// until its parts are merged. Does some of that. `false` when all is done.
+/// The first step makes all parts one.
+pub fn forget_words(tx: &Transaction<'_>, is_first: bool) -> Result<bool, StoreError> {
+    if !has_text_index(tx)? {
+        return Ok(false);
+    }
+    let pages = if is_first {
+        -PAGES_AT_ONCE
+    } else {
+        PAGES_AT_ONCE
+    };
+    let before = tx.total_changes();
+    let sql = "INSERT INTO genes_fts(genes_fts, rank) VALUES ('merge', ?)";
+    tx.execute(sql, [pages])?;
+    // As SQLite says how to tell.
+    Ok(tx.total_changes() - before >= 2)
+}
+
 /// Deletes them and every row about them. Returns how many there were.
 pub fn erase(tx: &Transaction<'_>, ids: &[String]) -> Result<usize, StoreError> {
     let mut has = tx.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")?;
@@ -145,8 +168,25 @@ pub fn erase(tx: &Transaction<'_>, ids: &[String]) -> Result<usize, StoreError> 
             about.extend(columns.map(|column| format!("DELETE FROM {table} WHERE {column} = ?")));
         }
     }
+    let mut logs = Vec::new();
+    for table in ["health_log", "cwola_log"] {
+        if has.exists([table])? {
+            logs.push(format!("UPDATE {table} SET query = '' WHERE query = ?"));
+        }
+    }
     let mut deleted = 0;
     for id in ids {
+        // The question of a saved chat was written down there, too.
+        let text = tx
+            .prepare_cached("SELECT content FROM genes WHERE gene_id = ?")?
+            .query_row([id], |row| row.get::<_, Option<String>>(0))
+            .optional()?;
+        let text = text.flatten().unwrap_or_default();
+        if let Some(question) = question_of(&text) {
+            for sql in &logs {
+                tx.prepare_cached(sql)?.execute([question])?;
+            }
+        }
         // Before the text is gone: the index is told what it had.
         forget_indexed(tx, id)?;
         for sql in &about {

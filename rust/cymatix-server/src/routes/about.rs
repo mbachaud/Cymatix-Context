@@ -35,6 +35,10 @@ pub async fn health(State(shared): State<Arc<Shared>>, who: Caller) -> Response 
         return Json(json!({ "status": "ok" })).into_response();
     }
     let genes = corpus_size(shared.clone()).await;
+    let shown = match who.is_limited() {
+        true => Value::Null,
+        false => genes.unwrap_or(0).into(),
+    };
     let (status, message) = match genes {
         Some(_) => ("ok", "Cymatix answered readiness checks."),
         None => (
@@ -46,7 +50,7 @@ pub async fn health(State(shared): State<Arc<Shared>>, who: Caller) -> Response 
         "status": status,
         "message": message,
         "ribosome": "disabled",
-        "genes": genes.unwrap_or(0),
+        "genes": shown,
         "engine": engine(),
     });
     Json(body).into_response()

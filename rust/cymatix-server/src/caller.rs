@@ -98,6 +98,18 @@ impl Caller {
         self.refuse_without(&["admin", "org_admin"], shared, headers)
     }
 
+    /// For what tells about the whole store, and not only about what this
+    /// caller may see. A plugin that authorizes has allowed it by name.
+    pub fn refuse_limited(&self) -> Option<Response> {
+        let text = "This is about the whole store, of which you may see a part";
+        self.is_limited()
+            .then(|| error(StatusCode::FORBIDDEN, text))
+    }
+
+    pub fn is_limited(&self) -> bool {
+        !self.is_authorized && self.viewer.limit().is_some()
+    }
+
     fn refuse_without(
         &self,
         roles: &[&str],

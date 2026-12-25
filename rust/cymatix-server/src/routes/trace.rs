@@ -119,9 +119,7 @@ pub async fn recent(
     };
     answer_with(shared, who, "reading traces", move |engine| {
         let (session, event) = (params.text("session_id"), params.text("event"));
-        let found = engine
-            .tracer()
-            .recent(session, limit, event, &engine.viewer().bound());
+        let found = engine.traces(session, limit, event)?;
         Ok((StatusCode::OK, found.into()))
     })
     .await
@@ -137,7 +135,7 @@ pub async fn packet(
         return refused;
     }
     answer_with(shared, who, "reading a trace", move |engine| {
-        Ok(match engine.tracer().get(&id, &engine.viewer().bound()) {
+        Ok(match engine.trace(&id)? {
             Some(record) => (StatusCode::OK, record),
             None => (StatusCode::NOT_FOUND, json!({"error": "trace not found"})),
         })

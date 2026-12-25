@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::pytext::{char_len, lower, strip};
 use crate::scope::Scope;
 
 /// How the holder of `[server] admin_token` signed in. No plugin may say so.
@@ -14,6 +15,8 @@ pub const OPERATOR: &str = "bearer_admin";
 const ANONYMOUS: &str = "anonymous";
 /// Of what a plugin wants to be told again.
 const LONGEST_ATTRIBUTES: usize = 16 * 1024;
+/// The store cuts longer names, and two could become one.
+const LONGEST_NAME: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -81,6 +84,13 @@ impl Principal {
         ] {
             *id = id.take().filter(|id| !id.trim().is_empty());
         }
+        // As the store keeps them, so that all of it means the same one.
+        for id in [&mut who.org_id, &mut who.party_id].into_iter().flatten() {
+            *id = lower(strip(id));
+            if char_len(id) > LONGEST_NAME {
+                return Err("an org_id or party_id has more than 64 characters".into());
+            }
+        }
         Ok(who)
     }
 
@@ -123,6 +133,35 @@ impl Viewer {
     pub fn bound(&self) -> Bound {
         let principal = self.principal.as_ref();
         principal.map_or(Bound::Nothing, |principal| principal.bound())
+    }
+
+    /// The limit of the organisation, which holds without any plugin.
+    fn bound_scope(&self) -> Option<Scope> {
+        match self.bound() {
+            Bound::Nothing => None,
+            Bound::NoOrg => Some(Scope::nothing()),
+            Bound::Org(org) => Some(Scope {
+                org_id: Some(org),
+                ..Scope::default()
+            }),
+        }
+    }
+
+    /// Everything that limits what this caller may see.
+    pub fn limit(&self) -> Option<Arc<Scope>> {
+        match (self.bound_scope(), &self.scope) {
+            (Some(bound), Some(scope)) => Some(Arc::new(bound.intersect(scope))),
+            (Some(bound), None) => Some(Arc::new(bound)),
+            (None, scope) => scope.clone(),
+        }
+    }
+
+    /// Whether they may not see all that their organisation has.
+    pub fn is_narrowed(&self) -> bool {
+        self.limit().is_some_and(|limit| match self.bound_scope() {
+            Some(bound) => *limit != bound || bound.deny_all,
+            None => !limit.is_unrestricted(),
+        })
     }
 }
 

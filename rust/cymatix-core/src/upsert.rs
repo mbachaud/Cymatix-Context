@@ -414,12 +414,14 @@ fn really_indexed_row(
     Ok(Some((row.0, row.1, text, row.3)))
 }
 
+pub(crate) fn has_text_index(tx: &Transaction<'_>) -> Result<bool, StoreError> {
+    let sql = "SELECT 1 FROM sqlite_master WHERE name = 'genes_fts'";
+    Ok(tx.prepare_cached(sql)?.exists([])?)
+}
+
 /// Takes a document out of the full-text index, before its row goes.
 pub(crate) fn forget_indexed(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
-    let has_index = tx
-        .prepare_cached("SELECT 1 FROM sqlite_master WHERE name = 'genes_fts'")?
-        .exists([])?;
-    if !has_index {
+    if !has_text_index(tx)? {
         return Ok(());
     }
     match TextIndex::of(tx)? {

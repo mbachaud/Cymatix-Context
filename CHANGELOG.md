@@ -5,7 +5,8 @@
 - **Plugins can control access to the Rust server:** who somebody is, what they
   may do, which documents exist for them, what may be stored, and the record of
   it all. If one does not answer, nobody passes. Scopes were compared with
-  Python on 289 combinations and on whole answers. See `docs/plugins.md`.
+  Python on 289 combinations and on whole answers. Organisations are kept
+  apart also when a plugin only signs people in. See `docs/plugins.md`.
 - `[plugins] required = ["name"]` names plugins the server does not start
   without, in both versions.
 - `POST /admin/documents/delete` of the Rust server erases documents by id,

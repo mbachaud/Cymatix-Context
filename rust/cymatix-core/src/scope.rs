@@ -8,6 +8,7 @@ use rusqlite::{params_from_iter, Connection};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::pytext::{lower, strip};
 use crate::signals::py_str;
 use crate::store::{placeholders, StoreError};
 
@@ -46,7 +47,13 @@ impl Scope {
             // A list would be read as the fields in order, so `[]` as no limit.
             return Err("not a scope: it is no object".into());
         }
-        Self::deserialize(value).map_err(|e| format!("not a scope: {e}"))
+        let mut scope = Self::deserialize(value).map_err(|e| format!("not a scope: {e}"))?;
+        // As the store keeps them.
+        let names = [&mut scope.org_id, &mut scope.party_id];
+        for id in names.into_iter().flatten() {
+            *id = lower(strip(id));
+        }
+        Ok(scope)
     }
 
     pub fn nothing() -> Self {

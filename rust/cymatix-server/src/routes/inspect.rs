@@ -11,7 +11,7 @@ use cymatix_core::engine::Engine;
 use cymatix_core::inspect::{resonance, DIRECTIONS, PROFILES};
 use cymatix_core::pytext::{lower, strip};
 use cymatix_core::recent::KEPT;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::params::{Params, RawParams, Refused};
 use super::{answer_from, answer_with, error};
@@ -143,6 +143,9 @@ pub async fn neighbors(params: RawParams) -> Response {
 
 /// Reads every document, which takes long on a large store.
 pub async fn stats(State(shared): App, who: Caller) -> Response {
+    if let Some(refused) = who.refuse_limited() {
+        return refused;
+    }
     let count = |engine: &Engine| Ok((OK, engine.stats()?));
     let seat = shared.seats.stats.clone();
     answer_from(seat, shared, who, "counting", count).await
@@ -158,12 +161,16 @@ pub async fn health_history(State(shared): App, who: Caller, params: RawParams) 
     }
 }
 
-pub async fn tokens(State(shared): App) -> Json<Value> {
-    Json(shared.tokens.snapshot())
+pub async fn tokens(State(shared): App, who: Caller) -> Response {
+    let refused = who.refuse_limited();
+    refused.unwrap_or_else(|| Json(shared.tokens.snapshot()).into_response())
 }
 
 /// How long the parts of the last answers took.
-pub async fn stages(State(shared): App, params: RawParams) -> Response {
+pub async fn stages(State(shared): App, who: Caller, params: RawParams) -> Response {
+    if let Some(refused) = who.refuse_limited() {
+        return refused;
+    }
     match Params::from(params).whole("limit", 32) {
         Ok(limit) => {
             let events = shared

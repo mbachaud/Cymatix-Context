@@ -86,7 +86,7 @@ pub fn retrieve(
     let Some(mut pool) = run_tiers(reader, &terms, config, &party, dump.as_deref_mut())? else {
         return Ok(Retrieved::default());
     };
-    let pool_total = pool.size();
+    let mut pool_total = pool.size();
     let boosts = add_boosts(
         reader,
         &mut pool,
@@ -97,6 +97,10 @@ pub fn retrieve(
         dump.as_deref_mut(),
     )?;
     pool.keep_visible(reader)?;
+    if reader.is_limited() {
+        // How many more there are is not for them.
+        pool_total = pool.size();
+    }
     if pool.scores.is_empty() {
         return Ok(Retrieved::default());
     }

@@ -10,9 +10,10 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::document::Tags;
+use crate::filing::party_of_org;
 use crate::metrics;
 use crate::principal::Bound;
-use crate::pytext::{char_prefix, round_to, split_ws};
+use crate::pytext::{char_prefix, lower, round_to, split_ws, strip};
 use crate::signals::{is_true, py_str};
 use crate::store::StoreError;
 use crate::upsert::NewDocument;
@@ -126,6 +127,22 @@ pub fn ensure_party(tx: &Transaction<'_>, party: &str, now: f64) -> Result<(), S
     create_party(tx, party, party, now)
 }
 
+/// The same, and puts one without an organisation under this one.
+pub fn ensure_party_of(
+    tx: &Transaction<'_>,
+    party: &str,
+    org: &str,
+    now: f64,
+) -> Result<(), StoreError> {
+    ensure_party(tx, party, now)?;
+    local_org(tx, org, now)?;
+    tx.prepare_cached(
+        "UPDATE parties SET org_id = ? WHERE party_id = ? AND (org_id IS NULL OR org_id = '')",
+    )?
+    .execute(params![org, party])?;
+    Ok(())
+}
+
 fn create_party(
     tx: &Transaction<'_>,
     party: &str,
@@ -148,6 +165,9 @@ pub fn org_of(conn: &Connection, party: &str) -> Result<Option<String>, StoreErr
 /// Whether a party belongs to an organisation. For one that nobody registered
 /// its documents tell, if they agree.
 pub fn is_of_org(conn: &Connection, party: &str, org: &str) -> Result<bool, StoreError> {
+    if party.starts_with("org:") {
+        return Ok(party == party_of_org(org));
+    }
     if let Some(held) = known_party(conn, party)? {
         return Ok(held.as_deref() == Some(org));
     }
@@ -196,11 +216,11 @@ fn may_use(conn: &Connection, party: &str, bound: &Bound) -> Result<bool, StoreE
 
 /// Registers somebody for a caller who may only do so in their organisation.
 /// A party nobody has named yet becomes one of it. In one transaction, or two
-/// organisations could both claim it.
+/// organisations could both claim it. Nobody can claim one that is `reserved`.
 pub fn register_for(
     tx: &Transaction<'_>,
     new: &NewParticipant,
-    bound: &Bound,
+    (bound, reserved): (&Bound, &[String]),
     now: f64,
 ) -> Result<Result<String, &'static str>, StoreError> {
     let org = match bound {
@@ -208,6 +228,12 @@ pub fn register_for(
         Bound::NoOrg => return Ok(Err("Authenticated principal lacks org_id")),
         Bound::Org(org) => org,
     };
+    let refused = "party_id is not a party of the caller's org";
+    let name = lower(strip(&new.party));
+    let is_reserved = name.starts_with("org:") || reserved.contains(&name);
+    if is_reserved && new.party != party_of_org(org) {
+        return Ok(Err(refused));
+    }
     let known = match known_party(tx, &new.party)? {
         // Nobody registered it, but it owns something: that is no new party.
         None if owns_something(tx, &new.party)? => Some(None),
@@ -217,7 +243,7 @@ pub fn register_for(
         .as_ref()
         .is_some_and(|held| held.as_ref() != Some(org))
     {
-        return Ok(Err("party_id is not a party of the caller's org"));
+        return Ok(Err(refused));
     }
     let id = register(tx, new, now)?;
     if known.is_none() {

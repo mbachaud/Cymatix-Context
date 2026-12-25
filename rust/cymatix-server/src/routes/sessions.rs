@@ -69,9 +69,11 @@ pub async fn register(State(shared): App, who: Caller, body: Body) -> Response {
     new.handle = strip(&new.handle).to_string();
     answer_with(shared, who, "a registration", move |engine| {
         let party = new.party.clone();
-        let bound = engine.viewer().bound();
-        let (id, now) = engine
-            .write(move |tx, now| Ok((registry::register_for(tx, &new, &bound, now)?, now)))?;
+        let (bound, reserved) = (engine.viewer().bound(), engine.reserved_parties());
+        let (id, now) = engine.write(move |tx, now| {
+            let whose = (&bound, reserved.as_slice());
+            Ok((registry::register_for(tx, &new, whose, now)?, now))
+        })?;
         let id = match id {
             Ok(id) => id,
             Err(why) => return Ok((StatusCode::FORBIDDEN, json!({ "error": why }))),

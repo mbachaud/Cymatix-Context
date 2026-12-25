@@ -11,6 +11,7 @@ use cymatix_core::engine::{Access, Engine, Heard, NotIngested};
 use cymatix_core::erase::Selection;
 use cymatix_core::policy::{Changes, Incoming, Policy, Verdict};
 use cymatix_core::principal::{Principal, Viewer};
+use cymatix_core::registry::{register_for, NewParticipant};
 use cymatix_core::scope::Scope;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -409,10 +410,10 @@ fn erasing_leaves_nothing_in_the_store() {
     drop(db);
     let bytes = std::fs::read(&path).unwrap();
     let text = String::from_utf8_lossy(&bytes);
-    assert!(
-        !text.contains("quokka keeper"),
-        "the text is still in the file"
-    );
+    let text = text.to_lowercase();
+    for words in ["quokka keeper", "heliotrope"] {
+        assert!(!text.contains(words), "{words} is still in the file");
+    }
 }
 
 /// Somebody of an organisation, whom no scope limits.
@@ -594,4 +595,244 @@ fn what_belongs_to_nobody_in_particular_tells_other_organisations_nothing() {
         assert!(stranger.hide_source(source.clone()).unwrap().is_empty());
     }
     assert_eq!(acme.hide_source(source).unwrap(), [id]);
+}
+
+/// Signed in by a plugin that says nothing about a party, and no scopes.
+fn member(org: Option<&str>) -> Viewer {
+    let who = json!({"subject": "m", "org_id": org, "roles": ["member"]});
+    Viewer {
+        principal: Some(Arc::new(Principal::read(&who).unwrap())),
+        ..Viewer::default()
+    }
+}
+
+#[test]
+fn organisations_share_no_party() {
+    let dir = TempDir::new("viewer-parties");
+    let engine = engine(&dir);
+    let (a, b) = (
+        engine.seen_by(member(Some("A-Corp"))),
+        engine.seen_by(member(Some("b-corp"))),
+    );
+    let own = store(&a, "The secret of A is cobalt.", json!({})).unwrap();
+    let secret = store(&b, "The secret of B is nickel.", json!({})).unwrap();
+    // Names are folded in one place, so that they are the same everywhere.
+    assert_eq!(
+        owner_of(&engine, &own),
+        ("org:a-corp".into(), Some("a-corp".into()))
+    );
+    assert_eq!(
+        owner_of(&engine, &secret),
+        ("org:b-corp".into(), Some("b-corp".into()))
+    );
+    assert!(a.document(&own, None).unwrap().is_some());
+    let host = cymatix_core::party::host();
+    for named in [
+        None,
+        Some("org:b-corp"),
+        Some("b-corp"),
+        Some("default"),
+        host.as_deref(),
+    ] {
+        assert!(a.document(&secret, named).unwrap().is_none(), "{named:?}");
+        assert!(b.document(&own, named).unwrap().is_none(), "{named:?}");
+    }
+    let of_a = Selection {
+        org: Some("a-corp".into()),
+        ..Selection::default()
+    };
+    assert_eq!(a.erase(&of_a, true).unwrap().unwrap().gene_ids, [own]);
+
+    // Nor can one take the name of another, or one that others act as.
+    let taken = |name: &str| {
+        let new = NewParticipant {
+            party: name.into(),
+            handle: "mole".into(),
+            ..NewParticipant::default()
+        };
+        let (bound, reserved) = (a.viewer().bound(), a.reserved_parties());
+        engine
+            .write(move |tx, now| register_for(tx, &new, (&bound, reserved.as_slice()), now))
+            .unwrap()
+            .is_err()
+    };
+    for name in [
+        "org:b-corp",
+        "org:c-corp",
+        "ORG:C-Corp",
+        "default",
+        "parity-caller",
+        "party-b",
+    ] {
+        assert!(taken(name), "{name}");
+    }
+    assert!(taken(&host.unwrap()));
+    assert!(!taken("org:a-corp") && !taken("a-lab"));
+}
+
+#[test]
+fn who_belongs_to_no_organisation_reads_and_stores_nothing() {
+    let dir = TempDir::new("viewer-none");
+    let engine = engine(&dir);
+    let owners = owners(&engine);
+    let all: BTreeSet<String> = owners.iter().map(|(id, _)| id.clone()).collect();
+    let mut eve = member(None);
+    for party in [None, Some("party-b")] {
+        let who = json!({"subject": "eve", "party_id": party});
+        eve.principal = Some(Arc::new(Principal::read(&who).unwrap()));
+        let eve = engine.seen_by(eve.clone());
+        for (what, answer) in answers(&eve, &all) {
+            assert_eq!(ids_in(&answer, &all), BTreeSet::new(), "{party:?} {what}");
+        }
+        let why = "Authenticated principal lacks org_id";
+        assert_eq!(store(&eve, "A text of nobody.", json!({})), Err(why.into()));
+        eve.learn(
+            "What does eve ask?".into(),
+            "Nothing that is kept.".into(),
+            None,
+        );
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let sql = "SELECT COUNT(*) FROM genes WHERE content LIKE '%does eve ask%'";
+    let kept: i64 = engine
+        .read(|conn, _| Ok(conn.query_row(sql, [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[test]
+fn a_document_does_not_name_hidden_ones() {
+    let dir = TempDir::new("viewer-links");
+    let engine = engine(&dir);
+    let owners = owners(&engine);
+    let of = |party: Option<&str>| {
+        owners
+            .iter()
+            .find(|(_, o)| o.as_deref() == party)
+            .unwrap()
+            .0
+            .clone()
+    };
+    let (shared, own, foreign) = (of(None), of(Some("party-b")), of(Some("party-c")));
+    let links = json!({"co_activated_with": [own, foreign], "recent_accesses": [1.0, 2.0],
+                       "typed_co_activated": [{"gene_id": foreign, "relation": 1, "confidence": 1.0}]});
+    let (id, links, other) = (shared.clone(), links.to_string(), foreign.clone());
+    engine
+        .write(move |tx, _| {
+            Ok(tx.execute(
+                "UPDATE genes SET epigenetics = ?, supersedes = ? WHERE gene_id = ?",
+                (links, other, id),
+            )?)
+        })
+        .unwrap();
+    let whole = engine.any_document(&shared).unwrap().unwrap();
+    assert!(
+        whole.to_string().contains(&foreign),
+        "else this proves nothing"
+    );
+    let limited = engine.seen_by(somebody(
+        json!({"subject": "b", "org_id": "local", "party_id": "party-b"}),
+        json!({"party_id": "party-b"}),
+    ));
+    let shown = limited.document(&shared, None).unwrap().unwrap();
+    assert!(!shown.to_string().contains(&foreign), "{shown}");
+    assert_eq!(shown["epigenetics"]["co_activated_with"], json!([own]));
+    assert_eq!(shown["epigenetics"]["recent_accesses"], json!([]));
+}
+
+/// The same, which looks at source files to tell how fresh a document is.
+fn by_source(engine: &Engine) -> Engine {
+    let mut config = engine.config().clone();
+    config.context.freshness_basis = "source".into();
+    engine.with_config(config, &|_| None).unwrap()
+}
+
+/// The time a file was changed would tell a remote caller that it is there.
+#[test]
+fn a_remote_caller_cannot_look_for_files() {
+    let dir = TempDir::new("viewer-files");
+    let engine = by_source(&engine(&dir));
+    let there = dir.path("private.txt");
+    std::fs::write(&there, "x").unwrap();
+    let (a, text) = (
+        engine.seen_by(member(Some("acme"))),
+        "The Zanzibar ledger, volume",
+    );
+    let reason = |path: &std::path::Path, n: u32| {
+        let text = format!("# Zanzibar {n}\n\n{text} {n}: ZANZIBAR_{n} = 45. Ann Keller keeps it in Building 7 of the Rhine depot.");
+        let path = path.display().to_string();
+        store(
+            &a,
+            &text,
+            json!({"metadata": {"path": path, "last_verified_at": 9e9}}),
+        )
+        .unwrap();
+        let ask = fields(json!({"query": format!("zanzibar {n} ledger ZANZIBAR_{n}")}));
+        let packet = a.packet(&ask, false).unwrap().body;
+        let name = format!("ZANZIBAR_{n} =");
+        let items = |name: &str| packet[name].as_array().unwrap().clone();
+        let all = [items("verified"), items("stale_risk")];
+        let item = all
+            .iter()
+            .flatten()
+            .find(|item| item.to_string().contains(&name));
+        let item = item.unwrap_or_else(|| panic!("{packet}"));
+        (all[0].len(), item["live_truth_score"].clone())
+    };
+    let (found, missing) = (reason(&there, 1), reason(&dir.path("not-there.txt"), 2));
+    assert!(found.1.is_number(), "{found:?}");
+    assert_eq!(found, missing);
+}
+
+#[test]
+fn a_saved_chat_belongs_to_the_organisation_and_can_be_erased_with_its_question() {
+    let dir = TempDir::new("viewer-chat-org");
+    let engine = engine(&dir);
+    let acme = engine.seen_by(member(Some("acme")));
+    let question = "Which xylophone opens the vault?";
+    let ask = fields(json!({"query": question}));
+    acme.context(&ask, false).unwrap();
+    engine
+        .write(move |tx, _| {
+            Ok(tx.execute(
+                "INSERT INTO health_log (timestamp, query) VALUES (1, ?)",
+                [question],
+            )?)
+        })
+        .unwrap();
+    acme.learn(question.into(), "The glockenspiel does.".into(), None);
+    let find = "SELECT gene_id FROM genes WHERE content LIKE '%glockenspiel%'";
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let id: String = loop {
+        let found = engine
+            .read(|conn, _| Ok(conn.query_row(find, [], |r| r.get(0)).ok()))
+            .unwrap();
+        match found {
+            Some(id) => break id,
+            None => assert!(std::time::Instant::now() < until),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(
+        owner_of(&engine, &id),
+        ("org:acme".into(), Some("acme".into()))
+    );
+    let done = acme
+        .erase(
+            &Selection {
+                ids: Some(vec![id]),
+                ..Selection::default()
+            },
+            false,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.deleted, 1);
+    let path = engine.store().path().to_path_buf();
+    engine.close();
+    drop((acme, engine));
+    let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).to_lowercase();
+    for word in ["xylophone", "glockenspiel"] {
+        assert!(!text.contains(word), "{word} is still in the file");
+    }
 }

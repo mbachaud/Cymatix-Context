@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::ownership::Owner;
 use crate::party;
-use crate::principal::Viewer;
+use crate::principal::{Bound, Viewer};
 use crate::pytext::{char_prefix, strip};
 use crate::registry::{self, Attribution};
 use crate::signals::{is_true, py_str};
@@ -37,7 +37,17 @@ pub struct Local {
     timezone: Option<String>,
 }
 
+/// The party of those in an organisation who have none of their own.
+pub fn party_of_org(org: &str) -> String {
+    format!("org:{org}")
+}
+
 impl Local {
+    /// Those that callers act as who name none.
+    pub fn parties(&self) -> impl Iterator<Item = &String> {
+        self.party.iter().chain(&self.device)
+    }
+
     /// `party` is who an anonymous caller is.
     pub fn new(party: Option<String>, env: &dyn Fn(&str) -> Option<String>) -> Self {
         let set = |name: &str| env(name).filter(|value| !value.is_empty());
@@ -168,16 +178,19 @@ impl Who {
             who.user = who.user.or_else(|| party::name(&principal.subject));
             who.says_who = true;
         }
-        if viewer.has_scopes {
-            let Some(org) = &who.org else {
-                return Err(Refused(
-                    "Authenticated principal lacks org_id for scoped ingest",
-                ));
-            };
-            who.is_completed = true;
-            if who.party.is_none() && who.participant.is_none() {
-                who.party = Some(format!("org:{org}"));
-            }
+        if viewer.has_scopes && who.org.is_none() {
+            return Err(Refused(
+                "Authenticated principal lacks org_id for scoped ingest",
+            ));
+        }
+        if viewer.bound() == Bound::NoOrg {
+            return Err(Refused("Authenticated principal lacks org_id"));
+        }
+        who.is_completed |= viewer.has_scopes;
+        // The party of this computer would be one for all organisations.
+        let is_open = who.party.is_none() && who.participant.is_none();
+        if is_open && (viewer.has_scopes || !principal.has_role("admin")) {
+            who.party = who.org.as_deref().map(party_of_org);
         }
         Ok(who)
     }
@@ -248,7 +261,7 @@ impl Who {
     pub fn owner(&self, filing: &Filing, conn: &Connection) -> Result<Option<Owner>, Unknown> {
         let party = filing.party.clone();
         let party = party.or_else(|| party_of(conn, filing.participant.as_deref()?));
-        let party = party.or_else(|| Some(format!("org:{}", filing.org.as_ref()?)));
+        let party = party.or_else(|| Some(party_of_org(filing.org.as_ref()?)));
         match party {
             Some(party) => Ok(Some(Owner {
                 party,

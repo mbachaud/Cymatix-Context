@@ -128,7 +128,8 @@ had twelve seconds for it.
 **Principal.** `subject`, `org_id`, `party_id`, `participant_id`, `agent_id`, `roles`, `scopes`, `auth_method`, and
 `attributes`, an object of up to 16 KB. Only `subject` is needed. Every later question holds it as it was. The holder of
 `[server] admin_token` has `"auth_method": "bearer_admin"`, which no plugin can give. The roles `admin` (everything) and
-`org_admin` (their organisation) mean something to Cymatix; others are for the plugin.
+`org_admin` (their organisation) mean something to Cymatix; others are for the plugin. An `org_id` or `party_id` has at most
+64 characters. Both are compared in lower case, in a scope too, and later questions hold them like that.
 
 **Headers** are `authorization`, `cookie` and those that start with `x-`, each a list, so that one that comes twice shows.
 `client_ip` is the other end of the connection, never what a header says.
@@ -137,9 +138,14 @@ had twelve seconds for it.
 `denied_source_kinds` and `deny_all`. Of several plugins the narrowest counts. Here an unknown field is refused: a limit
 with a wrong name would be none. A document outside the scope looks the same as one that does not exist.
 
-**Somebody with an `org_id`** who is no `admin` can only act as a party of that organisation, also without a scope, and
-somebody without one as none but the party of the settings. Both still find documents that nobody owns, unless a scope says
-otherwise.
+**Everybody who signs in needs an `org_id`,** except an `admin`. Without one they find and store nothing. With one they
+only see documents of that organisation and those that nobody owns, also without a scope, and can only act as one of its
+parties. Who has no `party_id` and names none is `org:<org_id>`, one party for the whole organisation. Names that begin
+with `org:`, and those of this computer and of the settings, cannot be registered by an organisation.
+
+**What a limit does not hide.** The scores of a document depend a little on the others in the store, also on those the
+caller may not see. Somebody who can store and ask at will could guess from that whether a word is in the store, but not
+where. Who must not learn even that needs a store of their own.
 
 **Ingest policy.** It is asked for everything that is stored: ingests, saved chats (`"content_type": "chat"`, question and
 answer apart), notes about who does what, and files of synced folders, with `"principal": null`. A synced file that is not
@@ -150,6 +156,10 @@ and asks nobody.
 `subject`, `org_id`, `party_id`, `agent_id`, `auth_method`, `request_id`, `client_ip`, `resource_ids` (at most 1,000) and
 `reason`. It never holds a question or the text of a document. Events come in order and again until they are answered, so
 one can come twice. An answer goes out only once its event has arrived. While events do not arrive, requests are refused.
+If several at once are refused, they come one at a time. Looking at `/health` without signing in is not recorded.
+
+**Whole store.** `/stats`, `/metrics/tokens`, `/debug/pipeline/recent` and `/sync/status` tell about all documents. Somebody
+with a limit gets them only if a plugin authorizes requests and allows it, and so does the number of documents in `/health`.
 
 **Actions** are `context.query`, `context.packet`, `document.read`, `ingest.write`, `session.read`, `session.write`,
 `trace.read`, `trace.write`, `stats.read`, `metrics.read`, `debug.read`, `health.read`, `sync.read`, `sync.admin`,
@@ -158,11 +168,14 @@ one can come twice. An answer goes out only once its event has arrived. While ev
 
 **To erase documents,** a plugin or its user sends `POST /admin/documents/delete` with one or more of `gene_ids`, `org_id`,
 `participant_id`, `source_id` and `before` (seconds since 1970). Documents have to match all of them. `"dry_run": true`
-only counts. It never goes beyond what the caller may see. The store then holds nothing of them. The search indexes beside
-it drop their text when they are built again, and copies of the store are not looked for.
+only counts. It never goes beyond what the caller may see. The store then holds nothing of them, nor the question of a saved
+chat in its logs. For that the full-text index is written anew, which takes minutes for a million documents. The search
+indexes beside the store drop their text when they are built again. Copies of the store are not looked for, nor are traces,
+which hold questions and texts at the level `full`.
 
 **So that nobody opens the server by deleting a folder,** `[plugins] required = ["guard"]` names plugins the server does not
-start without. It does not start either beside a plugin that controls access and cannot run.
+start without. It does not start either beside a plugin that controls access and cannot run, or one whose `plugin.json`
+cannot be read, as nobody knows then what it was for.
 
 ## What a plugin may do
 

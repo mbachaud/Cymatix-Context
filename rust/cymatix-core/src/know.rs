@@ -3,6 +3,7 @@
 //! gets exactly one of a know and a miss.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use indexmap::IndexMap;
@@ -365,11 +366,31 @@ pub enum Freshness {
 /// When source files were changed, kept for a minute each. `None` stands for
 /// a file that is not there.
 #[derive(Default)]
-pub struct MtimeCache(Mutex<HashMap<String, (Option<f64>, f64)>>);
+pub struct MtimeCache {
+    kept: Mutex<HashMap<String, (Option<f64>, f64)>>,
+    /// Files anywhere else count as missing, without a look.
+    only_below: Option<Vec<PathBuf>>,
+}
 
 impl MtimeCache {
+    /// For callers who must not find out which files there are.
+    pub fn below(folders: Vec<PathBuf>) -> Self {
+        Self {
+            only_below: Some(folders),
+            ..Self::default()
+        }
+    }
+
+    fn may_look_at(&self, path: &str) -> bool {
+        let path = Path::new(path);
+        let is_direct = !path.components().any(|part| part == Component::ParentDir);
+        self.only_below.as_ref().is_none_or(|folders| {
+            is_direct && folders.iter().any(|folder| path.starts_with(folder))
+        })
+    }
+
     pub fn clear(&self) {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.clear();
     }
 
@@ -378,7 +399,10 @@ impl MtimeCache {
 
     /// Fails when the disk does.
     fn modified(&self, path: &str, now: f64) -> std::io::Result<Option<f64>> {
-        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.may_look_at(path) {
+            return Ok(None);
+        }
+        let lock = || self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((modified, at)) = lock().get(path) {
             if now - at < Self::SECONDS {
                 return Ok(*modified);

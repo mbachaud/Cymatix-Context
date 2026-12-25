@@ -27,7 +27,9 @@ const READY_WITHIN: Duration = Duration::from_secs(12);
 /// An answer is held back for so long until its record has arrived.
 const RECORDED_WITHIN: Duration = Duration::from_secs(5);
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(1);
-const EVENTS_AT_ONCE: usize = 100;
+const EVENTS_AT_ONCE: usize = 200;
+/// With so many waiting for a plugin, nothing more may happen.
+const MOST_WAITING: usize = 10_000;
 const LAST_RECORDS_WITHIN: Duration = Duration::from_secs(2);
 
 pub(crate) struct Access {
@@ -314,9 +316,10 @@ impl Access {
 
     /// Whether records arrive. While they do not, nothing may happen.
     pub fn can_record(&self) -> bool {
-        self.records
-            .iter()
-            .all(|records| !held(&records.now).is_failing)
+        self.records.iter().all(|records| {
+            let now = held(&records.now);
+            !now.is_failing && now.waiting.len() < MOST_WAITING
+        })
     }
 
     /// Tells every plugin that keeps records. Waits until they have it, for a
@@ -473,14 +476,21 @@ impl Records {
 
     fn add(&self, event: Value) -> oneshot::Receiver<()> {
         let (arrived, waits) = oneshot::channel();
-        held(&self.now).waiting.push_back((event, Some(arrived)));
-        self.changed.notify_all();
+        let mut now = held(&self.now);
+        if now.waiting.len() < MOST_WAITING {
+            now.waiting.push_back((event, Some(arrived)));
+            self.changed.notify_all();
+        } else {
+            // Whoever waits for it is told that it did not arrive.
+            log::error!("plugin {}, audit: too many events wait", self.name);
+        }
         waits
     }
 
     /// Until the server ends. What was not confirmed is sent again, so an
     /// event can arrive twice; its `event_id` tells.
     fn send_all(&self, access: &std::sync::Weak<Access>) {
+        let mut at_once = EVENTS_AT_ONCE;
         loop {
             let events: Vec<Value> = {
                 let now = held(&self.now);
@@ -490,7 +500,7 @@ impl Records {
                 if now.waiting.is_empty() {
                     return;
                 }
-                let events = now.waiting.iter().take(EVENTS_AT_ONCE);
+                let events = now.waiting.iter().take(at_once);
                 events.map(|(event, _)| event.clone()).collect()
             };
             let Some(access) = access.upgrade() else {
@@ -502,6 +512,7 @@ impl Records {
             let mut now = held(&self.now);
             match sent {
                 Ok(_) => {
+                    at_once = EVENTS_AT_ONCE;
                     if std::mem::take(&mut now.is_failing) {
                         log::info!("plugin {} takes audit events again", self.name);
                     }
@@ -511,6 +522,12 @@ impl Records {
                     self.changed.notify_all();
                 }
                 Err(problem) => {
+                    // It may be one of them that the plugin does not take, or
+                    // that they are too many.
+                    if std::mem::replace(&mut at_once, 1) > 1 && events.len() > 1 {
+                        log::warn!("plugin {}, audit: {problem}; one at a time now", self.name);
+                        continue;
+                    }
                     if !now.is_failing {
                         let name = &self.name;
                         log::error!("plugin {name}, audit: {problem}. Requests are refused");
@@ -582,6 +599,20 @@ pub(crate) fn action_of(method: &str, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_do_not_fill_the_memory() {
+        let records = Records::new("guard".into());
+        let mut last = records.add(json!({}));
+        for _ in 1..MOST_WAITING {
+            last = records.add(json!({}));
+        }
+        assert_eq!(last.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        let mut refused = records.add(json!({}));
+        let closed = Err(oneshot::error::TryRecvError::Closed);
+        assert_eq!(refused.try_recv(), closed);
+        assert_eq!(held(&records.now).waiting.len(), MOST_WAITING);
+    }
 
     #[test]
     fn requests_are_named_as_in_python() {
