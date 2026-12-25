@@ -139,11 +139,15 @@ fn catalog(programs: Value) -> Value {
 // -- The rest of the world -----------------------------------------------------
 
 #[derive(Clone, Default)]
-struct Memory(Arc<Mutex<Option<BTreeMap<String, String>>>>);
+struct Memory(
+    Arc<Mutex<Option<BTreeMap<String, String>>>>,
+    /// What it does not take.
+    Arc<Mutex<Option<&'static str>>>,
+);
 
 impl Memory {
     fn new() -> Self {
-        Self(Arc::new(Mutex::new(Some(BTreeMap::new()))))
+        Self(Arc::new(Mutex::new(Some(BTreeMap::new()))), Arc::default())
     }
 
     fn held(&self) -> BTreeMap<String, String> {
@@ -162,6 +166,9 @@ impl Safe for Memory {
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         let mut held = self.0.lock().unwrap();
         let held = held.as_mut().ok_or("no keyring")?;
+        if *self.1.lock().unwrap() == Some(key) {
+            return Err("it is full".into());
+        }
         held.insert(key.into(), value.into());
         Ok(())
     }
@@ -642,4 +649,38 @@ fn one_the_settings_require_stays() {
         assert_eq!((status, &said["error"]), (409, &json!("required")));
     }
     assert!(world.dir.join("plugins/pro").is_dir());
+}
+
+#[test]
+fn a_sign_in_that_breaks_off_does_not_hand_over_the_old_token() {
+    for refused in ["account-origin", "account-email", "account-token"] {
+        let world = World::new();
+        world.sign_in(&world.page(), "old");
+        let other = Service::new();
+        let page = world.page_with(Plugins {
+            account_base: other.url.clone(),
+            ..Plugins::default()
+        });
+        *world.safe.1.lock().unwrap() = Some(refused);
+        page.start_sign_in();
+        other.approve("new");
+        assert_eq!(page.poll_sign_in().1["status"], "error", "{refused}");
+        assert_eq!(state(&page)["account"]["signed_in"], false, "{refused}");
+        page.install("pro");
+        page.sign_out();
+        let asked = other.asked();
+        assert!(asked.iter().all(|asked| asked.token.is_none()), "{refused}");
+    }
+}
+
+#[test]
+fn a_token_that_makes_no_sense_is_not_kept() {
+    let world = World::new();
+    let page = world.page();
+    for token in ["x".repeat(5000), "a\nb".into(), "a b".into()] {
+        page.start_sign_in();
+        world.service.approve(&token);
+        assert_eq!(page.poll_sign_in().1["status"], "error");
+    }
+    assert!(world.safe.held().is_empty());
 }

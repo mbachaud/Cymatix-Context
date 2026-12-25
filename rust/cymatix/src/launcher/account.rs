@@ -21,6 +21,9 @@ const ORIGIN: &str = "account-origin";
 const CLIENT_NAME: &str = "Cymatix desktop";
 const PATIENCE: Duration = Duration::from_secs(15);
 const LONGEST_ANSWER: u64 = 1 << 20;
+/// Windows keeps no more than 1,280 characters in one entry.
+const LONGEST_TOKEN: usize = 1200;
+const LONGEST_EMAIL: usize = 254;
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
@@ -198,6 +201,8 @@ pub struct Account {
     http: Client,
     safe: Box<dyn Safe>,
     pending: Mutex<(u64, Option<Pending>)>,
+    /// A token and where it is from are read and changed together.
+    keeping: Mutex<()>,
 }
 
 impl Account {
@@ -207,6 +212,7 @@ impl Account {
             base,
             safe,
             pending: Mutex::default(),
+            keeping: Mutex::default(),
         }
     }
 
@@ -218,6 +224,7 @@ impl Account {
 
     /// The token, if this service gave it.
     fn own_token(&self) -> Result<Option<String>, String> {
+        let _pair = held(&self.keeping);
         let Some(token) = self.safe.get(TOKEN)?.filter(|token| !token.is_empty()) else {
             return Ok(None);
         };
@@ -351,13 +358,21 @@ impl Account {
     }
 
     fn approved(&self, answer: &Value) -> Value {
-        let Some(token) = answer["token"].as_str().filter(|token| !token.is_empty()) else {
+        // It is sent in a header, and a keyring has little room.
+        let is_token = |token: &&str| {
+            (1..=LONGEST_TOKEN).contains(&token.len())
+                && token.bytes().all(|b| b.is_ascii_graphic())
+        };
+        let Some(token) = answer["token"].as_str().filter(is_token) else {
             return odd_answer();
         };
         let email = answer["account"]["email"].as_str();
-        let email = email.filter(|email| !email.is_empty());
-        // The token last: it must not be there without its origin.
-        let kept = self.safe.set(ORIGIN, &self.base).and_then(|()| {
+        let email = email.filter(|email| (1..=LONGEST_EMAIL).contains(&email.len()));
+        let _pair = held(&self.keeping);
+        // The old token goes first and the new one comes last. Whatever fails
+        // in between, none is there with the origin of another.
+        let kept = self.safe.delete(TOKEN).and_then(|()| {
+            self.safe.set(ORIGIN, &self.base)?;
             match email {
                 Some(email) => self.safe.set(EMAIL, email),
                 None => self.safe.delete(EMAIL),
@@ -379,6 +394,7 @@ impl Account {
 
     /// Drops the token, for example one the service does not know any more.
     pub fn forget(&self) -> Result<(), String> {
+        let _pair = held(&self.keeping);
         [TOKEN, EMAIL, ORIGIN]
             .iter()
             .try_for_each(|key| self.safe.delete(key))

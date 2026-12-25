@@ -304,6 +304,24 @@ fn a_link_in_the_place_is_left_alone() {
     assert!(folder.0.join("mine").is_dir());
 }
 
+#[test]
+fn an_older_one_does_not_take_the_place_of_a_newer_one() {
+    let folder = Folder::new();
+    let root = folder.root();
+    let one = |version: &str| zipped(&files(json!({ "version": version })));
+    put(&one("1.10.0"), &root, None).unwrap();
+    for older in ["1.9.9", "0.1", "odd"] {
+        let (code, text) = put(&one(older), &root, None).unwrap_err();
+        assert_eq!(code, "verify_failed");
+        assert!(text.contains("1.10.0"), "{text}");
+    }
+    // The same one repairs it.
+    put(&one("1.10.0"), &root, None).unwrap();
+    // What is damaged says nothing one could believe.
+    std::fs::write(root.join("demo/bin/demo"), "damaged").unwrap();
+    put(&one("1.9.9"), &root, None).unwrap();
+}
+
 // -- The catalog ---------------------------------------------------------------
 
 fn entry(changes: Value) -> Entry {

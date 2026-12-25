@@ -15,6 +15,7 @@ use zip::ZipArchive;
 use crate::folder::{look, Rules};
 use crate::manifest::is_good_name;
 use crate::signature::{is_link, is_safe, Key};
+use crate::version::order;
 
 const LARGEST_UNPACKED: u64 = 256 * 1024 * 1024;
 const MOST_FILES: usize = 5000;
@@ -112,6 +113,18 @@ pub fn install(wanted: &Install<'_>) -> Result<Installed, NotDone> {
         return Err(NotDone::new("unsafe_target", text));
     }
     let replaced = place.exists();
+    if replaced {
+        // It is signed, too, but what was wrong with it would be back. A copy
+        // that is damaged says nothing one could believe.
+        let there = look(&place, &Plugins::default(), &rules);
+        let is_older = |there: &str| order(&is, there).is_none_or(|order| order.is_lt());
+        if there.is_signed && is_older(&there.version) {
+            let there = there.version;
+            return Err(refuse(&format!(
+                "version {is} is older than {there}, which is installed"
+            )));
+        }
+    }
     let old = work.0.join("previous");
     if replaced {
         before_replace();
