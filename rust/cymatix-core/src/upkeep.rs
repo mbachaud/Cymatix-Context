@@ -150,8 +150,8 @@ fn forget_lost_symbols(tx: &Transaction<'_>) -> Result<(), StoreError> {
 }
 
 /// `compact`: a document whose file changed after it was last used is
-/// outdated. It stays findable, in the middle tier. Returns how many there
-/// are.
+/// outdated. It stays findable, in the middle tier, and a hidden one stays
+/// hidden. Returns how many there are.
 pub fn mark_changed_sources(
     conn: &Connection,
     writer: &Writer,
@@ -159,7 +159,8 @@ pub fn mark_changed_sources(
 ) -> Result<usize, StoreError> {
     let mut modified: HashMap<String, Option<f64>> = HashMap::new();
     let mut outdated = Vec::new();
-    let sql = "SELECT gene_id, source_id, epigenetics FROM genes WHERE source_id != ''";
+    let sql = "SELECT gene_id, source_id, epigenetics FROM genes \
+               WHERE source_id != '' AND chromatin < 2";
     let mut find = conn.prepare(sql)?;
     let mut rows = find.query([])?;
     while let Some(row) = rows.next()? {
@@ -180,13 +181,15 @@ pub fn mark_changed_sources(
             outdated.push(id);
         }
     }
-    let count = outdated.len();
+    let mut count = 0;
     for batch in outdated.chunks(BATCH) {
         let batch = batch.to_vec();
-        writer.write(move |tx| {
+        count += writer.write(move |tx| {
+            let mut marked = 0;
             let mut read = tx.prepare_cached("SELECT epigenetics FROM genes WHERE gene_id = ?")?;
             let mut write = tx.prepare_cached(
-                "UPDATE genes SET epigenetics = ?, chromatin = 1 WHERE gene_id = ?",
+                "UPDATE genes SET epigenetics = ?, chromatin = 1 \
+                 WHERE gene_id = ? AND chromatin < 2",
             )?;
             for id in &batch {
                 let text: Option<Option<String>> =
@@ -194,9 +197,9 @@ pub fn mark_changed_sources(
                 let signals = text.flatten().and_then(|text| Signals::parse(&text, now));
                 let mut signals = signals.unwrap_or_else(|| Signals::new(now));
                 signals.decay_score = signals.decay_score.min(0.5);
-                write.execute(params![signals.to_json(), id])?;
+                marked += write.execute(params![signals.to_json(), id])?;
             }
-            Ok(())
+            Ok(marked)
         })?;
     }
     writer.write(forget_lost_symbols)?;

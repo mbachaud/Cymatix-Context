@@ -98,7 +98,8 @@ fn swap_respects_the_allowed_folders() {
         .join(server.dir.file_name().unwrap())
         .join("outside.db");
     // The same answer whether the file exists or not.
-    for path in [&outside, &missing, &climbing] {
+    let elsewhere = PathBuf::from(r"\\nobody.invalid\share\outside.db");
+    for path in [&outside, &missing, &climbing, &elsewhere] {
         let path = path.to_str().unwrap();
         let (status, reply) = post(&server, "/admin/swap-db", &json!({ "path": path }));
         let text = format!("path outside [server] swap_db_roots: {path}");

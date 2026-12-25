@@ -23,7 +23,7 @@ pub fn seconds(at: SystemTime) -> f64 {
 
 /// Whether Windows would connect to another host for this path, and offer it
 /// the user's login. Whoever wrote the document chose the path.
-pub(crate) fn is_network_path(path: &str) -> bool {
+pub fn is_network_path(path: &str) -> bool {
     let start = pytext::char_prefix(path, 4).replace('/', "\\");
     cfg!(windows) && (start.starts_with(r"\\") || start == r"\??\")
 }
@@ -42,7 +42,12 @@ pub fn resolved(root: &str) -> PathBuf {
         },
         _ => PathBuf::from(root),
     };
-    let root = std::path::absolute(&root).unwrap_or(root);
+    real_path(&root)
+}
+
+/// `os.path.realpath`: as `resolved`, with `~` as any other name.
+pub fn real_path(path: &Path) -> PathBuf {
+    let root = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut missing = Vec::new();
     let mut there = root.as_path();
     loop {

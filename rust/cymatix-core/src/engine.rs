@@ -130,6 +130,8 @@ pub enum Access {
 pub enum NotIngested {
     /// The request says who ingests, but that is nobody known.
     Nobody,
+    /// Nothing may be added to this store.
+    Frozen,
     Failed(String),
 }
 
@@ -275,6 +277,9 @@ impl Engine {
 
     /// `POST /ingest`, for a `content` that is text with something in it.
     pub fn ingest(&self, fields: &Fields) -> Result<Value, NotIngested> {
+        if self.content_writer().is_none() {
+            return Err(NotIngested::Frozen);
+        }
         let failed = |e: StoreError| NotIngested::Failed(e.to_string());
         let ingestor = self.ingestor.as_ref().as_ref();
         let ingestor = ingestor.map_err(|e| NotIngested::Failed(e.clone()))?;

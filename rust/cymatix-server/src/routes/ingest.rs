@@ -15,15 +15,15 @@ use super::about::refuse_stranger;
 use super::{answer_from, error, json_of, Body, Unread};
 use crate::Shared;
 
+const FROZEN: &str =
+    "This knowledge store is frozen (read-only). Unfreeze it from the dashboard to ingest.";
+
 pub async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Body) -> Response {
     if let Some(refused) = refuse_stranger(&shared, &headers) {
         return refused;
     }
     if shared.engine().access() != Access::ReadWrite {
-        return error(
-            StatusCode::CONFLICT,
-            "This knowledge store is frozen (read-only). Unfreeze it from the dashboard to ingest.",
-        );
+        return error(StatusCode::CONFLICT, FROZEN);
     }
     let bad = |text: &str| error(StatusCode::BAD_REQUEST, text);
     let fields = match json_of(body) {
@@ -55,6 +55,7 @@ pub async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body:
                             returned.";
                 (StatusCode::BAD_REQUEST, json!({ "error": text }))
             }
+            Err(NotIngested::Frozen) => (StatusCode::CONFLICT, json!({ "error": FROZEN })),
             Err(NotIngested::Failed(reason)) => {
                 log::warn!("an ingest failed: {reason}");
                 let text = format!("Ingest failed: {reason}");
