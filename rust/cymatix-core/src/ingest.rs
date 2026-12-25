@@ -42,8 +42,8 @@ pub struct Tagged {
 /// What ingesting needs besides the store.
 pub struct Ingestor {
     tagger: Tagger,
-    rules: Arc<GateRules>,
-    config: Arc<Config>,
+    pub(crate) rules: Arc<GateRules>,
+    pub(crate) config: Arc<Config>,
     clock: Arc<dyn Clock>,
 }
 

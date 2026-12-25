@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use cymatix_core::build_sidecars::build_sidecars;
+use cymatix_core::build_sidecars::{build_sidecars, Refresher, Which};
 use cymatix_core::bulk::{ingest_many, Many};
 use cymatix_core::clock::FixedClock;
 use cymatix_core::ingest::{Ingestor, Item};
@@ -194,7 +194,7 @@ fn built_indexes_are_used_and_follow_changes() {
 
     let old = dir.path("store.db.tantivy.tmp-1");
     std::fs::create_dir(&old).unwrap();
-    let report = build_sidecars(&writer, &path, &config).to_json();
+    let report = build_sidecars(&writer, &path, &config, Which::BOTH).to_json();
     assert_eq!(report["errors"], json!([]));
     assert_eq!(report["tagidx"]["gen"], 1);
     assert_eq!(report["tantivy"]["n_docs"], report["tagidx"]["n_docs"]);
@@ -221,7 +221,7 @@ fn built_indexes_are_used_and_follow_changes() {
     assert!(is_used((false, true)));
     assert!(logged(&writer) > 0);
     // Built again while questions have the old files open.
-    let report = build_sidecars(&writer, &path, &config).to_json();
+    let report = build_sidecars(&writer, &path, &config, Which::BOTH).to_json();
     assert_eq!(report["errors"], json!([]));
     assert_eq!(report["tantivy"]["gen"], 2);
     assert_eq!(logged(&writer), 0);
@@ -232,4 +232,71 @@ fn built_indexes_are_used_and_follow_changes() {
         .filter(|name| name.contains(".tmp-") || name.contains(".tantivy.old-"))
         .collect();
     assert_eq!(left, [] as [String; 0]);
+}
+
+#[test]
+fn indexes_are_built_again_after_a_quiet_time() {
+    let dir = TempDir::new("bulk");
+    let path = dir.path("store.db");
+    let config = config();
+    let writer = Writer::open(&path, &config, NOW).unwrap();
+    let few = Many {
+        workers: 1,
+        defer_indexes: false,
+    };
+    ingest(&writer, 30, few);
+    let mut refresher = Refresher::new(&config).unwrap();
+    let quiet = config.ingestion.sidecar_refresh_quiet_s;
+    // A store without indexes is left without.
+    for now in [0.0, 1000.0, 2000.0] {
+        let built = refresher.tick(&writer, &path, &config, now);
+        assert!(built.is_none());
+    }
+    build_sidecars(&writer, &path, &config, Which::BOTH);
+    assert!(refresher.tick(&writer, &path, &config, 3000.0).is_none());
+
+    // One changed document: only the tags are due, once nothing has changed
+    // for a while.
+    let change = |n: i64| {
+        let sql = "UPDATE genes SET content = content || 'x' WHERE rowid % 7 = ?";
+        let tags = "UPDATE promoter_index SET tag_value = tag_value || 'x' WHERE rowid = 1";
+        let change = move |tx: &rusqlite::Transaction<'_>| {
+            tx.execute(sql, [n])?;
+            Ok(tx.execute(tags, [])?)
+        };
+        writer.write(change).unwrap();
+    };
+    let only_tags = "UPDATE promoter_index SET tag_value = tag_value || 'x' WHERE rowid = 1";
+    writer
+        .write(move |tx| Ok(tx.execute(only_tags, [])?))
+        .unwrap();
+    let mut at = 4000.0;
+    assert!(refresher.tick(&writer, &path, &config, at).is_none());
+    at += quiet - 1.0;
+    assert!(refresher.tick(&writer, &path, &config, at).is_none());
+    at += 1.0;
+    let built = refresher.tick(&writer, &path, &config, at).unwrap();
+    assert!(built.tagidx.is_some() && built.tantivy.is_none());
+    assert!(built.errors.is_empty());
+
+    // Many changed documents that never pause: at last the text index is
+    // built all the same, and the tags with it.
+    at += 1000.0;
+    let mut builds = Vec::new();
+    for n in 0..25 {
+        change(n % 7);
+        at += quiet - 1.0;
+        if let Some(built) = refresher.tick(&writer, &path, &config, at) {
+            builds.push((n, built.tagidx.is_some(), built.tantivy.is_some()));
+        }
+    }
+    assert_eq!(builds.len(), 1, "{builds:?}");
+    assert!(
+        builds[0].0 >= 20 && builds[0].1 && builds[0].2,
+        "{builds:?}"
+    );
+
+    let mut off = config.clone();
+    off.ingestion.sidecar_refresh_quiet_s = 0.0;
+    assert!(Refresher::new(&off).is_none());
 }

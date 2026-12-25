@@ -4,8 +4,8 @@
 mod common;
 
 use cymatix_core::registry::{
-    attribute, emit, ensure_party, heartbeat, participants, register, status, sweep, Filter,
-    NewEvent, NewParticipant,
+    attribute, emit, ensure_party, heartbeat, participants, register, status, sweep, Attribution,
+    Filter, NewEvent, NewParticipant,
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -23,6 +23,14 @@ fn person(handle: &str) -> NewParticipant {
         party: "party".into(),
         handle: handle.into(),
         ..NewParticipant::default()
+    }
+}
+
+fn belongs(participant: Option<&str>) -> Attribution<'_> {
+    Attribution {
+        party: "party",
+        participant,
+        ..Attribution::default()
     }
 }
 
@@ -69,7 +77,7 @@ fn sweep_keeps_the_party_of_a_deleted_participant() {
     let old = register(&tx, &person("old"), NOW - 9.0 * DAY).unwrap();
     let away = register(&tx, &person("away"), NOW - 2.0 * DAY).unwrap();
     let here = register(&tx, &person("here"), NOW - 10.0).unwrap();
-    attribute(&tx, "doc", "party", Some(&old), NOW - 9.0 * DAY).unwrap();
+    attribute(&tx, "doc", &belongs(Some(&old)), NOW - 9.0 * DAY).unwrap();
     let event = NewEvent {
         participant: Some(old.clone()),
         pause_type: "other".into(),
@@ -110,10 +118,10 @@ fn a_document_gets_the_org_of_its_party() {
     let tx = db.transaction().unwrap();
     ensure_party(&tx, "party", NOW).unwrap();
     ensure_party(&tx, "party", NOW + 5.0).unwrap();
-    attribute(&tx, "a", "party", None, NOW).unwrap();
+    attribute(&tx, "a", &belongs(None), NOW).unwrap();
     tx.execute("UPDATE parties SET org_id = 'acme'", [])
         .unwrap();
-    attribute(&tx, "b", "party", None, NOW).unwrap();
+    attribute(&tx, "b", &belongs(None), NOW).unwrap();
     let org = |id: &str| {
         one(
             &tx,
@@ -144,7 +152,7 @@ fn activity_counts_as_a_heartbeat() {
         list[0]["last_seen_s_ago"].as_f64().unwrap()
     };
     assert_eq!(seen(NOW + 30.04), 30.0);
-    attribute(&tx, "doc", "party", Some(&id), NOW + 40.0).unwrap();
+    attribute(&tx, "doc", &belongs(Some(&id)), NOW + 40.0).unwrap();
     assert_eq!(seen(NOW + 50.0), 10.0);
     assert!(heartbeat(&tx, &id, NOW + 60.0).unwrap());
     assert_eq!(seen(NOW + 60.0), 0.0);

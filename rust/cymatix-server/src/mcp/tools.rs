@@ -4,6 +4,7 @@
 use std::sync::{Arc, LazyLock};
 
 use cymatix_core::pytext::{parse_float, parse_int, repr_f64};
+use cymatix_core::signals::is_true;
 use rmcp::model::{Tool, ToolAnnotations};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -336,7 +337,20 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
                 "This Cymatix server cannot swap its store yet. Use the stable lane.",
             )
         }
-        _ => return Step::Cannot("This Cymatix server cannot ingest yet. Use the stable lane."),
+        // `cymatix_ingest`
+        _ => {
+            let mut body = object(json!({
+                "content": args.text("content"),
+                "content_type": args.text("content_type"),
+            }));
+            if let Some(metadata) = args.value("metadata").filter(|value| is_true(value)) {
+                body.insert("metadata".into(), metadata.clone());
+            }
+            for (name, value) in who.for_ingest(settings) {
+                body.insert(name.into(), value.into());
+            }
+            Request::post("/ingest", body)
+        }
     })
 }
 

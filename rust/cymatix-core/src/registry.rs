@@ -136,6 +136,85 @@ fn create_party(
     Ok(())
 }
 
+/// Creates an organisation nobody has named before.
+pub fn local_org(tx: &Transaction<'_>, org: &str, now: f64) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "INSERT OR IGNORE INTO orgs (org_id, display_name, trust_domain, created_at) \
+         VALUES (?1, ?1, 'local', ?2)",
+    )?
+    .execute(params![org, now])?;
+    Ok(())
+}
+
+/// Finds or creates the person `handle` of a party, and puts the party under
+/// its organisation. The party's time zone is the one it was last seen in.
+pub fn local_participant(
+    tx: &Transaction<'_>,
+    handle: &str,
+    party: &str,
+    org: Option<&str>,
+    timezone: Option<&str>,
+    now: f64,
+) -> Result<String, StoreError> {
+    let org = org.unwrap_or("local");
+    local_org(tx, org, now)?;
+    let found: Option<String> = tx
+        .prepare_cached(
+            "SELECT participant_id FROM participants WHERE party_id = ? AND handle = ? \
+             ORDER BY started_at DESC LIMIT 1",
+        )?
+        .query_row([party, handle], |row| row.get(0))
+        .optional()?;
+    let participant = match found {
+        Some(participant) => {
+            heartbeat(tx, &participant, now)?;
+            participant
+        }
+        None => {
+            let metadata = json!({"source": "os_federation", "trust_domain": "local"});
+            let new = NewParticipant {
+                party: party.into(),
+                handle: handle.into(),
+                metadata: metadata.as_object().cloned(),
+                ..NewParticipant::default()
+            };
+            register(tx, &new, now)?
+        }
+    };
+    tx.prepare_cached(
+        "UPDATE parties SET org_id = COALESCE(NULLIF(org_id, ''), ?), \
+         timezone = COALESCE(?, timezone) WHERE party_id = ?",
+    )?
+    .execute(params![org, timezone, party])?;
+    Ok(participant)
+}
+
+/// Finds or creates an agent that works for a person.
+pub fn local_agent(
+    tx: &Transaction<'_>,
+    handle: &str,
+    participant: &str,
+    kind: Option<&str>,
+    now: f64,
+) -> Result<String, StoreError> {
+    let found: Option<String> = tx
+        .prepare_cached("SELECT agent_id FROM agents WHERE participant_id = ? AND handle = ?")?
+        .query_row([participant, handle], |row| row.get(0))
+        .optional()?;
+    if let Some(agent) = found {
+        tx.prepare_cached("UPDATE agents SET last_seen_at = ? WHERE agent_id = ?")?
+            .execute(params![now, agent])?;
+        return Ok(agent);
+    }
+    let agent = random_id()?;
+    tx.prepare_cached(
+        "INSERT INTO agents (agent_id, participant_id, handle, kind, created_at, last_seen_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+    )?
+    .execute(params![agent, participant, handle, kind, now])?;
+    Ok(agent)
+}
+
 /// Returns the new participant's id.
 pub fn register(
     tx: &Transaction<'_>,
@@ -280,14 +359,27 @@ fn utc(now: f64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
 }
 
+/// Who a document belongs to, and who added it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Attribution<'a> {
+    pub party: &'a str,
+    pub participant: Option<&'a str>,
+    /// Else the one the party is under.
+    pub org: Option<&'a str>,
+    pub agent: Option<&'a str>,
+    pub timezone: Option<&'a str>,
+}
+
 /// Records who a document belongs to. Another party's searches leave it out.
 pub fn attribute(
     tx: &Transaction<'_>,
     gene_id: &str,
-    party: &str,
-    participant: Option<&str>,
+    to: &Attribution<'_>,
     now: f64,
 ) -> Result<(), StoreError> {
+    let Attribution {
+        party, participant, ..
+    } = *to;
     let org: Option<Option<String>> = tx
         .prepare_cached("SELECT org_id FROM parties WHERE party_id = ?")?
         .query_row([party], |row| row.get(0))
@@ -296,14 +388,16 @@ pub fn attribute(
     tx.prepare_cached(
         "INSERT OR REPLACE INTO gene_attribution \
          (gene_id, party_id, participant_id, authored_at, org_id, agent_id, authored_tz) \
-         VALUES (?, ?, ?, ?, ?, NULL, NULL)",
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?
     .execute(params![
         gene_id,
         party,
         participant,
         now,
-        org.as_deref().unwrap_or("local")
+        to.org.or(org.as_deref()).unwrap_or("local"),
+        to.agent,
+        to.timezone,
     ])?;
     if let Some(participant) = participant {
         heartbeat(tx, participant, now)?;

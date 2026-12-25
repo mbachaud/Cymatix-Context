@@ -135,6 +135,8 @@ def run(engine: str, store: Path, out: Path, rust: Optional[Path] = None, hash_s
     _set_clock(moment, 0)
     with StubUpstream() as upstream:
         env = {k: v for k, v in ENV.items() if k != "CYMATIX_DISABLE_LEARN"}
+        # Ingests are filed under these; the time zone's name depends on the packages Python finds.
+        env.update(CYMATIX_USER="parity-user", CYMATIX_TZ="Europe/Berlin")
         env.update(CYMATIX_TEST_NOW=f"@{moment.resolve()}", CYMATIX_SERVER_UPSTREAM=upstream.url,
                    PYTHONHASHSEED=hash_seed)
         start = (lambda *a, **kw: start_rust_server(rust.resolve(), *a, read_only=False, **kw)) if engine == "rust" \

@@ -20,6 +20,7 @@ pub mod document;
 pub mod dump;
 pub mod engine;
 pub mod exchange;
+pub mod filing;
 pub mod health;
 pub mod ingest;
 pub mod inspect;
