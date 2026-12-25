@@ -37,8 +37,9 @@ ends it. A plugin that crashes or hangs cannot take Cymatix with it. A working o
 - The folder has the name of the plugin: lowercase letters, digits and `-`.
 - `files` lists every file except `plugin.json` and `plugin.sig`. A missing, changed or extra file, a link, or a path that
   leads out of the folder means the plugin is not started.
-- Unsigned plugins run only with `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`. If `[plugins] dir` names their folder, the settings
-  file must be named too, in `CYMATIX_CONFIG`: a project somebody downloaded must not bring its own.
+- Unsigned plugins run only with `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`. If `[plugins] dir` names their folder,
+  `CYMATIX_CONFIG` must hold the full path of the settings file: a downloaded project must not bring its own.
+- A relative `[plugins] dir` lies beside the settings file.
 - A plugin without `"protocol": 1` is listed as "needs a new version".
 - Everything is checked again whenever the plugin is started.
 

@@ -249,7 +249,7 @@ fn plugin(words: &[String]) -> ExitCode {
     let found = Config::load(None, &env).map_err(|e| e.to_string());
     let found = found.and_then(|(config, _)| {
         let roots = roots::Roots::real(&env)?;
-        let mut all = launcher::plugins::find(&config, &roots, &env).into_iter();
+        let mut all = launcher::plugins::find(&config, &env).into_iter();
         let url = format!("http://127.0.0.1:{}", config.server.port);
         Ok(all
             .find(|one| one.name == *name)

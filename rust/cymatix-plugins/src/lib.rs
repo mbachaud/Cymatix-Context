@@ -7,7 +7,7 @@ mod manifest;
 mod signature;
 mod version;
 
-pub use folder::{default_folder, discover, Found, Plugin, Rules};
+pub use folder::{discover, folder_of, may_be_unsigned, Found, Plugin, Rules};
 pub use host::{command, Belongs, Host, Problem};
 pub use manifest::{Manifest, Part};
 pub use signature::{verify, Key, Refused};

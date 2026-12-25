@@ -5,10 +5,10 @@
 //! looks for those before it starts this server.
 
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use cymatix_core::config::Plugins;
-use cymatix_plugins::{default_folder, Part};
+use cymatix_core::config::Config;
+use cymatix_plugins::{folder_of, Part};
 use serde_json::Value;
 
 use crate::{Env, ServerError};
@@ -26,11 +26,9 @@ const GUARDS: [&str; 6] = [
 
 /// Refuses to start beside a plugin that controls access. Whether its
 /// signature is good does not matter: somebody meant it to be there.
-pub fn refuse_guards(config: &Plugins, env: Env<'_>) -> Result<(), ServerError> {
-    let folder = match config.dir.as_str() {
-        "" => default_folder(&env),
-        dir => Some(PathBuf::from(dir)),
-    };
+pub fn refuse_guards(config: &Config, env: Env<'_>) -> Result<(), ServerError> {
+    let folder = folder_of(config, &env);
+    let config = &config.plugins;
     let Some(folder) = folder.filter(|_| config.enabled) else {
         return Ok(());
     };

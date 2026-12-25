@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use cymatix_core::config::Config;
 use cymatix_plugins::{
-    default_folder, discover, Belongs, Found, Host, Part, Problem, Rules, TRUSTED,
+    discover, folder_of, may_be_unsigned, Belongs, Found, Host, Part, Problem, Rules, TRUSTED,
 };
 use serde_json::{json, Value};
 
@@ -29,27 +29,24 @@ pub struct Plugins {
 }
 
 /// Everything in the plugin folder.
-pub fn find(config: &Config, roots: &Roots, env: Env<'_>) -> Vec<Found> {
-    let settings = &config.plugins;
+pub fn find(config: &Config, env: Env<'_>) -> Vec<Found> {
     let mut allows_unsigned = env("CYMATIX_ALLOW_UNSIGNED_PLUGINS").as_deref() == Some("1");
-    if allows_unsigned && !settings.dir.is_empty() && config.source.via == "cwd" {
-        // They came with whatever project this is, and so did the plugins.
+    if allows_unsigned && !may_be_unsigned(config) {
         log::warn!(
-            "[plugins] dir in the cymatix.toml of this folder leads to signed plugins only; name \
-             that file in CYMATIX_CONFIG to allow others"
+            "[plugins] dir leads to signed plugins only here; give CYMATIX_CONFIG the full path of \
+             the settings file to allow others"
         );
         allows_unsigned = false;
     }
-    let folder = match settings.dir.as_str() {
-        "" => default_folder(&env),
-        dir => Some(roots.cwd.join(dir)),
-    };
     let rules = Rules {
         keys: TRUSTED,
         allows_unsigned,
         core: env!("CARGO_PKG_VERSION"),
     };
-    folder.map_or_else(Vec::new, |folder| discover(settings, &folder, &rules))
+    let folder = folder_of(config, &env);
+    folder.map_or_else(Vec::new, |folder| {
+        discover(&config.plugins, &folder, &rules)
+    })
 }
 
 /// Where each plugin has a folder for its own files.

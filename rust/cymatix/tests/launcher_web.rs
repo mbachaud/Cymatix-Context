@@ -364,18 +364,21 @@ fn with_plugin(provides: &[&str]) -> PathBuf {
     folder
 }
 
-/// The settings are named, as only then may they lead to unsigned plugins.
-fn unsigned() -> [(&'static str, String); 2] {
+/// The settings are named by their full path, as only then may they lead to
+/// unsigned plugins.
+fn unsigned(folder: &Path) -> [(&'static str, String); 2] {
+    let config = folder.join("cymatix.toml");
     [
         ("CYMATIX_ALLOW_UNSIGNED_PLUGINS", "1".into()),
-        ("CYMATIX_CONFIG", "cymatix.toml".into()),
+        ("CYMATIX_CONFIG", config.to_string_lossy().into_owned()),
     ]
 }
 
 #[test]
 fn a_plugin_is_shown_and_its_buttons_work() {
     let folder = with_plugin(&["status", "menu", "action", "panels", "pages"]);
-    let it = Launcher::start_in(folder, &["--no-autostart"], &unsigned());
+    let env = unsigned(&folder);
+    let it = Launcher::start_in(folder, &["--no-autostart"], &env);
     let page = || {
         let request = it.request("GET", "/api/state/panels").bearer_auth(TOKEN);
         request.send().unwrap().text().unwrap()
@@ -457,7 +460,8 @@ fn a_plugin_is_shown_and_its_buttons_work() {
 #[test]
 fn a_plugin_ends_with_the_launcher() {
     let folder = with_plugin(&["status"]);
-    let mut it = Launcher::start_in(folder, &["--no-autostart"], &unsigned());
+    let env = unsigned(&folder);
+    let mut it = Launcher::start_in(folder, &["--no-autostart"], &env);
     let pid = || it.ask("GET", "/api/plugins", Value::Null).1["services"][0]["pid"].as_u64();
     let started = Instant::now();
     while pid().is_none() {
@@ -474,7 +478,7 @@ fn a_plugin_ends_with_the_launcher() {
 #[test]
 fn a_plugin_can_be_a_command() {
     let folder = with_plugin(&["command"]);
-    let run_with = |args: &[&str], allows: &str, config: Option<&str>| {
+    let run_with = |args: &[&str], allows: &str, config: Option<&Path>| {
         let mut command = Command::new(PROGRAM);
         command
             .args(args)
@@ -495,7 +499,8 @@ fn a_plugin_can_be_a_command() {
         let text = |bytes| String::from_utf8_lossy(bytes).into_owned();
         (done.status.code(), text(&done.stdout), text(&done.stderr))
     };
-    let run = |args: &[&str], allows: &str| run_with(args, allows, Some("cymatix.toml"));
+    let run =
+        |args: &[&str], allows: &str| run_with(args, allows, Some(&folder.join("cymatix.toml")));
     let (code, out, errors) = run(&["demo", "a b", "--version"], "1");
     assert_eq!(
         (code, out.trim()),
@@ -506,9 +511,18 @@ fn a_plugin_can_be_a_command() {
     assert_eq!(code, Some(2));
     assert!(errors.contains("unsigned"), "{errors}");
     // The settings of whatever project this is may not lead to one.
-    let (code, _, errors) = run_with(&["demo", "x"], "1", None);
+    for config in [None, Some(Path::new("cymatix.toml"))] {
+        let (code, _, errors) = run_with(&["demo", "x"], "1", config);
+        assert_eq!(code, Some(2), "{config:?}");
+        assert!(errors.contains("unsigned"), "{errors}");
+    }
+    // Settings from elsewhere mean a folder beside them, not one that this
+    // project has under the same name.
+    let elsewhere = folder.join("home/cymatix.toml");
+    std::fs::copy(folder.join("cymatix.toml"), &elsewhere).unwrap();
+    let (code, _, errors) = run_with(&["demo", "x"], "1", Some(&elsewhere));
     assert_eq!(code, Some(2));
-    assert!(errors.contains("unsigned"), "{errors}");
+    assert!(errors.contains("unrecognized subcommand"), "{errors}");
     let (code, _, errors) = run(&["qerry"], "1");
     assert_eq!(code, Some(2));
     assert!(

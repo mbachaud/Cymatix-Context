@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cymatix_core::config::Plugins;
+use cymatix_core::config::{Config, Plugins};
 
 use crate::manifest::{system, Manifest};
 use crate::signature::{is_link, verify, Key, Refused, MANIFEST, SIGNATURE};
@@ -49,9 +49,30 @@ impl Plugin {
     }
 }
 
+/// The folder with the plugins: the one the settings name, which lies beside
+/// the settings file, else the usual one.
+pub fn folder_of(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    match config.plugins.dir.as_str() {
+        "" => default_folder(env),
+        dir => {
+            let beside = Path::new(&config.source.path).parent();
+            Some(beside.unwrap_or(Path::new("")).join(dir))
+        }
+    }
+}
+
+/// Whether the settings may lead to a plugin nobody signed. Those of the
+/// folder somebody works in may not: they came with that project, and the
+/// plugin could have too. A relative path means a file in that folder.
+pub fn may_be_unsigned(config: &Config) -> bool {
+    let source = &config.source;
+    let is_chosen = source.via != "cwd" && Path::new(&source.requested).is_absolute();
+    config.plugins.dir.is_empty() || is_chosen
+}
+
 /// Where plugins are when the settings do not say
 /// (`platformdirs.user_data_dir("cymatix")`).
-pub fn default_folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+fn default_folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let path = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let data = if cfg!(windows) {
         path("LOCALAPPDATA")?.join("cymatix")

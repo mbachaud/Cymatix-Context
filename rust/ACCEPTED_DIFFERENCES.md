@@ -55,6 +55,7 @@ Plugins (`docs/plugins.md`):
   Python packages are not looked at. This version trusts no publisher yet, so for now a plugin runs only with
   `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1`.
 - Its panels are data that the dashboard renders, not HTML.
+- A relative `[plugins] dir` lies beside the settings file. Python takes it from the working folder.
 
 Not there:
 

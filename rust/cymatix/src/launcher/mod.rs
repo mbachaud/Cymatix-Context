@@ -242,7 +242,7 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
     }) && !active.exists();
     let asked = host_status::Asked::new(roots.clone(), &env);
     let url = format!("http://{}:{}", options.cymatix_host, options.cymatix_port);
-    let found = plugins::find(&config, &roots, &env);
+    let found = plugins::find(&config, &env);
     Launcher {
         host_status: host_status::HostStatus::new(move || host_status::report(&asked)),
         primary: Supervisor::new(web::with_choice(primary.spec, stores.is_chosen())),
