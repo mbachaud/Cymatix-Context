@@ -36,6 +36,7 @@ pub mod signals;
 pub mod store;
 pub mod successors;
 pub mod symbols;
+pub mod tagger;
 pub mod tcm;
 pub mod tiers;
 pub mod trace;
