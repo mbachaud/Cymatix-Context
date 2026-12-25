@@ -399,3 +399,13 @@ def test_a_folder_link_to_nowhere_yet(machines, to, code):
         assert [machine.files() for machine in machines] == before
     else:
         same_files(machines)
+
+
+@needs_rust
+def test_links_in_a_circle_are_refused(machines):
+    rust = machines[1]
+    a, b = rust.project / "a", rust.project / ".mcp.json"
+    link(b, a)
+    a.symlink_to(b)
+    assert rust.run("install", "--host", "claude-code", *PROGRAM)[0] == 1
+    assert a.is_symlink() and b.is_symlink()

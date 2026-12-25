@@ -306,7 +306,7 @@ pub fn native(text: &str) -> String {
 /// Copies the file that is there, then puts the new one in its place. A link
 /// stays a link, and who may read the file stays the same.
 pub fn write_file(path: &Path, content: &str) -> io::Result<Option<PathBuf>> {
-    let path = &through_links(path);
+    let path = &real_path(path)?;
     let folder = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -353,20 +353,21 @@ fn write_new(path: &Path, content: &str, like: Option<&PathBuf>) -> io::Result<(
 /// Refuses a file of a project that is not in it. A project may be somebody
 /// else's, and a link in it could have any file overwritten.
 pub fn stays_inside(path: &Path, scope: &str, project: &Path) -> Result<(), String> {
-    let (real, root) = (real_path(path), real_path(project));
+    let real = |path: &Path| real_path(path).map_err(|e| format!("{}: {e}", path.display()));
+    let (real, root) = (real(path)?, real(project)?);
     if scope != "workspace" || real.starts_with(&root) {
         return Ok(());
     }
-    let (path, real) = (path.display(), real.display().to_string());
-    let real = real.strip_prefix(r"\\?\").unwrap_or(&real);
+    let (path, real) = (path.display(), real.display());
     Err(format!(
         "{path} leads out of the project, to {real}; not writing there"
     ))
 }
 
 /// Where a path really is, also when parts of it are not there yet: every
-/// link on the way is followed, whether what it names exists or not.
-fn real_path(path: &Path) -> PathBuf {
+/// link on the way is followed, whether what it names exists or not. A file is
+/// checked and written by this path, so the two cannot mean different files.
+fn real_path(path: &Path) -> io::Result<PathBuf> {
     let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let parts = |path: &Path| -> Vec<PathBuf> {
         let parts = path.components().rev();
@@ -380,12 +381,14 @@ fn real_path(path: &Path) -> PathBuf {
                 let next = at.join(&part);
                 match fs::read_link(&next) {
                     // More than any chain of links that is no circle.
-                    Ok(to) if links < 40 => {
-                        links += 1;
-                        let to = to.to_string_lossy().into_owned();
-                        ahead.extend(parts(Path::new(to.strip_prefix(r"\\?\").unwrap_or(&to))));
+                    Ok(_) if links == 40 => {
+                        return Err(io::Error::other("too many links, one behind the other"))
                     }
-                    _ => at = next,
+                    Ok(to) => {
+                        links += 1;
+                        ahead.extend(parts(&plain(&to)));
+                    }
+                    Err(_) => at = next,
                 }
             }
             Some(Component::CurDir) | None => {}
@@ -397,26 +400,28 @@ fn real_path(path: &Path) -> PathBuf {
     let there = at
         .ancestors()
         .find_map(|there| Some((there, there.canonicalize().ok()?)));
-    match there {
+    Ok(match there {
         Some((there, real)) => match at.strip_prefix(there) {
-            Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
-            _ => real,
+            Ok(rest) if !rest.as_os_str().is_empty() => plain(&real).join(rest),
+            _ => plain(&real),
         },
         None => at,
-    }
+    })
 }
 
-/// The file a link leads to; any other path as it is.
-fn through_links(path: &Path) -> PathBuf {
-    let mut at = path.to_path_buf();
-    // More than any chain of links that is no circle.
-    for _ in 0..40 {
-        let Ok(to) = fs::read_link(&at) else {
-            break;
-        };
-        at = at.parent().unwrap_or(Path::new("")).join(to);
+/// `C:\x` for `\\?\C:\x`, and `\\server\share` for `\\?\UNC\server\share`. Windows
+/// has two ways to write these, and paths are compared as they are written.
+fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let Some(rest) = text.strip_prefix(r"\\?\") else {
+        return path.into();
+    };
+    match rest.strip_prefix(r"UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        // A device or a volume without a letter.
+        None => path.into(),
     }
-    at
 }
 
 // -- Whose an entry is ---------------------------------------------------------
@@ -688,6 +693,14 @@ mod tests {
         assert!(inside("not-there-1/x.json").is_ok());
         assert!(inside("not-there-1/../../x.json").is_err());
         assert!(stays_inside(Path::new("/elsewhere"), "user", &project).is_ok());
+        for (written, meant) in [
+            (r"\\?\C:\x\y", r"C:\x\y"),
+            (r"\\?\UNC\server\share\y", r"\\server\share\y"),
+            (r"\\?\Volume{1}\y", r"\\?\Volume{1}\y"),
+            ("/x/y", "/x/y"),
+        ] {
+            assert_eq!(plain(Path::new(written)), Path::new(meant));
+        }
     }
 
     #[test]
