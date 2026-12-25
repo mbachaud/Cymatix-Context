@@ -248,9 +248,7 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
     let asked = host_status::Asked::new(roots.clone(), &env);
     let url = format!("http://{}:{}", options.cymatix_host, options.cymatix_port);
     let found = plugins::find(&config, &env);
-    let disabled = &config.plugins.disabled;
-    let is_on = |one: &&cymatix_plugins::Found| !disabled.contains(&one.name);
-    let has_guard = found.iter().filter(is_on).any(|one| one.controls_access);
+    let had_guard = support::has_guard(&found, &config);
     let plugins = plugins::Plugins::start(found.clone(), url, &config, &roots);
     let plugins = Arc::new(plugins);
     let runs = plugins.clone();
@@ -278,7 +276,7 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
             roots: roots.clone(),
             env,
             knows_who_asks: token.is_some(),
-            has_guard,
+            had_guard,
             busy: std::sync::Mutex::default(),
         },
         stores,

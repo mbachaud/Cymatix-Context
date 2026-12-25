@@ -60,7 +60,8 @@ Plugins (`docs/plugins.md`):
 - On the Plugins page: a catalog entry without a program for this system is shown and cannot be installed. That is also
   so for those of the Python version. The account token goes only to the service that gave it, so other settings cannot
   send it elsewhere. A plugin that `[plugins] required` names cannot be disabled or uninstalled there. Before a running
-  plugin is replaced or removed the launcher ends it. `CYMATIX_NO_KEYRING=1` leaves the keyring alone.
+  plugin is replaced or removed the launcher ends it. If the server asks for sign-in and the launcher has no token of its
+  own, as in a browser, it changes no plugins and makes no private report, since it cannot tell who asks. `CYMATIX_NO_KEYRING=1` leaves the keyring alone.
 
 Where plugins control access, this version is stricter:
 

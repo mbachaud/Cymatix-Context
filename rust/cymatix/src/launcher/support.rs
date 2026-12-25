@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use cymatix_core::config::Config;
+use cymatix_plugins::Found;
 use serde_json::{json, Value};
 
 use super::plugin_page::Answer;
@@ -22,10 +23,17 @@ pub struct Support {
     pub env: OwnEnv,
     /// The launcher asks for a token, so whoever comes this far is the user.
     pub knows_who_asks: bool,
-    /// A plugin decides who may ask the server.
-    pub has_guard: bool,
+    /// A plugin decided who may ask the server when the launcher started. It
+    /// may still do so, whatever the settings say by now.
+    pub had_guard: bool,
     /// Both take their time and read much, so one after another.
     pub busy: Mutex<()>,
+}
+
+/// Whether one of these decides who may ask the server.
+pub fn has_guard(found: &[Found], config: &Config) -> bool {
+    let is_on = |one: &&Found| !config.plugins.disabled.contains(&one.name);
+    found.iter().filter(is_on).any(|one| one.controls_access)
 }
 
 fn refused(why: impl Into<String>) -> Answer {
@@ -40,22 +48,34 @@ impl Support {
     /// Everybody with an account on this computer can open a dashboard without
     /// a token. Where the server asks for sign-in they must not get around it
     /// here.
-    fn refuse_stranger(&self) -> Option<Answer> {
-        let is_open = || {
-            let config = Config::load(None, &self.env);
-            config.is_ok_and(|(config, _)| {
-                let server = &config.server;
-                server.admin_token.is_empty() && !server.require_auth && !self.has_guard
-            })
-        };
-        if self.knows_who_asks || is_open() {
+    ///
+    /// Reads files, so not for a thread that must not wait.
+    pub fn refuse_stranger(&self) -> Option<Answer> {
+        if self.knows_who_asks || self.is_open() {
             return None;
         }
         let why =
             "Your server asks for sign-in and this dashboard does not, so it cannot tell who \
-                   asks. Use the desktop app, or `cymatix-rs report --full` and `cymatix-rs trace` \
-                   in a terminal.";
+                   asks. Use the desktop app, or a terminal: `cymatix-rs report --full`, \
+                   `cymatix-rs trace`, and [plugins] in the settings.";
         Some((403, json!({"error": "forbidden", "message": why})))
+    }
+
+    /// Whether the server answers everybody on this computer. Not knowing is no.
+    fn is_open(&self) -> bool {
+        let Ok((config, _)) = Config::load(None, &self.env) else {
+            return false;
+        };
+        let (server, plugins) = (&config.server, &config.plugins);
+        if self.had_guard
+            || !server.admin_token.is_empty()
+            || server.require_auth
+            || !plugins.required.is_empty()
+        {
+            return false;
+        }
+        let found = cymatix_plugins::find(&config, &self.env, env!("CARGO_PKG_VERSION"));
+        found.is_ok_and(|found| !has_guard(&found, &config))
     }
 
     /// `GET /trace`: what the settings say, and what the running server does.

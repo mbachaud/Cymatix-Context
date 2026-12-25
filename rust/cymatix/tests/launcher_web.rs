@@ -541,8 +541,11 @@ fn the_plugins_page_works_without_a_keyring() {
 
 /// Something of the Support tab.
 fn support(it: &Launcher, what: &str, body: &Value) -> (u16, Value) {
-    let path = format!("/api/support/{what}");
-    let request = it.request("POST", &path).bearer_auth(TOKEN);
+    press(it, &format!("/api/support/{what}"), body)
+}
+
+fn press(it: &Launcher, path: &str, body: &Value) -> (u16, Value) {
+    let request = it.request("POST", path).bearer_auth(TOKEN);
     let request = request.header("X-Cymatix-Action", "1");
     let reply = request.body(body.to_string()).send().unwrap();
     let status = reply.status().as_u16();
@@ -607,7 +610,10 @@ fn who_cannot_ask_the_server_gets_no_help_from_the_dashboard() {
         }
         std::fs::write(folder.join("cymatix.toml"), &settings).unwrap();
         let token = if has_token { TOKEN } else { "" };
-        let env = [("CYMATIX_LAUNCHER_TOKEN", token.to_string())];
+        let env = [
+            ("CYMATIX_LAUNCHER_TOKEN", token.to_string()),
+            ("CYMATIX_NO_KEYRING", "1".into()),
+        ];
         let it = Launcher::start_in(folder, &["--no-autostart"], &env);
         let private = support(&it, "report", &json!({"private": true}));
         let switched = support(&it, "trace", &json!({"to": "full"}));
@@ -625,9 +631,50 @@ fn who_cannot_ask_the_server_gets_no_help_from_the_dashboard() {
                 .unwrap()
                 .contains("cymatix-rs report"));
         }
+        // Or they could switch off the plugin that asks for sign-in.
+        for action in ["disable", "uninstall", "install", "enable"] {
+            let path = format!("/api/plugin-manager/plugins/guard/{action}");
+            let status = press(&it, &path, &json!({})).0;
+            assert_eq!(status == 403, !is_let, "{sign_in} {action}: {status}");
+        }
+        for action in ["signin/start", "signin/poll", "signin/cancel", "signout"] {
+            let path = format!("/api/plugin-manager/account/{action}");
+            let status = press(&it, &path, &json!({})).0;
+            assert_eq!(status == 403, !is_let, "{sign_in} {action}: {status}");
+        }
         // What anybody may read is no secret.
         assert_eq!(support(&it, "report", &json!({})).0, 200);
     }
+}
+
+#[test]
+fn whether_the_server_asks_for_sign_in_is_looked_up_each_time() {
+    let folder = folder();
+    let start = "[trace]\nenabled = false\n[plugins]\ndir = 'plugins'\n";
+    std::fs::write(folder.join("cymatix.toml"), start).unwrap();
+    let env = [("CYMATIX_LAUNCHER_TOKEN", String::new())];
+    let it = Launcher::start_in(folder, &["--no-autostart"], &env);
+    let status = || support(&it, "report", &json!({"private": true})).0;
+    assert_eq!(status(), 200);
+    let settings = it.folder.join("cymatix.toml");
+    for later in [
+        "[server]\nadmin_token = 'x'\n",
+        "[plugins]\nrequired = ['guard']\n",
+        "[plugins\n",
+    ] {
+        std::fs::write(&settings, later).unwrap();
+        assert_eq!(status(), 403, "{later}");
+    }
+    // A folder that cannot be read may hold one.
+    std::fs::write(&settings, start).unwrap();
+    std::fs::write(it.folder.join("plugins"), "no folder").unwrap();
+    assert_eq!(status(), 403);
+    std::fs::remove_file(it.folder.join("plugins")).unwrap();
+    assert_eq!(status(), 200);
+    let guard = it.folder.join("plugins/guard");
+    std::fs::create_dir_all(&guard).unwrap();
+    std::fs::write(guard.join("plugin.json"), r#"{"provides": ["audit"]}"#).unwrap();
+    assert_eq!(status(), 403);
 }
 
 #[test]

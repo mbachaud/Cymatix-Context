@@ -296,7 +296,8 @@ fn plugin_manager() -> Router<Arc<Launcher>> {
     ) -> axum::routing::MethodRouter<Arc<Launcher>> {
         post(|State(launcher): Shared| {
             on_thread(launcher, move |launcher| {
-                let (status, body) = work(launcher);
+                let refused = launcher.support.refuse_stranger();
+                let (status, body) = refused.unwrap_or_else(|| work(launcher));
                 answer(status, body)
             })
         })
@@ -323,6 +324,9 @@ fn plugin_manager() -> Router<Arc<Launcher>> {
     let act = |State(launcher): Shared, Part((name, action)): Part<(String, String)>| {
         on_thread(launcher, move |launcher| {
             let page = &launcher.plugin_page;
+            if let Some((status, body)) = launcher.support.refuse_stranger() {
+                return answer(status, body);
+            }
             let (status, body) = match action.as_str() {
                 "enable" => page.set_enabled(&name, true),
                 "disable" => page.set_enabled(&name, false),
