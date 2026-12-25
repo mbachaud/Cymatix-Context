@@ -26,6 +26,10 @@ sha2 = "0.10"
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 toml_edit = "0.25"
 tokio = { version = "1", default-features = false, features = ["macros", "signal"] }
+fs4 = "1.1.1"
+open = "5.4.5"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
+minijinja = { version = "3.1.0", default-features = false, features = ["builtins", "json", "macros", "multi_template", "std_collections", "adjacent_loop_items", "preserve_order", "serde"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }

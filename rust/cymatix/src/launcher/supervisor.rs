@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -116,7 +116,7 @@ struct Inner {
 }
 
 pub struct Supervisor {
-    spec: Spec,
+    spec: Mutex<Arc<Spec>>,
     inner: Mutex<Inner>,
     /// Held by whoever starts or stops the server.
     turn: Mutex<()>,
@@ -132,13 +132,20 @@ impl Supervisor {
                 last_error: None,
                 other_version: None,
             }),
-            spec,
+            spec: Mutex::new(Arc::new(spec)),
             turn: Mutex::default(),
         }
     }
 
-    pub fn spec(&self) -> &Spec {
-        &self.spec
+    pub fn spec(&self) -> Arc<Spec> {
+        let spec = self.spec.lock();
+        spec.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// What is started the next time. The port and the files stay the same.
+    pub fn change(&self, changed: Spec) {
+        let spec = self.spec.lock();
+        *spec.unwrap_or_else(PoisonError::into_inner) = Arc::new(changed);
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -186,15 +193,34 @@ impl Supervisor {
         self.inner().is_pending
     }
 
+    pub fn note_launcher(&self) {
+        self.inner().state.note_launcher();
+    }
+
+    /// Why it was last stopped or started again, and when.
+    pub fn last_restart(&self) -> (Value, Value) {
+        self.inner().state.last_restart()
+    }
+
+    /// A server on this port that no launcher looks after.
+    pub fn stranger(&self) -> Option<u32> {
+        if !self.is_taken() {
+            return None;
+        }
+        let found = find(|line| self.is_ours(line));
+        found.first().map(|(pid, _)| *pid)
+    }
+
     pub fn last_error(&self) -> Option<LastError> {
         self.inner().last_error.clone()
     }
 
     /// `Running 0.14.1, installed 0.14.2`, for a server from elsewhere.
     pub fn version_note(&self) -> Option<String> {
+        let spec = self.spec();
         let inner = self.inner();
         let other = inner.other_version.as_ref()?;
-        let (this, name) = (self.spec.version.as_ref()?, &other.name);
+        let (this, name) = (spec.version.as_ref()?, &other.name);
         Some(format!(
             "Running {name} {}, installed {} {}. Restart to update",
             other.version, this.name, this.version
@@ -204,12 +230,14 @@ impl Supervisor {
     /// Whether this is the command line of a server on this port: this
     /// program, the one this lane names, or the Python server.
     fn is_ours(&self, line: &[String]) -> bool {
-        is_server(line, self.spec.port, self.spec.command.first())
+        let spec = self.spec();
+        is_server(line, spec.port, spec.command.first())
     }
 
     /// Whether something listens on the port.
     fn is_taken(&self) -> bool {
-        let address = (self.spec.host.as_str(), self.spec.port).to_socket_addrs();
+        let spec = self.spec();
+        let address = (spec.host.as_str(), spec.port).to_socket_addrs();
         let connects = |address: SocketAddr| {
             TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
         };
@@ -218,7 +246,8 @@ impl Supervisor {
 
     /// `/health`, if a server answers there.
     fn health(&self) -> Option<Value> {
-        let url = format!("http://{}:{}/health", self.spec.host, self.spec.port);
+        let spec = self.spec();
+        let url = format!("http://{}:{}/health", spec.host, spec.port);
         let reply = client(ASK_WITHIN).ok()?.get(url).send().ok()?;
         let reply = reply.error_for_status().ok()?;
         let body = serde_json::from_slice::<Value>(&reply.bytes().ok()?).ok()?;
@@ -234,6 +263,7 @@ impl Supervisor {
     }
 
     fn start_now(&self) -> Result<Started, Failure> {
+        let spec = self.spec();
         if let Some(pid) = self.pid() {
             return Err(Failure::AlreadyRunning(pid));
         }
@@ -244,35 +274,28 @@ impl Supervisor {
                     is_pending: false,
                     is_adopted: true,
                 }),
-                None => Err(Failure::PortTaken(self.spec.port)),
+                None => Err(Failure::PortTaken(spec.port)),
             };
         }
         let failed = |what: &str, e: std::io::Error| Failure::Failed(format!("{what}: {e}"));
-        if let Some(folder) = self.spec.log.parent() {
+        if let Some(folder) = spec.log.parent() {
             std::fs::create_dir_all(folder).map_err(|e| failed("no folder for the log", e))?;
         }
-        let log = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.spec.log);
+        let log = OpenOptions::new().create(true).append(true).open(&spec.log);
         let mut log = log.map_err(|e| failed("the log cannot be written", e))?;
         let from = log.seek(SeekFrom::End(0)).unwrap_or_default();
         let errors = log.try_clone();
         let errors = errors.map_err(|e| failed("the log cannot be written", e))?;
 
-        let (program, args) = self
-            .spec
-            .command
-            .split_first()
-            .expect("a lane has a program");
+        let (program, args) = spec.command.split_first().expect("a lane has a program");
         let mut command = Command::new(program);
         command
             .args(args)
-            .envs(self.spec.env.iter().map(|(name, value)| (name, value)))
+            .envs(spec.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(errors);
-        if let Some(folder) = &self.spec.folder {
+        if let Some(folder) = &spec.folder {
             command.current_dir(folder);
         }
         let child = detached(&mut command).spawn();
@@ -280,7 +303,7 @@ impl Supervisor {
         let pid = child.id();
         {
             let mut inner = self.inner();
-            let (command, port) = (&self.spec.command, self.spec.port);
+            let (command, port) = (&spec.command, spec.port);
             inner.state.track(pid, command, port, true);
             inner.child = Some(child);
             inner.is_pending = true;
@@ -298,7 +321,7 @@ impl Supervisor {
             }
             if self.health().is_some() {
                 self.inner().is_pending = false;
-                log::info!("the server on port {} runs (pid {pid})", self.spec.port);
+                log::info!("the server on port {} runs (pid {pid})", self.spec().port);
                 return Ok(Started {
                     pid,
                     is_pending: false,
@@ -322,7 +345,7 @@ impl Supervisor {
     /// The last lines the server wrote since it was started.
     fn end_of_log(&self, from: u64) -> String {
         let read = || -> std::io::Result<Vec<u8>> {
-            let mut file = std::fs::File::open(&self.spec.log)?;
+            let mut file = std::fs::File::open(&self.spec().log)?;
             let length = file.metadata()?.len();
             file.seek(SeekFrom::Start(from.max(length.saturating_sub(4_096))))?;
             let mut text = Vec::new();
@@ -343,6 +366,7 @@ impl Supervisor {
     /// Looks for a server that runs already. An older version that a launcher
     /// started is started again as this one.
     pub fn adopt(&self) -> Option<Started> {
+        let spec = self.spec();
         let _turn = self.turn();
         let pid = match self.pid() {
             Some(pid) => pid,
@@ -359,8 +383,8 @@ impl Supervisor {
             is_pending: false,
             is_adopted: true,
         };
-        let port = self.spec.port;
-        let Some(this) = self.spec.version.as_ref().filter(|_| !is_mine) else {
+        let port = spec.port;
+        let Some(this) = spec.version.as_ref().filter(|_| !is_mine) else {
             return Some(adopted);
         };
         let Some(other) = self.version() else {
@@ -406,16 +430,16 @@ impl Supervisor {
         let mut found = find(|line| self.is_ours(line));
         // Two on one port: only one of them listens, and it is not known which.
         if found.len() != 1 {
-            log::debug!("{} processes fit port {}", found.len(), self.spec.port);
+            log::debug!("{} processes fit port {}", found.len(), self.spec().port);
             return None;
         }
         let (pid, line) = found.remove(0);
         log::info!(
             "a server runs on port {} already (pid {pid})",
-            self.spec.port
+            self.spec().port
         );
         let mut inner = self.inner();
-        inner.state.track(pid, &line, self.spec.port, false);
+        inner.state.track(pid, &line, self.spec().port, false);
         inner.child = None;
         inner.is_pending = false;
         Some(pid)
@@ -440,7 +464,7 @@ impl Supervisor {
         let until = Instant::now() + FREE_WITHIN;
         while !is_gone_within(pid, Duration::from_millis(200)) || self.is_taken() {
             if Instant::now() > until {
-                return Err(Failure::Stuck(self.spec.port));
+                return Err(Failure::Stuck(self.spec().port));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -455,7 +479,8 @@ impl Supervisor {
     /// Tells the sessions of a Python server that it will be gone for a
     /// moment. The Rust server has no such place.
     fn announce(&self, reason: &str) {
-        let (host, port) = (&self.spec.host, self.spec.port);
+        let spec = self.spec();
+        let (host, port) = (&spec.host, spec.port);
         let url = format!("http://{host}:{port}/admin/announce_restart");
         let body = json!({
             "actor": "launcher",
@@ -486,7 +511,7 @@ impl Supervisor {
     pub fn stop_if_mine(&self, reason: &str) -> bool {
         match self.pid() {
             Some(pid) if !self.owns_it() => {
-                let port = self.spec.port;
+                let port = self.spec().port;
                 log::info!(
                     "the server on port {port} (pid {pid}) goes on: it was started elsewhere"
                 );

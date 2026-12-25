@@ -137,6 +137,50 @@ def test_install_pending_renders_hint():
         assert "Sidecar not installed" in html
 
 
+def test_an_available_update_is_shown():
+    """``state.update`` in a template is the ``update`` method of the dict."""
+    state = {"cymatix": {"running": False}, "update": {"update_available": True, "latest_version": "9.9.9", "current_version": "0.1"}}
+    app = create_app(store=SimpleNamespace(), supervisor=FakeSupervisor(), collector=SimpleNamespace(collect=lambda: state))
+    with TestClient(app) as c:
+        assert "Cymatix Context 9.9.9 is available" in c.get("/").text
+        state["update"]["update_available"] = False
+        assert "is available" not in c.get("/").text
+
+
+@pytest.mark.parametrize("origin, status", [
+    (None, 200), ("http://testserver", 200), ("http://evil.example", 403), ("http://testserver:81", 403), ("null", 403),
+])
+def test_another_site_cannot_press_the_buttons(client, origin, status):
+    c, _ = client
+    headers = {"Origin": origin} if origin else {}
+    assert c.post("/api/control/restart", headers=headers).status_code == status
+    assert c.get("/api/lanes", headers=headers).status_code == 200
+
+
+def test_leaving_the_launcher_stops_every_server_it_started():
+    from cymatix_context.config import LaneConfig
+    from cymatix_context.launcher.lane_supervisors import LaneRuntime
+
+    class Counting(FakeSupervisor):
+        def __init__(self, owned):
+            super().__init__()
+            self.owned, self.stops = owned, 0
+
+        def owns_process(self):
+            return self.owned
+
+        def stop(self, reason=""):
+            self.stops += 1
+
+    main, mine, other = Counting(True), Counting(True), Counting(False)
+    lanes = [LaneRuntime(config=LaneConfig(name=name, port=port, genome_path=name), supervisor=sup)
+             for name, port, sup in (("mine", 1, mine), ("other", 2, other))]
+    app = create_app(store=SimpleNamespace(), supervisor=main, collector=FakeCollector(), lanes=lanes)
+    with TestClient(app):
+        pass
+    assert (main.stops, mine.stops, other.stops) == (1, 1, 0)
+
+
 # ── genome web API ─────────────────────────────────────────────────────
 
 
@@ -164,6 +208,7 @@ def test_genome_select_existing_restarts(client, tmp_path, monkeypatch):
     assert Path(body["selected"]) == db.resolve()
     import os
     assert os.environ.get("CYMATIX_GENOME_PATH") == str(db.resolve())
+    assert c.get("/api/lanes").json()["lanes"][0]["genome"] == str(db.resolve())
 
 
 def test_genome_create_validations(client, tmp_path):

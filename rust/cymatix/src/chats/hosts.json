@@ -290,6 +290,7 @@
   "status": [
     {
       "host": "claude-code",
+      "name": "Claude Code",
       "is_fallback": false,
       "configs": [
         [
@@ -300,15 +301,35 @@
           "user",
           ".claude.json"
         ]
-      ]
+      ],
+      "skills": [
+        [
+          "workspace",
+          ".claude/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "user",
+          ".claude/skills/cymatix-context/SKILL.md"
+        ]
+      ],
+      "activation_record": null
     },
     {
       "host": "claude-desktop",
+      "name": "Claude Desktop",
       "is_fallback": true,
-      "configs": []
+      "configs": [],
+      "skills": [
+        [
+          "user",
+          ".claude/skills/cymatix-context/SKILL.md"
+        ]
+      ],
+      "activation_record": null
     },
     {
       "host": "codex",
+      "name": "Codex",
       "is_fallback": false,
       "configs": [
         [
@@ -319,10 +340,22 @@
           "user",
           ".codex/config.toml"
         ]
-      ]
+      ],
+      "skills": [
+        [
+          "workspace",
+          ".agents/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "user",
+          ".agents/skills/cymatix-context/SKILL.md"
+        ]
+      ],
+      "activation_record": null
     },
     {
       "host": "gemini-cli",
+      "name": "Gemini CLI",
       "is_fallback": false,
       "configs": [
         [
@@ -333,10 +366,30 @@
           "user",
           ".gemini/settings.json"
         ]
-      ]
+      ],
+      "skills": [
+        [
+          "workspace",
+          ".agents/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "workspace",
+          ".gemini/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "user",
+          ".agents/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "user",
+          ".gemini/skills/cymatix-context/SKILL.md"
+        ]
+      ],
+      "activation_record": ".gemini/mcp-server-enablement.json"
     },
     {
       "host": "antigravity",
+      "name": "Google Antigravity",
       "is_fallback": false,
       "configs": [
         [
@@ -355,7 +408,26 @@
           "user",
           ".gemini/config/plugins/cymatix-context/mcp_config.json"
         ]
-      ]
+      ],
+      "skills": [
+        [
+          "workspace",
+          ".agents/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "workspace",
+          ".agents/plugins/cymatix-context/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "user",
+          ".gemini/config/skills/cymatix-context/SKILL.md"
+        ],
+        [
+          "user",
+          ".gemini/config/plugins/cymatix-context/skills/cymatix-context/SKILL.md"
+        ]
+      ],
+      "activation_record": null
     }
   ],
   "claude_desktop": {

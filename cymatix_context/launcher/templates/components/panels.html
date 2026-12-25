@@ -1,8 +1,10 @@
 {# Panel assembly — conditionally renders each panel only if its data is present. #}
 
-{% if state.update and state.update.update_available %}
+{# state.update would be the method of the dict. #}
+{% set update = state["update"] %}
+{% if update and update.update_available %}
 <div class="panel panel--health-warning">
-  <p>Cymatix Context {{ state.update.latest_version }} is available. Installed version: {{ state.update.current_version }}.</p>
+  <p>Cymatix Context {{ update.latest_version }} is available. Installed version: {{ update.current_version }}.</p>
 </div>
 {% endif %}
 
