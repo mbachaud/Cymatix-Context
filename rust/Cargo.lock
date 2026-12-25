@@ -453,6 +453,7 @@ dependencies = [
  "cymatix-server",
  "env_logger",
  "log",
+ "rusqlite",
  "serde_json",
  "tokio",
 ]

@@ -380,6 +380,7 @@ On 2026-12-24 one of two `serve --read-only` processes, started together on the 
 
 - [ ] **Step 1: Write the failing test:** `eight_servers_open_one_store_together`, 25 rounds, on a store whose `-wal` and `-shm` files are left from an earlier writer, and on one without them. Each server must answer `/health`.
 - [ ] **Step 2: Run it.** Expected: FAIL with the error above. If it passes, note the attempts here and stop: do not add a retry for an error nobody can produce.
+  **Outcome on 2026-12-24:** it passes, so steps 3 and 4 fall away and there is no retry. On Windows 11, none of about 18,000 starts failed: eight servers together (2,400), eight that start and are killed at random, with and without another program writing (6,247), and pairs started the moment the pair before is killed, with and without 40 MB of log (9,640). The other program got `SQLITE_IOERR_TRUNCATE` once, so Windows can refuse to shorten a file that an ending process still has mapped; that this is the cause here is a guess. The error now names SQLite's exact code.
 - [ ] **Step 3: Find the cause** (superpowers:systematic-debugging) with SQLite's extended error code, and fix that. A bounded retry is acceptable only for a code that SQLite documents as temporary.
 - [ ] **Step 4: Run again,** also on Linux. Expected: PASS.
 - [ ] **Step 5: Commit** `fix(rust): servers can open one store at the same time`

@@ -41,7 +41,13 @@ impl fmt::Display for StoreError {
             Self::Open { path, reason } => {
                 write!(f, "cannot open the store {}: {reason}", path.display())
             }
-            Self::Sqlite(e) => write!(f, "store query failed: {e}"),
+            Self::Sqlite(e) => {
+                write!(f, "store query failed: {e}")?;
+                match e.sqlite_error() {
+                    Some(code) => write!(f, " (SQLite code {})", code.extended_code),
+                    None => Ok(()),
+                }
+            }
             Self::Kernel(e) => write!(f, "search failed: {e}"),
             Self::Unreadable(e) => write!(f, "cannot read {e}"),
             Self::Write(e) => write!(f, "the write failed: {e}"),
@@ -313,4 +319,20 @@ pub fn release(store: &Path) {
     crate::kernels::scan::clear_pool_path(&beside(""));
     crate::kernels::bm25::clear_pool(Some(&beside(".tantivy")));
     crate::kernels::tagidx::release(Some(&beside(".tagidx")));
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::ffi;
+
+    use super::StoreError;
+
+    /// "disk I/O error" alone stands for some thirty different failures.
+    #[test]
+    fn a_failed_query_names_the_exact_code() {
+        let error = ffi::Error::new(ffi::SQLITE_IOERR_SHMOPEN);
+        let error = StoreError::from(rusqlite::Error::SqliteFailure(error, None));
+        let text = error.to_string();
+        assert!(text.ends_with("(SQLite code 4618)"), "{text}");
+    }
 }
