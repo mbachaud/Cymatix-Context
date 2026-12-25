@@ -36,6 +36,11 @@ Not there:
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
 - Timings per stage in packet traces. `replay.config_hash` compares records of one engine only.
 
+Other:
+
+- Who ingests from where: the time zone is always recorded by its IANA name (`Europe/Berlin`). Python writes that only
+  when the `tzlocal` package is installed, else the system's own name. `CYMATIX_TZ` wins in both.
+
 Copied from Python although it looks wrong, until Max decides:
 
 - With the shipped settings a saved chat is stored cold, and no search finds it again.

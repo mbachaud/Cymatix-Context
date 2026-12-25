@@ -526,3 +526,20 @@ def test_rescan_requires_admin_token_when_set(tmp_path):
         assert c.post("/sync/rescan").status_code == 401
         ok = c.post("/sync/rescan", headers={"Authorization": "Bearer tok"})
         assert ok.status_code == 200
+
+
+def test_hidden_documents_are_all_counted(cymatix, tmp_path):
+    """Hiding one file's blocks can lead to ingesting another file again, which hides more; the report has both."""
+    def block(name):
+        return f"The {name} step moved the redis cache. " * 80
+
+    a = _write(tmp_path / "a.md", block("shared") + "\n\n" + block("first"))
+    b = _write(tmp_path / "b.md", block("shared") + "\n\n" + block("second"))
+    worker = _worker(cymatix, tmp_path)
+    worker.run_pass()
+    _write(a, "Something else.", bump=5)
+    _write(b, block("shared") + "\n\n" + block("third"), bump=5)  # ingested again for the shared block
+    report = worker.run_pass()
+
+    assert (report.ingested, report.restored) == (1, 1)
+    assert report.tombstoned == 3  # the first and second block, and the parent of a.md

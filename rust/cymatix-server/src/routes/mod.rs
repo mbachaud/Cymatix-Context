@@ -6,6 +6,7 @@ mod ingest;
 mod inspect;
 mod params;
 mod sessions;
+mod sync;
 mod trace;
 
 use std::sync::Arc;
@@ -63,7 +64,10 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/hitl/emit", post(sessions::emit))
         .route("/hitl/recent", get(sessions::events))
         .route("/health", get(about::health))
+        .route("/sync/status", get(sync::status))
+        .route("/sync/rescan", post(sync::rescan))
         .route("/admin/config-dump", get(about::config_dump))
+        .route("/admin/genes/tombstone", post(sync::hide_source))
         .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
         .method_not_allowed_fallback(|| async {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")

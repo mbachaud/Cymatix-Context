@@ -2,7 +2,7 @@
 //!
 //! Section and field names are Python's (`cymatix_context/config.py`), so the
 //! two can be compared field by field. Sections that only later phases read
-//! (`[sync]`, `[telemetry]`, `[vault]` and so on) are recognised but not kept.
+//! (`[telemetry]`, `[vault]` and so on) are recognised but not kept.
 
 use std::fmt;
 use std::path::Path;
@@ -338,6 +338,22 @@ section!(Ingestion {
     locale_demotion_enabled: bool = true,
 });
 
+section!(SyncSettings {
+    enabled: bool = false,
+    roots: Vec<String> = Vec::new(),
+    include: Vec<String> = strings([
+        ".txt", ".md", ".rst", ".py", ".ts", ".js", ".json", ".toml", ".yml", ".yaml",
+    ]),
+    exclude: Vec<String> = strings([
+        ".git", "node_modules", ".venv", "venv", "__pycache__", "genomes", ".claude", "dist",
+        "build",
+    ]),
+    interval_s: f64 = 30.0,
+    max_delete_fraction: f64 = 0.2,
+    max_files_per_pass: i64 = 200,
+    max_file_bytes: i64 = 2_000_000,
+});
+
 section!(Context {
     cold_tier_enabled: bool = false,
     fingerprint_mode_profile: String = "balanced".into(),
@@ -588,6 +604,7 @@ pub struct Config {
     pub encoder_daemon: EncoderDaemon,
     pub plugins: Plugins,
     pub trace: Trace,
+    pub sync: SyncSettings,
     pub synonym_map: IndexMap<String, Vec<String>>,
     /// Checked at load: name, then the keys it sets.
     #[serde(skip)]
@@ -1171,6 +1188,7 @@ impl Config {
         self.know = Know::read(table("know"), warnings)?;
         self.plugins = Plugins::read("plugins", table("plugins"), warnings)?;
         self.trace = Trace::read("trace", table("trace"), warnings)?;
+        self.sync = SyncSettings::read("sync", table("sync"), warnings)?;
 
         for (word, related) in table("synonyms") {
             let related = Vec::convert(related)

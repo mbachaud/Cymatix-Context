@@ -338,7 +338,7 @@ Splitting and tagging run on a blocking thread, so a large document does not hol
 
 **Interfaces:**
 - Consumes: `prepare`, `store`, `decode(.., Newlines::Keep)`.
-- Produces: `Sync::run_pass(&self, allow_mass_delete: bool) -> PassReport`, `GET /sync/status`, `POST /sync/rescan`, `POST /admin/genes/tombstone`, `pub fn tombstone(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<String>, StoreError>`.
+- Produces: `Engine::sync_folders(&self, allow_mass_delete: bool) -> Result<Option<PassReport>, StoreError>`, `GET /sync/status`, `POST /sync/rescan`, `POST /admin/genes/tombstone`, `pub fn tombstone(tx: &Transaction<'_>, ids: &[String]) -> Result<Vec<String>, StoreError>`.
 
 The lease in `sync_lock` is shared with Python, so a store synced by a Python server is left alone.
 

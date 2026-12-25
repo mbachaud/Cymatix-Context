@@ -163,6 +163,16 @@ pub(crate) fn place(
     Ok(placed)
 }
 
+/// The id of the parent document that an ingest without a party has written
+/// for a file.
+pub(crate) fn unowned_parent_id(tx: &Transaction<'_>, path: &str) -> Result<String, StoreError> {
+    let copy = copy_id(&parent_text(path), None);
+    Ok(match stored(tx, &copy)? {
+        Some(_) => copy,
+        None => plain_parent_id(path),
+    })
+}
+
 /// The id of the parent of a file when no owners are looked at.
 pub(crate) fn plain_parent_id(path: &str) -> String {
     gene_id(&parent_text(path))
