@@ -52,6 +52,7 @@ fn print_lines(name: &str, value: &Value) {
         sorts: false,
         indents: false,
         is_tight: false,
+        is_ascii: true,
     };
     let Value::Object(fields) = value else {
         println!("{name} = {}", LINE.text(value));

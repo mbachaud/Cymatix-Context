@@ -27,6 +27,7 @@ pub fn run(action: &Action) -> ExitCode {
         sorts: false,
         indents: false,
         is_tight: true,
+        is_ascii: true,
     };
     match export(from, to, &|record| line.text(record)) {
         Ok(count) => {

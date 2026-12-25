@@ -20,7 +20,8 @@ pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
 PYTHON = [sys.executable, "-m", "cymatix_context.cli"]
 RUST = [str(BINARY)]
 READING = [["query"], ["packet"], ["refresh-targets"], ["document", "get"], ["document", "preview"], ["gene", "get"], ["gene", "preview"],
-           ["diag", "corpus"], ["diag", "bed"], ["config", "show"], ["status"], ["trace", "export"], ["compare"]]
+           ["diag", "corpus"], ["diag", "bed"], ["config", "show"], ["status"], ["trace", "export"], ["compare"],
+           ["mcp", "install"], ["mcp", "install-skill"], ["mcp", "install-plugin"], ["mcp", "remove"]]
 
 
 def ran(program, *args, cwd=None):

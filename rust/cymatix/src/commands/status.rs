@@ -10,8 +10,10 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
 use super::{client, load_config, Env};
+use crate::chats::hosts::configured_url;
 use crate::ingest::plain;
 use crate::output::print_wire;
+use crate::roots::Roots;
 
 /// The store or the settings are not usable.
 const NOT_WELL: u8 = 3;
@@ -175,10 +177,20 @@ fn look_at_servers(env: Env<'_>) -> (Value, Value) {
         url.trim_end_matches('/').to_string()
     };
     let patience = patience(env);
-    let server = Target::read(&base("CYMATIX_STATUS_URL", "http://127.0.0.1:11437"));
+    // What the chat program here is set up with comes first.
+    let configured = match Roots::real(env) {
+        Ok(roots) => configured_url(&roots),
+        Err(e) => {
+            log::warn!("the settings of chat programs were not read: {e}");
+            None
+        }
+    };
+    let server = configured.unwrap_or_else(|| base("CYMATIX_STATUS_URL", "http://127.0.0.1:11437"));
+    let server = Target::read(&server);
     // Nobody named this one here, so it is not asked when it is far away.
     let health = server.request.as_ref().filter(|_| server.is_local);
-    let health = health.and_then(|url| ask(&format!("{url}/health"), patience));
+    let health =
+        health.and_then(|url| ask(&format!("{}/health", url.trim_end_matches('/')), patience));
     let is_up = health.is_some_and(|health| health["status"] == "ok");
     let launcher = Target::read(&base("CYMATIX_LAUNCHER_URL", "http://127.0.0.1:11438"));
     let state = launcher.request.as_ref();

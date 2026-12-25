@@ -35,6 +35,12 @@ Refused where Python answers 500 or lets it pass:
 - `mcp serve --http` accepts this computer only, and does not start with an API token of its own unless
   `CYMATIX_MCP_HTTP_TOKEN` is set too.
 
+Chat programs (`cymatix-rs mcp install` and `remove`):
+
+- An entry starts `cymatix-rs mcp serve` by its full path. One that started the Python version, or a `cymatix-rs`
+  elsewhere, starts this one from then on. The output says so when it was the Python version. Python keeps the command that is there.
+- TOML is changed in place, so comments and the order stay. Python writes the file anew.
+
 Not there:
 
 - Everything in the plan's phase 4, `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
@@ -46,7 +52,6 @@ Not there:
 - `cymatix-rs config show` lacks `[plr]`, `[headroom]`, `[hardware]`, `[vault]` and the `lanes_*` keys of `[know]`, as
   nothing reads them. Broken TOML is an error there, as for the server; Python shows the built-in defaults.
 - `cymatix-rs trace export` writes no Parquet file.
-- `cymatix-rs status` asks the server of `CYMATIX_STATUS_URL`, not yet the one a chat program is set up with (task 5).
 - `[telemetry]` sends metrics only, those of our Grafana dashboards: no traces, no log, so the panel "Proxy call log"
   stays empty. `sampler_ratio`, `redact_query`, `logs_enabled` and `logs_level` have no effect.
   `cymatix_genome_signal_seconds` lacks six parts of a search that Rust does not do apart, and three stages are missing

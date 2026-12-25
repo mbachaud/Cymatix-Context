@@ -5,6 +5,7 @@ pub mod compare;
 pub mod config;
 pub mod diag;
 pub mod document;
+pub mod mcp;
 pub mod packet;
 pub mod query;
 pub mod status;
@@ -60,4 +61,12 @@ fn client(patience: Duration) -> Result<reqwest::blocking::Client, String> {
         .no_proxy()
         .build();
     client.map_err(|e| e.to_string())
+}
+
+/// `20261224-231500`. SQLite knows the time zone of this computer.
+pub fn local_time() -> Result<String, String> {
+    let sql = "SELECT strftime('%Y%m%d-%H%M%S', 'now', 'localtime')";
+    let time = rusqlite::Connection::open_in_memory()
+        .and_then(|conn| conn.query_row(sql, [], |row| row.get(0)));
+    time.map_err(|e| e.to_string())
 }

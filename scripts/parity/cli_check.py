@@ -27,6 +27,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from cymatix_context.integrations.host_profiles import _claude_desktop_relative_path
 from scripts.parity.build_fixture import ENV, OUT, REPO
 from scripts.parity.client import NO_WINDOW, clean_env
 from scripts.parity.write_check import _bring_up_to_date, compare_stores
@@ -46,11 +47,13 @@ class Case:
     #: What only the exit code is compared of: the message names a cause in the words of each language.
     only_code: bool = False
     env: Mapping[str, str] = field(default_factory=dict)
+    #: Settings of chat programs: a path in the project or under "home/", and the address in it.
+    chats: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def name(self) -> str:
         shown = " ".join(self.args) or "(nothing)"
-        extra = [str(self.store)] * (self.store != "store.db") + [self.config] * (self.config != "shipped") + list(self.env)
+        extra = [str(self.store)] * (self.store != "store.db") + [self.config] * (self.config != "shipped") + list(self.env) + list(self.chats)
         return shown + (f"  [{', '.join(extra)}]" if extra else "")
 
 
@@ -126,6 +129,13 @@ def cases() -> List[Case]:
     add("status", both_ways=True, config="lanes")
     add("status", both_ways=True, env={"CYMATIX_STATUS_URL": "http://127.0.0.1:9", "CYMATIX_LAUNCHER_URL": "http://127.0.0.1:9"})
     add("status", both_ways=True, env={"CYMATIX_STATUS_URL": "http://example.org:80", "CYMATIX_LAUNCHER_URL": "ftp://x"})
+    # The server a chat program is set up with comes first, if it is only one.
+    two, far = "http://127.0.0.1:PORT/", "http://example.org:1"
+    for chats in ({".mcp.json": two}, {"home/.claude.json": two}, {"home/.codex/config.toml": two}, {".mcp.json": two, "home/.codex/config.toml": far},
+                  {"home/.claude.json": two, "home/.codex/config.toml": two}, {"home/.gemini/config/mcp_config.json": two, "home/.gemini/config/plugins/"
+                  "cymatix-context/mcp_config.json": far}, {".mcp.json": far}, {".mcp.json": ""}, {".mcp.json": "http://a:b@127.0.0.1/?x"},
+                  {"home/.cursor/mcp.json": two}, {"CLAUDE_DESKTOP": two}, {"CLAUDE_DESKTOP": far, "home/.claude.json": two}):
+        add("status", both_ways=True, chats=chats)
     add("compare", "--lanes", "one,two", "--queries", "questions.txt", "--out", "receipt.json", config="lanes")
     add("compare", "--lanes", "one,two", "--queries", "questions.jsonl", "--max-docs", "3", "--out", "a/b/receipt.json", config="lanes")
     add("compare", "--lanes", "two,one", "--queries", "questions.json", "--out", "receipt.json", "--token", "t", config="lanes")
@@ -231,10 +241,18 @@ def _record(n: int, **more: Any) -> dict:
             "verdict": {"kind": "miss", "reason": "Straße"}, "trace": {"trace_id": "t", "parent_span_id": None, "trace_flags": "01"}, **more}
 
 
-def _furnish(folder: Path, stores: Mapping[str, Path], case: Case) -> None:
+def _furnish(folder: Path, stores: Mapping[str, Path], case: Case, ports: Mapping[str, int]) -> None:
     """What the commands find in their folder."""
     folder.mkdir(parents=True)
     (folder / "home").mkdir()
+    for name, url in case.chats.items():
+        if name == "CLAUDE_DESKTOP":
+            name = "home/" + _claude_desktop_relative_path()
+        path, url = folder / name, url.replace("PORT", str(ports["two"]))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entry = {"command": "x", "env": {"CYMATIX_MCP_URL": url}}
+        path.write_text(f'[mcp_servers.cymatix-context.env]\nCYMATIX_MCP_URL = "{url}"\n' if name.endswith("toml")
+                        else json.dumps({"mcpServers": {"cymatix-context": entry}}), encoding="utf-8")
     if case.store == "junk":
         (folder / "store.db").write_bytes(b"This is no store. " * 500)
     elif case.store:
@@ -397,7 +415,7 @@ def check(rust: Path, only: str = "", workers: int = 8) -> int:
             ran = {}
             for engine, program in programs.items():
                 folder = out / str(n) / engine
-                _furnish(folder, stores, case)
+                _furnish(folder, stores, case, ports)
                 ran[engine] = _run(program, case, folder, configs[case.config], ports)
             return differences(case, ran["python"], ran["rust"])
 
