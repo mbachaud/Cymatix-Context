@@ -334,7 +334,7 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p cymatix
-          python -m pip install -e "..[mcp]" ../native pytest jsonschema
+          python -m pip install -e "..[mcp,otel]" ../native pytest jsonschema
           python -c "import os; print('CYMATIX_RS=' + os.path.abspath('target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}'))" >> "$GITHUB_ENV"
           python ../scripts/parity/goldens.py check --rust target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}
 
@@ -344,11 +344,11 @@ jobs:
           python ../scripts/parity/write_check.py check --rust "$CYMATIX_RS"
           python ../scripts/parity/trace_check.py --rust "$CYMATIX_RS"
 
-      - name: Same MCP tools, same protections
+      - name: Same MCP tools, same protections, same metrics
         shell: bash
         working-directory: .
         run: |
-          python -m pytest tests/test_mcp_parity.py tests/test_parity_security.py tests/test_parity_dashboard.py -q -p no:cacheprovider
+          python -m pytest tests/test_mcp_parity.py tests/test_parity_security.py tests/test_parity_dashboard.py tests/test_parity_telemetry.py -q -p no:cacheprovider
           python -c "import sys; from pathlib import Path; import tests.test_mcp_parity as t; sys.exit(t.BINARY is None)"
 
       - name: Same store from the same files

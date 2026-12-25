@@ -1,7 +1,7 @@
 //! Retrieval as a whole: search, boost, rank, and return the documents
 //! (`KnowledgeStore.query_docs`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
 use rusqlite::params_from_iter;
@@ -12,6 +12,7 @@ use crate::boosts::{access_boosts, add_boosts, authority_boosts};
 use crate::config::Config;
 use crate::document::Document;
 use crate::dump::StageDump;
+use crate::metrics::{self, timed};
 use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
 use crate::store::{placeholders, Reader, StoreError};
@@ -95,6 +96,7 @@ pub fn retrieve(
         now,
         dump.as_deref_mut(),
     )?;
+    report_tiers(&pool.contrib);
 
     // Only the shortlist can be ranked, unless full text found nothing.
     let shortlist = pool.shortlisted(&terms);
@@ -118,7 +120,9 @@ pub fn retrieve(
         band_delta: r.rerank_band_delta,
         coverage: coverage.as_ref(),
     };
-    let (mut scores, mut ranked) = combine(&fused, &boosts.total, &boosts.by_class, &how);
+    let (mut scores, mut ranked) = timed("rerank_combine", || {
+        combine(&fused, &boosts.total, &boosts.by_class, &how)
+    });
     if let Some(dump) = dump.as_deref_mut() {
         for (class, members) in &boosts.by_class {
             let mut members: Vec<_> = members.iter().map(|(id, b)| (id.as_str(), *b)).collect();
@@ -141,16 +145,20 @@ pub fn retrieve(
         // one in from below the cut.
         ranked.truncate(limit.max(r.rerank_depth as usize));
         let depth = ranked.len().min(r.rerank_depth as usize);
-        rerank_head(reader, query, &mut ranked[..depth], &mut scores, now)?;
+        timed("xenc_rerank", || {
+            rerank_head(reader, query, &mut ranked[..depth], &mut scores, now)
+        })?;
     }
     ranked.truncate(limit);
     if let Some(dump) = dump.as_deref_mut() {
         dump.put("ranked", json!(ranked));
     }
 
-    let found = reader.documents(&ranked, now)?;
+    let found = timed("body_fetch", || reader.documents(&ranked, now))?;
     let mut documents: Vec<Document> = found.into_values().collect();
-    let linked = linked_documents(reader, &documents, &party, config, now)?;
+    let linked = timed("coact_expand", || {
+        linked_documents(reader, &documents, &party, config, now)
+    })?;
     documents.extend(linked);
     documents.truncate(limit);
 
@@ -174,6 +182,23 @@ pub fn retrieve(
         pool_total,
         ranked,
     })
+}
+
+/// Which searches found something, and how much each gave.
+fn report_tiers(contrib: &Contributions) {
+    if !metrics::is_on() {
+        return;
+    }
+    let mut fired = BTreeSet::new();
+    for tiers in contrib.values() {
+        for (tier, score) in tiers {
+            metrics::measure("cymatix_tier_contribution", *score, &[("tier", tier)]);
+            fired.insert(*tier);
+        }
+    }
+    for tier in fired {
+        metrics::count("cymatix_tier_fired_total", 1, &[("tier", tier)]);
+    }
 }
 
 /// Reorders `head` by coverage. A document that cannot be read keeps its

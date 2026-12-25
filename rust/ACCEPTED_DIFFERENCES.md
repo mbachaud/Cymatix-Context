@@ -42,6 +42,10 @@ Not there:
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
 - `/debug/pipeline/recent` has no timings per search, for the delivery log or for the question log, which is stored
   together with the rest. The dashboard shows none of them.
+- `[telemetry]` sends metrics only, those of our Grafana dashboards: no traces, no log, so the panel "Proxy call log"
+  stays empty. `sampler_ratio`, `redact_query`, `logs_enabled` and `logs_level` have no effect.
+  `cymatix_genome_signal_seconds` lacks six parts of a search that Rust does not do apart, and three stages are missing
+  as in `/debug/pipeline/recent`. `tests/parity/metrics.json` names the metrics left out, and why.
 - Timings per stage in packet traces. `replay.config_hash` compares records of one engine only.
 
 Other:

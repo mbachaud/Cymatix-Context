@@ -459,6 +459,21 @@ section!(SystemOne {
     max_item_chars: i64 = 8000,
 });
 
+section!(
+    /// Numbers for a collector. `CYMATIX_OTEL_*` wins over these where they
+    /// are used, as in Python. The last four are about traces and logs, which
+    /// this version does not send.
+    Telemetry {
+        enabled: bool = false,
+        endpoint: String = "localhost:4317".into(),
+        insecure: bool = true,
+        sampler_ratio: f64 = 1.0,
+        redact_query: bool = true,
+        logs_enabled: bool = true,
+        logs_level: String = "INFO".into(),
+    }
+);
+
 section!(Trace {
     enabled: bool = true,
     level: String = "metadata".into(),
@@ -603,6 +618,7 @@ pub struct Config {
     pub know: Know,
     pub encoder_daemon: EncoderDaemon,
     pub plugins: Plugins,
+    pub telemetry: Telemetry,
     pub trace: Trace,
     pub sync: SyncSettings,
     pub synonym_map: IndexMap<String, Vec<String>>,
@@ -1060,6 +1076,7 @@ impl Config {
                 "server": config.server,
                 "sync": config.sync,
                 "plugins": config.plugins,
+                "telemetry": config.telemetry,
                 "trace": config.trace,
                 "knowledge_store": {"path": config.genome.path},
                 "ingestion": {
@@ -1080,6 +1097,7 @@ impl Config {
         self.server = running.server.clone();
         self.sync = running.sync.clone();
         self.plugins = running.plugins.clone();
+        self.telemetry = running.telemetry.clone();
         self.trace = running.trace.clone();
         self.genome.path = running.genome.path.clone();
         self.sqlite_memory = running.sqlite_memory.clone();
@@ -1224,6 +1242,7 @@ impl Config {
         self.classifier = Classifier::read("classifier", table("classifier"), warnings)?;
         self.know = Know::read(table("know"), warnings)?;
         self.plugins = Plugins::read("plugins", table("plugins"), warnings)?;
+        self.telemetry = Telemetry::read("telemetry", table("telemetry"), warnings)?;
         self.trace = Trace::read("trace", table("trace"), warnings)?;
         self.sync = SyncSettings::read("sync", table("sync"), warnings)?;
 

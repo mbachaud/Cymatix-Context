@@ -9,6 +9,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::metrics;
 use crate::pytext::round_to;
 use crate::registry::random_id;
 
@@ -88,6 +89,10 @@ impl Recent {
     }
 
     pub fn add(&self, stages: Stages) {
+        for stage in stages.done.borrow().iter() {
+            let (seconds, labels) = (stage.ms / 1000.0, [("stage", stage.stage)]);
+            metrics::measure("cymatix_pipeline_stage_seconds", seconds, &labels);
+        }
         if !self.is_on {
             return;
         }

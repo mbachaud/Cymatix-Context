@@ -27,6 +27,7 @@ pub mod ingest;
 pub mod inspect;
 pub mod know;
 pub mod learning;
+pub mod metrics;
 pub mod ownership;
 pub mod packet;
 pub mod party;

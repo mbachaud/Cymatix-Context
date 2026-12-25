@@ -17,6 +17,7 @@ use crate::delivery::{already_delivered, queries_since, stub, Delivery};
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::{measure, Health};
+use crate::metrics;
 use crate::pytext::{self, char_len, char_prefix, estimate_tokens, html_escape};
 use crate::recent::Stages;
 use crate::store::{placeholders, Reader, StoreError};
@@ -463,6 +464,12 @@ pub fn assemble(
         Some(session) => stubs(reader, session, &ordered, input.now, canonical),
         None => HashMap::new(),
     };
+    for (id, stub) in &stubs {
+        metrics::count("cymatix_session_elided_total", 1, &[]);
+        let whole = trimmed.get(id).map_or(0, |text| estimate_tokens(text));
+        let saved = u64::try_from(whole - estimate_tokens(stub)).unwrap_or(0);
+        metrics::count("cymatix_session_tokens_saved_total", saved, &[]);
+    }
     let mut blocks: Vec<Block> = ordered
         .into_iter()
         .map(|document| {
@@ -638,13 +645,23 @@ pub fn assemble(
         reader.corpus_size()?,
         config,
     );
+    let compression_ratio = raw_chars as f64 / final_chars.max(1) as f64;
+    let by_class = [("caller_model_class", input.caller_class)];
+    metrics::measure("cymatix_splice_ratio", compression_ratio, &by_class);
+    let by_status = [("status", health.status)];
+    metrics::measure(
+        "cymatix_context_ellipticity",
+        health.ellipticity,
+        &by_status,
+    );
+    metrics::count("cymatix_context_health_status_total", 1, &by_status);
     Ok(Assembled {
         text: wrapped(&inner),
         decoder_prompt: decoder,
         new_deliveries: blocks.iter().filter_map(|b| b.delivery.clone()).collect(),
         documents: blocks.into_iter().map(|b| b.document).collect(),
         est_tokens,
-        compression_ratio: raw_chars as f64 / final_chars.max(1) as f64,
+        compression_ratio,
         health,
         evicted,
         has_slate,
