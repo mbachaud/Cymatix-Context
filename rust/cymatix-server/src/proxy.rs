@@ -35,11 +35,16 @@ impl Upstream {
     pub fn new(config: &Config) -> Result<Self, reqwest::Error> {
         let patience = config.server.upstream_timeout;
         let patience = Duration::try_from_secs_f64(patience).unwrap_or(Duration::MAX);
-        let client = reqwest::Client::builder()
-            .connect_timeout(CONNECT_WITHIN)
-            .read_timeout(patience)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let plain = || {
+            reqwest::Client::builder()
+                .connect_timeout(CONNECT_WITHIN)
+                .read_timeout(patience)
+                .redirect(reqwest::redirect::Policy::none())
+        };
+        // A system without certificates cannot check an `https` upstream, and
+        // the call to it says so. All else works.
+        let client = plain().build();
+        let client = client.or_else(|_| plain().tls_certs_only([]).build())?;
         let url = format!("{}/v1/chat/completions", config.server.upstream);
         let provider = model_calls::provider(&config.server.upstream);
         Ok(Self {

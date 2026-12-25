@@ -59,17 +59,25 @@ impl CymatixClient {
         token: Option<String>,
         timeout: Duration,
     ) -> Result<Self, reqwest::Error> {
-        let mut http = reqwest::Client::builder()
-            .connect_timeout(timeout)
-            .read_timeout(timeout);
-        // A proxy cannot reach what runs on this computer.
         let host = reqwest::Url::parse(&settings.url).ok();
         let host = host.as_ref().and_then(|url| url.host_str());
-        if host.is_some_and(|h| loopback(h.trim_matches(['[', ']'])).is_ok()) {
-            http = http.no_proxy();
-        }
+        let is_here = host.is_some_and(|h| loopback(h.trim_matches(['[', ']'])).is_ok());
+        let plain = || {
+            let http = reqwest::Client::builder()
+                .connect_timeout(timeout)
+                .read_timeout(timeout);
+            // A proxy cannot reach what runs on this computer.
+            if is_here {
+                http.no_proxy()
+            } else {
+                http
+            }
+        };
+        // Without certificates in the system only `https` does not work.
+        let http = plain().build();
+        let http = http.or_else(|_| plain().tls_certs_only([]).build())?;
         Ok(Self {
-            http: http.build()?,
+            http,
             url: settings.url.clone(),
             token,
         })

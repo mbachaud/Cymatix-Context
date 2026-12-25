@@ -140,6 +140,8 @@ impl Host {
             .timeout(ANSWER_WITHIN)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            // Plugins run on this computer. Not every system has certificates.
+            .tls_certs_only([])
             .build()
             .expect("a client without settings of its own");
         let is_ours = |plugin: &&Plugin| {

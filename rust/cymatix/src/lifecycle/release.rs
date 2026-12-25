@@ -90,8 +90,13 @@ impl Source {
                     false => attempt.error("led to an unsafe place"),
                 }
             }));
-        let client = if is_local { client.no_proxy() } else { client };
-        client.build().map_err(|e| e.to_string())
+        if is_local {
+            let client = client.no_proxy().tls_certs_only([]).build();
+            return client.map_err(|e| e.to_string());
+        }
+        let none = "this system has no root certificates to check the server with. \
+                    Many call the package for them ca-certificates";
+        client.build().map_err(|_| none.into())
     }
 
     fn get(&self, client: &Client, url: &str) -> Result<Response, String> {
