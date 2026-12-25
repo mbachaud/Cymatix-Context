@@ -14,7 +14,7 @@ use cymatix_core::config::Config;
 use cymatix_core::trace::{files_newest_first, Settings};
 use serde_json::{json, Map, Value};
 
-use super::status::{ask_as, server_url, Target};
+use super::status::{ask_as, server_to_ask, ServerToAsk, Target};
 use super::Env;
 use crate::chats::{entries, toml};
 use crate::output::print_json;
@@ -268,7 +268,10 @@ pub fn switch(to: Switch, options: &Options, env: Env<'_>) -> ExitCode {
     if options.no_network {
         return ExitCode::SUCCESS;
     }
-    let url = options.url.clone().unwrap_or_else(|| server_url(env));
+    let ServerToAsk::At(url) = server_to_ask(options.url.as_deref(), env) else {
+        println!("The server is on another computer, so it was not told. Name it with --url.");
+        return ExitCode::SUCCESS;
+    };
     match tell(&url, &path, config.as_ref()) {
         Told::Nobody => println!("No server answers; the next one that starts goes by it."),
         Told::OtherSettings => {
@@ -334,13 +337,14 @@ pub fn status(options: &StatusOptions, env: Env<'_>) -> ExitCode {
         "bytes": bytes,
     });
     if !options.options.no_network {
-        let url = options.options.url.clone();
-        let url = url.unwrap_or_else(|| server_url(env));
-        shown["server"] = match dump(&url, Some(&config)) {
-            None => Value::Null,
-            Some(dump) if !uses(&dump, &path) => json!({"has_other_settings": true}),
-            Some(dump) if dump["trace"].is_null() => json!({"is_python": true}),
-            Some(dump) => dump["trace"].clone(),
+        shown["server"] = match server_to_ask(options.options.url.as_deref(), env) {
+            ServerToAsk::Elsewhere => json!({"is_on_another_computer": true}),
+            ServerToAsk::At(url) => match dump(&url, Some(&config)) {
+                None => Value::Null,
+                Some(dump) if !uses(&dump, &path) => json!({"has_other_settings": true}),
+                Some(dump) if dump["trace"].is_null() => json!({"is_python": true}),
+                Some(dump) => dump["trace"].clone(),
+            },
         };
     }
     if options.json {
@@ -369,6 +373,9 @@ pub fn status(options: &StatusOptions, env: Env<'_>) -> ExitCode {
         ),
         Some(server) if server["is_python"] == true => {
             println!("Server:   the Python version, which goes by its file since it was started")
+        }
+        Some(server) if server["is_on_another_computer"] == true => {
+            println!("Server:   on another computer; name it with --url to ask it")
         }
         Some(_) => println!("Server:   runs with other settings"),
     }
