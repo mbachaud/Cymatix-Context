@@ -20,6 +20,10 @@ const LONGEST_TEXT: usize = 200_000;
 pub struct Support {
     pub roots: Roots,
     pub env: OwnEnv,
+    /// The launcher asks for a token, so whoever comes this far is the user.
+    pub knows_who_asks: bool,
+    /// A plugin decides who may ask the server.
+    pub has_guard: bool,
     /// Both take their time and read much, so one after another.
     pub busy: Mutex<()>,
 }
@@ -33,6 +37,27 @@ fn failed(why: impl Into<String>) -> Answer {
 }
 
 impl Support {
+    /// Everybody with an account on this computer can open a dashboard without
+    /// a token. Where the server asks for sign-in they must not get around it
+    /// here.
+    fn refuse_stranger(&self) -> Option<Answer> {
+        let is_open = || {
+            let config = Config::load(None, &self.env);
+            config.is_ok_and(|(config, _)| {
+                let server = &config.server;
+                server.admin_token.is_empty() && !server.require_auth && !self.has_guard
+            })
+        };
+        if self.knows_who_asks || is_open() {
+            return None;
+        }
+        let why =
+            "Your server asks for sign-in and this dashboard does not, so it cannot tell who \
+                   asks. Use the desktop app, or `cymatix-rs report --full` and `cymatix-rs trace` \
+                   in a terminal.";
+        Some((403, json!({"error": "forbidden", "message": why})))
+    }
+
     /// `GET /trace`: what the settings say, and what the running server does.
     pub fn trace(&self, server: String) -> Answer {
         let path = settings_file(None, &self.env).0;
@@ -53,6 +78,9 @@ impl Support {
             Some("full") => (Switch::Full, "full"),
             _ => return refused("to must be off, on or full"),
         };
+        if let Some(refused) = self.refuse_stranger() {
+            return refused;
+        }
         let _one = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         let path = settings_file(None, &self.env).0;
         let changed = match turn(&path, true, to) {
@@ -90,6 +118,9 @@ impl Support {
         {
             // They would be left out, and nobody would know.
             return refused("a question or an answer is only for a private report");
+        }
+        if let Some(refused) = self.refuse_stranger().filter(|_| is_private) {
+            return refused;
         }
         let asked = Asked {
             packet_id,

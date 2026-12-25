@@ -583,6 +583,53 @@ fn a_report_can_be_made_in_the_dashboard() {
     assert_eq!(support(&it, "report", &long).0, 400);
 }
 
+/// Without a token of its own the launcher does not know who asks. It must not
+/// lend them the rights that the server asks for.
+#[test]
+fn who_cannot_ask_the_server_gets_no_help_from_the_dashboard() {
+    for (sign_in, has_token, is_let) in [
+        ("admin_token = 'x'", false, false),
+        ("require_auth = true", false, false),
+        ("admin_token = 'x'", true, true),
+        ("", false, true),
+        // A plugin that signs people in.
+        ("guard", false, false),
+        ("guard", true, true),
+    ] {
+        let folder = folder();
+        let mut settings = format!("[trace]\nenabled = false\n[server]\n{sign_in}\n");
+        if sign_in == "guard" {
+            settings = "[trace]\nenabled = false\n[plugins]\ndir = 'plugins'\n".into();
+            let guard = folder.join("plugins/guard");
+            std::fs::create_dir_all(&guard).unwrap();
+            let manifest = r#"{"protocol": 1, "provides": ["authenticate"]}"#;
+            std::fs::write(guard.join("plugin.json"), manifest).unwrap();
+        }
+        std::fs::write(folder.join("cymatix.toml"), &settings).unwrap();
+        let token = if has_token { TOKEN } else { "" };
+        let env = [("CYMATIX_LAUNCHER_TOKEN", token.to_string())];
+        let it = Launcher::start_in(folder, &["--no-autostart"], &env);
+        let private = support(&it, "report", &json!({"private": true}));
+        let switched = support(&it, "trace", &json!({"to": "full"}));
+        let wanted = if is_let { 200 } else { 403 };
+        assert_eq!(
+            (private.0, switched.0),
+            (wanted, wanted),
+            "{sign_in}: {private:?}"
+        );
+        let now = std::fs::read_to_string(it.folder.join("cymatix.toml")).unwrap();
+        assert_eq!(now != settings, is_let, "{now}");
+        if !is_let {
+            assert!(private.1["message"]
+                .as_str()
+                .unwrap()
+                .contains("cymatix-rs report"));
+        }
+        // What anybody may read is no secret.
+        assert_eq!(support(&it, "report", &json!({})).0, 200);
+    }
+}
+
 #[test]
 fn the_trace_is_switched_in_the_dashboard() {
     let it = Launcher::start(&[], &[]);
