@@ -345,7 +345,7 @@ jobs:
         run: |
           python -m pip install -e ".[ast]"
           python scripts/parity/ingest_check.py check --rust "$CYMATIX_RS"
-          python -m pytest tests/test_rust_ingest_command.py -q -p no:cacheprovider
+          python -m pytest tests/test_rust_ingest_command.py tests/test_parity_sync.py -q -p no:cacheprovider
 
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch

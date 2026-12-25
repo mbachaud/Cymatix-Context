@@ -252,7 +252,7 @@ class SyncWorker:
             dropped |= set(genome.live_gene_ids_for_source(key))
             self.tracker.delete(key)
             report.deleted += 1
-        report.tombstoned += self._release(dropped, report, gone, done)
+        self._release(dropped, report, gone, done)
 
     def _ingest_file(self, path: Path, root_key: str, data: bytes, sha: str,
                      st: os.stat_result, report: PassReport, gone: set, done: set) -> None:
@@ -268,7 +268,7 @@ class SyncWorker:
         if len(new_ids) >= 2:
             keep.add(self.cymatix._unowned_parent_doc_id(source))
         self.tracker.record_ingest(source, root_key, sha, st.st_mtime, st.st_size, keep)
-        report.tombstoned += self._release(self._outdated(before - keep, keep), report, gone, done)
+        self._release(self._outdated(before - keep, keep), report, gone, done)
 
     def _outdated(self, gene_ids: set, keep: set) -> set:
         """``gene_ids`` minus the ones whose text the file still holds: a
@@ -285,18 +285,17 @@ class SyncWorker:
         current = {text[g][0] for g in keep if text[g] and text[g][0]}
         return {g for g in gene_ids if not (text[g] and text[g][0] in current)}
 
-    def _release(self, gene_ids: set, report: PassReport, gone: set, done: set) -> int:
+    def _release(self, gene_ids: set, report: PassReport, gone: set, done: set) -> None:
         """Genes no longer held by the file(s) that just changed or
         vanished: tombstone those no other tracked file holds; for the rest,
         re-ingest one holder, which restores the gene's ``source_id``, mtime
         and full-text row (the source path is part of it). A gene whose
-        holders may not be read now stays live as it is. Returns the number
-        tombstoned."""
+        holders may not be read now stays live as it is."""
         if not gene_ids:
-            return 0
+            return
         held = self.tracker.holders(gene_ids, exclude=gone)
         genome = self.cymatix.genome
-        tombstoned = len(genome.tombstone_genes(sorted(set(gene_ids) - set(held))))
+        report.tombstoned += len(genome.tombstone_genes(sorted(set(gene_ids) - set(held))))
         for gene_id in sorted(held):
             paths = set(held[gene_id])
             if paths & done - self._unrestored:
@@ -304,7 +303,6 @@ class SyncWorker:
             for holder in sorted(paths - done):
                 if self._restore(holder, report, gone, done):
                     break
-        return tombstoned
 
     def _in_scope(self, path: Path, root_key: Optional[str]) -> bool:
         """Whether a walk of the configured roots would yield *path*."""

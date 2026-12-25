@@ -33,8 +33,10 @@ use crate::pytext::{self, fmt_fixed, round_to};
 use crate::registry;
 use crate::signals::{is_true, py_int as whole, py_str};
 use crate::store::{placeholders, Reader, Store, StoreError};
+use crate::sync::{self, PassReport, Sync};
 use crate::tcm::Sessions;
 use crate::trace::{self, Chunk, Parent, Settings, Tracer};
+use crate::upkeep;
 use crate::upsert::{upsert, Gate, GateRules, NewDocument};
 use crate::window::{build_window, Window, WindowRequest};
 use crate::wire::to_canonical;
@@ -144,6 +146,8 @@ pub struct Engine {
     ingestor: Result<Ingestor, String>,
     /// Who ingests when a request does not say.
     local: Local,
+    /// Keeps the store in step with folders, when `[sync]` is on.
+    sync: Option<Sync>,
     /// How many exchanges were saved.
     learned: AtomicI64,
     tracer: Tracer,
@@ -179,6 +183,9 @@ impl Engine {
             gate,
             ingestor,
             local: Local::new(local_party.clone(), env),
+            sync: writer
+                .as_ref()
+                .and_then(|writer| folder_sync(&config, writer)),
             store: Store::open(store, &config)?,
             writer,
             local_party,
@@ -301,6 +308,42 @@ impl Engine {
         Ok(done)
     }
 
+    /// One pass of the folder sync; `None` when it is off.
+    pub fn sync_folders(&self, allow_mass_delete: bool) -> Result<Option<PassReport>, StoreError> {
+        let (Some(sync), Some(writer)) = (&self.sync, &self.writer) else {
+            return Ok(None);
+        };
+        let ingestor = self.ingestor.as_ref();
+        let ingestor = ingestor.map_err(|e| StoreError::Write(e.clone()))?;
+        let clock = || self.clock.now();
+        let report = sync.run_pass(writer, ingestor, &clock, allow_mass_delete)?;
+        Ok(Some(report))
+    }
+
+    /// How the folder sync is doing; `None` when it is off.
+    pub fn sync_status(&self) -> Result<Option<sync::Status>, StoreError> {
+        let Some(sync) = &self.sync else {
+            return Ok(None);
+        };
+        let tracked = self.read(|conn, _| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM sync_tracked", [], |row| row.get(0))?)
+        })?;
+        Ok(Some(sync.status(tracked)))
+    }
+
+    /// Seconds between two passes of the folder sync, when it is on.
+    pub fn sync_interval_s(&self) -> Option<f64> {
+        self.sync.as_ref().map(Sync::interval_s)
+    }
+
+    /// `POST /admin/genes/tombstone`: hides everything from one source.
+    pub fn hide_source(&self, source: String) -> Result<Vec<String>, StoreError> {
+        self.write(move |tx, _| {
+            let ids = upkeep::live_documents(tx, &source)?;
+            upkeep::tombstone(tx, &ids)
+        })
+    }
+
     /// Builds the search indexes again when they are due. See [`Refresher`].
     pub fn refresh_indexes(&self, refresher: &mut Refresher, now: f64) -> Option<SidecarReport> {
         let writer = self.writer.as_ref()?;
@@ -317,6 +360,9 @@ impl Engine {
     /// writing. What does not fit in that time is lost, and nothing else.
     pub fn close(&self) {
         if let Some(writer) = &self.writer {
+            if let Some(sync) = &self.sync {
+                sync.stop(writer);
+            }
             writer.close();
         }
         self.tracer.close();
@@ -1180,6 +1226,16 @@ fn asked_dump(fields: &Fields) -> Option<StageDump> {
 
 /// `_anonymous_party_id`: the configured party, else the name of this device,
 /// which is also what documents added without a party get.
+/// Without it the store still answers.
+fn folder_sync(config: &Config, writer: &Writer) -> Option<Sync> {
+    if !config.sync.enabled {
+        return None;
+    }
+    let sync = Sync::new(&config.sync, writer);
+    sync.map_err(|e| log::warn!("the folder sync is off: {e}"))
+        .ok()
+}
+
 fn local_party(config: &Config, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let configured = &config.session.default_party_id;
     let named = party::name(configured).filter(|p| p != "default");

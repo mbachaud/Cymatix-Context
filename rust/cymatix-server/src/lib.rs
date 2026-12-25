@@ -33,6 +33,9 @@ const WORKERS: usize = 8;
 const FINISH_WITHIN: Duration = Duration::from_secs(2);
 const ABANDON_WITHIN: Duration = Duration::from_secs(1);
 
+/// The first pass of the folder sync leaves the start of the server alone.
+const SYNC_AFTER: Duration = Duration::from_secs(5);
+
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 pub struct Options {
@@ -146,6 +149,7 @@ impl Server {
     /// have had a moment for it.
     pub fn run(self, stop: impl Future<Output = ()> + Send + 'static) -> Result<(), ServerError> {
         let refreshing = refresh_indexes(&self.shared);
+        let syncing = sync_folders(&self.shared);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .max_blocking_threads(WORKERS + Seats::OTHERS)
@@ -183,7 +187,7 @@ impl Server {
         });
         shared.tokens.flush();
         // A build that has begun may go on; it ends with the program.
-        drop(refreshing);
+        drop((refreshing, syncing));
         shared.engine.close();
         served.map_err(|e| ServerError(format!("the server failed: {e}")))
     }
@@ -205,14 +209,34 @@ fn refresh_indexes(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
             shared.engine.refresh_indexes(&mut refresher, now);
         }
     };
-    let name = "cymatix-refresh".to_string();
-    match std::thread::Builder::new().name(name).spawn(look) {
-        Ok(_) => Some(stop),
-        Err(e) => {
-            log::warn!("the search indexes are not built again after changes: {e}");
-            None
+    in_background("cymatix-refresh", look).then_some(stop)
+}
+
+/// Keeps the store in step with its folders, when that is on, until what it
+/// returns is dropped.
+fn sync_folders(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
+    let interval = shared.engine.sync_interval_s()?;
+    let interval = Duration::try_from_secs_f64(interval).unwrap_or(Duration::MAX);
+    let (stop, stopped) = mpsc::channel::<()>();
+    let shared = shared.clone();
+    let sync = move || {
+        let mut pause = SYNC_AFTER.min(interval);
+        while stopped.recv_timeout(pause) == Err(mpsc::RecvTimeoutError::Timeout) {
+            if let Err(e) = shared.engine.sync_folders(false) {
+                log::warn!("the folder sync failed and is tried again: {e}");
+            }
+            pause = interval;
         }
+    };
+    in_background("cymatix-sync", sync).then_some(stop)
+}
+
+fn in_background(name: &str, work: impl FnOnce() + Send + 'static) -> bool {
+    let started = std::thread::Builder::new().name(name.into()).spawn(work);
+    if let Err(e) = &started {
+        log::warn!("{name} does not run: {e}");
     }
+    started.is_ok()
 }
 
 pub(crate) fn loopback(host: &str) -> Result<IpAddr, ServerError> {
