@@ -364,14 +364,18 @@ fn with_plugin(provides: &[&str]) -> PathBuf {
     folder
 }
 
-fn unsigned() -> (&'static str, String) {
-    ("CYMATIX_ALLOW_UNSIGNED_PLUGINS", "1".into())
+/// The settings are named, as only then may they lead to unsigned plugins.
+fn unsigned() -> [(&'static str, String); 2] {
+    [
+        ("CYMATIX_ALLOW_UNSIGNED_PLUGINS", "1".into()),
+        ("CYMATIX_CONFIG", "cymatix.toml".into()),
+    ]
 }
 
 #[test]
 fn a_plugin_is_shown_and_its_buttons_work() {
     let folder = with_plugin(&["status", "menu", "action", "panels", "pages"]);
-    let it = Launcher::start_in(folder, &["--no-autostart"], &[unsigned()]);
+    let it = Launcher::start_in(folder, &["--no-autostart"], &unsigned());
     let page = || {
         let request = it.request("GET", "/api/state/panels").bearer_auth(TOKEN);
         request.send().unwrap().text().unwrap()
@@ -453,7 +457,7 @@ fn a_plugin_is_shown_and_its_buttons_work() {
 #[test]
 fn a_plugin_ends_with_the_launcher() {
     let folder = with_plugin(&["status"]);
-    let mut it = Launcher::start_in(folder, &["--no-autostart"], &[unsigned()]);
+    let mut it = Launcher::start_in(folder, &["--no-autostart"], &unsigned());
     let pid = || it.ask("GET", "/api/plugins", Value::Null).1["services"][0]["pid"].as_u64();
     let started = Instant::now();
     while pid().is_none() {
@@ -470,11 +474,13 @@ fn a_plugin_ends_with_the_launcher() {
 #[test]
 fn a_plugin_can_be_a_command() {
     let folder = with_plugin(&["command"]);
-    let run = |args: &[&str], allows: &str| {
+    let run_with = |args: &[&str], allows: &str, config: Option<&str>| {
         let mut command = Command::new(PROGRAM);
         command
             .args(args)
             .current_dir(&folder)
+            .env_remove("CYMATIX_CONFIG")
+            .envs(config.map(|path| ("CYMATIX_CONFIG", path)))
             .env("CYMATIX_ALLOW_UNSIGNED_PLUGINS", allows);
         for name in [
             "HOME",
@@ -489,6 +495,7 @@ fn a_plugin_can_be_a_command() {
         let text = |bytes| String::from_utf8_lossy(bytes).into_owned();
         (done.status.code(), text(&done.stdout), text(&done.stderr))
     };
+    let run = |args: &[&str], allows: &str| run_with(args, allows, Some("cymatix.toml"));
     let (code, out, errors) = run(&["demo", "a b", "--version"], "1");
     assert_eq!(
         (code, out.trim()),
@@ -496,6 +503,10 @@ fn a_plugin_can_be_a_command() {
         "{errors}"
     );
     let (code, _, errors) = run(&["demo", "x"], "0");
+    assert_eq!(code, Some(2));
+    assert!(errors.contains("unsigned"), "{errors}");
+    // The settings of whatever project this is may not lead to one.
+    let (code, _, errors) = run_with(&["demo", "x"], "1", None);
     assert_eq!(code, Some(2));
     assert!(errors.contains("unsigned"), "{errors}");
     let (code, _, errors) = run(&["qerry"], "1");
