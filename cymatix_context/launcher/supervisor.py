@@ -15,6 +15,7 @@ supervised cymatix is over HTTP at http://127.0.0.1:{port}.
 from __future__ import annotations
 
 import logging
+import ntpath
 import os
 import signal
 import socket
@@ -172,11 +173,14 @@ class CymatixSupervisor:
 
     def _is_ours(self, cmdline: List[str]) -> bool:
         """Whether this command line is a server this supervisor would run:
-        the Python one, or this lane's own program on this lane's port."""
+        the Python one, or this lane's own program on this lane's port. The
+        Rust launcher serves a lane without a program with cymatix-rs."""
         program = getattr(self, "_program_command", None)
-        if not program:
-            return any("cymatix_context._asgi:app" in part for part in cmdline)
         port = ("--port", str(self.cymatix_port))
+        if not program:
+            name = ntpath.basename(cmdline[0]).lower().removesuffix(".exe") if cmdline else ""
+            is_rust = name == "cymatix-rs" and cmdline[1:2] == ["serve"] and port in zip(cmdline, cmdline[1:])
+            return is_rust or any("cymatix_context._asgi:app" in part for part in cmdline)
         return (
             [os.path.normcase(part) for part in cmdline[:2]]
             == [os.path.normcase(part) for part in program[:2]]

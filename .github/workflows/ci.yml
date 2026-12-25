@@ -334,7 +334,7 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p cymatix
-          python -m pip install -e "..[mcp,otel]" ../native pytest jsonschema
+          python -m pip install -e "..[mcp,otel,launcher]" ../native pytest jsonschema
           python -c "import os; print('CYMATIX_RS=' + os.path.abspath('target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}'))" >> "$GITHUB_ENV"
           python ../scripts/parity/goldens.py check --rust target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}
 
@@ -356,7 +356,7 @@ jobs:
         working-directory: .
         run: |
           python scripts/parity/cli_check.py check --rust "$CYMATIX_RS"
-          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py -q -p no:cacheprovider
+          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py tests/test_rust_lanes.py -q -p no:cacheprovider
 
       - name: Same store from the same files
         shell: bash
