@@ -5,7 +5,7 @@
 //! again.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -163,8 +163,22 @@ pub fn dump(url: &str, config: Option<&Config>) -> Option<Value> {
 /// Whether a server runs with this file.
 pub fn uses(dump: &Value, path: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
-    let theirs = dump["config_source"]["path"].as_str();
-    theirs.is_some_and(|theirs| real(Path::new(theirs)) == real(path))
+    let Some(theirs) = dump["config_source"]["path"].as_str().map(Path::new) else {
+        return false;
+    };
+    theirs == path || (is_on_a_disk(theirs) && real(theirs) == real(path))
+}
+
+/// Whether a path may be looked up that a server named. On Windows a look at a
+/// share signs in to its computer, so only drives and relative paths count.
+fn is_on_a_disk(path: &Path) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(start)) => {
+            matches!(start.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
+        Some(Component::RootDir) => cfg!(not(windows)),
+        _ => true,
+    }
 }
 
 /// Asks a server that runs with this file to read it again.
@@ -359,4 +373,66 @@ pub fn status(options: &StatusOptions, env: Env<'_>) -> ExitCode {
         Some(_) => println!("Server:   runs with other settings"),
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn says(path: &str) -> Value {
+        json!({"config_source": {"path": path}})
+    }
+
+    #[test]
+    fn another_spelling_of_the_file_is_the_same_file() {
+        let name = format!("cymatix-uses-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("cymatix.toml");
+        std::fs::write(&path, "").unwrap();
+        let name = path.to_str().unwrap();
+        assert!(uses(&says(name), &path));
+        let around = folder.join(".").join("cymatix.toml");
+        assert!(uses(&says(around.to_str().unwrap()), &path));
+        assert!(!uses(&says(folder.to_str().unwrap()), &path));
+        assert!(!uses(&json!({}), &path));
+        #[cfg(windows)]
+        for start in [r"\\.\", "//./", r"\/.\", r"/\./"] {
+            assert!(!uses(&says(&format!("{start}{name}")), &path), "{start}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_paths_on_a_disk_are_looked_up() {
+        for path in [
+            r"C:\a\cymatix.toml",
+            "C:/a/cymatix.toml",
+            r"\\?\C:\a\cymatix.toml",
+            "cymatix.toml",
+            r"a\cymatix.toml",
+        ] {
+            assert!(is_on_a_disk(Path::new(path)), "{path}");
+        }
+        for path in [
+            r"\\host\share\cymatix.toml",
+            "//host/share/cymatix.toml",
+            r"\/host/share/cymatix.toml",
+            r"/\host\share\cymatix.toml",
+            r"\\host",
+            r"\\host@80\share\a",
+            r"\\?\UNC\host\share\a",
+            r"\\.\UNC\host\share\a",
+            r"//?/UNC/host/share/a",
+            r"\??\UNC\host\share\a",
+            r"\\.\pipe\a",
+            r"\\?\GLOBALROOT\Device\Mup\host\share\a",
+        ] {
+            assert!(!is_on_a_disk(Path::new(path)), "{path}");
+        }
+        // The own file may lie on a share. That needs no look.
+        let share = r"\\host\share\cymatix.toml";
+        assert!(uses(&says(share), Path::new(share)));
+    }
 }
