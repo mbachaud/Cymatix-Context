@@ -135,6 +135,11 @@ fn other_computers_are_served_only_with_sign_in() {
         assert!(error.contains("trusted_hosts"), "{pattern}: {error}");
     }
 
+    // Windows asks whoever sits at it to let each newly built program through
+    // the firewall, so there only CI really listens to other computers.
+    if cfg!(windows) && std::env::var_os("CI").is_none() {
+        return;
+    }
     let settings = "require_auth = true\nadmin_token = 's3cret'";
     let server = open(&dir, "0.0.0.0", settings, &ENV).unwrap();
     let mut server = running(server, dir);
