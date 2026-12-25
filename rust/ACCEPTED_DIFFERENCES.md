@@ -81,7 +81,10 @@ Other:
 - Who ingests from where: the time zone is always recorded by its IANA name (`Europe/Berlin`). Python writes that only
   when the `tzlocal` package is installed, else the system's own name. `CYMATIX_TZ` wins in both.
 - `/admin/reload` applies every setting that a running server can change, and names all others that differ in
-  `restart_required`. Python applies and names fewer. If the file is broken, Rust goes on with the settings it has.
+  `restart_required`. Python applies and names fewer; `[trace]` it reads only when it starts. If the file is broken,
+  Rust goes on with the settings it has.
+- Only `cymatix-rs` has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
+  `trace` whether the server records.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
 - After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.

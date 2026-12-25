@@ -206,7 +206,8 @@ static SECRETS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         .into()
 });
 
-fn secrets(line: &str) -> Vec<&'static str> {
+/// The kinds of what looks like a secret or an address in a text.
+pub(crate) fn secrets(line: &str) -> Vec<&'static str> {
     let found = SECRETS.iter().flat_map(|(kind, look)| {
         let count = look.find_iter(line).count();
         std::iter::repeat_n(*kind, count)

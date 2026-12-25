@@ -144,6 +144,28 @@ pub fn check(conn: &Connection) -> Result<(), StoreError> {
     }
 }
 
+/// What a store lacks, by the names this program gives them.
+#[derive(Debug, Default)]
+pub struct Missing {
+    pub tables: Vec<&'static str>,
+    pub others: Vec<&'static str>,
+}
+
+pub fn missing(conn: &Connection) -> Result<Missing, StoreError> {
+    let have: HashSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut missing = Missing::default();
+    for object in SCHEMA.objects.iter().filter(|o| !have.contains(&o.name)) {
+        match COLUMNS.iter().any(|(table, _)| *table == object.name) {
+            true => missing.tables.push(&object.name),
+            false => missing.others.push(&object.name),
+        }
+    }
+    Ok(missing)
+}
+
 /// Makes the store in `conn` ready to be written to, in one transaction.
 pub fn prepare(conn: &mut Connection, options: Options, now: f64) -> Result<Prepared, StoreError> {
     // Look before taking the write lock: a current store must open while

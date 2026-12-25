@@ -442,6 +442,9 @@ Database panel.
   OTel settings.
 - Measured cost in 0.11.3: **0.19 ms p50 / 0.70 ms p95** of trace work per
   request at metadata level on the 947k store, down from 47 / 57 ms in 0.11.2.
+- With the Rust program, `cymatix-rs trace on|off|full` changes this section and
+  a running Rust server follows: [CLI](CLI). `cymatix-rs report` puts trace
+  records into a file for a bug report.
 - The packet id is returned whether or not tracing is on. Read-back routes and
   the id contract: [HTTP API](HTTP-API#packet-ids-and-traces). Schema:
   [`docs/specs/packet-trace-v0.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/specs/packet-trace-v0.md).
