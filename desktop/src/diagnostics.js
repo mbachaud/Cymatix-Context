@@ -21,10 +21,11 @@ function redactText(text, token) {
   return out.replace(/(Bearer\s+)\S+/gi, '$1<redacted>');
 }
 
-function buildDiagnostics({ versions, state, lanes, stderrTail, token }) {
+function buildDiagnostics({ versions, updates, state, lanes, stderrTail, token }) {
   const body = {
     generated_at: new Date().toISOString(),
     versions,
+    updates,
     lanes: redactValue(lanes),
     state: redactValue(state),
   };

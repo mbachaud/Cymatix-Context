@@ -1,8 +1,9 @@
 name: desktop
 
 # Desktop app: unit tests on every PR touching desktop/; the packaged build
-# matrix only on a desktop-v* tag or a manual run. Signing steps are skipped
-# until their secrets exist.
+# matrix only on a desktop-v* tag or a manual run. The signatures of Windows and
+# macOS are skipped until their secrets exist; ours is not: without its key a
+# tag makes no release (desktop/README.md, "Release").
 
 on:
   pull_request:
@@ -13,10 +14,16 @@ on:
   push:
     tags:
       - "desktop-v*"
+  release:
+    types: [published]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,52 +35,68 @@ jobs:
         run: node --test "test/**/*.test.js"
 
   build:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: test
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            target: win
-            arch: x64
-          - os: macos-14          # arm64
-            target: mac
-            arch: arm64
-          - os: macos-13          # x64
-            target: mac
-            arch: x64
-          - os: ubuntu-latest
-            target: linux
-            arch: x64
-          - os: ubuntu-24.04-arm
-            target: linux
-            arch: arm64
+          - { os: windows-latest, target: win, arch: x64, rust: x86_64-pc-windows-msvc }
+          - { os: macos-15, target: mac, arch: arm64, rust: aarch64-apple-darwin }
+          - { os: macos-15, target: mac, arch: x64, rust: x86_64-apple-darwin }
+          - { os: ubuntu-latest, target: linux, arch: x64, image: quay.io/pypa/manylinux_2_28_x86_64 }
+          - { os: ubuntu-24.04-arm, target: linux, arch: arm64, image: quay.io/pypa/manylinux_2_28_aarch64 }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     env:
-      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && 'always' || 'never' }}
       # `secrets` is not allowed in step `if:`; expose presence as an env flag.
       HAS_AZURE_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Build the Python engine
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the engine
+        if: ${{ !matrix.image }}
+        working-directory: rust
+        env:
+          # Without this Windows needs a runtime that not every computer has.
+          RUSTFLAGS: ${{ matrix.target == 'win' && '-C target-feature=+crt-static' || '' }}
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[launcher]" pyinstaller
-          python desktop/engine/build_engine.py
+          rustup target add ${{ matrix.rust }}
+          cargo build --locked --release -p cymatix --target ${{ matrix.rust }}
+          echo "PROGRAM=../rust/target/${{ matrix.rust }}/release/cymatix-rs${{ matrix.target == 'win' && '.exe' || '' }}" >> "$GITHUB_ENV"
+
+      # With an old C library, so that it runs on systems of the last years.
+      - name: Build the engine for Linux
+        if: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src/rust ${{ matrix.image }} sh -ec '
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+            git config --global --add safe.directory /src
+            . "$HOME/.cargo/env"
+            cargo build --locked --release -p cymatix'
+          sudo chown -R "$USER" rust/target
+          echo "PROGRAM=../rust/target/release/cymatix-rs" >> "$GITHUB_ENV"
+
       - name: Install desktop dependencies
         working-directory: desktop
-        run: npm ci
+        run: |
+          npm ci
+          node scripts/build-engine.js "$PROGRAM"
+
       - name: Package
         working-directory: desktop
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # What the app checks updates with. Without it, it looks for none.
+          RELEASE_KEY: ${{ vars.CYMATIX_RELEASE_PUBLIC_KEY }}
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/desktop-v') && github.ref_name || '' }}
           # macOS signing + notarization: electron-builder skips them when unset.
           CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
@@ -90,8 +113,23 @@ jobs:
               '-c.win.azureSignOptions.publisherName="{0}" -c.win.azureSignOptions.endpoint={1} -c.win.azureSignOptions.codeSigningAccountName={2} -c.win.azureSignOptions.certificateProfileName={3}',
               secrets.AZURE_PUBLISHER_NAME, secrets.AZURE_SIGNING_ENDPOINT,
               secrets.AZURE_SIGNING_ACCOUNT, secrets.AZURE_CERT_PROFILE) || '' }}
-        shell: bash
-        run: npx electron-builder --config electron-builder.yml --${{ matrix.target }} --${{ matrix.arch }} --publish ${{ env.PUBLISH }} $SIGN_ARGS
+        run: |
+          npx electron-builder --config electron-builder.yml --${{ matrix.target }} --${{ matrix.arch }} --publish never \
+            ${VERSION:+-c.extraMetadata.version=${VERSION#desktop-v}} \
+            ${RELEASE_KEY:+-c.extraMetadata.releaseKey=$RELEASE_KEY} $SIGN_ARGS
+
+      # Two versions of its own: installs, uses, updates and removes the app.
+      - name: Install, use, update, remove
+        if: ${{ matrix.arch == 'x64' && matrix.target != 'mac' }}
+        timeout-minutes: 20
+        run: ${{ matrix.target == 'linux' && 'xvfb-run -a ' || '' }}python scripts/smoke_desktop.py
+
+      # Without a signature macOS installs no updates (#477).
+      - name: It starts
+        if: ${{ matrix.target == 'mac' && matrix.arch == 'arm64' }}
+        timeout-minutes: 10
+        run: python scripts/smoke_desktop.py --only-start desktop/dist/mac-arm64/Cymatix.app
+
       - uses: actions/upload-artifact@v4
         with:
           name: cymatix-desktop-${{ matrix.target }}-${{ matrix.arch }}
@@ -99,4 +137,60 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.dmg
             desktop/dist/*.AppImage
-          if-no-files-found: warn
+            desktop/dist/*.blockmap
+            desktop/dist/latest*.yml
+          if-no-files-found: error
+
+  # Signs the lists of updates and makes a draft. A person looks at it and
+  # publishes it. Never GitHub's "latest" release: the engine looks there.
+  draft:
+    if: startsWith(github.ref, 'refs/tags/desktop-v') && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Sign the lists of updates
+        env:
+          CYMATIX_RELEASE_SIGNING_KEY: ${{ secrets.CYMATIX_RELEASE_SIGNING_KEY }}
+          CYMATIX_RELEASE_KEY: ${{ vars.CYMATIX_RELEASE_PUBLIC_KEY }}
+        run: |
+          rm -f out/latest-mac.yml
+          node desktop/scripts/sign-updates.js out
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" out/* --draft --prerelease --verify-tag
+          --title "Cymatix desktop ${GITHUB_REF_NAME#desktop-v}"
+
+  # Once it is published, apps get it: they look in the release
+  # `desktop-latest`, which always holds the newest version.
+  offer:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - run: |
+          gh release download "$TAG" --dir out
+          grep -L '^signature: ' out/latest*.yml | { ! grep .; }
+          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --prerelease --title "Cymatix desktop, newest version" \
+            --notes "The desktop app looks for its updates here. The files change with every version."
+          # What the lists name comes before the lists.
+          find out -type f ! -name '*.yml' -print0 | xargs -0 gh release upload desktop-latest --clobber
+          gh release upload desktop-latest out/*.yml --clobber

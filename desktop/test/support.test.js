@@ -32,6 +32,9 @@ test('diagnostics redact secrets', () => {
   assert.ok(!text.includes('tok-999') && !text.includes('zzz') && !text.includes('"abc"'));
   assert.match(text, /<redacted>/);
   assert.match(text, /all good/);
+  assert.ok(!text.includes('"updates"'));
+  const failed = buildDiagnostics({ versions: {}, updates: { state: 'failed', error: 'no network' } });
+  assert.match(failed, /no network/);
 });
 
 test('validateInstall checks host and lane shape; the CLI owns the host list', () => {
@@ -42,17 +45,11 @@ test('validateInstall checks host and lane shape; the CLI owns the host list', (
   assert.match(validateInstall({}), /host/);
 });
 
-test('buildInstallCommand: dev uses python, packaged points chats at the engine', () => {
-  const dev = buildInstallCommand({ host: 'cursor', lane: 'bench' },
-    { packaged: false, python: 'python', repoRoot: '/repo' });
-  assert.equal(dev.command, 'python');
-  assert.deepEqual(dev.args, ['-m', 'cymatix_context.desktop_entry', 'cli', 'mcp', 'install',
-    '--host', 'cursor', '--lane', 'bench']);
-  const pkg = buildInstallCommand({ host: 'claude-desktop', lane: 'stable' },
-    { packaged: true, engine: 'C:/App/engine/cymatix-engine.exe' });
-  assert.equal(pkg.command, 'C:/App/engine/cymatix-engine.exe');
-  assert.deepEqual(pkg.args.slice(-4), ['--server-command', 'C:/App/engine/cymatix-engine.exe',
-    '--server-arg', 'mcp']);
+test('buildInstallCommand: the engine connects a chat to itself', () => {
+  assert.deepEqual(buildInstallCommand({ host: 'cursor', lane: 'bench' }, 'C:/App/engine/cymatix-rs.exe'), {
+    command: 'C:/App/engine/cymatix-rs.exe',
+    args: ['mcp', 'install', '--host', 'cursor', '--lane', 'bench'],
+  });
 });
 
 test('ensureUserConfig seeds a config in userData once', () => {

@@ -871,6 +871,20 @@ fn a_program_is_ours_under_every_name_it_has() {
     assert_eq!(whose(&python), Whose::Other);
 }
 
+/// The app's uninstaller deletes its whole folder.
+#[test]
+fn the_script_and_the_app_have_folders_of_their_own() {
+    let home = Home::new();
+    for platform in ["win32", "darwin", "linux"] {
+        let mut roots = home.places.roots.clone();
+        roots.platform = platform;
+        let places = Places::real(roots, &|_| None);
+        for app in &places.desktop_apps {
+            assert!(!places.scripted.starts_with(app), "{platform}: {app:?}");
+        }
+    }
+}
+
 // -- Processes ---------------------------------------------------------------------------
 
 #[test]
@@ -1475,7 +1489,7 @@ fn a_program_that_came_otherwise_goes_as_it_came() {
         ),
         (Kind::Pipx, "pipx uninstall cymatix-context".into()),
         (Kind::Uv, "uv tool uninstall cymatix-context".into()),
-        (Kind::Desktop, "app settings".into()),
+        (Kind::Desktop, "Delete the AppImage".into()),
         (Kind::Unknown, "Delete the program: ".into()),
     ] {
         home.kind = kind;

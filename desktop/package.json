@@ -15,9 +15,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test \"test/**/*.test.js\"",
-    "build:engine": "python engine/build_engine.py",
-    "dist": "electron-builder --config electron-builder.yml --publish never",
-    "release": "electron-builder --config electron-builder.yml --publish always"
+    "build:engine": "node scripts/build-engine.js",
+    "dist": "electron-builder --config electron-builder.yml --publish never"
   },
   "devDependencies": {
     "electron": "^44.5.1",

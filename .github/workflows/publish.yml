@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   build:
+    # Releases of the desktop app have nothing for PyPI.
+    if: ${{ !startsWith(github.event.release.tag_name || '', 'desktop-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
