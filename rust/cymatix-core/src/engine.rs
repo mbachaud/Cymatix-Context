@@ -145,6 +145,7 @@ pub struct ChatContext {
     pub is_new_store: bool,
     /// Whose chat it is.
     pub party: Option<String>,
+    pub gene_ids: Vec<String>,
 }
 
 const CALLER_CLASSES: [&str; 3] = ["generic", "small_moe", "frontier"];
@@ -158,6 +159,19 @@ pub enum Access {
     /// were sent, is still written down.
     Frozen,
     ReadWrite,
+}
+
+/// What came of a heartbeat.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// Nobody has registered under this id.
+    Unknown,
+    /// The caller may not speak for them.
+    NotTheirs,
+    /// With the id of the note, if there is one.
+    Noted(Option<String>),
+    /// They are there, but the note may not be stored.
+    Denied(String),
 }
 
 /// Why nothing was stored.
@@ -409,17 +423,53 @@ impl Engine {
     }
 
     /// Saves a question and its answer. Returns at once; the writer does the
-    /// work when it comes to it.
+    /// work when it comes to it, after the policy has seen both.
     pub fn learn(&self, query: String, response: String, party: Option<String>) {
-        let Some(writer) = self.content_writer() else {
+        if self.content_writer().is_none() {
             return;
-        };
-        self.learned.fetch_add(1, Ordering::Relaxed);
+        }
         let exchange = Exchange {
             query,
             response,
             party,
         };
+        let Some(policy) = self.policy.clone() else {
+            return self.save(exchange);
+        };
+        let this = self.seen_by(self.viewer.clone());
+        let check = move || {
+            let checked = |text: String| {
+                let verdict = policy.decide(&Incoming {
+                    principal: this.viewer.principal.as_deref(),
+                    content: &text,
+                    content_type: "chat",
+                    metadata: None,
+                });
+                match verdict {
+                    policy::Verdict::Allowed(changes) => Some(changes.content.unwrap_or(text)),
+                    policy::Verdict::Denied(_) | policy::Verdict::Unknown => None,
+                }
+            };
+            match (checked(exchange.query), checked(exchange.response)) {
+                (Some(query), Some(response)) => this.save(Exchange {
+                    query,
+                    response,
+                    party: exchange.party,
+                }),
+                _ => log::info!("a chat was not saved: the policy does not allow it"),
+            }
+        };
+        let thread = std::thread::Builder::new().name("cymatix-policy".into());
+        if let Err(e) = thread.spawn(check) {
+            log::warn!("a chat was not saved: {e}");
+        }
+    }
+
+    fn save(&self, exchange: Exchange) {
+        let Some(writer) = self.content_writer() else {
+            return;
+        };
+        self.learned.fetch_add(1, Ordering::Relaxed);
         let (rules, config) = (self.gate.clone(), self.config.clone());
         let clock = self.clock.clone();
         writer.submit(move |tx| exchange::save(tx, &exchange, &rules, &config, clock.now()));
@@ -742,19 +792,21 @@ impl Engine {
     }
 
     /// `POST /sessions/{id}/heartbeat`. With a note about what somebody is
-    /// doing, others can find it. `None` for somebody unknown; else the id of
-    /// the note, if there is one, or why it may not be stored.
-    pub fn heartbeat(
-        &self,
-        participant: &str,
-        note: &Fields,
-    ) -> Result<Option<Result<Option<String>, String>>, StoreError> {
-        let id = participant.to_string();
-        if !self.write(move |tx, now| registry::heartbeat(tx, &id, now))? {
-            return Ok(None);
+    /// doing, others can find it.
+    pub fn heartbeat(&self, participant: &str, note: &Fields) -> Result<Heard, StoreError> {
+        let (id, bound) = (participant.to_string(), self.viewer.bound());
+        let heard = self.write(move |tx, now| {
+            if registry::may_write_for(tx, &id, &bound)? == Some(false) {
+                return Ok(Some(Heard::NotTheirs));
+            }
+            let is_known = registry::heartbeat(tx, &id, now)?;
+            Ok((!is_known).then_some(Heard::Unknown))
+        })?;
+        if let Some(ends) = heard {
+            return Ok(ends);
         }
         if note.is_empty() {
-            return Ok(Some(Ok(None)));
+            return Ok(Heard::Noted(None));
         }
         let mut note = note.clone();
         if self.viewer.bound() != Bound::Nothing {
@@ -776,13 +828,13 @@ impl Engine {
                     policy::Verdict::Denied(why) => why,
                     _ => "Presence blocked by policy".into(),
                 };
-                return Ok(Some(Err(why)));
+                return Ok(Heard::Denied(why));
             }
         }
         let stored = self.store_document(note, Gate::Bypass);
         // The heartbeat itself has worked.
         let stored = stored.map_err(|e| log::warn!("a presence note was not stored: {e}"));
-        Ok(Some(Ok(stored.ok())))
+        Ok(Heard::Noted(stored.ok()))
     }
 
     /// Whether this engine writes to its store.
@@ -1225,11 +1277,25 @@ impl Engine {
         };
         let named = match &principal.party_id {
             Some(own) => party::name(own),
-            None => named,
+            None => named.filter(|party| self.may_act_as(party)),
         };
         named.or_else(|| match principal.is_operator() {
             true => self.local_party.clone(),
             false => Some(self.config.session.default_party_id.clone()),
+        })
+    }
+
+    /// Whether a caller without a party of their own may name this one.
+    fn may_act_as(&self, party: &str) -> bool {
+        let org = match self.viewer.bound() {
+            Bound::Nothing => return true,
+            Bound::NoOrg => return false,
+            Bound::Org(org) => org,
+        };
+        let is_theirs = self.read(|conn, _| registry::is_of_org(conn, party, &org));
+        is_theirs.unwrap_or_else(|e| {
+            log::warn!("could not look up a party: {e}");
+            false
         })
     }
 
@@ -1334,7 +1400,13 @@ impl Engine {
         let own = own.and_then(|principal| principal.party_id.as_deref());
         let reader = self.reader()?;
         let party = own.or(party);
-        let mut found = registry::recent(reader.connection(), handle, party, since, limit)?;
+        let org = match self.viewer.bound() {
+            Bound::Nothing => None,
+            Bound::NoOrg => return Ok(Vec::new()),
+            Bound::Org(org) => Some(org),
+        };
+        let whose = (party, org.as_deref());
+        let mut found = registry::recent(reader.connection(), handle, whose, since, limit)?;
         reader.keep_visible(&mut found, |row| {
             row["gene_id"].as_str().unwrap_or_default()
         })?;
@@ -1416,6 +1488,7 @@ impl Engine {
             has_slate: window.has_slate,
             is_new_store,
             party,
+            gene_ids: window.gene_ids,
         })
     }
 

@@ -65,6 +65,7 @@ pub fn open_as(
         host: host.into(),
         port: 0,
         read_only,
+        plugin_data: dir.join("plugin-data"),
     };
     let env = |name: &str| {
         let found = env.iter().find(|(n, _)| *n == name);

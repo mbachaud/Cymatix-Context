@@ -48,6 +48,7 @@ fn world(mode: &str) -> World {
             role: "launcher",
             url: "http://127.0.0.1:9".into(),
             data: root.join("data"),
+            more: vec![("CYMATIX_LANE", "stable".into())],
         },
     );
     World { root, host }

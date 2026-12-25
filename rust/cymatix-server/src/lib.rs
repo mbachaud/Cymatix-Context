@@ -1,10 +1,11 @@
 //! HTTP front end. Parses a request, calls `cymatix-core`, sends the answer;
 //! no retrieval logic belongs here.
 
+mod access;
+mod caller;
 mod late_body;
 pub mod mcp;
 mod model_calls;
-mod plugins;
 mod protect;
 mod proxy;
 mod routes;
@@ -22,10 +23,12 @@ use std::time::{Duration, Instant};
 use cymatix_core::build_sidecars::Refresher;
 use cymatix_core::clock;
 use cymatix_core::config::Config;
-use cymatix_core::engine::{Access, Engine};
+use cymatix_core::engine::{Access as StoreAccess, Engine};
 use cymatix_core::metrics;
 use cymatix_core::store_settings::StoreSettings;
 
+use access::{offers, Access};
+use cymatix_plugins::Part;
 use protect::Protections;
 use proxy::Upstream;
 use routes::Seats;
@@ -57,6 +60,8 @@ pub struct Options {
     pub port: u16,
     /// Write nothing at all to the store.
     pub read_only: bool,
+    /// Where plugins keep their files.
+    pub plugin_data: PathBuf,
 }
 
 /// Why the server did not start, or stopped.
@@ -93,8 +98,9 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// The engine on the current store. A request keeps the one it began with.
-    pub fn engine(&self) -> Arc<Engine> {
+    /// The engine on the current store, for the server itself. A request asks
+    /// [`caller::Caller::engine`], which shows only what the caller may see.
+    pub fn whole_engine(&self) -> Arc<Engine> {
         let engine = self.engine.read();
         engine.unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -130,8 +136,10 @@ impl Server {
             let path = &config.source.path;
             return Err(ServerError(format!("no such config file: {path}")));
         }
-        let protections = Protections::new(&config, host)?;
-        plugins::refuse_guards(&config, env)?;
+        let found = cymatix_plugins::find(&config, env, env!("CARGO_PKG_VERSION"));
+        let found = found.map_err(ServerError)?;
+        access::guards(&found, &config)?;
+        let protections = Protections::new(&config, host, offers(&found, Part::Authenticate))?;
 
         if let Some(path) = &options.store {
             config.genome.path = path.to_string_lossy().into_owned();
@@ -146,9 +154,9 @@ impl Server {
         let settings = StoreSettings::load(&store);
         settings.apply_to(&mut config.sync);
         let access = match options.read_only {
-            true => Access::ReadOnly,
-            false if settings.is_frozen => Access::Frozen,
-            false => Access::ReadWrite,
+            true => StoreAccess::ReadOnly,
+            false if settings.is_frozen => StoreAccess::Frozen,
+            false => StoreAccess::ReadWrite,
         };
         let upstream = Upstream::new(&config).map_err(|e| failed(&e))?;
         let telemetry = Telemetry::start(&config.telemetry, env);
@@ -158,6 +166,21 @@ impl Server {
         let listener = TcpListener::bind(address)
             .map_err(|e| ServerError(format!("cannot listen on {address}: {e}")))?;
         listener.set_nonblocking(true).map_err(|e| failed(&e))?;
+        // Whoever asks before the plugins are ready waits.
+        let port = listener.local_addr().map_err(|e| failed(&e))?.port();
+        let url = format!("http://127.0.0.1:{port}");
+        let plugins = Access::start(
+            found,
+            engine.config(),
+            url,
+            options.plugin_data.clone(),
+            env,
+        );
+        let engine = match &plugins {
+            Some(plugins) if plugins.checks_ingests() => engine.with_policy(plugins.clone()),
+            _ => engine,
+        };
+        let protections = protections.with(plugins);
         Ok(Self {
             telemetry,
             address: listener.local_addr().map_err(|e| failed(&e))?,
@@ -201,7 +224,7 @@ impl Server {
         let telemetry = self.telemetry;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .max_blocking_threads(WORKERS + Seats::OTHERS)
+            .max_blocking_threads(WORKERS + Seats::OTHERS + access::ASKING)
             .enable_all()
             .build();
         let shared = self.shared.clone();
@@ -241,7 +264,8 @@ impl Server {
         shared.tokens.flush();
         // A build that has begun may go on; it ends with the program.
         drop((refreshing, syncing, checking, measuring));
-        shared.engine().close();
+        shared.whole_engine().close();
+        shared.protections.stop();
         if let Some(telemetry) = telemetry {
             telemetry.finish();
         }
@@ -252,17 +276,17 @@ impl Server {
 /// Looks every few seconds whether the search indexes beside the store are
 /// due to be built again, until what it returns is dropped.
 fn refresh_indexes(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
-    if shared.engine().access() == Access::ReadOnly {
+    if shared.whole_engine().access() == StoreAccess::ReadOnly {
         return None;
     }
-    let mut refresher = Refresher::new(shared.engine().config())?;
+    let mut refresher = Refresher::new(shared.whole_engine().config())?;
     let (stop, stopped) = mpsc::channel::<()>();
     let shared = shared.clone();
     let look = move || {
         let started = Instant::now();
         while stopped.recv_timeout(refresher.pause()) == Err(RecvTimeoutError::Timeout) {
             let now = started.elapsed().as_secs_f64();
-            shared.engine().refresh_indexes(&mut refresher, now);
+            shared.whole_engine().refresh_indexes(&mut refresher, now);
         }
     };
     in_background("cymatix-refresh", look).then_some(stop)
@@ -271,14 +295,14 @@ fn refresh_indexes(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
 /// Keeps the store in step with its folders, when that is on, until what it
 /// returns is dropped.
 fn sync_folders(shared: &Arc<Shared>) -> Option<mpsc::Sender<()>> {
-    let interval = shared.engine().sync_interval_s()?;
+    let interval = shared.whole_engine().sync_interval_s()?;
     let interval = Duration::try_from_secs_f64(interval).unwrap_or(Duration::MAX);
     let (stop, stopped) = mpsc::channel::<()>();
     let shared = shared.clone();
     let sync = move || {
         let mut pause = SYNC_AFTER.min(interval);
         while stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout) {
-            if let Err(e) = shared.engine().sync_folders(false) {
+            if let Err(e) = shared.whole_engine().sync_folders(false) {
                 log::warn!("the folder sync failed and is tried again: {e}");
             }
             pause = interval;
@@ -293,9 +317,9 @@ fn check_sources(shared: &Arc<Shared>) -> mpsc::Sender<()> {
     let (stop, stopped) = mpsc::channel::<()>();
     let shared = shared.clone();
     let check = move || {
-        let mut last = shared.engine().now();
+        let mut last = shared.whole_engine().now();
         while stopped.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
-            let engine = shared.engine();
+            let engine = shared.whole_engine();
             if engine.now() - last > engine.config().genome.compact_interval {
                 last = engine.now();
                 if let Err(e) = engine.mark_changed_sources() {
@@ -313,7 +337,7 @@ fn measure_log(shared: &Arc<Shared>) -> mpsc::Sender<()> {
     let (stop, stopped) = mpsc::channel::<()>();
     let shared = shared.clone();
     let measure = move || loop {
-        let mut log = shared.engine().store().path().as_os_str().to_owned();
+        let mut log = shared.whole_engine().store().path().as_os_str().to_owned();
         log.push("-wal");
         let size = std::fs::metadata(log).map_or(0, |log| log.len());
         metrics::set("cymatix_genome_wal_size_bytes", size as f64, &[]);

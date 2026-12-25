@@ -288,6 +288,7 @@ fn a_missing_config_is_an_error_and_so_is_a_store_that_is_only_read() {
         host: "127.0.0.1".into(),
         port: 0,
         read_only: true,
+        plugin_data: dir.join("plugin-data"),
     };
     let error = Server::open(&options("no.toml", "no.db"), &|_| None)
         .err()

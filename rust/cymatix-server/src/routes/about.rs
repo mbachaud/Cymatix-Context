@@ -3,19 +3,20 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use cymatix_core::engine::Access;
 use serde_json::{json, Value};
 
-use super::{detail, seated, Who};
+use super::seated;
+use crate::caller::Caller;
 use crate::Shared;
 
 /// How many documents the store holds; `None` when it cannot be read.
 async fn corpus_size(shared: Arc<Shared>) -> Option<i64> {
     let seat = shared.seats.health.clone();
-    let count = move || shared.engine().store().reader()?.corpus_size();
+    let count = move || shared.whole_engine().store().reader()?.corpus_size();
     match seated(&seat, count).await {
         Ok(Ok(count)) => Some(count),
         Ok(Err(e)) => {
@@ -29,8 +30,8 @@ async fn corpus_size(shared: Arc<Shared>) -> Option<i64> {
     }
 }
 
-pub async fn health(State(shared): State<Arc<Shared>>, who: Who) -> Response {
-    if shared.protections.controls_access() && who.is_none() {
+pub async fn health(State(shared): State<Arc<Shared>>, who: Caller) -> Response {
+    if shared.protections.needs_sign_in() && !who.is_signed_in() {
         return Json(json!({ "status": "ok" })).into_response();
     }
     let genes = corpus_size(shared.clone()).await;
@@ -60,11 +61,15 @@ fn engine() -> Value {
 }
 
 /// What this process runs with, for the receipt of a measurement.
-pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn config_dump(
+    State(shared): State<Arc<Shared>>,
+    who: Caller,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
         return refused;
     }
-    let engine_now = shared.engine();
+    let engine_now = shared.whole_engine();
     let config = engine_now.config();
     let path = engine_now.store().path();
     let body = json!({
@@ -87,15 +92,15 @@ pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) 
     Json(body).into_response()
 }
 
-/// Only the admin may go on, if there is one.
-pub fn refuse_stranger(shared: &Shared, headers: &HeaderMap) -> Option<Response> {
-    let engine = shared.engine();
+/// Whether a request brings the admin token. Without one in the settings,
+/// everybody does.
+pub(crate) fn knows_admin_token(shared: &Shared, headers: &HeaderMap) -> bool {
+    let engine = shared.whole_engine();
     let token = &engine.config().server.admin_token;
     let given = headers.get(header::AUTHORIZATION);
     let given = given.map(HeaderValue::as_bytes).unwrap_or_default();
     let wanted = format!("Bearer {token}");
-    let is_fine = token.is_empty() || same_bytes(given, wanted.as_bytes());
-    (!is_fine).then(|| detail(StatusCode::UNAUTHORIZED, "admin token required"))
+    token.is_empty() || same_bytes(given, wanted.as_bytes())
 }
 
 /// Takes the same time wherever the two differ, so a token cannot be guessed

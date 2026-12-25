@@ -9,14 +9,14 @@ use axum::response::Response;
 use cymatix_core::signals::is_true;
 use serde_json::{json, Value};
 
-use super::about::refuse_stranger;
 use super::{answer_from, answer_with, error, fields_of, json_of, Body};
+use crate::caller::Caller;
 use crate::Shared;
 
 type App = State<Arc<Shared>>;
 
-pub async fn status(State(shared): App) -> Response {
-    answer_with(shared, "the state of the folder sync", |engine| {
+pub async fn status(State(shared): App, who: Caller) -> Response {
+    answer_with(shared, who, "the state of the folder sync", |engine| {
         let status = engine.sync_status()?;
         let off = json!({"enabled": false});
         Ok((StatusCode::OK, status.map_or(off, |status| json!(status))))
@@ -25,8 +25,8 @@ pub async fn status(State(shared): App) -> Response {
 }
 
 /// Runs a pass now and answers with its report.
-pub async fn rescan(State(shared): App, headers: HeaderMap, body: Body) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn rescan(State(shared): App, who: Caller, headers: HeaderMap, body: Body) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
         return refused;
     }
     // Without a body, or with one that is no JSON, it is a plain pass.
@@ -36,7 +36,7 @@ pub async fn rescan(State(shared): App, headers: HeaderMap, body: Body) -> Respo
     };
     // It can take minutes, which no question should wait for.
     let seat = shared.seats.ingests.clone();
-    answer_from(seat, shared, "a folder sync", move |engine| {
+    answer_from(seat, shared, who, "a folder sync", move |engine| {
         let report = engine.sync_folders(allow)?;
         let off = json!({"enabled": false});
         Ok((StatusCode::OK, report.map_or(off, |report| json!(report))))
@@ -44,8 +44,13 @@ pub async fn rescan(State(shared): App, headers: HeaderMap, body: Body) -> Respo
     .await
 }
 
-pub async fn hide_source(State(shared): App, headers: HeaderMap, body: Body) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn hide_source(
+    State(shared): App,
+    who: Caller,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
         return refused;
     }
     let fields = match fields_of(body) {
@@ -56,7 +61,7 @@ pub async fn hide_source(State(shared): App, headers: HeaderMap, body: Body) -> 
         Some(Value::String(source)) if !source.is_empty() => source.clone(),
         _ => return error(StatusCode::BAD_REQUEST, "source_id required"),
     };
-    answer_with(shared, "hiding a source", move |engine| {
+    answer_with(shared, who, "hiding a source", move |engine| {
         let hidden = engine.hide_source(source.clone())?;
         let body = json!({"source_id": source, "tombstoned": hidden.len(), "gene_ids": hidden});
         Ok((StatusCode::OK, body))

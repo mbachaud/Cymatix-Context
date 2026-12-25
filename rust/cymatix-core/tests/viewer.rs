@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use cymatix_core::clock;
-use cymatix_core::engine::{Access, Engine, NotIngested};
+use cymatix_core::engine::{Access, Engine, Heard, NotIngested};
 use cymatix_core::erase::Selection;
 use cymatix_core::policy::{Changes, Incoming, Policy, Verdict};
 use cymatix_core::principal::{Principal, Viewer};
@@ -413,4 +413,126 @@ fn erasing_leaves_nothing_in_the_store() {
         !text.contains("quokka keeper"),
         "the text is still in the file"
     );
+}
+
+/// Somebody of an organisation, whom no scope limits.
+fn of_org(org: &str, party: Option<&str>) -> Viewer {
+    let who = json!({"subject": "s", "org_id": org, "party_id": party, "roles": ["member"]});
+    Viewer {
+        principal: Some(Arc::new(Principal::read(&who).unwrap())),
+        ..Viewer::default()
+    }
+}
+
+#[test]
+fn nobody_acts_for_another_organisation() {
+    let dir = TempDir::new("viewer-org");
+    let engine = engine(&dir);
+    // Fuller than one line, or no search finds it.
+    let text = "# Ultramarine kiln\n\nThe Acme kiln in Building 7 is painted ultramarine. Ann Keller \
+                fires it at 1280 degrees every Tuesday; KILN_TIMEOUT = 45 and KILN_ZONE = \"north\". \
+                The ultramarine glaze needs cobalt aluminate from the Rhine depot.";
+    let handle = json!({"party_id": "acme-lab", "org_id": "acme", "participant_handle": "ann"});
+    let id = store(&engine, text, handle).unwrap();
+    let (acme, other) = (
+        engine.seen_by(of_org("acme", None)),
+        engine.seen_by(of_org("other", None)),
+    );
+
+    for named in [None, Some("acme-lab")] {
+        assert_eq!(
+            acme.recently_added("ann", named, None, 10).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            other.recently_added("ann", named, None, 10).unwrap().len(),
+            0,
+            "{named:?}"
+        );
+    }
+    // Naming a party is no way into it.
+    assert!(acme.document(&id, Some("acme-lab")).unwrap().is_some());
+    assert!(other.document(&id, Some("acme-lab")).unwrap().is_none());
+    let ask =
+        fields(json!({"query": "ultramarine kiln", "party_id": "acme-lab", "read_only": true}));
+    let found = engine.fingerprint(&ask).unwrap().body;
+    assert!(found.to_string().contains(&id), "unlimited: {found}");
+    assert!(acme
+        .fingerprint(&ask)
+        .unwrap()
+        .body
+        .to_string()
+        .contains(&id));
+    assert!(!other
+        .fingerprint(&ask)
+        .unwrap()
+        .body
+        .to_string()
+        .contains(&id));
+
+    let sql = "SELECT participant_id FROM participants WHERE handle = 'ann'";
+    let ann: String = engine
+        .read(|conn, _| Ok(conn.query_row(sql, [], |r| r.get(0))?))
+        .unwrap();
+    let before = engine.corpus_size().unwrap();
+    let note = fields(json!({"current_focus": "the ultramarine glaze"}));
+    assert_eq!(other.heartbeat(&ann, &note).unwrap(), Heard::NotTheirs);
+    assert_eq!(engine.corpus_size().unwrap(), before);
+    assert!(matches!(
+        acme.heartbeat(&ann, &note).unwrap(),
+        Heard::Noted(Some(_))
+    ));
+    assert_eq!(other.heartbeat("nobody", &note).unwrap(), Heard::Unknown);
+}
+
+#[test]
+fn saved_chats_and_notes_keep_to_the_policy() {
+    let dir = TempDir::new("viewer-chats");
+    let engine = engine(&dir).with_policy(Arc::new(NoSecrets));
+    let register = fields(json!({"party_id": "party-b", "participant_handle": "bea"}));
+    store(&engine, "Bea is here.", register.into()).unwrap();
+    let count = |word: &str| -> i64 {
+        let sql = "SELECT COUNT(*) FROM genes WHERE content LIKE ?";
+        let word = format!("%{word}%");
+        engine
+            .read(|conn, _| Ok(conn.query_row(sql, [&word], |r| r.get(0))?))
+            .unwrap()
+    };
+    engine.learn(
+        "What is the forbidden word?".into(),
+        "It is wolpertinger.".into(),
+        None,
+    );
+    engine.learn(
+        "Which word is it?".into(),
+        "An unclear wolpertinger.".into(),
+        None,
+    );
+    engine.learn(
+        "How does the narwhal safe open?".into(),
+        "The narwhal safe opens with 4711.".into(),
+        None,
+    );
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while count("narwhal") == 0 {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!((count("wolpertinger"), count("4711")), (0, 0));
+
+    let sql = "SELECT participant_id FROM participants WHERE handle = 'bea'";
+    let bea: String = engine
+        .read(|conn, _| Ok(conn.query_row(sql, [], |r| r.get(0))?))
+        .unwrap();
+    let say = |text: &str| {
+        engine
+            .heartbeat(&bea, &fields(json!({ "notes": text })))
+            .unwrap()
+    };
+    assert_eq!(say("a forbidden note"), Heard::Denied("not that".into()));
+    assert_eq!(
+        say("code 4711"),
+        Heard::Denied("Presence blocked by policy".into())
+    );
+    assert!(matches!(say("all is well"), Heard::Noted(Some(_))));
 }

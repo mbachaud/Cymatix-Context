@@ -176,6 +176,11 @@ pub fn main() -> ExitCode {
             host,
             port,
             read_only,
+            plugin_data: match roots::Roots::real(&env) {
+                Ok(roots) => launcher::plugins::data(&roots),
+                // Only plugins need it, and theirs is then in this folder.
+                Err(_) => ".cymatix/plugin-data".into(),
+            },
         }),
         Command::Ingest(options) => {
             return ingest::run(&options, &env);
@@ -256,9 +261,9 @@ fn plugin(words: &[String]) -> ExitCode {
         let url = format!("http://127.0.0.1:{}", config.server.port);
         Ok(all
             .find(|one| one.name == *name)
-            .map(|one| (one, roots, url)))
+            .map(|one| (one, roots, url, config)))
     });
-    let (found, roots, url) = match found {
+    let (found, roots, url, config) = match found {
         Ok(Some(found)) => found,
         Err(e) => return wrong(&e),
         Ok(None) => {
@@ -280,11 +285,8 @@ fn plugin(words: &[String]) -> ExitCode {
         Ok(plugin) => plugin,
         Err(why) => return wrong(&format!("the plugin does not run: {why}")),
     };
-    let belongs = cymatix_plugins::Belongs {
-        role: "command",
-        url,
-        data: launcher::plugins::data(&roots),
-    };
+    let data = launcher::plugins::data(&roots);
+    let belongs = cymatix_plugins::Belongs::new("command", url, data, &config);
     let Some(mut command) = cymatix_plugins::command(&plugin, &belongs, words) else {
         return wrong("the plugin offers no command");
     };

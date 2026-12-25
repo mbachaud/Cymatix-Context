@@ -1,13 +1,17 @@
 //! The folder with the plugins (`plugins/loader.py`).
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use cymatix_core::config::{Config, Plugins};
 
-use crate::manifest::{system, Manifest};
+use serde_json::Value;
+
+use crate::manifest::{system, Manifest, Part};
 use crate::signature::{is_link, verify, Key, Refused, MANIFEST, SIGNATURE};
 use crate::version::admits;
+use crate::TRUSTED;
 
 /// What decides whether a plugin may run.
 pub struct Rules<'a> {
@@ -35,6 +39,9 @@ pub struct Found {
     pub name: String,
     pub version: String,
     pub is_signed: bool,
+    /// It says so itself, also when it does not run, and one for the Python
+    /// version too.
+    pub controls_access: bool,
     /// Or why it does not run.
     pub plugin: Result<Plugin, String>,
 }
@@ -84,6 +91,93 @@ fn default_folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(data.join("cymatix").join("plugins"))
 }
 
+/// What plugins for the Python version call the parts that decide who can do
+/// what.
+const OLD_GUARDS: [&str; 6] = [
+    "auth",
+    "authz",
+    "retrieval_scope",
+    "audit",
+    "ingest_policy",
+    "classify_route",
+];
+
+/// A manifest that cannot be read is no guard; Python skips such a plugin too.
+fn is_guard(plugin: &Path) -> bool {
+    let manifest = fs::read(plugin.join(MANIFEST)).unwrap_or_default();
+    let manifest: Value = serde_json::from_slice(&manifest).unwrap_or_default();
+    let list = |name: &str| manifest[name].as_array().cloned().unwrap_or_default();
+    let is_old = |offer: &Value| {
+        offer
+            .as_str()
+            .is_some_and(|offer| OLD_GUARDS.contains(&offer))
+    };
+    let is_new = |offer: Value| {
+        let part = serde_json::from_value::<Part>(offer);
+        part.is_ok_and(Part::controls_access)
+    };
+    list("capabilities").iter().any(is_old) || list("provides").into_iter().any(is_new)
+}
+
+/// Every plugin the settings lead to, for a program of this version. Fails
+/// when the folder is there and cannot be read: nobody knows then what is in
+/// it.
+pub fn find(
+    config: &Config,
+    env: &dyn Fn(&str) -> Option<String>,
+    core: &str,
+) -> Result<Vec<Found>, String> {
+    let mut allows_unsigned = env("CYMATIX_ALLOW_UNSIGNED_PLUGINS").as_deref() == Some("1");
+    if allows_unsigned && !may_be_unsigned(config) {
+        log::warn!(
+            "[plugins] dir leads to signed plugins only here; give CYMATIX_CONFIG the full path of \
+             the settings file to allow others"
+        );
+        allows_unsigned = false;
+    }
+    let rules = Rules {
+        keys: TRUSTED,
+        allows_unsigned,
+        core,
+    };
+    let Some(folder) = folder_of(config, env).filter(|_| config.plugins.enabled) else {
+        return Ok(Vec::new());
+    };
+    match fs::read_dir(&folder) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            let named = &config.plugins.dir;
+            if !named.is_empty() {
+                log::warn!("[plugins] dir = {named:?} is not there, so no plugin of it is used");
+            }
+        }
+        Err(e) => {
+            let folder = folder.display();
+            return Err(format!(
+                "cannot tell which plugins there are in {folder}: {e}"
+            ));
+        }
+        Ok(_) => {}
+    }
+    let mut found = discover(&config.plugins, &folder, &rules);
+    // Python looks for a relative path in the working folder. A plugin there
+    // that controls access was meant to, so nobody may pass it over.
+    let named = Path::new(&config.plugins.dir);
+    if named.is_relative() && !config.plugins.dir.is_empty() && !is_same(named, &folder) {
+        let mut others = discover(&config.plugins, named, &rules);
+        others.retain(|one| one.controls_access && !found.iter().any(|f| f.name == one.name));
+        for one in &mut others {
+            one.plugin = Err("it lies in the working folder, not beside the settings".into());
+        }
+        found.extend(others);
+    }
+    Ok(found)
+}
+
+fn is_same(a: &Path, b: &Path) -> bool {
+    let real = |path: &Path| fs::canonicalize(path).ok();
+    real(a).is_some_and(|a| Some(a) == real(b))
+}
+
 /// Looks at every folder in this one. No plugin runs for that.
 pub fn discover(config: &Plugins, folder: &Path, rules: &Rules<'_>) -> Vec<Found> {
     if !config.enabled {
@@ -103,6 +197,7 @@ fn look(dir: &Path, config: &Plugins, rules: &Rules<'_>) -> Found {
         name: name.into_owned(),
         version: "?".into(),
         is_signed: false,
+        controls_access: is_guard(dir),
         plugin: Err(String::new()),
     };
     found.plugin = check(dir, config, rules, &mut found).map_err(|refused| refused.0);

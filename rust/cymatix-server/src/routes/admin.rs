@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
+use cymatix_core::erase::Selection;
 use cymatix_core::files::{is_network_path, real_path, seconds};
 use cymatix_core::pytext::{char_prefix, round_to};
 use cymatix_core::signals::is_true;
@@ -18,9 +19,9 @@ use cymatix_core::store_settings::StoreSettings;
 use cymatix_core::writer::Checkpoint;
 use serde_json::{json, Map, Value};
 
-use super::about::refuse_stranger;
 use super::params::{Params, RawParams};
-use super::{answer_from, error, fields_of, seated, Body};
+use super::{answer_from, error, fields_of, seated, Body, Fields};
+use crate::caller::Caller;
 use crate::Shared;
 
 type App = State<Arc<Shared>>;
@@ -28,31 +29,37 @@ type App = State<Arc<Shared>>;
 /// One at a time, and beside the questions.
 async fn done(
     shared: Arc<Shared>,
+    who: Caller,
     headers: &HeaderMap,
     what: &'static str,
     work: impl FnOnce(&Engine) -> Result<Value, StoreError> + Send + 'static,
 ) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, headers) {
+    if let Some(refused) = who.refuse_stranger(&shared, headers) {
         return refused;
     }
     let seat = shared.seats.upkeep.clone();
     let work = move |engine: &Engine| Ok((StatusCode::OK, work(engine)?));
-    answer_from(seat, shared, what, work).await
+    answer_from(seat, shared, who, what, work).await
 }
 
 /// Questions always see the last change, so there is nothing to open again.
-pub async fn refresh(State(shared): App, headers: HeaderMap) -> Response {
-    done(shared, &headers, "a refresh", |engine| {
+pub async fn refresh(State(shared): App, who: Caller, headers: HeaderMap) -> Response {
+    done(shared, who, &headers, "a refresh", |engine| {
         engine.forget_file_times();
         Ok(json!({"refreshed": true, "genes": engine.corpus_size()?}))
     })
     .await
 }
 
-pub async fn checkpoint(State(shared): App, headers: HeaderMap, params: RawParams) -> Response {
+pub async fn checkpoint(
+    State(shared): App,
+    who: Caller,
+    headers: HeaderMap,
+    params: RawParams,
+) -> Response {
     let mode = Params::from(params).owned("mode");
     let mode = mode.unwrap_or_else(|| "PASSIVE".into());
-    done(shared, &headers, "a checkpoint", move |engine| {
+    done(shared, who, &headers, "a checkpoint", move |engine| {
         let how = match mode.to_uppercase().as_str() {
             "FULL" => Checkpoint::Full,
             "RESTART" => Checkpoint::Restart,
@@ -68,8 +75,8 @@ pub async fn checkpoint(State(shared): App, headers: HeaderMap, params: RawParam
     .await
 }
 
-pub async fn vacuum(State(shared): App, headers: HeaderMap) -> Response {
-    done(shared, &headers, "a vacuum", |engine| {
+pub async fn vacuum(State(shared): App, who: Caller, headers: HeaderMap) -> Response {
+    done(shared, who, &headers, "a vacuum", |engine| {
         let size = || {
             let file = std::fs::metadata(engine.store().path());
             file.map_or(0, |file| file.len() as i64)
@@ -89,19 +96,24 @@ pub async fn vacuum(State(shared): App, headers: HeaderMap) -> Response {
     .await
 }
 
-pub async fn compact(State(shared): App, headers: HeaderMap, params: RawParams) -> Response {
+pub async fn compact(
+    State(shared): App,
+    who: Caller,
+    headers: HeaderMap,
+    params: RawParams,
+) -> Response {
     let dry_run = match Params::from(params).flag("dry_run", false) {
         Ok(dry_run) => dry_run,
         Err(refused) => return *refused,
     };
-    done(shared, &headers, "a compaction", move |engine| {
+    done(shared, who, &headers, "a compaction", move |engine| {
         Ok(json!(engine.compact(dry_run)?))
     })
     .await
 }
 
-pub async fn backfill_facts(State(shared): App, headers: HeaderMap) -> Response {
-    done(shared, &headers, "a search for facts", |engine| {
+pub async fn backfill_facts(State(shared): App, who: Caller, headers: HeaderMap) -> Response {
+    done(shared, who, &headers, "a search for facts", |engine| {
         let looked_at = engine.backfill_facts()?;
         Ok(json!({"backfilled": looked_at, "total": engine.corpus_size()?}))
     })
@@ -109,8 +121,8 @@ pub async fn backfill_facts(State(shared): App, headers: HeaderMap) -> Response 
 }
 
 /// Goes on with another store, without a restart.
-pub async fn swap(State(shared): App, headers: HeaderMap, body: Body) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn swap(State(shared): App, who: Caller, headers: HeaderMap, body: Body) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
         return refused;
     }
     let fields = match fields_of(body) {
@@ -125,7 +137,7 @@ pub async fn swap(State(shared): App, headers: HeaderMap, body: Body) -> Respons
     let read_only = fields.get("read_only").is_some_and(is_true);
     // Before anything looks at the path: a caller must not learn whether a
     // file outside these folders exists.
-    let roots = shared.engine().config().server.swap_db_roots.clone();
+    let roots = shared.whole_engine().config().server.swap_db_roots.clone();
     let roots: Vec<&String> = roots.iter().filter(|root| !root.is_empty()).collect();
     if !roots.is_empty() && !path.is_empty() && !is_within(&path, &roots) {
         let text = format!("path outside [server] swap_db_roots: {path}");
@@ -169,7 +181,7 @@ fn is_frozen(store: &Path) -> bool {
 
 fn swap_to(shared: &Shared, path: &str, read_only: bool) -> Result<Value, StoreError> {
     let started = Instant::now();
-    let old = shared.engine();
+    let old = shared.whole_engine();
     let access = match old.access() {
         // This server was started to write nothing at all.
         Access::ReadOnly => Access::ReadOnly,
@@ -210,10 +222,63 @@ fn leave(engine: Arc<Engine>) {
     }
 }
 
+/// Deletes documents for good. Every field narrows what is meant, so one that
+/// is not understood is refused.
+pub async fn erase(State(shared): App, who: Caller, headers: HeaderMap, body: Body) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
+        return refused;
+    }
+    let fields = match fields_of(body) {
+        Ok(fields) => fields,
+        Err(refused) => return refused,
+    };
+    let (selection, dry_run) = match selection(&fields) {
+        Ok(read) => read,
+        Err(problem) => return error(StatusCode::BAD_REQUEST, &problem),
+    };
+    let seat = shared.seats.upkeep.clone();
+    answer_from(seat, shared, who, "an erasure", move |engine| {
+        Ok(match engine.erase(&selection, dry_run)? {
+            Ok(done) => (StatusCode::OK, json!(done)),
+            Err(why) => (StatusCode::FORBIDDEN, json!({ "error": why })),
+        })
+    })
+    .await
+}
+
+fn selection(fields: &Fields) -> Result<(Selection, bool), String> {
+    let (mut selection, mut dry_run) = (Selection::default(), false);
+    for (name, value) in fields {
+        let text = || match value {
+            Value::String(text) if !text.is_empty() => Ok(Some(text.clone())),
+            _ => Err(format!("{name} must be a text")),
+        };
+        match name.as_str() {
+            "org_id" => selection.org = text()?,
+            "participant_id" => selection.participant = text()?,
+            "source_id" => selection.source = text()?,
+            "gene_ids" => {
+                let ids = serde_json::from_value(value.clone());
+                selection.ids = Some(ids.map_err(|_| "gene_ids must be a list of texts")?);
+            }
+            "before" => {
+                let before = value.as_f64().ok_or("before must be a number of seconds")?;
+                selection.before = Some(before);
+            }
+            "dry_run" => dry_run = value.as_bool().ok_or("dry_run must be true or false")?,
+            _ => return Err(format!("unknown field {name}")),
+        }
+    }
+    match selection.is_empty() {
+        true => Err("name gene_ids, org_id, participant_id, source_id or before".into()),
+        false => Ok((selection, dry_run)),
+    }
+}
+
 /// What this server is made of, for the dashboard. Python also lists parts
 /// that this server never has.
-pub async fn components(State(shared): App, headers: HeaderMap) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn components(State(shared): App, who: Caller, headers: HeaderMap) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
         return refused;
     }
     let active = shared.active.lock();
@@ -229,7 +294,7 @@ pub async fn components(State(shared): App, headers: HeaderMap) -> Response {
         "status": "idle (not loaded)",
         "loaded": false,
     })];
-    if shared.engine().config().ingestion.entity_graph {
+    if shared.whole_engine().config().ingestion.entity_graph {
         let part = json!({
             "name": "entity_graph",
             "kind": "encoder",
@@ -251,8 +316,8 @@ const IDLE_AFTER: Duration = Duration::from_secs(60);
 
 /// Which file is open, so that the launcher can see when it is not the one
 /// that was chosen.
-pub async fn store_file(State(shared): App, headers: HeaderMap) -> Response {
-    done(shared, &headers, "looking at the store", |engine| {
+pub async fn store_file(State(shared): App, who: Caller, headers: HeaderMap) -> Response {
+    done(shared, who, &headers, "looking at the store", |engine| {
         let path = real_path(engine.store().path());
         let mut shown = json!({
             "path": path.to_string_lossy(),
@@ -275,8 +340,8 @@ pub async fn store_file(State(shared): App, headers: HeaderMap) -> Response {
 
 /// Goes on with the settings as the file has them now. What a running server
 /// cannot change is named, and stays.
-pub async fn reload(State(shared): App, headers: HeaderMap) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn reload(State(shared): App, who: Caller, headers: HeaderMap) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
         return refused;
     }
     let seat = shared.seats.upkeep.clone();
@@ -291,7 +356,7 @@ pub async fn reload(State(shared): App, headers: HeaderMap) -> Response {
 
 fn reloaded(shared: &Shared) -> Value {
     let env = |name: &str| std::env::var(name).ok();
-    let old = shared.engine();
+    let old = shared.whole_engine();
     let (mut changes, mut fixed) = (Map::new(), Vec::new());
     let load = || {
         let loaded = Config::load(shared.settings.as_deref(), &env);
@@ -328,7 +393,7 @@ fn reloaded(shared: &Shared) -> Value {
             changes.insert("config_error".into(), text.into());
         }
     }
-    let engine = shared.engine();
+    let engine = shared.whole_engine();
     engine.forget_file_times();
     match engine.corpus_size() {
         Ok(count) => changes.insert("genome_genes".into(), count.into()),
@@ -343,8 +408,13 @@ fn reloaded(shared: &Shared) -> Value {
 }
 
 /// Answers, then ends this server as Ctrl+C does.
-pub async fn shut_down(State(shared): App, headers: HeaderMap, body: Body) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn shut_down(
+    State(shared): App,
+    who: Caller,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
         return refused;
     }
     let fields = fields_of(body).unwrap_or_default();

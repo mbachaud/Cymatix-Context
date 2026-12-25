@@ -6,17 +6,21 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
+use cymatix_core::engine::Heard;
+use cymatix_core::principal::Bound;
 use cymatix_core::pytext::{char_len, strip};
 use cymatix_core::registry::{self, EventFilter, Filter, NewEvent, NewParticipant};
 use cymatix_core::signals::{is_true, py_str};
 use serde_json::{json, Value};
 
 use super::params::{Params, RawParams};
-use super::{answer_with, detail, error, json_object, Body, Fields, Who};
+use super::{answer_with, detail, error, json_object, Body, Fields};
+use crate::caller::Caller;
 use crate::Shared;
 
 type App = State<Arc<Shared>>;
 
+const NOT_THEIRS: &str = "Participant not in caller organization";
 const BAD: StatusCode = StatusCode::BAD_REQUEST;
 
 fn text(fields: &Fields, name: &str) -> Option<String> {
@@ -48,7 +52,7 @@ fn problem(party: &Value, handle: &Value) -> Option<&'static str> {
     }
 }
 
-pub async fn register(State(shared): App, body: Body) -> Response {
+pub async fn register(State(shared): App, who: Caller, body: Body) -> Response {
     let fields = match json_object(body) {
         Ok(fields) => fields,
         Err(refused) => return *refused,
@@ -63,10 +67,15 @@ pub async fn register(State(shared): App, body: Body) -> Response {
     };
     new.party = strip(&new.party).to_string();
     new.handle = strip(&new.handle).to_string();
-    answer_with(shared, "a registration", move |engine| {
+    answer_with(shared, who, "a registration", move |engine| {
         let party = new.party.clone();
-        let (id, now) =
-            engine.write(move |tx, now| Ok((registry::register(tx, &new, now)?, now)))?;
+        let bound = engine.viewer().bound();
+        let (id, now) = engine
+            .write(move |tx, now| Ok((registry::register_for(tx, &new, &bound, now)?, now)))?;
+        let id = match id {
+            Ok(id) => id,
+            Err(why) => return Ok((StatusCode::FORBIDDEN, json!({ "error": why }))),
+        };
         let body = json!({
             "participant_id": id,
             "party_id": party,
@@ -79,7 +88,12 @@ pub async fn register(State(shared): App, body: Body) -> Response {
     .await
 }
 
-pub async fn announce(State(shared): App, Path(id): Path<String>, body: Body) -> Response {
+pub async fn announce(
+    State(shared): App,
+    who: Caller,
+    Path(id): Path<String>,
+    body: Body,
+) -> Response {
     let fields = match json_object(body) {
         Ok(fields) => fields,
         Err(refused) => return *refused,
@@ -93,20 +107,42 @@ pub async fn announce(State(shared): App, Path(id): Path<String>, body: Body) ->
         (Ok(model), Ok(ide)) => (model, ide),
         (Err(refused), _) | (_, Err(refused)) => return refused,
     };
-    answer_with(shared, "an announcement", move |engine| {
-        engine.write(move |tx, _| registry::announce(tx, &id, model.as_deref(), ide.as_deref()))?;
-        Ok((StatusCode::OK, json!({"ok": true})))
+    answer_with(shared, who, "an announcement", move |engine| {
+        let bound = engine.viewer().bound();
+        let is_done = engine.write(move |tx, _| {
+            let is_theirs = registry::may_write_for(tx, &id, &bound)?;
+            if bound != Bound::Nothing && is_theirs != Some(true) {
+                return Ok(false);
+            }
+            registry::announce(tx, &id, model.as_deref(), ide.as_deref())?;
+            Ok(true)
+        })?;
+        Ok(match is_done {
+            true => (StatusCode::OK, json!({"ok": true})),
+            false => (StatusCode::FORBIDDEN, json!({ "error": NOT_THEIRS })),
+        })
     })
     .await
 }
 
-pub async fn heartbeat(State(shared): App, Path(id): Path<String>, body: Body) -> Response {
+pub async fn heartbeat(
+    State(shared): App,
+    who: Caller,
+    Path(id): Path<String>,
+    body: Body,
+) -> Response {
     // Anything that is not an object counts as no note.
     let note = json_object(body).unwrap_or_default();
-    answer_with(shared, "a heartbeat", move |engine| {
-        let Some(note) = engine.heartbeat(&id, &note)? else {
-            let text = "Unknown participant_id -- please re-register";
-            return Ok((StatusCode::NOT_FOUND, json!({ "error": text })));
+    answer_with(shared, who, "a heartbeat", move |engine| {
+        let refused = |status, text: &str| Ok((status, json!({ "error": text })));
+        let note = match engine.heartbeat(&id, &note)? {
+            Heard::Noted(note) => note,
+            Heard::Unknown => {
+                let text = "Unknown participant_id -- please re-register";
+                return refused(StatusCode::NOT_FOUND, text);
+            }
+            Heard::NotTheirs => return refused(StatusCode::FORBIDDEN, NOT_THEIRS),
+            Heard::Denied(why) => return refused(StatusCode::FORBIDDEN, &why),
         };
         let body = json!({
             "ok": true,
@@ -119,15 +155,20 @@ pub async fn heartbeat(State(shared): App, Path(id): Path<String>, body: Body) -
     .await
 }
 
-pub async fn list(State(shared): App, params: RawParams) -> Response {
+pub async fn list(State(shared): App, who: Caller, params: RawParams) -> Response {
     let params = Params::from(params);
-    answer_with(shared, "listing participants", move |engine| {
+    answer_with(shared, who, "listing participants", move |engine| {
         let filter = Filter {
             party: params.text("party_id"),
             status: params.text("status").unwrap_or("active"),
             workspace_prefix: params.text("workspace"),
         };
-        let found = engine.read(|conn, now| registry::participants(conn, &filter, now))?;
+        let bound = engine.viewer().bound();
+        let found = engine.read(|conn, now| {
+            let mut found = registry::participants(conn, &filter, now)?;
+            registry::keep_own(conn, &mut found, &bound)?;
+            Ok(found)
+        })?;
         let count = found.len();
         let body = json!({"participants": found, "count": count});
         Ok((StatusCode::OK, body))
@@ -135,15 +176,20 @@ pub async fn list(State(shared): App, params: RawParams) -> Response {
     .await
 }
 
-pub async fn recent(State(shared): App, Path(handle): Path<String>, params: RawParams) -> Response {
+pub async fn recent(
+    State(shared): App,
+    who: Caller,
+    Path(handle): Path<String>,
+    params: RawParams,
+) -> Response {
     let params = Params::from(params);
     let (limit, since) = match (params.whole("limit", 10), params.number("since")) {
         (Ok(limit), Ok(since)) => (limit, since),
         (Err(refused), _) | (_, Err(refused)) => return *refused,
     };
-    answer_with(shared, "listing recent documents", move |engine| {
+    answer_with(shared, who, "listing recent documents", move |engine| {
         let party = params.text("party_id");
-        let found = engine.read(|conn, _| registry::recent(conn, &handle, party, since, limit))?;
+        let found = engine.recently_added(&handle, party, since, limit)?;
         let count = found.len();
         let body = json!({"handle": handle, "genes": found, "count": count});
         Ok((StatusCode::OK, body))
@@ -153,7 +199,7 @@ pub async fn recent(State(shared): App, Path(handle): Path<String>, params: RawP
 
 pub async fn manifest(
     State(shared): App,
-    who: Who,
+    who: Caller,
     Path(session): Path<String>,
     params: RawParams,
 ) -> Response {
@@ -161,18 +207,23 @@ pub async fn manifest(
         Ok(limit) => limit,
         Err(refused) => return *refused,
     };
-    answer_with(shared, "listing what a session was sent", move |engine| {
-        let known_as = who.map_or(session.clone(), |who| who.session(&session));
-        let mut sent = engine.manifest(&known_as, limit)?;
-        sent["session_id"] = session.into();
-        Ok((StatusCode::OK, sent))
-    })
+    let known_as = who.session(&session);
+    answer_with(
+        shared,
+        who,
+        "listing what a session was sent",
+        move |engine| {
+            let mut sent = engine.manifest(&known_as, limit)?;
+            sent["session_id"] = session.into();
+            Ok((StatusCode::OK, sent))
+        },
+    )
     .await
 }
 
 // -- Human in the loop -------------------------------------------------------
 
-pub async fn emit(State(shared): App, body: Body) -> Response {
+pub async fn emit(State(shared): App, who: Caller, body: Body) -> Response {
     let fields = match json_object(body) {
         Ok(fields) => fields,
         Err(refused) => return *refused,
@@ -194,8 +245,18 @@ pub async fn emit(State(shared): App, body: Body) -> Response {
         genome_snapshot: any("genome_snapshot"),
         metadata: any("metadata"),
     };
-    answer_with(shared, "an event", move |engine| {
-        let id = engine.write(move |tx, now| registry::emit(tx, &event, now))?;
+    answer_with(shared, who, "an event", move |engine| {
+        let bound = engine.viewer().bound();
+        let id = engine.write(move |tx, now| {
+            Ok(match registry::may_emit(tx, &event, &bound)? {
+                true => Some(registry::emit(tx, &event, now)?),
+                false => None,
+            })
+        })?;
+        let Some(id) = id else {
+            let text = "participant/party is not in the caller's org";
+            return Ok((StatusCode::FORBIDDEN, json!({ "error": text })));
+        };
         Ok(match id {
             Some(id) => (StatusCode::OK, json!({"event_id": id, "ok": true})),
             None => {
@@ -208,7 +269,7 @@ pub async fn emit(State(shared): App, body: Body) -> Response {
     .await
 }
 
-pub async fn events(State(shared): App, params: RawParams) -> Response {
+pub async fn events(State(shared): App, who: Caller, params: RawParams) -> Response {
     let params = Params::from(params);
     let numbers = (
         params.number("since"),
@@ -227,8 +288,13 @@ pub async fn events(State(shared): App, params: RawParams) -> Response {
         until,
         limit: limit.clamp(1, 500),
     };
-    answer_with(shared, "listing events", move |engine| {
-        let found = engine.read(|conn, _| registry::events(conn, &filter))?;
+    answer_with(shared, who, "listing events", move |engine| {
+        let bound = engine.viewer().bound();
+        let found = engine.read(|conn, _| {
+            let mut found = registry::events(conn, &filter)?;
+            registry::keep_own(conn, &mut found, &bound)?;
+            Ok(found)
+        })?;
         let count = found.len();
         let body = json!({"events": found, "count": count});
         Ok((StatusCode::OK, body))

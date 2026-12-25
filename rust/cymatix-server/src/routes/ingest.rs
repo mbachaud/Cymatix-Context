@@ -1,6 +1,4 @@
-//! `POST /ingest` (`server/routes_ingest.py`). What Python does for callers
-//! that signed in, and for plugins, is not here: this server does not start
-//! with either.
+//! `POST /ingest` (`server/routes_ingest.py`).
 
 use std::sync::Arc;
 
@@ -11,19 +9,24 @@ use cymatix_core::engine::{Access, NotIngested};
 use cymatix_core::pytext::strip;
 use serde_json::{json, Value};
 
-use super::about::refuse_stranger;
 use super::{answer_from, error, json_of, Body, Unread};
+use crate::caller::Caller;
 use crate::Shared;
 
 const FROZEN: &str =
     "This knowledge store is frozen (read-only). Unfreeze it from the dashboard to ingest.";
 
-pub async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Body) -> Response {
-    if let Some(refused) = refuse_stranger(&shared, &headers) {
+pub async fn ingest(
+    State(shared): State<Arc<Shared>>,
+    who: Caller,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Some(refused) = who.refuse_outsider(&shared, &headers) {
         return refused;
     }
     shared.is_active();
-    if shared.engine().access() != Access::ReadWrite {
+    if shared.whole_engine().access() != Access::ReadWrite {
         return error(StatusCode::CONFLICT, FROZEN);
     }
     let bad = |text: &str| error(StatusCode::BAD_REQUEST, text);
@@ -47,7 +50,7 @@ pub async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body:
     }
     // A long text is cut and tagged beside the questions, not instead of one.
     let seat = shared.seats.ingests.clone();
-    answer_from(seat, shared, "an ingest", move |engine| {
+    answer_from(seat, shared, who, "an ingest", move |engine| {
         Ok(match engine.ingest(&fields) {
             Ok(done) => (StatusCode::OK, done),
             Err(NotIngested::Nobody) => {
@@ -56,6 +59,8 @@ pub async fn ingest(State(shared): State<Arc<Shared>>, headers: HeaderMap, body:
                             returned.";
                 (StatusCode::BAD_REQUEST, json!({ "error": text }))
             }
+            Err(NotIngested::Refused(why)) => (StatusCode::FORBIDDEN, json!({ "error": why })),
+            Err(NotIngested::Denied(why)) => (StatusCode::FORBIDDEN, json!({ "error": why })),
             Err(NotIngested::Frozen) => (StatusCode::CONFLICT, json!({ "error": FROZEN })),
             Err(NotIngested::Failed(reason)) => {
                 log::warn!("an ingest failed: {reason}");

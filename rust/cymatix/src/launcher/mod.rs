@@ -248,7 +248,7 @@ fn set_up(options: &Options, token: Option<String>, roots: Roots, env: OwnEnv) -
         primary: Supervisor::new(web::with_choice(primary.spec, stores.is_chosen())),
         lane: primary.lane,
         lanes: plans.into_iter().map(Extra::new).collect(),
-        plugins: plugins::Plugins::start(found, url, &roots),
+        plugins: plugins::Plugins::start(found, url, &config, &roots),
         stores,
         ollama: options.ollama_base_url.clone(),
         token,

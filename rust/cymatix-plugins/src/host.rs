@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
 
+use cymatix_core::config::Config;
+
 use crate::folder::{Found, Plugin};
 use crate::manifest::Part;
 
@@ -37,6 +39,33 @@ pub struct Belongs {
     pub url: String,
     /// Each plugin gets a folder of its own in this one.
     pub data: PathBuf,
+    /// Other variables.
+    pub more: Vec<(&'static str, String)>,
+}
+
+impl Belongs {
+    /// With the path of this program and of its settings.
+    pub fn new(role: &'static str, url: String, data: PathBuf, config: &Config) -> Self {
+        let mut more = Vec::new();
+        let mut tell = |name, path: std::io::Result<PathBuf>| {
+            if let Some(path) = path.ok().and_then(|path| path.to_str().map(String::from)) {
+                more.push((name, path));
+            }
+        };
+        tell("CYMATIX_PROGRAM", std::env::current_exe());
+        if config.source.status == "file" {
+            // Not as CYMATIX_CONFIG: a full path there also allows plugins
+            // that nobody signed.
+            let path = std::path::absolute(&config.source.path);
+            tell("CYMATIX_PLUGIN_SETTINGS", path);
+        }
+        Self {
+            role,
+            url,
+            data,
+            more,
+        }
+    }
 }
 
 /// Why there is no answer.
@@ -152,9 +181,36 @@ impl Host {
 
     /// Asks a plugin. The answer is an object.
     pub fn call(&self, name: &str, part: Part, question: &Value) -> Result<Value, Problem> {
+        self.call_for(name, part, question, LONGEST_ANSWER)
+    }
+
+    /// The same for an answer that can be this long, in bytes.
+    pub fn call_for(
+        &self,
+        name: &str,
+        part: Part,
+        question: &Value,
+        limit: usize,
+    ) -> Result<Value, Problem> {
         self.runner(name)
             .ok_or(Problem::Unknown)?
-            .call(part, question)
+            .call(part, question, limit)
+    }
+
+    /// Waits until all run, and names those that do not.
+    pub fn wait_until_ready(&self, patience: Duration) -> Vec<&str> {
+        let until = Instant::now() + patience;
+        loop {
+            let runners = self.runners.iter();
+            let waits: Vec<&str> = runners
+                .filter(|one| held(&one.now).running.is_none())
+                .map(|one| one.name())
+                .collect();
+            if waits.is_empty() || Instant::now() > until {
+                return waits;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The plugins that offer this part and are run for it.
@@ -210,17 +266,34 @@ pub fn command(plugin: &Plugin, belongs: &Belongs, words: &[String]) -> Option<C
     Some(command)
 }
 
-/// The environment of a plugin: what the contract names, and none of the
-/// passwords of Cymatix.
+/// Passwords and keys that Cymatix reads itself. No plugin gets them, whatever
+/// it is called.
+const OURS: [&str; 7] = [
+    "CYMATIX_BENCH_SPAWN_TOKEN",
+    "CYMATIX_ADMIN_TOKEN",
+    "CYMATIX_API_TOKEN",
+    "CYMATIX_MCP_HTTP_TOKEN",
+    "CYMATIX_LAUNCHER_TOKEN",
+    "CYMATIX_PLUGIN_TOKEN",
+    "CYMATIX_MCP_TOKEN",
+];
+
+/// The environment of a plugin: what the contract names, its own variables,
+/// and none of the passwords of Cymatix.
 fn prepare(command: &mut Command, plugin: &Plugin, belongs: &Belongs, role: &str) {
     let secret = ["TOKEN", "KEY", "SECRET", "PASSWORD"];
+    let own = plugin.manifest.name.to_uppercase().replace('-', "_");
+    let own = format!("CYMATIX_{own}_");
     for (name, _) in std::env::vars_os() {
         let shown = name.to_string_lossy().to_uppercase();
-        let is_ours = shown.starts_with("CYMATIX_");
-        if is_ours && secret.iter().any(|word| shown.contains(word)) {
+        let is_secret = shown.starts_with("CYMATIX_") && secret.iter().any(|w| shown.contains(w));
+        let is_its_own = shown.starts_with(&own) && !OURS.contains(&shown.as_str());
+        if is_secret && !is_its_own {
+            log::info!("plugin {} is not given {shown}", plugin.manifest.name);
             command.env_remove(&name);
         }
     }
+    command.envs(belongs.more.iter().map(|(name, value)| (name, value)));
     let data = belongs.data.join(&plugin.manifest.name);
     if let Err(e) = std::fs::create_dir_all(&data) {
         log::warn!("{} cannot be made: {e}", data.display());
@@ -366,7 +439,7 @@ impl Runner {
         ready
     }
 
-    fn call(&self, part: Part, question: &Value) -> Result<Value, Problem> {
+    fn call(&self, part: Part, question: &Value, limit: usize) -> Result<Value, Problem> {
         if !self.plugin.manifest.provides.contains(&part) {
             return Err(Problem::NotOffered);
         }
@@ -394,8 +467,8 @@ impl Runner {
                 Ok(n) => answer.extend_from_slice(&part[..n]),
                 Err(e) => return Err(bad(e.to_string())),
             }
-            if answer.len() > LONGEST_ANSWER {
-                return Err(bad("it is longer than 1 MB".into()));
+            if answer.len() > limit {
+                return Err(bad(format!("it is longer than {limit} bytes")));
             }
             // One that sends a little now and then would never be too slow.
             if Instant::now() > until {

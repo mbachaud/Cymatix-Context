@@ -1,4 +1,5 @@
-//! A plugin for the tests. The file `mode` in its data folder says how it behaves.
+//! A plugin for the tests. The file `mode` in its data folder says how it behaves:
+//! `ask 1234` hands every question on to a test that listens on that port.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -28,6 +29,7 @@ fn main() {
         "nonsense" => println!("CYMATIX_PLUGIN_READY nonsense"),
         _ => {}
     }
+    let asks: Option<u16> = mode.strip_prefix("ask ").and_then(|port| port.parse().ok());
     let keeps_on = mode == "stubborn";
     std::thread::spawn(move || {
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
@@ -70,6 +72,7 @@ fn main() {
                 .filter(|n| n.starts_with("CYMATIX_"));
             let (status, answer) = match path.as_str() {
                 _ if !is_known => (401, "{}".into()),
+                path if asks.is_some() => handed_on(asks.unwrap_or_default(), path, &body),
                 "/v1/status" => (200, r#"{"level": "ok", "text": "fine"}"#.into()),
                 "/v1/action" => (
                     200,
@@ -94,4 +97,24 @@ fn main() {
             );
         });
     }
+}
+
+/// The answer of the test. Status 599 means that this plugin dies.
+fn handed_on(port: u16, path: &str, body: &[u8]) -> (u16, String) {
+    let mut test = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let length = body.len();
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: test\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+    );
+    test.write_all(head.as_bytes()).unwrap();
+    test.write_all(body).unwrap();
+    let mut answer = String::new();
+    test.read_to_string(&mut answer).unwrap();
+    let status = answer.split(' ').nth(1).and_then(|s| s.parse().ok());
+    let status = status.unwrap_or(500);
+    if status == 599 {
+        std::process::exit(9);
+    }
+    let body = answer.split_once("\r\n\r\n").unwrap_or_default().1;
+    (status, body.to_string())
 }

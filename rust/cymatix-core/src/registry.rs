@@ -145,6 +145,20 @@ pub fn org_of(conn: &Connection, party: &str) -> Result<Option<String>, StoreErr
     Ok(known_party(conn, party)?.flatten())
 }
 
+/// Whether a party belongs to an organisation. For one that nobody registered
+/// its documents tell, if they agree.
+pub fn is_of_org(conn: &Connection, party: &str, org: &str) -> Result<bool, StoreError> {
+    if let Some(held) = known_party(conn, party)? {
+        return Ok(held.as_deref() == Some(org));
+    }
+    let any = |condition: &str| -> Result<bool, StoreError> {
+        let sql =
+            format!("SELECT 1 FROM gene_attribution WHERE party_id = ? AND {condition} LIMIT 1");
+        Ok(conn.prepare_cached(&sql)?.exists([party, org])?)
+    };
+    Ok(any("org_id = ?")? && !any("org_id IS NOT ?")?)
+}
+
 /// `None` for a party nobody has named yet.
 fn known_party(conn: &Connection, party: &str) -> Result<Option<Option<String>>, StoreError> {
     let mut find = conn.prepare_cached("SELECT org_id FROM parties WHERE party_id = ?")?;
@@ -194,7 +208,11 @@ pub fn register_for(
         Bound::NoOrg => return Ok(Err("Authenticated principal lacks org_id")),
         Bound::Org(org) => org,
     };
-    let known = known_party(tx, &new.party)?;
+    let known = match known_party(tx, &new.party)? {
+        // Nobody registered it, but it owns something: that is no new party.
+        None if owns_something(tx, &new.party)? => Some(None),
+        known => known,
+    };
     if known
         .as_ref()
         .is_some_and(|held| held.as_ref() != Some(org))
@@ -208,6 +226,11 @@ pub fn register_for(
             .execute(params![org, new.party])?;
     }
     Ok(Ok(id))
+}
+
+fn owns_something(conn: &Connection, party: &str) -> Result<bool, StoreError> {
+    let sql = "SELECT 1 FROM gene_attribution WHERE party_id = ? LIMIT 1";
+    Ok(conn.prepare_cached(sql)?.exists([party])?)
 }
 
 /// Whether somebody may record this event.
@@ -542,11 +565,12 @@ pub fn participants(
     Ok(found)
 }
 
-/// What everybody with this handle added, the newest first.
+/// What everybody with this handle added, the newest first: for one party and
+/// one organisation, if they are named.
 pub fn recent(
     conn: &Connection,
     handle: &str,
-    party: Option<&str>,
+    (party, org): (Option<&str>, Option<&str>),
     since: Option<f64>,
     limit: i64,
 ) -> Result<Vec<Value>, StoreError> {
@@ -559,6 +583,10 @@ pub fn recent(
     if let Some(party) = party {
         sql += " AND ga.party_id = ?";
         values.push(Sql::Text(party.into()));
+    }
+    if let Some(org) = org {
+        sql += " AND ga.party_id IN (SELECT party_id FROM parties WHERE org_id = ?)";
+        values.push(Sql::Text(org.into()));
     }
     if let Some(since) = since {
         sql += " AND ga.authored_at >= ?";

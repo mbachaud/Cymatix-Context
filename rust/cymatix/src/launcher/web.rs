@@ -14,13 +14,12 @@ use axum::middleware::{from_fn_with_state, Next};
 use axum::response::Response;
 use axum::routing::{any, get, post};
 use axum::Router;
-use base64::prelude::{Engine as _, BASE64_STANDARD};
 use cymatix_core::clock;
 use cymatix_core::config::{Config, Lane};
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::pytext::round_to;
 use cymatix_core::store_settings::StoreSettings;
-use cymatix_plugins::Problem;
+use cymatix_plugins::{page_question, Problem, PAGE_POLICY};
 use serde_json::{json, Map, Value};
 use tokio::sync::Notify;
 
@@ -277,25 +276,15 @@ async fn plugin_page(
     body: Bytes,
 ) -> Response {
     let kind = headers.get(header::CONTENT_TYPE);
-    let mut question = json!({
-        "method": method.as_str(),
-        "path": format!("/{path}"),
-        "query": uri.query().unwrap_or_default(),
-        "content_type": kind.and_then(|kind| kind.to_str().ok()),
-    });
-    match std::str::from_utf8(&body) {
-        Ok(text) => question["body"] = text.into(),
-        Err(_) => question["body_base64"] = BASE64_STANDARD.encode(&body).into(),
-    }
+    let kind = kind.and_then(|kind| kind.to_str().ok());
+    let query = uri.query().unwrap_or_default();
+    let question = page_question(method.as_str(), &path, query, kind, &body);
     on_thread(launcher, move |launcher| {
         match launcher.plugins.page(&name, &question) {
             Ok(page) => Response::builder()
                 .status(page.status)
                 .header(header::CONTENT_TYPE, page.kind)
-                .header(
-                    header::CONTENT_SECURITY_POLICY,
-                    "sandbox allow-forms allow-scripts",
-                )
+                .header(header::CONTENT_SECURITY_POLICY, PAGE_POLICY)
                 .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                 .body(page.body.into())
                 .unwrap_or_else(|_| refuse(StatusCode::BAD_GATEWAY, "a bad page")),

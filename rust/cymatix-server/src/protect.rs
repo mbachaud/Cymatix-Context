@@ -6,33 +6,23 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use cymatix_core::config::Config;
+use cymatix_core::principal::{Principal, Viewer};
 use cymatix_core::registry::random_id;
 
+use serde_json::json;
+
+use crate::access::{action_of, Access, Asked};
+use crate::caller::{Caller, Note};
 use crate::routes::about::same_bytes;
 use crate::routes::{error, is_from_a_local_page, names_this_computer};
 use crate::ServerError;
-
-/// A caller who proved who they are. Handlers find it in the request.
-#[derive(Debug, Clone)]
-pub(crate) struct Principal {
-    pub subject: String,
-    pub org: Option<String>,
-}
-
-impl Principal {
-    /// The session as the store knows it: two callers may use one name for it.
-    pub fn session(&self, named: &str) -> String {
-        let org = self.org.as_deref().unwrap_or("default");
-        format!("{org}:{}:{named}", self.subject)
-    }
-}
 
 pub(crate) struct Protections {
     needs_sign_in: bool,
@@ -45,17 +35,43 @@ pub(crate) struct Protections {
     hosts: Vec<String>,
     origins: Vec<String>,
     is_local: bool,
+    plugins: Option<Arc<Access>>,
+}
+
+/// A request that goes no further, and what is recorded of it.
+struct Refused {
+    answer: Response,
+    reason: String,
+    principal: Option<Arc<Principal>>,
+    /// `false` when records do not arrive anyway.
+    is_recorded: bool,
+}
+
+impl Refused {
+    fn new(answer: Response, reason: &str, principal: Option<Arc<Principal>>) -> Self {
+        Self {
+            answer,
+            reason: reason.into(),
+            principal,
+            is_recorded: true,
+        }
+    }
 }
 
 impl Protections {
     /// Refuses settings that would only look like a protection.
-    pub fn new(config: &Config, address: IpAddr) -> Result<Self, ServerError> {
+    pub fn new(
+        config: &Config,
+        address: IpAddr,
+        plugins_sign_in: bool,
+    ) -> Result<Self, ServerError> {
         let s = &config.server;
         let refuse = |text: &str| Err(ServerError(text.into()));
-        if s.require_auth && s.admin_token.is_empty() {
+        let can_sign_in = plugins_sign_in || !s.admin_token.is_empty();
+        if s.require_auth && !can_sign_in {
             log::warn!("[server] require_auth is on without an admin_token: nobody can sign in");
         }
-        if !address.is_loopback() && (!s.require_auth || s.admin_token.is_empty()) {
+        if !address.is_loopback() && (!s.require_auth || !can_sign_in) {
             return refuse(
                 "without sign-in this server only serves a loopback address such as 127.0.0.1; \
                  set [server] require_auth and admin_token to serve other computers",
@@ -73,7 +89,7 @@ impl Protections {
         }
         let limiter = || (s.rate_limit_rpm > 0).then(|| Limiter::new(s.rate_limit_rpm as usize));
         Ok(Self {
-            needs_sign_in: s.require_auth,
+            needs_sign_in: s.require_auth || plugins_sign_in,
             admin_token: s.admin_token.clone(),
             max_bytes: u64::try_from(s.max_request_bytes).ok().filter(|n| *n > 0),
             asked: limiter(),
@@ -82,22 +98,40 @@ impl Protections {
             hosts: s.trusted_hosts.clone(),
             origins: s.cors_allowed_origins.clone(),
             is_local: address.is_loopback(),
+            plugins: None,
         })
+    }
+
+    pub fn with(self, plugins: Option<Arc<Access>>) -> Self {
+        Self { plugins, ..self }
+    }
+
+    pub fn plugins(&self) -> Option<&Arc<Access>> {
+        self.plugins.as_ref()
+    }
+
+    pub fn needs_sign_in(&self) -> bool {
+        self.needs_sign_in
     }
 
     /// Whether who is asking can change what they may see.
     pub fn controls_access(&self) -> bool {
-        self.needs_sign_in
+        let plugins = self.plugins.as_ref();
+        self.needs_sign_in || plugins.is_some_and(|plugins| plugins.controls_access())
     }
 
-    fn sign_in(&self, headers: &HeaderMap) -> Option<Principal> {
+    /// Ends the plugins.
+    pub fn stop(&self) {
+        if let Some(plugins) = &self.plugins {
+            plugins.stop();
+        }
+    }
+
+    fn operator(&self, headers: &HeaderMap) -> Option<Principal> {
         let given = headers.get(header::AUTHORIZATION)?.as_bytes();
         let wanted = format!("Bearer {}", self.admin_token);
         let is_admin = !self.admin_token.is_empty() && same_bytes(given, wanted.as_bytes());
-        is_admin.then(|| Principal {
-            subject: "admin_token".into(),
-            org: None,
-        })
+        is_admin.then(Principal::operator)
     }
 
     /// The address to count by. Only a proxy on this computer is believed,
@@ -113,43 +147,104 @@ impl Protections {
         named.unwrap_or(peer)
     }
 
-    /// The caller, if they gave a valid sign-in, or the answer that refuses.
-    #[allow(clippy::result_large_err)]
-    fn check(&self, request: &Request, peer: IpAddr) -> Result<Option<Principal>, Response> {
-        let headers = request.headers();
+    /// Who asks and what they may see, or the answer that refuses.
+    async fn check(
+        &self,
+        request: Head<'_>,
+        asked: &Asked,
+        peer: IpAddr,
+    ) -> Result<Caller, Refused> {
+        let headers = request.headers;
+        let refuse = |status: StatusCode, text: &str, reason: &str| {
+            Refused::new(error(status, text), reason, None)
+        };
+        let is_health = is_health(&asked.path);
+        let plugins = self.plugins.as_ref();
+        if !is_health && plugins.is_some_and(|plugins| !plugins.can_record()) {
+            let status = StatusCode::SERVICE_UNAVAILABLE;
+            let refused = refuse(status, UNRECORDED, UNRECORDED);
+            return Err(Refused {
+                is_recorded: false,
+                ..refused
+            });
+        }
         let length = headers.get(header::CONTENT_LENGTH);
         let length = length.and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
         if length > self.max_bytes && self.max_bytes.is_some() {
-            let text = "Request body too large";
-            return Err(error(StatusCode::PAYLOAD_TOO_LARGE, text));
+            let status = StatusCode::PAYLOAD_TOO_LARGE;
+            return Err(refuse(status, "Request body too large", "body_too_large"));
         }
-        let is_health = is_health(request.uri().path());
         let address = format!("ip:{}", self.address(headers, peer));
         // Health tells a right token from a wrong one, so a request that
-        // brings one counts there as anywhere else.
+        // brings one counts there as anywhere else. Any other one only looks
+        // whether the server is there: then nobody is signed in, whatever
+        // else a plugin might recognise.
         let brings_token = self.needs_sign_in && headers.contains_key(header::AUTHORIZATION);
-        let failed = self.failed.as_ref();
-        let failed = failed.filter(|_| !is_health || brings_token);
+        let is_probe = is_health && !brings_token;
+        let failed = self.failed.as_ref().filter(|_| !is_probe);
+        let limited = |wait| Refused::new(too_many(wait), "rate_limited", None);
         if let Some(wait) = failed.and_then(|failed| failed.wait(&address)) {
-            return Err(too_many(wait));
+            return Err(limited(wait));
         }
-        let principal = self.needs_sign_in.then(|| self.sign_in(headers)).flatten();
+        let principal = match self.needs_sign_in && !is_probe {
+            true => self.sign_in(asked, headers, peer).await?,
+            false => None,
+        };
         if self.needs_sign_in && principal.is_none() {
             if let Some(failed) = failed {
                 let _ = failed.count(&address);
             }
         }
-        if let Some(asked) = self.asked.as_ref().filter(|_| !is_health) {
+        if let Some(counted) = self.asked.as_ref().filter(|_| !is_health) {
             let who = principal.as_ref().map(|p| format!("sub:{}", p.subject));
-            asked.count(&who.unwrap_or(address)).map_err(too_many)?;
+            let counted = counted.count(&who.unwrap_or(address));
+            counted.map_err(|wait| Refused {
+                principal: principal.clone(),
+                ..limited(wait)
+            })?;
         }
         if self.needs_sign_in && principal.is_none() && !is_health {
-            let mut refused = error(StatusCode::UNAUTHORIZED, "Authentication required");
+            let status = StatusCode::UNAUTHORIZED;
+            let mut refused = refuse(status, "Authentication required", "unauthenticated");
             let how = HeaderValue::from_static("Bearer");
-            refused.headers_mut().insert(header::WWW_AUTHENTICATE, how);
+            let headers = refused.answer.headers_mut();
+            headers.insert(header::WWW_AUTHENTICATE, how);
             return Err(refused);
         }
-        Ok(principal)
+        let mut viewer = Viewer {
+            principal,
+            scope: None,
+            has_scopes: plugins.is_some_and(|plugins| plugins.sets_scopes()),
+        };
+        if let Some(plugins) = plugins.filter(|_| !is_health || viewer.principal.is_some()) {
+            let scope = plugins.permit(asked, viewer.principal.as_deref()).await;
+            let scope = scope.map_err(|refusal| {
+                let answer = error(refusal.status, &refusal.text);
+                Refused::new(answer, &refusal.text, viewer.principal.clone())
+            })?;
+            viewer.scope = scope.map(Arc::new);
+        }
+        Ok(Caller {
+            viewer,
+            is_authorized: plugins.is_some_and(|plugins| plugins.authorizes()),
+        })
+    }
+
+    /// A plugin that knows them comes before the admin token.
+    async fn sign_in(
+        &self,
+        asked: &Asked,
+        headers: &HeaderMap,
+        peer: IpAddr,
+    ) -> Result<Option<Arc<Principal>>, Refused> {
+        let known = match &self.plugins {
+            Some(plugins) => plugins.who(asked, headers, peer).await,
+            None => Ok(None),
+        };
+        let known = known.map_err(|refusal| {
+            Refused::new(error(refusal.status, &refusal.text), &refusal.text, None)
+        })?;
+        Ok(known.or_else(|| self.operator(headers)).map(Arc::new))
     }
 
     fn knows_host(&self, name: &str) -> bool {
@@ -166,6 +261,38 @@ impl Protections {
             .iter()
             .any(|o| o == "*" || o.as_bytes() == origin.as_bytes())
     }
+}
+
+/// What a check looks at. The body stays where it is.
+struct Head<'a> {
+    headers: &'a HeaderMap,
+}
+
+const UNRECORDED: &str = "Audit service unavailable";
+
+/// The path as the routes see its parts, so that no spelling of it is taken
+/// for another one.
+fn decoded(path: &str) -> String {
+    let hex = |at: usize| {
+        let digits = path.as_bytes().get(at + 1..at + 3)?;
+        u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+    };
+    let (mut bytes, mut at) = (Vec::with_capacity(path.len()), 0);
+    while let Some(byte) = path.as_bytes().get(at) {
+        match hex(at).filter(|_| *byte == b'%') {
+            Some(decoded) => {
+                bytes.push(decoded);
+                at += 3;
+            }
+            None => {
+                bytes.push(*byte);
+                at += 1;
+            }
+        }
+    }
+    let path = String::from_utf8_lossy(&bytes).into_owned();
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    format!("/{}", parts.join("/"))
 }
 
 fn is_health(path: &str) -> bool {
@@ -211,15 +338,59 @@ pub(crate) async fn guard(
     }
 
     let id = request_id(request.headers());
-    let mut answer = match p.check(&request, peer.ip()) {
-        Err(refused) => refused,
-        Ok(principal) => {
-            if let Some(principal) = principal {
-                request.extensions_mut().insert(principal);
-            }
-            next.run(request).await
+    let path = decoded(request.uri().path());
+    let asked = Asked {
+        action: action_of(request.method().as_str(), &path),
+        method: request.method().to_string(),
+        path,
+    };
+    let address = p.address(request.headers(), peer.ip());
+    let head = Head {
+        headers: request.headers(),
+    };
+    let checked = p.check(head, &asked, peer.ip()).await;
+    let mut principal = None;
+    let mut note = Note::default();
+    let mut is_recorded = true;
+    let mut answer = match checked {
+        Err(refused) => {
+            (principal, is_recorded) = (refused.principal, refused.is_recorded);
+            note.reason = Some(refused.reason);
+            refused.answer
+        }
+        Ok(caller) => {
+            principal.clone_from(&caller.viewer.principal);
+            request.extensions_mut().insert(caller);
+            let mut answer = next.run(request).await;
+            note = answer.extensions_mut().remove().unwrap_or_default();
+            answer
         }
     };
+    if let Some(plugins) = p.plugins.as_ref().filter(|_| is_recorded) {
+        let event = json!({
+            "event_id": random_id().unwrap_or_default(),
+            "ts": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
+            "action": note.action.as_deref().unwrap_or(&asked.action),
+            "outcome": outcome(answer.status()),
+            "method": asked.method,
+            "path": asked.path,
+            "status_code": answer.status().as_u16(),
+            "subject": principal.as_ref().map(|p| &p.subject),
+            "org_id": principal.as_ref().and_then(|p| p.org_id.as_ref()),
+            "party_id": principal.as_ref().and_then(|p| p.party_id.as_ref()),
+            "agent_id": principal.as_ref().and_then(|p| p.agent_id.as_ref()),
+            "auth_method": principal.as_ref().map(|p| &p.auth_method),
+            "request_id": id.as_ref().and_then(|id| id.to_str().ok()),
+            "client_ip": address.to_string(),
+            "resource_ids": note.resource_ids,
+            "reason": note.reason,
+        });
+        // Nobody gets an answer that nobody knows of.
+        let waits = !is_health(&asked.path);
+        if !plugins.record(event, waits).await && waits {
+            answer = error(StatusCode::SERVICE_UNAVAILABLE, UNRECORDED);
+        }
+    }
     if let Some(id) = id {
         answer.headers_mut().entry("x-request-id").or_insert(id);
     }
@@ -227,6 +398,14 @@ pub(crate) async fn guard(
         share(p, &origin, answer.headers_mut());
     }
     answer
+}
+
+fn outcome(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        ..=399 => "allow",
+        401 | 403 | 413 | 429 => "deny",
+        _ => "error",
+    }
 }
 
 /// A web page can give its own name this computer's address, and would then
@@ -400,6 +579,21 @@ impl Limiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_is_judged_as_the_routes_read_it() {
+        for (path, is) in [
+            ("/health", "/health"),
+            ("//admin//refresh/", "/admin/refresh"),
+            ("/%61dmin/refresh", "/admin/refresh"),
+            ("/plugins/%70ro/x", "/plugins/pro/x"),
+            ("/genes/a%2Fb%", "/genes/a/b%"),
+            ("/genes/%zz%C3%BC", "/genes/%zz\u{fc}"),
+            ("/", "/"),
+        ] {
+            assert_eq!(decoded(path), is);
+        }
+    }
 
     #[test]
     fn the_window_slides() {

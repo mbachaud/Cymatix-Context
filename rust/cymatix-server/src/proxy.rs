@@ -17,8 +17,9 @@ use cymatix_core::signals::is_true;
 use futures_util::stream;
 use serde_json::{Map, Value};
 
+use crate::caller::{Caller, Note};
 use crate::model_calls::{self, label, Call};
-use crate::routes::{detail, error, fields_of, seated, Body};
+use crate::routes::{detail, error, fields_of, noted, seated, Body};
 use crate::Shared;
 
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
@@ -95,6 +96,7 @@ fn unreachable(e: reqwest::Error) -> Response {
 /// What is left to do after the answer: save it and count its tokens.
 struct Exchange {
     shared: Arc<Shared>,
+    who: Caller,
     question: String,
     party: Option<String>,
 }
@@ -106,7 +108,7 @@ impl Exchange {
             tokens.add(estimate(&self.question), estimate(&answer), true);
         }
         if self.shared.learns && !answer.is_empty() {
-            let engine = &self.shared.engine();
+            let engine = self.who.engine(&self.shared);
             engine.learn(self.question, answer, self.party);
         }
     }
@@ -120,14 +122,14 @@ fn estimate(text: &str) -> i64 {
     }
 }
 
-pub async fn chat(State(shared): State<Arc<Shared>>, body: Body) -> Response {
-    match answered(shared, body).await {
+pub async fn chat(State(shared): State<Arc<Shared>>, who: Caller, body: Body) -> Response {
+    match answered(shared, who, body).await {
         Ok(reply) | Err(reply) => reply,
     }
 }
 
 #[allow(clippy::result_large_err)]
-async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response> {
+async fn answered(shared: Arc<Shared>, who: Caller, body: Body) -> Result<Response, Response> {
     let bad = |problem: &str| error(StatusCode::BAD_REQUEST, problem);
     let mut chat = fields_of(body)?;
     // Ours, not the model server's.
@@ -149,12 +151,12 @@ async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response>
     let model = chat.get("model").and_then(Value::as_str);
     let model = model.unwrap_or_default().to_string();
     let found = {
-        let (shared, question) = (shared.clone(), question.clone());
+        let (shared, who, question) = (shared.clone(), who.clone(), question.clone());
         let class = chat.get("caller_model_class").cloned();
         let model = model.clone();
         let seat = shared.seats.questions.clone();
         let look = move || {
-            let engine = &shared.engine();
+            let engine = who.engine(&shared);
             engine.context_window(&question, &model, class.as_ref(), party.as_ref())
         };
         seated(&seat, look).await
@@ -175,19 +177,24 @@ async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response>
 
     let exchange = Exchange {
         shared: shared.clone(),
+        who,
         question,
         party: found.party,
     };
+    let note = Some(Note {
+        resource_ids: found.gene_ids,
+        ..Note::default()
+    });
     let call = Call::new(&shared, &chat);
     if chat.get("stream").is_some_and(is_true) {
         let reply = shared.upstream.send(&chat).await?;
-        return Ok(passed_on(reply, exchange, call));
+        return Ok(noted(passed_on(reply, exchange, call), note));
     }
     let reply = shared.upstream.ask(&chat).await?;
     call.answered(&reply);
     let answer = reply["choices"][0]["message"]["content"].as_str();
     exchange.finish(answer.unwrap_or_default().to_string(), reply.get("usage"));
-    Ok(Json(reply).into_response())
+    Ok(noted(Json(reply).into_response(), note))
 }
 
 // -- Streams -----------------------------------------------------------------
