@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::Metadata;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -384,7 +385,7 @@ impl Pass<'_> {
                 self.report.pending += 1;
                 continue;
             }
-            let bytes = match std::fs::read(&found.path) {
+            let bytes = match found.read(settings.max_file_bytes) {
                 Ok(bytes) => bytes,
                 Err(e) => {
                     log::warn!("cannot read {}: {e}", found.name);
@@ -539,7 +540,8 @@ impl Pass<'_> {
                 return Ok(true);
             }
             self.budget -= 1;
-            let bytes = std::fs::read(&found.path).map_err(|e| e.to_string())?;
+            let limit = self.sync.settings.max_file_bytes;
+            let bytes = found.read(limit).map_err(|e| e.to_string())?;
             let sha256 = sha256(&bytes);
             self.ingest_file(found, root.as_deref().unwrap_or_default(), &bytes, sha256)?;
             self.report.restored += 1;
@@ -684,12 +686,28 @@ fn release(
 impl Found {
     fn at(path: PathBuf) -> std::io::Result<Self> {
         let metadata = std::fs::metadata(&path)?;
+        if !metadata.is_file() {
+            // Reading a pipe would never end.
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
         Ok(Self {
             name: name_of(&path),
             size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
             mtime: mtime(&metadata),
             path,
         })
+    }
+
+    /// Fails for a file that has grown past the limit since it was found.
+    fn read(&self, limit: i64) -> std::io::Result<Vec<u8>> {
+        let limit = u64::try_from(limit).unwrap_or(0);
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(&self.path)?;
+        file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+        match bytes.len() as u64 > limit {
+            true => Err(std::io::ErrorKind::FileTooLarge.into()),
+            false => Ok(bytes),
+        }
     }
 }
 
