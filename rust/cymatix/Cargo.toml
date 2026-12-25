@@ -19,3 +19,6 @@ env_logger = { version = "0.11", default-features = false }
 log = "0.4"
 serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["macros", "signal"] }
+
+[dev-dependencies]
+rusqlite.workspace = true
