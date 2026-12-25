@@ -156,7 +156,7 @@ and asks nobody.
 `subject`, `org_id`, `party_id`, `agent_id`, `auth_method`, `request_id`, `client_ip`, `resource_ids` (at most 1,000) and
 `reason`. It never holds a question or the text of a document. Events come in order and again until they are answered, so
 one can come twice. An answer goes out only once its event has arrived. While events do not arrive, requests are refused.
-If several at once are refused, they come one at a time. Looking at `/health` without signing in is not recorded.
+If several at once are refused, they come one at a time. Looking at `/health` without an `Authorization` header is not recorded.
 
 **Whole store.** `/stats`, `/metrics/tokens`, `/debug/pipeline/recent` and `/sync/status` tell about all documents. Somebody
 with a limit gets them only if a plugin authorizes requests and allows it, and so does the number of documents in `/health`.

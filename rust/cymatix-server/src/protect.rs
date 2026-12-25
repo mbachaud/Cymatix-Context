@@ -394,6 +394,7 @@ async fn answered(
 ) -> Response {
     let p = &*protections;
     let address = p.address(request.headers(), peer);
+    let brings_token = request.headers().contains_key(header::AUTHORIZATION);
     let head = Head {
         headers: request.headers(),
     };
@@ -415,8 +416,9 @@ async fn answered(
             answer
         }
     };
-    // Whether the server is there is looked at all the time, by anybody.
-    let is_probe = is_health(&asked.path) && principal.is_none();
+    // Whether the server is there is looked at all the time, by anybody. With
+    // a token it is a sign-in, or somebody guessing.
+    let is_probe = is_health(&asked.path) && principal.is_none() && !brings_token;
     let recorders = p.plugins.as_ref().filter(|_| is_recorded && !is_probe);
     if let Some(plugins) = recorders {
         let (who, status) = (principal.as_deref(), answer.status());

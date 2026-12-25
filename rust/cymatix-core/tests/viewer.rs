@@ -836,3 +836,49 @@ fn a_saved_chat_belongs_to_the_organisation_and_can_be_erased_with_its_question(
         assert!(!text.contains(word), "{word} is still in the file");
     }
 }
+
+#[test]
+fn erasing_touches_only_the_log_of_ones_own_chats() {
+    let dir = TempDir::new("viewer-log");
+    let engine = engine(&dir);
+    let acme = engine.seen_by(member(Some("acme")));
+    let rows = [
+        "INSERT INTO health_log (timestamp, query) VALUES (1, 'Who asks?')",
+        "INSERT INTO cwola_log (ts, party_id, query) VALUES (1, 'org:other', 'Who asks?')",
+        "INSERT INTO cwola_log (ts, party_id, query) VALUES (1, 'org:acme', 'Who asks?')",
+    ];
+    engine
+        .write(move |tx, _| Ok(tx.execute_batch(&rows.join(";"))?))
+        .unwrap();
+    let left = |table: &str| -> i64 {
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE query = 'Who asks?'");
+        engine
+            .read(|conn, _| Ok(conn.query_row(&sql, [], |r| r.get(0))?))
+            .unwrap()
+    };
+    let erase = |id: String| {
+        let one = Selection {
+            ids: Some(vec![id]),
+            ..Selection::default()
+        };
+        assert_eq!(acme.erase(&one, false).unwrap().unwrap().deleted, 1);
+    };
+    // Looks like a saved chat, but somebody stored it.
+    let forged = "User query: Who asks?\n\nAssistant response: Nobody at all.";
+    erase(store(&acme, forged, json!({})).unwrap());
+    assert_eq!((left("health_log"), left("cwola_log")), (1, 2));
+
+    acme.learn("Who asks?".into(), "Nobody at all.".into(), None);
+    let find = "SELECT gene_id FROM genes WHERE content LIKE 'User query: Who asks?%'";
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let id: String = loop {
+        let found = engine.read(|conn, _| Ok(conn.query_row(find, [], |r| r.get(0)).ok()));
+        if let Some(id) = found.unwrap() {
+            break id;
+        }
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    erase(id);
+    assert_eq!((left("health_log"), left("cwola_log")), (0, 1));
+}

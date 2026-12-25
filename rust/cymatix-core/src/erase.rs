@@ -8,10 +8,10 @@
 use std::collections::{BTreeSet, HashSet};
 
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 
-use crate::exchange::question_of;
+use crate::exchange::{question_of, CODONS};
 use crate::ownership::CHUNK_OF;
 use crate::store::{placeholders, StoreError};
 use crate::upsert::{forget_indexed, has_text_index};
@@ -169,22 +169,40 @@ pub fn erase(tx: &Transaction<'_>, ids: &[String]) -> Result<usize, StoreError> 
         }
     }
     let mut logs = Vec::new();
-    for table in ["health_log", "cwola_log"] {
+    for (table, whose) in [
+        // Does not say who asked.
+        ("health_log", "?2 IS ?2"),
+        (
+            "cwola_log",
+            "(?2 IS NULL OR party_id IS NULL OR party_id = ?2)",
+        ),
+    ] {
         if has.exists([table])? {
-            logs.push(format!("UPDATE {table} SET query = '' WHERE query = ?"));
+            let sql = format!("UPDATE {table} SET query = '' WHERE query = ?1 AND {whose}");
+            logs.push(sql);
         }
     }
+    let has_owners = has.exists(["gene_attribution"])?;
     let mut deleted = 0;
     for id in ids {
         // The question of a saved chat was written down there, too.
+        // Anybody can store a text that looks like one, but not its codons.
         let text = tx
-            .prepare_cached("SELECT content FROM genes WHERE gene_id = ?")?
-            .query_row([id], |row| row.get::<_, Option<String>>(0))
+            .prepare_cached("SELECT content FROM genes WHERE gene_id = ? AND codons = ?")?
+            .query_row([id.as_str(), CODONS], |row| row.get::<_, Option<String>>(0))
             .optional()?;
         let text = text.flatten().unwrap_or_default();
         if let Some(question) = question_of(&text) {
+            let party: Option<String> = match has_owners {
+                true => tx
+                    .prepare_cached("SELECT party_id FROM gene_attribution WHERE gene_id = ?")?
+                    .query_row([id], |row| row.get(0))
+                    .optional()?
+                    .flatten(),
+                false => None,
+            };
             for sql in &logs {
-                tx.prepare_cached(sql)?.execute([question])?;
+                tx.prepare_cached(sql)?.execute(params![question, party])?;
             }
         }
         // Before the text is gone: the index is told what it had.

@@ -19,6 +19,8 @@ pub struct Exchange {
     pub org: Option<String>,
 }
 
+/// Marks a saved chat, as the store holds it.
+pub(crate) const CODONS: &str = r#"["exchange"]"#;
 const QUESTION: &str = "User query: ";
 const ANSWER: &str = "\n\nAssistant response: ";
 

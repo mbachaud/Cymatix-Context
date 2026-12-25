@@ -76,7 +76,7 @@ Where plugins control access, this version is stricter:
 - A note about what somebody of an organisation does belongs to their party. In Python it belongs to nobody.
 - The ingest policy is also asked for saved chats and synced folders. A note it would change is not stored.
 - `/health` tells nobody more than that the server is there until they sign in, also when only a plugin asks for that.
-  Until then it is not recorded either.
+  Without an `Authorization` header it is not recorded either.
 - For somebody with a limit: `/stats`, `/metrics/tokens`, `/debug/pipeline/recent` and `/sync/status` need a plugin that
   allows them, a document does not name linked ones they may not see, a source file outside the synced folders counts as
   missing, and a trace leaves out hidden documents and, below the whole organisation, the question.

@@ -670,13 +670,14 @@ def test_strangers_do_not_fill_the_record(tmp_path):
         for _ in range(20):
             assert ask("GET", "/health")[0] == 200
         assert ask("GET", "/nowhere/%0A%1b" + "x" * 5000)[0] == 401
+        assert ask("GET", "/health", headers=as_("a-guess"))[2] == {"status": "ok"}
         assert ask("GET", "/health", headers=as_("root"))[0] == 200
         deadline = time.monotonic() + 5
         while not any(event["subject"] == "root" for told in asked.told("audit") for event in told["events"]):
             assert time.monotonic() < deadline
             time.sleep(0.02)
         paths = [event["path"] for told in asked.told("audit") for event in told["events"]]
-        assert paths.count("/health") == 1
+        assert paths.count("/health") == 2, "who brings a token is recorded, also with a wrong one"
         [long] = [path for path in paths if path.startswith("/nowhere")]
         assert len(long) <= 2000 and long.isprintable()
 
