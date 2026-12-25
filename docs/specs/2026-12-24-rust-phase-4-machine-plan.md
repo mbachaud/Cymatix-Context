@@ -243,7 +243,7 @@ The plugin host is a crate of its own because both the server and the launcher n
 ### Task 14: Prove it, and write it down
 
 - [x] **Step 1:** All checks of phases 1 to 3 again, on the final program: goldens, write, ingest, traces, MCP, and the board of 7,039 questions.
-- [x] **Step 2:** On a clean Windows, macOS and Linux machine **without Python**: install, ingest, ask, connect a chat, open the dashboard, update, uninstall. In CI, with a screen recording of the desktop app kept as an artifact. *(Done: Linux in a sandbox, `scripts/smoke_without_python.py`; pictures of the window instead of a recording.)*
+- [x] **Step 2:** On a clean Windows, macOS and Linux machine **without Python**: install, ingest, ask, connect a chat, open the dashboard, update, uninstall. In CI, with a screen recording of the desktop app kept as an artifact. *(Done: Linux in a sandbox, `scripts/smoke_without_python.py`; pictures of the window instead of a recording. The desktop app went the whole way on Windows and Linux. macOS installs no updates without a certificate, so there only the start was tested.)*
 - [x] **Step 3:** Size of the program, start time and memory, beside the Python bundle's.
 - [x] **Step 4:** `ACCEPTED_DIFFERENCES.md`, the wiki, `CHANGELOG.md` and a list of what phase 5 has to do.
 - [x] **Step 5: Commit** `docs: Rust runs the machine`.
