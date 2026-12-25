@@ -12,6 +12,9 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 cymatix-core.workspace = true
 futures-util = { version = "0.3", default-features = false }
 log = "0.4"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "metrics", "tls-aws-lc", "tls-roots"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics"] }
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "transport-streamable-http-server"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 serde = { version = "1", features = ["derive"] }

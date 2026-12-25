@@ -476,7 +476,9 @@ impl Pass<'_> {
         })?;
         let (rules, config) = (self.ingestor.rules.clone(), self.ingestor.config.clone());
         let (root, gone, now) = (root.to_string(), self.gone.clone(), (self.clock)());
+        let asked = Instant::now();
         let stored = self.writer.write(move |tx| {
+            let started = Instant::now();
             let mut before: BTreeSet<String> = held_by(tx, &found.name)?.into_iter().collect();
             before.extend(live_documents(tx, &found.name)?);
             let ids = ingest::store(tx, tagged, None, &rules, &config, now)?;
@@ -488,9 +490,11 @@ impl Pass<'_> {
             record_held(tx, &found.name, &keep)?;
             let old = before.difference(&keep).cloned().collect();
             let old = without_texts_it_holds(tx, old, &keep)?;
-            release(tx, old, &gone)
+            Ok((release(tx, old, &gone)?, started.elapsed()))
         });
-        let (hidden, held) = stored.map_err(|e| e.to_string())?;
+        let ((hidden, held), storing) = stored.map_err(|e| e.to_string())?;
+        ingest::report("ingest_upsert", storing);
+        ingest::report("ingest_commit", asked.elapsed().saturating_sub(storing));
         self.report.tombstoned += hidden;
         self.hand_back(held).map_err(|e| e.to_string())
     }

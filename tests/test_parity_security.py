@@ -56,22 +56,27 @@ class Asked:
 
 
 @contextmanager
-def both(tmp_path: Path, settings: str, **env):
-    """The two servers with these additions to the shipped ``[server]``."""
+def both(tmp_path: Path, settings: str, engines=({}, {}), instead=None, store="store-parties.db", **env):
+    """The two servers with these additions to the shipped ``[server]``, these
+    lines of the shipped settings replaced, and what only one of them has in
+    its environment."""
     text = (REPO / "cymatix.toml").read_text(encoding="utf-8")
     assert "\n[server]\n" in text
+    for old, new in (instead or {}).items():
+        assert text.count(f"\n{old}") == 1, old
+        text = text.replace(f"\n{old}", f"\n{new}")
     config = tmp_path / "cymatix.toml"
     config.write_text(text.replace("\n[server]\n", f"\n[server]\n{settings}\n", 1), encoding="utf-8")
     stores = []
     for engine in ("python", "rust"):
-        store = tmp_path / engine / "store.db"
-        store.parent.mkdir()
-        shutil.copy2(REPO / "tests/parity/store-parties.db", store)
-        _bring_up_to_date(store)
-        stores.append(store)
+        copy = tmp_path / engine / "store.db"
+        copy.parent.mkdir()
+        shutil.copy2(REPO / "tests/parity" / store, copy)
+        _bring_up_to_date(copy)
+        stores.append(copy)
     env = {**ENV, **env}
-    with start_python_server(stores[0], config, env, log=tmp_path / "python.log") as a, \
-            start_rust_server(BINARY, stores[1], config, env, log=tmp_path / "rust.log", read_only=False) as b:
+    with start_python_server(stores[0], config, {**env, **engines[0]}, log=tmp_path / "python.log") as a, \
+            start_rust_server(BINARY, stores[1], config, {**env, **engines[1]}, log=tmp_path / "rust.log", read_only=False) as b:
         yield Asked(a), Asked(b)
 
 

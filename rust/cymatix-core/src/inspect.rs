@@ -12,6 +12,7 @@ use crate::assemble::decoder_prompt;
 use crate::config::Config;
 use crate::delivery::already_delivered;
 use crate::document::{whole_document, Document};
+use crate::metrics;
 use crate::pytext::{char_len, char_prefix, py_sum, repr_f64, round_to};
 use crate::refine::{add_peak, refine_with_notes, spectrum_keywords, BINS};
 use crate::retrieve::{retrieve, RetrieveRequest};
@@ -373,6 +374,74 @@ pub fn stats(reader: &Reader<'_>, config: &Config) -> Result<Map<String, Value>,
         Value::Object(body) => Ok(body),
         _ => unreachable!("an object was written"),
     }
+}
+
+/// The same for a collector: `_emit_snapshot_values` in `telemetry/otel.py`.
+pub fn report_sizes(reader: &Reader<'_>) -> Result<(), StoreError> {
+    let conn = reader.connection();
+    let tiers = counts(
+        conn,
+        "SELECT chromatin, COUNT(*) FROM genes GROUP BY chromatin",
+    )?;
+    for (tier, count) in tiers {
+        let state = match tier {
+            0 => "open",
+            1 => "euchromatin",
+            2 => "heterochromatin",
+            _ => "unknown",
+        };
+        let labels = [("state", state)];
+        metrics::set("cymatix_chromatin_state_total", count as f64, &labels);
+    }
+
+    let mut statement =
+        conn.prepare("SELECT source, COUNT(*) FROM harmonic_links GROUP BY source")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let source: Option<String> = row.get(0)?;
+        let source = source.filter(|s| !s.is_empty());
+        let labels = [("source", source.as_deref().unwrap_or("unknown"))];
+        metrics::set("cymatix_harmonic_edges_total", row.get(1)?, &labels);
+    }
+
+    let sql = "SELECT COALESCE(SUM(LENGTH(content)), 0), COALESCE(SUM(LENGTH(complement)), 0) \
+               FROM genes WHERE chromatin=0";
+    let (raw, short): (f64, f64) = conn.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    metrics::set("cymatix_genome_size_bytes", raw, &[("kind", "raw")]);
+    metrics::set(
+        "cymatix_genome_size_bytes",
+        short,
+        &[("kind", "compressed")],
+    );
+
+    let sql = "SELECT COUNT(*) AS n FROM harmonic_links GROUP BY gene_id_b ORDER BY n";
+    let mut statement = conn.prepare(sql)?;
+    let degrees = statement.query_map([], |row| row.get(0))?;
+    let degrees: Vec<f64> = degrees.collect::<Result<_, _>>()?;
+    let Some(most) = degrees.last() else {
+        return Ok(());
+    };
+    let n = degrees.len();
+    let mean = |some: &[f64]| some.iter().sum::<f64>() / some.len() as f64;
+    let all = mean(&degrees);
+    let top = mean(&degrees[n - (n / 100).max(1)..]);
+    metrics::set("cymatix_hub_concentration_ratio", top / all, &[]);
+    // Python reads one place too low, and with one document from the end.
+    let share = |part: f64| {
+        let at = ((n as f64 * part) as usize).checked_sub(1);
+        degrees[at.unwrap_or(n - 1)]
+    };
+    let degrees = [
+        ("max", *most),
+        ("p99", share(0.99)),
+        ("p95", share(0.95)),
+        ("p50", degrees[n / 2]),
+        ("mean", all),
+    ];
+    for (stat, degree) in degrees {
+        metrics::set("cymatix_hub_inbound_degree", degree, &[("stat", stat)]);
+    }
+    Ok(())
 }
 
 /// Rows of a whole number and how often it occurs. Anything else in the first

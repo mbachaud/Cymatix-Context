@@ -1,14 +1,14 @@
 //! HTTP front end. Parses a request, calls `cymatix-core`, sends the answer;
 //! no retrieval logic belongs here.
-//!
-//! There is no sign-in yet, so it only serves this computer.
 
 mod late_body;
 pub mod mcp;
+mod model_calls;
 mod plugins;
 mod protect;
 mod proxy;
 mod routes;
+mod telemetry;
 pub mod tokens;
 
 use std::fmt;
@@ -23,11 +23,13 @@ use cymatix_core::build_sidecars::Refresher;
 use cymatix_core::clock;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
+use cymatix_core::metrics;
 use cymatix_core::store_settings::StoreSettings;
 
 use protect::Protections;
 use proxy::Upstream;
 use routes::Seats;
+use telemetry::Telemetry;
 use tokens::TokenCounter;
 use tokio::sync::Notify;
 
@@ -41,6 +43,8 @@ const ABANDON_WITHIN: Duration = Duration::from_secs(1);
 
 /// The first pass of the folder sync leaves the start of the server alone.
 const SYNC_AFTER: Duration = Duration::from_secs(5);
+
+const MEASURE_EVERY: Duration = Duration::from_secs(30);
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -110,6 +114,7 @@ pub struct Server {
     listener: TcpListener,
     address: SocketAddr,
     shared: Arc<Shared>,
+    telemetry: Option<Telemetry>,
 }
 
 impl Server {
@@ -146,6 +151,7 @@ impl Server {
             false => Access::ReadWrite,
         };
         let upstream = Upstream::new(&config).map_err(|e| failed(&e))?;
+        let telemetry = Telemetry::start(&config.telemetry, env);
         let engine = Engine::open(&store, config, access, clock, env).map_err(|e| failed(&e))?;
 
         let address = SocketAddr::new(host, options.port);
@@ -153,6 +159,7 @@ impl Server {
             .map_err(|e| ServerError(format!("cannot listen on {address}: {e}")))?;
         listener.set_nonblocking(true).map_err(|e| failed(&e))?;
         Ok(Self {
+            telemetry,
             address: listener.local_addr().map_err(|e| failed(&e))?,
             listener,
             shared: Arc::new(Shared {
@@ -190,6 +197,8 @@ impl Server {
         let refreshing = refresh_indexes(&self.shared);
         let syncing = sync_folders(&self.shared);
         let checking = check_sources(&self.shared);
+        let measuring = self.telemetry.as_ref().map(|_| measure_log(&self.shared));
+        let telemetry = self.telemetry;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .max_blocking_threads(WORKERS + Seats::OTHERS)
@@ -231,8 +240,11 @@ impl Server {
         });
         shared.tokens.flush();
         // A build that has begun may go on; it ends with the program.
-        drop((refreshing, syncing, checking));
+        drop((refreshing, syncing, checking, measuring));
         shared.engine().close();
+        if let Some(telemetry) = telemetry {
+            telemetry.finish();
+        }
         served.map_err(|e| ServerError(format!("the server failed: {e}")))
     }
 }
@@ -293,6 +305,23 @@ fn check_sources(shared: &Arc<Shared>) -> mpsc::Sender<()> {
         }
     };
     in_background("cymatix-sources", check);
+    stop
+}
+
+/// Reports the size of the store's write-ahead log twice a minute.
+fn measure_log(shared: &Arc<Shared>) -> mpsc::Sender<()> {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let shared = shared.clone();
+    let measure = move || loop {
+        let mut log = shared.engine().store().path().as_os_str().to_owned();
+        log.push("-wal");
+        let size = std::fs::metadata(log).map_or(0, |log| log.len());
+        metrics::set("cymatix_genome_wal_size_bytes", size as f64, &[]);
+        if stopped.recv_timeout(MEASURE_EVERY) != Err(RecvTimeoutError::Timeout) {
+            break;
+        }
+    };
+    in_background("cymatix-measure", measure);
     stop
 }
 

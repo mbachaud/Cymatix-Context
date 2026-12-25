@@ -14,6 +14,7 @@ use crate::config::Config;
 use crate::document;
 use crate::dump::StageDump;
 use crate::kernels::authority::{self, Col};
+use crate::metrics::timed;
 use crate::pytext;
 use crate::store::{placeholders, Reader, StoreError};
 use crate::successors::successor_tier;
@@ -58,11 +59,15 @@ pub fn add_boosts(
         pool.scores.keys().filter(is_in).cloned().collect()
     };
 
-    for (id, boost) in authority_boosts(reader, &rankable(pool), &terms.tags, now)? {
+    let ids = rankable(pool);
+    let found = timed("authority", || {
+        authority_boosts(reader, &ids, &terms.tags, now)
+    });
+    for (id, boost) in found? {
         boosts.add(pool, "authority", &id, boost);
     }
     if terms.links != Links::None {
-        harmonic_tier(reader, pool, config, dump)?;
+        timed("harmonic", || harmonic_tier(reader, pool, config, dump))?;
     }
     if terms.links == Links::Far {
         successor_tier(reader, pool, party, config)?;
@@ -73,7 +78,9 @@ pub fn add_boosts(
             boosts.add(pool, "party_attr", &id, 0.5);
         }
     }
-    for (id, boost) in access_boosts(reader, &rankable(pool), now)? {
+    let ids = rankable(pool);
+    let found = timed("access_rate", || access_boosts(reader, &ids, now));
+    for (id, boost) in found? {
         boosts.add(pool, "access_rate", &id, boost);
     }
     Ok(boosts)

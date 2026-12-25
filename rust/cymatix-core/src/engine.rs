@@ -27,6 +27,7 @@ use crate::know::{
     MissBlock, MtimeCache, Verdict,
 };
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
+use crate::metrics::{self, Agents};
 use crate::packet::{build_packet, PacketRequest};
 use crate::party;
 use crate::pytext::{self, fmt_fixed, round_to};
@@ -89,6 +90,8 @@ pub struct Caller<'a> {
     pub address: &'a str,
     /// The `traceparent` header, if any.
     pub traceparent: Option<&'a str>,
+    /// The `X-Cymatix-Agent` header, if any.
+    pub agent: Option<&'a str>,
 }
 
 impl Default for Caller<'_> {
@@ -96,6 +99,7 @@ impl Default for Caller<'_> {
         Self {
             address: "127.0.0.1",
             traceparent: None,
+            agent: None,
         }
     }
 }
@@ -159,6 +163,7 @@ pub struct Engine {
     learned: Arc<AtomicI64>,
     tracer: Arc<Tracer>,
     recent: Arc<Recent>,
+    agents: Arc<Agents>,
 }
 
 impl Engine {
@@ -195,6 +200,7 @@ impl Engine {
             sessions: Arc::default(),
             learned: Arc::default(),
             recent: Arc::new(Recent::new(env)),
+            agents: Arc::new(Agents::new(env)),
         })
     }
 
@@ -218,6 +224,7 @@ impl Engine {
             sessions: Arc::default(),
             learned: self.learned.clone(),
             recent: self.recent.clone(),
+            agents: self.agents.clone(),
         })
     }
 
@@ -252,6 +259,7 @@ impl Engine {
             sessions: self.sessions.clone(),
             learned: self.learned.clone(),
             recent: self.recent.clone(),
+            agents: self.agents.clone(),
         })
     }
 
@@ -364,15 +372,19 @@ impl Engine {
         let tagged = ingestor.prepare(&item).map_err(NotIngested::Failed)?;
         let names_anyone = filing.names_anyone();
         let (rules, config) = (ingestor.rules.clone(), ingestor.config.clone());
+        let asked = Instant::now();
         let stored = self.write(move |tx, now| {
+            let started = Instant::now();
             let ids = ingest::store(tx, tagged, owner.as_ref(), &rules, &config, now)?;
             let filed = match &owner {
                 Some(owner) => filing.record(tx, owner, &ids, now)?,
                 None => 0,
             };
-            Ok((ids, filed))
+            Ok((ids, filed, started.elapsed()))
         });
-        let (ids, filed) = stored.map_err(failed)?;
+        let (ids, filed, storing) = stored.map_err(failed)?;
+        ingest::report("ingest_upsert", storing);
+        ingest::report("ingest_commit", asked.elapsed().saturating_sub(storing));
         let mut done = json!({"gene_ids": ids, "count": ids.len()});
         if names_anyone {
             done["attributed"] = filed.into();
@@ -784,7 +796,13 @@ impl Engine {
 
     /// `GET /stats`
     pub fn stats(&self) -> Result<Value, StoreError> {
-        let mut body = inspect::stats(&self.store.reader()?, &self.config)?;
+        let reader = self.store.reader()?;
+        let mut body = inspect::stats(&reader, &self.config)?;
+        if metrics::is_on() {
+            if let Err(e) = inspect::report_sizes(&reader) {
+                log::warn!("the size of the store was not reported: {e}");
+            }
+        }
         // Python has a language model go over every tenth exchange and counts
         // from the start again. There is none here, and the count stays.
         let since = self.learned.load(Ordering::Relaxed) % 10;
@@ -1260,6 +1278,20 @@ impl Engine {
             self.tracer.emit(&traced, &reader);
         }
         self.record(reader, tail, stages);
+        if metrics::is_on() {
+            let agent = self.agents.label(fields.get("agent"), caller.agent);
+            let who = [("class", caller_class), ("agent", agent)];
+            let labels = [
+                ("health", health.status),
+                ("budget_tier", window.budget_tier),
+                ("cold_tier_used", "False"),
+                who[0],
+                who[1],
+            ];
+            let took = started.elapsed().as_secs_f64();
+            metrics::measure("cymatix_context_latency_seconds", took, &labels);
+            metrics::count("cymatix_context_calls_by_class", 1, &who);
+        }
         Ok((json!([body]), packet_id))
     }
 }

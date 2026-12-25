@@ -16,6 +16,7 @@ use crate::config::{Config, Know};
 use crate::document::Document;
 use crate::files::{is_network_path, seconds};
 use crate::health::source_coverage;
+use crate::metrics;
 use crate::paths::{file_tokens, path_tokens};
 use crate::pytext;
 use crate::signals;
@@ -111,7 +112,23 @@ pub struct KnowInput<'a> {
     pub successor: Option<String>,
 }
 
+/// The verdict, which also counts it.
 pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
+    let verdict = judge(input, calibration);
+    let (outcome, reason) = match &verdict {
+        Verdict::Know(know) => {
+            metrics::measure("cymatix_know_confidence", know.confidence, &[]);
+            ("know", "none")
+        }
+        Verdict::Miss(miss) if miss.reason == "abstain" => ("abstain", miss.reason),
+        Verdict::Miss(miss) => ("miss", miss.reason),
+    };
+    let labels = [("outcome", outcome), ("reason", reason)];
+    metrics::count("cymatix_know_decision_total", 1, &labels);
+    verdict
+}
+
+fn judge(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
     let rated = !calibration.is_shipped();
     let miss = |reason, escalate_to, refresh_targets| {
         // Nothing was found wrong with the documents: their source is gone,
@@ -296,6 +313,22 @@ pub fn decide_for_window(
     let documents: Vec<&Document> = window.documents.iter().collect();
     let first = documents.first();
     let freshness = first.map_or(Freshness::Unknown, |d| revalidate(d, now, cache));
+    let demoted = match freshness {
+        Freshness::Fresh => None,
+        Freshness::Stale => Some("stale"),
+        Freshness::Missing => Some("missing"),
+        Freshness::Unknown => Some("unknown"),
+    };
+    let successor = first.and_then(|d| successor(reader, &d.gene_id, party));
+    let replaced = successor.is_some().then_some("superseded");
+    for status in demoted
+        .filter(|_| first.is_some())
+        .into_iter()
+        .chain(replaced)
+    {
+        let labels = [("status", status)];
+        metrics::count("cymatix_freshness_demotion_total", 1, &labels);
+    }
     let elsewhere = config.context.freshness_basis == "source";
     let input = KnowInput {
         query,
@@ -312,7 +345,7 @@ pub fn decide_for_window(
             Freshness::Missing if elsewhere => Freshness::Unknown,
             freshness => freshness,
         },
-        successor: first.and_then(|d| successor(reader, &d.gene_id, party)),
+        successor,
     };
     decide(&input, &config.know)
 }

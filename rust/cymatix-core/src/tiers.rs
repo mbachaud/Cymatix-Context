@@ -18,6 +18,7 @@ use crate::dump::StageDump;
 use crate::kernels::tagidx::TagIdx;
 use crate::kernels::tags;
 use crate::kernels::tier::{union_len_tiers, LazyRrf, Tier};
+use crate::metrics::{self, timed};
 use crate::pytext;
 use crate::sidecars::{self, TagIndex, TextIndex};
 use crate::signals;
@@ -317,6 +318,8 @@ fn worth_copying(
     // Following links starts from the whole pool.
     if terms.links == Links::Far
         || party.party.is_some()
+        // Those who watch want to see what each search gave.
+        || metrics::is_on()
         || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage)))
     {
         return None;
@@ -357,11 +360,14 @@ pub fn run_tiers(
     }
 
     let corpus = reader.corpus_size()?.max(100) as usize;
-    let tags = tag_tiers(reader, terms, config, party, corpus)?;
+    // Exact, prefix and rare tags are looked up together.
+    let tags = timed("tag_exact", || {
+        tag_tiers(reader, terms, config, party, corpus)
+    })?;
     let mut text = None;
     if reader.features().has_table("genes_fts") && !terms.text.is_empty() {
         // Text that is not a valid full-text query leaves this tier out.
-        match full_text(reader, terms, config, party) {
+        match timed("fts5", || full_text(reader, terms, config, party)) {
             Ok(found) => {
                 pool.shortlist = found.shortlist.clone();
                 text = Some(found);

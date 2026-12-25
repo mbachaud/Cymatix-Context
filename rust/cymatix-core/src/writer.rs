@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::config::Config;
+use crate::metrics;
 use crate::schema::{self, Prepared};
 use crate::store::StoreError;
 
@@ -282,6 +283,8 @@ fn run_checkpoint(conn: &Connection, mode: &str) -> Result<i64, StoreError> {
         conn.query_row(&sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
     if is_blocked {
         log::warn!("a checkpoint ({mode}) was cut short by someone reading the store");
+        let labels = [("mode", mode)];
+        metrics::count("cymatix_genome_checkpoint_blocked_total", 1, &labels);
     }
     Ok(pages)
 }

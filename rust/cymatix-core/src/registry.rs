@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::document::Tags;
+use crate::metrics;
 use crate::pytext::{char_prefix, round_to, split_ws};
 use crate::signals::{is_true, py_str};
 use crate::store::StoreError;
@@ -583,6 +584,8 @@ pub fn emit(
     if let Some(participant) = &participant {
         heartbeat(tx, participant, now)?;
     }
+    let labels = [("pause_type", known.unwrap_or("other")), ("party", &*party)];
+    metrics::count("cymatix_hitl_events_total", 1, &labels);
     Ok(Some(id))
 }
 

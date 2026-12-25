@@ -32,6 +32,10 @@
   `/admin/genome`, `/debug/pipeline/recent`, `/admin/reload` and
   `/admin/shutdown`. A reload applies every setting except those it names in
   `restart_required`.
+- The Rust server sends metrics to an OpenTelemetry collector (`[telemetry]`,
+  `CYMATIX_OTEL_*`; off by default): those of the Grafana dashboards, under the
+  same names and labels. A collector that is slow or gone holds nothing up.
+  Traces and the log are not sent.
 - `/admin/genome` shows the store that is open, also after `/admin/swap-db`, and
   `/admin/shutdown` answers and cleans up on Windows, where it ended the
   Python server on the spot.

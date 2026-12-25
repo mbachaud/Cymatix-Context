@@ -5,6 +5,7 @@
 //! the result in the caller's transaction.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Transaction};
 use serde_json::{Map, Value};
@@ -12,6 +13,7 @@ use serde_json::{Map, Value};
 use crate::chunk::{split, Kind};
 use crate::clock::Clock;
 use crate::config::Config;
+use crate::metrics;
 use crate::ownership::{self, Identity, Owner, Placed, CHUNK_OF, PARENT_CHARS};
 use crate::provenance::apply_provenance;
 use crate::pytext::{char_len, char_prefix};
@@ -79,10 +81,23 @@ impl Ingestor {
     }
 }
 
+/// How long one part of an ingest took.
+pub(crate) fn report(stage: &'static str, took: Duration) {
+    let labels = [("stage", stage)];
+    metrics::measure(
+        "cymatix_pipeline_stage_seconds",
+        took.as_secs_f64(),
+        &labels,
+    );
+}
+
 /// Cuts and tags. Refuses metadata Python cannot use either.
 pub fn prepare(item: &Item<'_>, tagger: &Tagger, now: f64) -> Result<Tagged, String> {
     let source = source(item.metadata)?;
+    let started = Instant::now();
     let blocks = split(item.text, Kind::of_request(item.content_type), source);
+    report("ingest_chunk", started.elapsed());
+    let started = Instant::now();
     let origin = Origin {
         content_type: item.content_type,
         source,
@@ -93,6 +108,7 @@ pub fn prepare(item: &Item<'_>, tagger: &Tagger, now: f64) -> Result<Tagged, Str
         .iter()
         .map(|block| tagger.document(block, &origin, now))
         .collect::<Result<Vec<_>, _>>()?;
+    report("ingest_tag", started.elapsed());
     let source = source.filter(|s| !s.is_empty() && documents.len() >= 2);
     let parent = source.map(|source| parent(item.text, source, documents.len(), now));
     Ok(Tagged { documents, parent })

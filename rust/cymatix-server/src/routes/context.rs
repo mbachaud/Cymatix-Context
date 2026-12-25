@@ -47,10 +47,11 @@ pub async fn packet(
 }
 
 fn caller<'a>(address: &'a str, headers: &'a HeaderMap) -> Caller<'a> {
-    let traceparent = headers.get("traceparent");
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     Caller {
         address,
-        traceparent: traceparent.and_then(|value| value.to_str().ok()),
+        traceparent: header("traceparent"),
+        agent: header("x-cymatix-agent"),
     }
 }
 
