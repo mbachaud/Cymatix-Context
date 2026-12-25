@@ -61,11 +61,23 @@ static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| {
 static KEY_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("-----END [A-Z ]*PRIVATE KEY-----").expect("the pattern is fixed"));
 
-/// The rest of a private key that began in another document: its lines, with
-/// the gaps an answer leaves, up to its end.
+/// What can stand between two lines of a key: spaces, a line break that is
+/// written out, the marks of a quote, a comment or a source, and a gap.
+const BETWEEN: &str = r#"(?:\s|\\[nr]|["'`>#|,;+*]|//|\[?\.\.\.\]?)+"#;
+
+/// The rest of a private key that began in another document, up to its end.
 static KEY_REST: LazyLock<Regex> = LazyLock::new(|| {
-    let line = r"[A-Za-z0-9+/=]{40,}\s+|\[?\.\.\.\]?\s+|^[ \t]*[A-Za-z0-9+/=]+[ \t]*\r?\n\s*";
-    let look = format!("(?m)(?:{line})*{}", KEY_END.as_str());
+    let long = format!("(?:[A-Za-z0-9+/=]{{40,}}{BETWEEN})");
+    let short = r"(?:^[ \t]*[A-Za-z0-9+/=]+[ \t]*\r?\n\s*)";
+    let last = format!("(?:{long}[A-Za-z0-9+/=]+{BETWEEN})?");
+    let look = format!("(?m)(?:{long}|{short})*{last}{}", KEY_END.as_str());
+    Regex::new(&look).expect("the pattern is fixed")
+});
+
+/// Lines of a key without its beginning and its end.
+static KEY_LINES: LazyLock<Regex> = LazyLock::new(|| {
+    let long = "[A-Za-z0-9+/]{60,}={0,2}";
+    let look = format!("{long}(?:{BETWEEN}{long})+(?:{BETWEEN}[A-Za-z0-9+/]{{16,}}={{0,2}})?");
     Regex::new(&look).expect("the pattern is fixed")
 });
 
@@ -246,7 +258,16 @@ fn cleaned(value: &Value, known: Option<&Regex>) -> Value {
 
 fn clean_text(text: &str, known: Option<&Regex>) -> String {
     let text = KEYS.replace_all(text, NoExpand(REMOVED));
-    let mut text = KEY_REST.replace_all(&text, NoExpand(REMOVED)).into_owned();
+    let text = KEY_REST.replace_all(&text, NoExpand(REMOVED));
+    let lines = KEY_LINES.replace_all(&text, |found: &regex::Captures<'_>| {
+        // A list of checksums is no key.
+        let is_other = |c: char| c.is_ascii_alphanumeric() && !c.is_ascii_hexdigit();
+        match found[0].contains(is_other) {
+            true => REMOVED.to_string(),
+            false => found[0].to_string(),
+        }
+    });
+    let mut text = lines.into_owned();
     if let Some(known) = known {
         text = known.replace_all(&text, NoExpand(REMOVED)).into_owned();
     }
@@ -451,6 +472,35 @@ mod tests {
             clean(json!(whole)),
             json!("one\n[removed]\ntwo").to_string()
         );
+    }
+
+    #[test]
+    fn lines_of_a_key_are_known_without_its_beginning_and_end() {
+        let line = "bWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXkabcd";
+        let end = "-----END PRIVATE KEY-----";
+        for text in [
+            // The middle of a long key, and one that was cut.
+            format!("Before.\n{line}\n{line}\n{line}\nAfter."),
+            format!("Before.\n{line}\n{line}\n{}", &line[..30]),
+            // As they stand in sources, settings, mails and one line.
+            format!("Before. \"{line}\\n\" +\n \"{line}\\n\" After."),
+            format!("Before.\n> {line}\n> {line}\n> bGFzdA==\n> {end}\nAfter."),
+            format!("Before. {line} {line} bGFzdA== {end} After."),
+            format!("Before. {line}\\n{line}\\nbGFzdA==\\n{end}\\nAfter."),
+            format!("Before.\n# {line}\n# bGFzdA==\n# {end}\nAfter."),
+        ] {
+            let shown = clean(json!([text]));
+            for secret in ["bWlk", "bGFzdA"] {
+                assert!(!shown.contains(secret), "{text}\n{shown}");
+            }
+            assert!(shown.contains("Before."), "{shown}");
+            assert_eq!(shown.contains("After."), text.contains("After."), "{shown}");
+        }
+        // Checksums and one long word are no key.
+        let sum = "0123456789abcdef".repeat(4);
+        for text in [format!("{sum}\n{sum}\n{sum}"), format!("see {line} there")] {
+            assert_eq!(clean(json!(text)), json!(text).to_string());
+        }
     }
 
     #[test]
