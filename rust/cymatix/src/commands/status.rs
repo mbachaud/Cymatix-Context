@@ -187,6 +187,26 @@ pub(super) fn server_url(env: Env<'_>) -> String {
     configured.unwrap_or_else(|| address(env, "CYMATIX_STATUS_URL", "http://127.0.0.1:11437"))
 }
 
+pub enum ServerToAsk {
+    At(String),
+    /// The settings name one on another computer, which is not asked for that.
+    Elsewhere,
+}
+
+/// The server that was named here, else the one of the settings if it is on
+/// this computer.
+pub(super) fn server_to_ask(named: Option<&str>, env: Env<'_>) -> ServerToAsk {
+    if let Some(url) = named {
+        return ServerToAsk::At(url.into());
+    }
+    let url = server_url(env);
+    let target = Target::read(&url);
+    match target.request.is_some() && !target.is_local {
+        true => ServerToAsk::Elsewhere,
+        false => ServerToAsk::At(url),
+    }
+}
+
 /// The Cymatix server and the launcher (`collect_status` in
 /// `cli/cymatix_status.py`).
 fn look_at_servers(env: Env<'_>) -> (Value, Value) {

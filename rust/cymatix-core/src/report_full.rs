@@ -51,6 +51,46 @@ static NAMED: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     looks.into()
 });
 
+/// Fields that hold a secret, by the end of their name: `apiKey`, `MY_TOKEN`.
+static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    let look = r"(?i)(?:(?:api|access|private|secret|signing|encryption)[ _.-]?key|token|secret|passwd|password|passphrase|pwd|authorization|credentials?|cookie)$";
+    Regex::new(look).expect("the pattern is fixed")
+});
+
+/// The end of a private key.
+static KEY_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("-----END [A-Z ]*PRIVATE KEY-----").expect("the pattern is fixed"));
+
+/// What can stand between two lines of a key: spaces, a line break that is
+/// written out, the marks of a quote, a comment or a source, and a gap.
+const BETWEEN: &str = r#"(?:\s|\\[nr]|["'`>#|,;+*]|//|\[?\.\.\.\]?)+"#;
+
+/// The rest of a private key that began in another document, up to its end.
+static KEY_REST: LazyLock<Regex> = LazyLock::new(|| {
+    let long = format!("(?:[A-Za-z0-9+/=]{{40,}}{BETWEEN})");
+    let short = r"(?:^[ \t]*[A-Za-z0-9+/=]+[ \t]*\r?\n\s*)";
+    let last = format!("(?:{long}[A-Za-z0-9+/=]+{BETWEEN})?");
+    let look = format!("(?m)(?:{long}|{short})*{last}{}", KEY_END.as_str());
+    Regex::new(&look).expect("the pattern is fixed")
+});
+
+/// Lines of a key without its beginning and its end.
+static KEY_LINES: LazyLock<Regex> = LazyLock::new(|| {
+    let long = "[A-Za-z0-9+/]{60,}={0,2}";
+    let look = format!("{long}(?:{BETWEEN}{long})+(?:{BETWEEN}[A-Za-z0-9+/]{{16,}}={{0,2}})?");
+    Regex::new(&look).expect("the pattern is fixed")
+});
+
+/// The end of a log without the rest of a private key that began before it.
+pub fn without_cut_key(text: &str) -> String {
+    match KEY_END.find(text) {
+        Some(end) if !text[..end.start()].contains("-----BEGIN ") => {
+            format!("{REMOVED}{}", &text[end.end()..])
+        }
+        _ => text.into(),
+    }
+}
+
 /// Variables of this and other programs that hold a secret.
 const VARIABLES: [&str; 14] = [
     "CYMATIX_ADMIN_TOKEN",
@@ -123,17 +163,35 @@ impl Scrubber {
             Value::String(text) => {
                 for found in NAMED.iter().flat_map(|look| look.captures_iter(text)) {
                     let secret = found[1].trim_end_matches(['.', ')', ']', '}', '>', '!', '?']);
-                    // `password: required` is no reason to take out "required".
-                    let is_word = secret.chars().all(char::is_alphabetic);
-                    let is_hidden = secret.contains("<redacted");
-                    if !is_word && !is_hidden && secret.chars().count() >= 6 {
-                        self.known.insert(secret.into());
-                    }
+                    self.learn_named(secret);
                 }
             }
             Value::Array(items) => items.iter().for_each(|item| self.look_for_named(item)),
-            Value::Object(fields) => fields.values().for_each(|item| self.look_for_named(item)),
+            Value::Object(fields) => fields.iter().for_each(|(name, item)| {
+                if SECRET_FIELD.is_match(name) {
+                    self.learn_all(item);
+                }
+                self.look_for_named(item);
+            }),
             _ => {}
+        }
+    }
+
+    /// Everything in a field that holds a secret.
+    fn learn_all(&mut self, value: &Value) {
+        match value {
+            Value::String(text) => self.learn_named(strip(text)),
+            Value::Array(items) => items.iter().for_each(|item| self.learn_all(item)),
+            Value::Object(fields) => fields.values().for_each(|item| self.learn_all(item)),
+            _ => {}
+        }
+    }
+
+    fn learn_named(&mut self, secret: &str) {
+        // `password: required` is no reason to take out "required".
+        let is_word = secret.chars().all(char::is_alphabetic);
+        if !is_word && !is_hidden(secret) && secret.chars().count() >= 6 {
+            self.known.insert(secret.into());
         }
     }
 }
@@ -160,14 +218,38 @@ fn access_in_addresses(value: &Value) -> Vec<String> {
     }
 }
 
+/// Whether the settings have hidden it before.
+fn is_hidden(secret: &str) -> bool {
+    secret.contains("<redacted")
+}
+
+/// What is in a field that holds a secret. That there is nothing in it stays.
+fn removed(value: &Value) -> Value {
+    match value {
+        Value::String(text) if !text.is_empty() && !is_hidden(text) => REMOVED.into(),
+        Value::Number(_) => REMOVED.into(),
+        Value::Array(items) => items.iter().map(removed).collect(),
+        Value::Object(fields) => {
+            let fields = fields.iter();
+            let fields = fields.map(|(name, value)| (name.clone(), removed(value)));
+            fields.collect::<Map<_, _>>().into()
+        }
+        other => other.clone(),
+    }
+}
+
 fn cleaned(value: &Value, known: Option<&Regex>) -> Value {
     match value {
         Value::String(text) => clean_text(text, known).into(),
         Value::Array(items) => items.iter().map(|item| cleaned(item, known)).collect(),
         Value::Object(fields) => {
-            let fields = fields
-                .iter()
-                .map(|(name, value)| (clean_text(name, known), cleaned(value, known)));
+            let fields = fields.iter().map(|(name, value)| {
+                let value = match SECRET_FIELD.is_match(name) {
+                    true => cleaned(&removed(value), known),
+                    false => cleaned(value, known),
+                };
+                (clean_text(name, known), value)
+            });
             fields.collect::<Map<_, _>>().into()
         }
         other => other.clone(),
@@ -175,7 +257,17 @@ fn cleaned(value: &Value, known: Option<&Regex>) -> Value {
 }
 
 fn clean_text(text: &str, known: Option<&Regex>) -> String {
-    let mut text = KEYS.replace_all(text, NoExpand(REMOVED)).into_owned();
+    let text = KEYS.replace_all(text, NoExpand(REMOVED));
+    let text = KEY_REST.replace_all(&text, NoExpand(REMOVED));
+    let lines = KEY_LINES.replace_all(&text, |found: &regex::Captures<'_>| {
+        // A list of checksums is no key.
+        let is_other = |c: char| c.is_ascii_alphanumeric() && !c.is_ascii_hexdigit();
+        match found[0].contains(is_other) {
+            true => REMOVED.to_string(),
+            false => found[0].to_string(),
+        }
+    });
+    let mut text = lines.into_owned();
     if let Some(known) = known {
         text = known.replace_all(&text, NoExpand(REMOVED)).into_owned();
     }
@@ -355,6 +447,98 @@ mod tests {
         let hidden = json!({"a": "http://<redacted>@host/", "b": "<redacted>"});
         let shown = Scrubber::new(None, &|_| None).clean(&hidden);
         assert_eq!(shown["b"], "<redacted>");
+    }
+
+    #[test]
+    fn the_rest_of_a_key_that_began_in_another_document_is_taken_out() {
+        let line = "bWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXkabcd";
+        let end = "-----END RSA PRIVATE KEY-----";
+        for text in [
+            format!("ZXk=\n{line}\n{line}\nbGFzdA==\n{end}\nThe end stays."),
+            format!("A line before stays.\r\n  {line}\r\n\r\n  ...\r\n  {line}\r\n  {end}\r\nThe end stays."),
+            format!("A line before stays.\n{line} {line} {end} The end stays."),
+        ] {
+            let shown = clean(json!([text]));
+            for secret in ["bWlk", "bGFzdA", "ZXk="] {
+                assert!(!shown.contains(secret), "{shown}");
+            }
+            assert!(shown.contains("The end stays."), "{shown}");
+            assert_eq!(shown.contains("A line before stays."), text.contains("before"), "{shown}");
+        }
+        // Whole keys take nothing else with them.
+        let whole =
+            format!("one\n-----BEGIN PRIVATE KEY-----\n{line}\n-----END PRIVATE KEY-----\ntwo");
+        assert_eq!(
+            clean(json!(whole)),
+            json!("one\n[removed]\ntwo").to_string()
+        );
+    }
+
+    #[test]
+    fn lines_of_a_key_are_known_without_its_beginning_and_end() {
+        let line = "bWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXliWlkZGxlb2ZrZXkabcd";
+        let end = "-----END PRIVATE KEY-----";
+        for text in [
+            // The middle of a long key, and one that was cut.
+            format!("Before.\n{line}\n{line}\n{line}\nAfter."),
+            format!("Before.\n{line}\n{line}\n{}", &line[..30]),
+            // As they stand in sources, settings, mails and one line.
+            format!("Before. \"{line}\\n\" +\n \"{line}\\n\" After."),
+            format!("Before.\n> {line}\n> {line}\n> bGFzdA==\n> {end}\nAfter."),
+            format!("Before. {line} {line} bGFzdA== {end} After."),
+            format!("Before. {line}\\n{line}\\nbGFzdA==\\n{end}\\nAfter."),
+            format!("Before.\n# {line}\n# bGFzdA==\n# {end}\nAfter."),
+        ] {
+            let shown = clean(json!([text]));
+            for secret in ["bWlk", "bGFzdA"] {
+                assert!(!shown.contains(secret), "{text}\n{shown}");
+            }
+            assert!(shown.contains("Before."), "{shown}");
+            assert_eq!(shown.contains("After."), text.contains("After."), "{shown}");
+        }
+        // Checksums and one long word are no key.
+        let sum = "0123456789abcdef".repeat(4);
+        for text in [format!("{sum}\n{sum}\n{sum}"), format!("see {line} there")] {
+            assert_eq!(clean(json!(text)), json!(text).to_string());
+        }
+    }
+
+    #[test]
+    fn the_name_of_a_field_tells_that_it_holds_a_secret() {
+        for name in [
+            "password",
+            "Passwd",
+            "api_key",
+            "apiKey",
+            "x-api-key",
+            "client_secret",
+            "accessToken",
+            "GITHUB_TOKEN",
+            "secretKey",
+            "passphrase",
+            "Authorization",
+            "private_key",
+            "cookie",
+        ] {
+            let shown = clean(json!({"args": {name: "Quokka-77"}, "b": "and quokka-77 too"}));
+            assert!(!shown.to_lowercase().contains("quokka"), "{name}: {shown}");
+            assert!(shown.contains(name), "{shown}");
+        }
+        let shown = clean(json!({"password": ["quokka", {"now": "wombat"}, 12345678]}));
+        for secret in ["quokka", "wombat", "12345678"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+        // A plain word is taken out there only.
+        let shown = clean(json!({"token": "wombat", "b": "a wombat"}));
+        assert_eq!(shown, r#"{"token":"[removed]","b":"a wombat"}"#);
+        // These name no secret, or hold none.
+        for value in [
+            json!({"tokens": 7000, "expression_tokens": 9, "api_key_env": "MY_NAME"}),
+            json!({"admin_token": "<redacted>", "token": "", "password": null, "secret": true}),
+            json!({"tokenizer": "porter", "key": "a", "keywords": ["b"]}),
+        ] {
+            assert_eq!(clean(value.clone()), value.to_string());
+        }
     }
 
     #[test]
