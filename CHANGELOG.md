@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `cymatix-rs serve` creates the store when there is none, as the Python server
+  does, and brings a store last opened by 0.14.0 or later up to date. An older
+  one it still refuses: open that once with Python.
 - The `[ast]` extra installs fixed releases of the tree-sitter grammars. They
   decide where code is cut, and the Rust program uses the same ones.
 

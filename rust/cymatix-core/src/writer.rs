@@ -3,7 +3,6 @@
 //! It owns the only writable connection. Everyone else hands it a job, which
 //! runs in a transaction of its own: all of it is stored, or nothing.
 
-use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -13,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
+use crate::clock::{Clock, SystemClock};
 use crate::config::Config;
+use crate::schema::{self, Prepared};
 use crate::store::StoreError;
 
 /// `helpers._CHECKPOINT_INTERVAL`
@@ -28,89 +29,6 @@ const LOG_WAIT: Duration = Duration::from_secs(2);
 /// wait that long: it kills after three, on Windows at once. What was
 /// committed survives that.
 const CLOSE_WITHIN: Duration = Duration::from_secs(5);
-
-/// What a store must have before anything is written to it. Python adds all of
-/// it to an older store when it opens one.
-const TABLES: [(&str, &str); 18] = [
-    (
-        "genes",
-        "gene_id content complement codons promoter epigenetics chromatin is_fragment embedding \
-         source_id repo_root source_kind observed_at mtime content_hash volatility_class \
-         authority_class support_span last_verified_at version supersedes key_values \
-         embedding_dense embedding_dense_v2 compression_tier last_seen live_truth_score",
-    ),
-    ("genes_fts", "gene_id content complement"),
-    ("promoter_index", "gene_id tag_type tag_value"),
-    ("entity_graph", "entity gene_id"),
-    ("filename_index", "filename_stem gene_id"),
-    (
-        "gene_relations",
-        "gene_id_a gene_id_b relation confidence updated_at",
-    ),
-    (
-        "harmonic_links",
-        "gene_id_a gene_id_b weight updated_at source co_count miss_count created_at",
-    ),
-    (
-        "health_log",
-        "timestamp query ellipticity coverage density freshness genes_expressed genes_available \
-         status",
-    ),
-    (
-        "cwola_log",
-        "retrieval_id ts session_id party_id query tier_features top_gene_id bucket \
-         bucket_assigned_at requery_delta_s query_sema top_candidate_sema",
-    ),
-    (
-        "session_delivery_log",
-        "delivery_id session_id gene_id retrieval_id delivered_at content_hash mode",
-    ),
-    (
-        "orgs",
-        "org_id display_name trust_domain created_at metadata",
-    ),
-    (
-        "parties",
-        "party_id display_name trust_domain created_at metadata org_id timezone",
-    ),
-    (
-        "participants",
-        "participant_id party_id handle workspace pid started_at last_heartbeat status \
-         capabilities metadata agent_kind mcp_host ide_detected ide_detection_via model_id",
-    ),
-    (
-        "gene_attribution",
-        "gene_id party_id participant_id authored_at org_id agent_id authored_tz",
-    ),
-    (
-        "hitl_events",
-        "event_id party_id participant_id ts pause_type task_context resolved_without_operator \
-         operator_tone_uncertainty operator_risk_keywords time_since_last_risk_event \
-         recoverability_signal genome_total_genes genome_hetero_count cold_cache_size metadata",
-    ),
-    ("tagidx_state", "id gen dirty"),
-    ("tag_clean_gen", "id n"),
-    ("sidecar_delta", "seq gen gene_id"),
-];
-
-/// Without these a write would leave the search indexes wrong and unnoticed.
-const TRIGGERS: [&str; 15] = [
-    "trg_sidecar_delta_del",
-    "trg_sidecar_delta_ins",
-    "trg_sidecar_delta_upd",
-    "trg_tag_gen_genes_del",
-    "trg_tag_gen_genes_ins",
-    "trg_tag_gen_genes_upd",
-    "trg_tag_gen_promoter_del",
-    "trg_tag_gen_promoter_ins",
-    "trg_tag_gen_promoter_upd",
-    "trg_tagidx_genes_del",
-    "trg_tagidx_genes_ins",
-    "trg_tagidx_genes_upd",
-    "trg_tagidx_promoter_del",
-    "trg_tagidx_promoter_ins",
-    "trg_tagidx_promoter_upd",
-];
 
 #[derive(Clone, Copy, Debug)]
 pub enum Checkpoint {
@@ -135,23 +53,43 @@ type Upkeep = Box<dyn Fn(&Transaction<'_>) -> Result<(), StoreError> + Send>;
 
 impl Writer {
     pub fn open(path: &Path, config: &Config) -> Result<Self, StoreError> {
-        Self::with_upkeep(path, config, Box::new(|_| Ok(())))
+        Self::with_upkeep(path, config, SystemClock.now(), Box::new(|_| Ok(())))
     }
 
-    pub fn with_upkeep(path: &Path, config: &Config, upkeep: Upkeep) -> Result<Self, StoreError> {
+    /// Creates the store when there is none, and adds what one of an older
+    /// version lacks.
+    pub fn with_upkeep(
+        path: &Path,
+        config: &Config,
+        now: f64,
+        upkeep: Upkeep,
+    ) -> Result<Self, StoreError> {
         let failed = |reason: String| StoreError::Open {
             path: path.to_path_buf(),
             reason,
         };
-        let conn = connect(path, config).map_err(|e| failed(e.to_string()))?;
-        let missing = missing(&conn).map_err(|e| failed(e.to_string()))?;
-        if let Some(missing) = missing {
-            return Err(failed(format!(
-                "it was made by an older version and has no {missing}. Open it once with Python \
-                 (cymatix-server) to bring it up to date, or serve it with --read-only"
-            )));
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| failed(e.to_string()))?;
         }
-        settings(&conn, config).map_err(|e| failed(e.to_string()))?;
+        let mut conn = connect(path, config).map_err(|e| failed(e.to_string()))?;
+        let prepared = schema::when_unlocked(config.schema.wait, || {
+            // Before anything in the file changes.
+            schema::check(&conn)?;
+            settings(&conn, config)?;
+            schema::prepare(&mut conn, config.schema, now)
+        });
+        match prepared {
+            Ok(Prepared::Created) => log::info!("created the store {}", path.display()),
+            Ok(Prepared::Upgraded(added)) => log::info!(
+                "brought the store {} up to date: added {}",
+                path.display(),
+                added.join(", ")
+            ),
+            Ok(Prepared::Current) => {}
+            Err(StoreError::Write(reason)) => return Err(failed(reason)),
+            Err(StoreError::Sqlite(e)) => return Err(failed(e.to_string())),
+            Err(e) => return Err(e),
+        }
         let (jobs, waiting) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("cymatix-writer".into())
@@ -327,8 +265,9 @@ fn run_checkpoint(conn: &Connection, mode: &str) -> Result<i64, StoreError> {
 }
 
 fn connect(path: &Path, config: &Config) -> rusqlite::Result<Connection> {
-    // Without the flag that creates a missing file.
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_CREATE
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)?;
     conn.busy_timeout(config.sqlite_memory.writer_wait)?;
     Ok(conn)
@@ -358,25 +297,4 @@ fn settings(conn: &Connection, config: &Config) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", "OFF")?;
     conn.set_prepared_statement_cache_capacity(64);
     Ok(())
-}
-
-/// The first table, column or trigger this store lacks.
-fn missing(conn: &Connection) -> rusqlite::Result<Option<String>> {
-    let names = |sql: &str, of: &[&str]| -> rusqlite::Result<HashSet<String>> {
-        conn.prepare(sql)?
-            .query_map(rusqlite::params_from_iter(of), |row| row.get(0))?
-            .collect()
-    };
-    for (table, wanted) in TABLES {
-        let columns = names("SELECT name FROM pragma_table_info(?)", &[table])?;
-        if columns.is_empty() {
-            return Ok(Some(format!("table {table}")));
-        }
-        if let Some(column) = wanted.split_whitespace().find(|c| !columns.contains(*c)) {
-            return Ok(Some(format!("column {table}.{column}")));
-        }
-    }
-    let triggers = names("SELECT name FROM sqlite_master WHERE type = 'trigger'", &[])?;
-    let trigger = TRIGGERS.iter().find(|t| !triggers.contains(**t));
-    Ok(trigger.map(|t| format!("trigger {t}")))
 }

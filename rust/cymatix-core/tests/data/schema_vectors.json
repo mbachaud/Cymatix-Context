@@ -1,0 +1,536 @@
+{
+ "master": [
+  [
+   "agents",
+   "CREATE TABLE agents (\n        agent_id        TEXT PRIMARY KEY,\n        participant_id  TEXT NOT NULL\n                        REFERENCES participants(participant_id) ON DELETE CASCADE,\n        handle          TEXT NOT NULL,\n        kind            TEXT,\n        created_at      REAL NOT NULL,\n        last_seen_at    REAL,\n        metadata        TEXT,\n        UNIQUE (participant_id, handle)\n    )"
+  ],
+  [
+   "bed_provenance",
+   "CREATE TABLE bed_provenance (\n            id                 INTEGER PRIMARY KEY AUTOINCREMENT,\n            at_utc             TEXT    NOT NULL,\n            event              TEXT    NOT NULL,\n            provenance_version INTEGER NOT NULL,\n            cymatix_version    TEXT    NOT NULL,\n            git_sha            TEXT,\n            git_dirty          INTEGER,\n            ingest_c           INTEGER,\n            config_json        TEXT,\n            gene_count         INTEGER,\n            fts_count          INTEGER,\n            identity_sha256    TEXT,\n            corpus_id          TEXT,\n            notes              TEXT\n        )"
+  ],
+  [
+   "cwola_log",
+   "CREATE TABLE cwola_log (\n        retrieval_id       INTEGER PRIMARY KEY AUTOINCREMENT,\n        ts                 REAL    NOT NULL,\n        session_id         TEXT,\n        party_id           TEXT,\n        query              TEXT,\n        tier_features      TEXT,\n        top_gene_id        TEXT,\n        bucket             TEXT,\n        bucket_assigned_at REAL,\n        requery_delta_s    REAL,\n        query_sema         TEXT,\n        top_candidate_sema TEXT\n    )"
+  ],
+  [
+   "entity_graph",
+   "CREATE TABLE entity_graph (\n        entity   TEXT NOT NULL,\n        gene_id  TEXT NOT NULL,\n        PRIMARY KEY (entity, gene_id)\n    )"
+  ],
+  [
+   "filename_index",
+   "CREATE TABLE filename_index (\n            filename_stem TEXT NOT NULL,\n            gene_id       TEXT NOT NULL,\n            PRIMARY KEY (filename_stem, gene_id)\n        )"
+  ],
+  [
+   "gene_attribution",
+   "CREATE TABLE gene_attribution (\n        gene_id         TEXT PRIMARY KEY\n                        REFERENCES genes(gene_id) ON DELETE CASCADE,\n        party_id        TEXT NOT NULL\n                        REFERENCES parties(party_id),\n        participant_id  TEXT\n                        REFERENCES participants(participant_id) ON DELETE SET NULL,\n        authored_at     REAL NOT NULL\n    , org_id TEXT REFERENCES orgs(org_id), agent_id TEXT REFERENCES agents(agent_id) ON DELETE SET NULL, authored_tz TEXT)"
+  ],
+  [
+   "gene_relations",
+   "CREATE TABLE gene_relations (\n        gene_id_a  TEXT,\n        gene_id_b  TEXT,\n        relation   INTEGER,\n        confidence REAL,\n        updated_at REAL,\n        PRIMARY KEY (gene_id_a, gene_id_b)\n    )"
+  ],
+  [
+   "genes",
+   "CREATE TABLE genes (\n        gene_id      TEXT PRIMARY KEY,\n        content      TEXT,\n        complement   TEXT,\n        codons       TEXT,     -- JSON list[str]\n        promoter     TEXT,     -- JSON PromoterTags\n        epigenetics  TEXT,     -- JSON EpigeneticMarkers\n        chromatin    INTEGER,\n        is_fragment  INTEGER,\n        embedding    TEXT,     -- JSON list[float] | NULL\n        source_id    TEXT,\n        repo_root    TEXT,\n        source_kind  TEXT,\n        observed_at  REAL,\n        mtime        REAL,\n        content_hash TEXT,\n        volatility_class TEXT,\n        authority_class  TEXT,\n        support_span     TEXT,\n        last_verified_at REAL,\n        version      INTEGER,\n        supersedes   TEXT,\n        key_values   TEXT,    -- JSON list[str] | NULL\n        embedding_dense TEXT  -- JSON list[float] | NULL (BGE-M3, Step 4)\n    , embedding_dense_v2 BLOB, compression_tier INTEGER DEFAULT 0, last_seen REAL, live_truth_score REAL DEFAULT 1.0)"
+  ],
+  [
+   "genes_fts",
+   "CREATE VIRTUAL TABLE genes_fts USING fts5(\n    gene_id,\n    content,\n    complement,\n    content='genes_fts_source',\n    content_rowid='rowid'\n)"
+  ],
+  [
+   "genes_fts_config",
+   "CREATE TABLE 'genes_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+  ],
+  [
+   "genes_fts_data",
+   "CREATE TABLE 'genes_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+  ],
+  [
+   "genes_fts_docsize",
+   "CREATE TABLE 'genes_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+  ],
+  [
+   "genes_fts_idx",
+   "CREATE TABLE 'genes_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+  ],
+  [
+   "genes_fts_source",
+   "CREATE VIEW genes_fts_source AS\nSELECT\n    g.rowid AS rowid,\n    g.gene_id AS gene_id,\n    COALESCE(g.source_id,'') || ' ' ||\n    COALESCE((SELECT GROUP_CONCAT(t.tag_value, ' ') FROM (\n        SELECT pi.tag_value FROM promoter_index pi\n        WHERE pi.gene_id = g.gene_id ORDER BY pi.rowid) t), '')\n    || ' ' || g.content AS content,\n    COALESCE(g.complement, '') AS complement\nFROM genes g"
+  ],
+  [
+   "genes_fts_vocab",
+   "CREATE VIRTUAL TABLE genes_fts_vocab USING fts5vocab(genes_fts, instance)"
+  ],
+  [
+   "genome_calibration",
+   "CREATE TABLE genome_calibration (\n        key          TEXT PRIMARY KEY,\n        value_json   TEXT NOT NULL,\n        computed_at  REAL NOT NULL\n    )"
+  ],
+  [
+   "harmonic_links",
+   "CREATE TABLE harmonic_links (\n        gene_id_a  TEXT NOT NULL,\n        gene_id_b  TEXT NOT NULL,\n        weight     REAL NOT NULL,\n        updated_at REAL NOT NULL,\n        source     TEXT NOT NULL DEFAULT 'co_retrieved',\n        co_count   INTEGER NOT NULL DEFAULT 0,\n        miss_count REAL NOT NULL DEFAULT 0.0,\n        created_at REAL,\n        PRIMARY KEY (gene_id_a, gene_id_b)\n    )"
+  ],
+  [
+   "health_log",
+   "CREATE TABLE health_log (\n        id         INTEGER PRIMARY KEY AUTOINCREMENT,\n        timestamp  REAL,\n        query      TEXT,\n        ellipticity REAL,\n        coverage   REAL,\n        density    REAL,\n        freshness  REAL,\n        genes_expressed INTEGER,\n        genes_available INTEGER,\n        status     TEXT\n    )"
+  ],
+  [
+   "hitl_events",
+   "CREATE TABLE hitl_events (\n        event_id                   TEXT PRIMARY KEY,\n        party_id                   TEXT NOT NULL\n                                   REFERENCES parties(party_id),\n        participant_id             TEXT\n                                   REFERENCES participants(participant_id) ON DELETE SET NULL,\n        ts                         REAL NOT NULL,\n\n        pause_type                 TEXT NOT NULL,\n        task_context               TEXT,\n        resolved_without_operator  INTEGER NOT NULL DEFAULT 0,\n\n        operator_tone_uncertainty  REAL,\n        operator_risk_keywords     TEXT,\n        time_since_last_risk_event REAL,\n        recoverability_signal      TEXT,\n\n        genome_total_genes         INTEGER,\n        genome_hetero_count        INTEGER,\n        cold_cache_size            INTEGER,\n\n        metadata                   TEXT\n    )"
+  ],
+  [
+   "idx_agents_handle",
+   "CREATE INDEX idx_agents_handle ON agents(handle)"
+  ],
+  [
+   "idx_agents_kind",
+   "CREATE INDEX idx_agents_kind ON agents(kind)"
+  ],
+  [
+   "idx_agents_participant",
+   "CREATE INDEX idx_agents_participant ON agents(participant_id)"
+  ],
+  [
+   "idx_attribution_agent_time",
+   "CREATE INDEX idx_attribution_agent_time ON gene_attribution(agent_id, authored_at DESC)"
+  ],
+  [
+   "idx_attribution_org_time",
+   "CREATE INDEX idx_attribution_org_time ON gene_attribution(org_id, authored_at DESC)"
+  ],
+  [
+   "idx_attribution_participant_time",
+   "CREATE INDEX idx_attribution_participant_time ON gene_attribution(participant_id, authored_at DESC)"
+  ],
+  [
+   "idx_attribution_party_time",
+   "CREATE INDEX idx_attribution_party_time ON gene_attribution(party_id, authored_at DESC)"
+  ],
+  [
+   "idx_bed_provenance_at",
+   "CREATE INDEX idx_bed_provenance_at ON bed_provenance(at_utc)"
+  ],
+  [
+   "idx_cwola_bucket",
+   "CREATE INDEX idx_cwola_bucket ON cwola_log(bucket)"
+  ],
+  [
+   "idx_cwola_session_time",
+   "CREATE INDEX idx_cwola_session_time ON cwola_log(session_id, ts)"
+  ],
+  [
+   "idx_entity_graph_entity",
+   "CREATE INDEX idx_entity_graph_entity ON entity_graph(entity)"
+  ],
+  [
+   "idx_entity_graph_gene",
+   "CREATE INDEX idx_entity_graph_gene ON entity_graph(gene_id)"
+  ],
+  [
+   "idx_filename_gene",
+   "CREATE INDEX idx_filename_gene ON filename_index(gene_id)"
+  ],
+  [
+   "idx_filename_stem",
+   "CREATE INDEX idx_filename_stem ON filename_index(filename_stem)"
+  ],
+  [
+   "idx_gene_relations_rel_a",
+   "CREATE INDEX idx_gene_relations_rel_a ON gene_relations(relation, gene_id_a)"
+  ],
+  [
+   "idx_gene_relations_rel_b",
+   "CREATE INDEX idx_gene_relations_rel_b ON gene_relations(relation, gene_id_b)"
+  ],
+  [
+   "idx_genes_dense_v2_hot",
+   "CREATE INDEX idx_genes_dense_v2_hot ON genes(gene_id) WHERE embedding_dense_v2 IS NOT NULL AND chromatin < 2"
+  ],
+  [
+   "idx_genes_last_seen",
+   "CREATE INDEX idx_genes_last_seen ON genes(last_seen)"
+  ],
+  [
+   "idx_genes_source",
+   "CREATE INDEX idx_genes_source ON genes(source_id)"
+  ],
+  [
+   "idx_genes_supersedes",
+   "CREATE INDEX idx_genes_supersedes ON genes(supersedes) WHERE supersedes IS NOT NULL"
+  ],
+  [
+   "idx_harmonic_b",
+   "CREATE INDEX idx_harmonic_b ON harmonic_links(gene_id_b)"
+  ],
+  [
+   "idx_harmonic_source",
+   "CREATE INDEX idx_harmonic_source ON harmonic_links(source)"
+  ],
+  [
+   "idx_hitl_participant_time",
+   "CREATE INDEX idx_hitl_participant_time ON hitl_events(participant_id, ts DESC)"
+  ],
+  [
+   "idx_hitl_party_time",
+   "CREATE INDEX idx_hitl_party_time ON hitl_events(party_id, ts DESC)"
+  ],
+  [
+   "idx_hitl_pause_type",
+   "CREATE INDEX idx_hitl_pause_type ON hitl_events(pause_type)"
+  ],
+  [
+   "idx_okf_links_bundle",
+   "CREATE INDEX idx_okf_links_bundle ON okf_links(bundle_id)"
+  ],
+  [
+   "idx_orgs_trust_domain",
+   "CREATE INDEX idx_orgs_trust_domain ON orgs(trust_domain)"
+  ],
+  [
+   "idx_participants_handle",
+   "CREATE INDEX idx_participants_handle ON participants(handle)"
+  ],
+  [
+   "idx_participants_heartbeat",
+   "CREATE INDEX idx_participants_heartbeat ON participants(last_heartbeat)"
+  ],
+  [
+   "idx_participants_party",
+   "CREATE INDEX idx_participants_party ON participants(party_id)"
+  ],
+  [
+   "idx_participants_status",
+   "CREATE INDEX idx_participants_status ON participants(status)"
+  ],
+  [
+   "idx_parties_trust_domain",
+   "CREATE INDEX idx_parties_trust_domain ON parties(trust_domain)"
+  ],
+  [
+   "idx_pki_gene",
+   "CREATE INDEX idx_pki_gene ON path_key_index(gene_id)"
+  ],
+  [
+   "idx_promoter_cover",
+   "CREATE INDEX idx_promoter_cover ON promoter_index(tag_value, gene_id)"
+  ],
+  [
+   "idx_promoter_gene",
+   "CREATE INDEX idx_promoter_gene ON promoter_index(gene_id)"
+  ],
+  [
+   "idx_promoter_value",
+   "CREATE INDEX idx_promoter_value ON promoter_index(tag_value)"
+  ],
+  [
+   "idx_sdl_session_gene",
+   "CREATE INDEX idx_sdl_session_gene ON session_delivery_log(session_id, gene_id)"
+  ],
+  [
+   "idx_sdl_session_time",
+   "CREATE INDEX idx_sdl_session_time ON session_delivery_log(session_id, delivered_at)"
+  ],
+  [
+   "idx_symbol_defs_gene",
+   "CREATE INDEX idx_symbol_defs_gene ON symbol_defs(gene_id)"
+  ],
+  [
+   "idx_symbol_defs_symbol",
+   "CREATE INDEX idx_symbol_defs_symbol ON symbol_defs(symbol)"
+  ],
+  [
+   "okf_links",
+   "CREATE TABLE okf_links (\n        bundle_id               TEXT NOT NULL,\n        source_concept_id       TEXT NOT NULL,\n        target_concept_id       TEXT NOT NULL,\n        resolved_source_gene_id TEXT NOT NULL,\n        resolved_target_gene_id TEXT,\n        link_text               TEXT\n    )"
+  ],
+  [
+   "orgs",
+   "CREATE TABLE orgs (\n        org_id         TEXT PRIMARY KEY,\n        display_name   TEXT NOT NULL,\n        trust_domain   TEXT NOT NULL DEFAULT 'local',\n        created_at     REAL NOT NULL,\n        metadata       TEXT\n    )"
+  ],
+  [
+   "participants",
+   "CREATE TABLE participants (\n        participant_id   TEXT PRIMARY KEY,\n        party_id         TEXT NOT NULL REFERENCES parties(party_id),\n        handle           TEXT NOT NULL,\n        workspace        TEXT,\n        pid              INTEGER,\n        started_at       REAL NOT NULL,\n        last_heartbeat   REAL NOT NULL,\n        status           TEXT NOT NULL DEFAULT 'active',\n        capabilities     TEXT,\n        metadata         TEXT\n    , agent_kind TEXT, mcp_host TEXT, ide_detected TEXT, ide_detection_via TEXT, model_id TEXT)"
+  ],
+  [
+   "parties",
+   "CREATE TABLE parties (\n        party_id      TEXT PRIMARY KEY,\n        display_name  TEXT NOT NULL,\n        trust_domain  TEXT NOT NULL DEFAULT 'local',\n        created_at    REAL NOT NULL,\n        metadata      TEXT\n    , org_id TEXT REFERENCES orgs(org_id), timezone TEXT)"
+  ],
+  [
+   "path_key_index",
+   "CREATE TABLE path_key_index (\n        path_token TEXT NOT NULL,\n        kv_key     TEXT NOT NULL,\n        gene_id    TEXT NOT NULL,\n        PRIMARY KEY (path_token, kv_key, gene_id)\n    ) WITHOUT ROWID\n    "
+  ],
+  [
+   "promoter_index",
+   "CREATE TABLE promoter_index (\n        gene_id   TEXT,\n        tag_type  TEXT,   -- 'domain' | 'entity'\n        tag_value TEXT\n    )"
+  ],
+  [
+   "session_delivery_log",
+   "CREATE TABLE session_delivery_log (\n        delivery_id     INTEGER PRIMARY KEY AUTOINCREMENT,\n        session_id      TEXT NOT NULL,\n        gene_id         TEXT NOT NULL,\n        retrieval_id    INTEGER,\n        delivered_at    REAL NOT NULL,\n        content_hash    TEXT,\n        mode            TEXT\n    )"
+  ],
+  [
+   "sidecar_delta",
+   "CREATE TABLE sidecar_delta (seq INTEGER PRIMARY KEY AUTOINCREMENT, gen INTEGER NOT NULL, gene_id TEXT NOT NULL)"
+  ],
+  [
+   "sidecar_delta_state",
+   "CREATE TABLE sidecar_delta_state (id INTEGER PRIMARY KEY CHECK (id = 0), tracked_from INTEGER NOT NULL)"
+  ],
+  [
+   "sqlite_autoindex_agents_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_agents_2",
+   null
+  ],
+  [
+   "sqlite_autoindex_entity_graph_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_filename_index_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_gene_attribution_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_gene_relations_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_genes_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_genome_calibration_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_harmonic_links_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_hitl_events_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_orgs_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_participants_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_parties_1",
+   null
+  ],
+  [
+   "sqlite_autoindex_symbol_defs_1",
+   null
+  ],
+  [
+   "sqlite_sequence",
+   "CREATE TABLE sqlite_sequence(name,seq)"
+  ],
+  [
+   "symbol_defs",
+   "CREATE TABLE symbol_defs (\n        symbol   TEXT NOT NULL,\n        gene_id  TEXT NOT NULL,\n        kind     TEXT,\n        PRIMARY KEY (symbol, gene_id)\n    )"
+  ],
+  [
+   "tag_clean_gen",
+   "CREATE TABLE tag_clean_gen (id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)"
+  ],
+  [
+   "tagidx_state",
+   "CREATE TABLE tagidx_state (id INTEGER PRIMARY KEY CHECK (id = 0), gen INTEGER NOT NULL, dirty INTEGER NOT NULL)"
+  ],
+  [
+   "trg_sidecar_delta_del",
+   "CREATE TRIGGER trg_sidecar_delta_del AFTER DELETE ON genes WHEN (SELECT gen FROM tagidx_state WHERE id = 0) > 0 BEGIN INSERT INTO sidecar_delta(gen, gene_id) SELECT gen, OLD.gene_id FROM tagidx_state WHERE id = 0; END"
+  ],
+  [
+   "trg_sidecar_delta_ins",
+   "CREATE TRIGGER trg_sidecar_delta_ins AFTER INSERT ON genes WHEN (SELECT gen FROM tagidx_state WHERE id = 0) > 0 BEGIN INSERT INTO sidecar_delta(gen, gene_id) SELECT gen, NEW.gene_id FROM tagidx_state WHERE id = 0; END"
+  ],
+  [
+   "trg_sidecar_delta_upd",
+   "CREATE TRIGGER trg_sidecar_delta_upd AFTER UPDATE OF gene_id, content, complement, source_id ON genes WHEN (OLD.gene_id IS NOT NEW.gene_id OR OLD.content IS NOT NEW.content OR OLD.complement IS NOT NEW.complement OR OLD.source_id IS NOT NEW.source_id) AND (SELECT gen FROM tagidx_state WHERE id = 0) > 0 BEGIN INSERT INTO sidecar_delta(gen, gene_id) SELECT gen, OLD.gene_id FROM tagidx_state WHERE id = 0; INSERT INTO sidecar_delta(gen, gene_id) SELECT gen, NEW.gene_id FROM tagidx_state WHERE id = 0; END"
+  ],
+  [
+   "trg_tag_gen_genes_del",
+   "CREATE TRIGGER trg_tag_gen_genes_del AFTER DELETE ON genes BEGIN UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tag_gen_genes_ins",
+   "CREATE TRIGGER trg_tag_gen_genes_ins AFTER INSERT ON genes BEGIN UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tag_gen_genes_upd",
+   "CREATE TRIGGER trg_tag_gen_genes_upd AFTER UPDATE OF chromatin, gene_id ON genes WHEN OLD.chromatin IS NOT NEW.chromatin OR OLD.gene_id IS NOT NEW.gene_id BEGIN UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tag_gen_promoter_del",
+   "CREATE TRIGGER trg_tag_gen_promoter_del AFTER DELETE ON promoter_index WHEN NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = OLD.gene_id) BEGIN UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tag_gen_promoter_ins",
+   "CREATE TRIGGER trg_tag_gen_promoter_ins AFTER INSERT ON promoter_index WHEN NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = NEW.gene_id) BEGIN UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tag_gen_promoter_upd",
+   "CREATE TRIGGER trg_tag_gen_promoter_upd AFTER UPDATE OF gene_id ON promoter_index WHEN NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = NEW.gene_id) OR NOT EXISTS (SELECT 1 FROM genes WHERE gene_id = OLD.gene_id) BEGIN UPDATE tag_clean_gen SET n = n + 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tagidx_genes_del",
+   "CREATE TRIGGER trg_tagidx_genes_del AFTER DELETE ON genes WHEN (SELECT dirty FROM tagidx_state WHERE id = 0) = 0 BEGIN UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tagidx_genes_ins",
+   "CREATE TRIGGER trg_tagidx_genes_ins AFTER INSERT ON genes WHEN (SELECT dirty FROM tagidx_state WHERE id = 0) = 0 BEGIN UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tagidx_genes_upd",
+   "CREATE TRIGGER trg_tagidx_genes_upd AFTER UPDATE OF gene_id ON genes WHEN (SELECT dirty FROM tagidx_state WHERE id = 0) = 0 BEGIN UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tagidx_promoter_del",
+   "CREATE TRIGGER trg_tagidx_promoter_del AFTER DELETE ON promoter_index WHEN (SELECT dirty FROM tagidx_state WHERE id = 0) = 0 BEGIN UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tagidx_promoter_ins",
+   "CREATE TRIGGER trg_tagidx_promoter_ins AFTER INSERT ON promoter_index WHEN (SELECT dirty FROM tagidx_state WHERE id = 0) = 0 BEGIN UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+  ],
+  [
+   "trg_tagidx_promoter_upd",
+   "CREATE TRIGGER trg_tagidx_promoter_upd AFTER UPDATE OF gene_id, tag_value ON promoter_index WHEN (SELECT dirty FROM tagidx_state WHERE id = 0) = 0 BEGIN UPDATE tagidx_state SET dirty = 1 WHERE id = 0; END"
+  ]
+ ],
+ "orgs": [
+  [
+   "acme",
+   "Acme",
+   "local",
+   6.0,
+   null
+  ],
+  [
+   "local",
+   "Local Org (default)",
+   "local",
+   5.0,
+   null
+  ]
+ ],
+ "gene_attribution": [
+  [
+   "filed",
+   "ann",
+   null,
+   9.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "filed-0",
+   "bob",
+   null,
+   9.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "first",
+   "ann",
+   null,
+   1798000000.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "first-0",
+   "ann",
+   null,
+   9.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "first-1",
+   "bob",
+   null,
+   9.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "gap",
+   "ann",
+   null,
+   1798000000.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "gap-1",
+   "ann",
+   null,
+   9.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "late-1",
+   "ann",
+   null,
+   9.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "second",
+   "bob",
+   null,
+   1798000000.0,
+   "local",
+   null,
+   null
+  ],
+  [
+   "second-1",
+   "bob",
+   null,
+   9.0,
+   "local",
+   null,
+   null
+  ]
+ ],
+ "sidecar_delta_state": [
+  [
+   0,
+   3
+  ]
+ ],
+ "tagidx_state": [
+  [
+   0,
+   3,
+   0
+  ]
+ ],
+ "tag_clean_gen": [
+  [
+   0,
+   15
+  ]
+ ],
+ "sidecar_delta": []
+}

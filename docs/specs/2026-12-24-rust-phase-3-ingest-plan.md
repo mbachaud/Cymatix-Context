@@ -236,9 +236,9 @@ Order matters and is `_tag_pass`'s: tag, sequence index, metadata, metadata hint
 - Test: `rust/cymatix-core/tests/schema.rs`
 
 **Interfaces:**
-- Produces: `pub fn prepare(conn: &mut Connection, config: &Config) -> Result<Prepared, StoreError>` with `enum Prepared { Created, Upgraded(Vec<String>), Current }`.
+- Produces: `pub fn prepare(conn: &mut Connection, options: Options, now: f64) -> Result<Prepared, StoreError>` with `enum Prepared { Created, Upgraded(Vec<String>), Current }`; `Options { lean, wait }` from `CYMATIX_LEAN_INDEXES` and `CYMATIX_INIT_DB_LOCK_WAIT_S`.
 
-It runs on the writer thread, in one transaction, and waits for another program's lock as long as Python does (`INIT_DB_LOCK_WAIT_S`, one hour). `CYMATIX_LEAN_INDEXES` is honoured. Rows in `bed_provenance` say `cymatix-rs` and its commit; the comparer skips the columns that name the program. `serve` creates a missing store, as Python does; `serve --read-only` never does.
+The tables are not written twice: `scripts/parity/schema_vectors.py` exports them from Python to `schema.json`, and a test keeps that file current. It runs when the writer opens, in one transaction, and waits for another program's lock as long as Python does (one hour). `serve` creates a missing store, as Python does; `serve --read-only` never does. Python also looks for damaged rows at every start, which reads the whole store; Rust does not, because it stores a document completely or not at all.
 
 - [ ] **Step 1: Write the failing tests:** `a_new_store_has_pythons_schema` (every `sqlite_master` row, normalised for white space); `python_opens_a_store_rust_made` and writes to it (run by `ingest_check.py`); `a_0_14_store_is_upgraded` (fixture made by the v0.14.0 tag); `an_older_store_is_refused_and_unchanged`; `two_programs_opening_a_new_store_at_once_both_succeed`; `a_current_store_is_not_written_to`.
 - [ ] **Step 2: Run them.** Expected: FAIL.

@@ -145,9 +145,10 @@ impl Engine {
         let writer = match access {
             Access::ReadOnly => None,
             Access::ReadWrite => {
+                let now = clock.now();
                 let clock = clock.clone();
                 let upkeep = move |tx: &Transaction<'_>| registry::sweep(tx, clock.now());
-                Some(Writer::with_upkeep(store, &config, Box::new(upkeep))?)
+                Some(Writer::with_upkeep(store, &config, now, Box::new(upkeep))?)
             }
         };
         let mut traces = Settings::new(&config, store, env);
