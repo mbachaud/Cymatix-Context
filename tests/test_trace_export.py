@@ -236,3 +236,23 @@ def test_cli_export(src, hasher, tmp_path, capsys):
     _write(src, [_event(hasher, "q", level="full")])
     assert dispatcher.main(["trace", "export", "--in", str(src),
                             "--out", str(tmp_path / "o2")]) != 0
+
+
+def test_records_of_tool_calls_are_rekeyed(tmp_path):
+    """Their hash would else be the same in every export, and could be checked with the key of this server."""
+    import json
+
+    from cymatix_context.telemetry.trace_export import FIELD_DECISIONS, export_traces
+
+    record = {"schema_version": "0", "event": "action", "packet_id": None, "orphan": True, "session_id": "s", "ts": 1.0, "level": "metadata",
+              "tool_name": "Edit", "args_hash": "a" * 64, "args_keys": ["path"], "org_id": "acme"}
+    source = tmp_path / "packets.jsonl"
+    source.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    seen = []
+    for name in ("one", "two"):
+        export_traces(source, tmp_path / name)
+        seen.append(json.loads((tmp_path / name / "packets.jsonl").read_text(encoding="utf-8")))
+    for field in ("args_hash", "org_id", "session_id"):
+        assert len({record[field], seen[0][field], seen[1][field]}) == 3, field
+    assert seen[0]["tool_name"] == "Edit" and seen[0]["args_keys"] == ["path"]
+    assert set(record) <= set(FIELD_DECISIONS), "the manifest says what happens to every field"

@@ -66,10 +66,6 @@ pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) 
     }
     let engine_now = shared.engine();
     let config = engine_now.config();
-    let mut shown = json!(config);
-    if !config.server.admin_token.is_empty() {
-        shown["server"]["admin_token"] = "<redacted>".into();
-    }
     let path = engine_now.store().path();
     let body = json!({
         "engine": engine(),
@@ -79,7 +75,7 @@ pub async fn config_dump(State(shared): State<Arc<Shared>>, headers: HeaderMap) 
             "bytes": std::fs::metadata(path).map(|m| m.len()).ok(),
             "read_only": engine_now.access() != Access::ReadWrite,
         },
-        "config": shown,
+        "config": config.shown(),
         "config_source": config.source,
         "test_settings": {"test_now": shared.frozen_at, "math": "loops"},
     });

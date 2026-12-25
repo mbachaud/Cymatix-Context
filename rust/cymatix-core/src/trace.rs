@@ -24,6 +24,7 @@ use crate::pytext::{lower, round_to, split_ws, strip};
 use crate::store::{Reader, StoreError};
 use crate::tiers::Contributions;
 
+pub(crate) const SCHEMA_VERSION: &str = "0";
 const FILE: &str = "packets.jsonl";
 const KEY_FILE: &str = ".trace_key";
 /// Records that may wait to be written.
@@ -272,7 +273,7 @@ impl Tracer {
             chunks.push(Value::Object(out));
         }
         let mut event = json!({
-            "schema_version": "0",
+            "schema_version": SCHEMA_VERSION,
             "event": "packet",
             "packet_id": packet.packet_id,
             "pipeline_request_id": null,
@@ -349,7 +350,7 @@ impl Tracer {
             .collect();
         keys.sort();
         let mut event = json!({
-            "schema_version": "0",
+            "schema_version": SCHEMA_VERSION,
             "event": "action",
             "packet_id": packet_id,
             "orphan": packet_id.is_none(),

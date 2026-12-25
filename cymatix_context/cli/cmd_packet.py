@@ -51,7 +51,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # applies (CLI is exempt from the config-surface legacy-wins collision
     # rule — controller ruling, PR A)
     parser.add_argument(
-        "--max-genes", "--max-docs", dest="max_genes", type=int, default=8,
+        "--max-genes", "--max-docs", dest="max_genes", type=output.count, default=8,
         help="Primary retrieval top-K cap (default: 8; companion profile: 12).",
     )
     parser.add_argument(

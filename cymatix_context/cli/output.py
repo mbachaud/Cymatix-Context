@@ -33,6 +33,15 @@ def use_utf_8_in_pipes() -> None:
             stream.reconfigure(encoding="utf-8")
 
 
+def count(text: str) -> int:
+    """A number of documents for argparse. Below zero it would cut documents
+    off the end of the list instead of limiting it."""
+    number = int(text)
+    if number < 0:
+        raise ValueError(text)
+    return number
+
+
 def print_json(obj: Any, *, wire_format: str = "legacy") -> None:
     """Stable, machine-readable JSON output to stdout.
 

@@ -46,7 +46,7 @@ DEFAULT_CONSENT = "not_shareable"
 CHUNK_ID_FIELDS = ("chunk_id", "doc_id", "gene_id", "parent_id")
 
 REHASHED_FIELDS = [
-    "query_hash", "chunks[].content_hash", "session_id",
+    "query_hash", "args_hash", "org_id", "chunks[].content_hash", "session_id",
     "chunks[].chunk_id", "chunks[].doc_id", "chunks[].gene_id",
     "chunks[].parent_id", "trace.trace_id", "trace.parent_span_id",
     "replay.config_hash", "replay.index_fingerprint",
@@ -57,6 +57,8 @@ FIELD_DECISIONS = {
     "schema_version": "keep", "event": "keep", "level": "keep",
     "packet_id": "keep", "pipeline_request_id": "keep",
     "session_id": "rekey", "ts": "keep",
+    # Records of tool calls. The names of the arguments stay, as the name of the tool does.
+    "orphan": "keep", "tool_name": "keep", "args_hash": "rekey", "args_keys": "keep", "args": "drop", "org_id": "rekey",
     "query_hash": "rekey", "query_len_terms": "keep", "query": "drop",
     "replay.config_hash": "rekey", "replay.index_fingerprint": "rekey",
     "replay.doc_count": "keep", "replay.cymatix_version": "keep",
@@ -72,7 +74,7 @@ FIELD_DECISIONS = {
     "trace.trace_id": "rekey", "trace.parent_span_id": "rekey",
     "trace.trace_flags": "keep", "prev_hash": "drop",
 }
-STRIPPED_FIELDS = ["query", "chunks[].text"]
+STRIPPED_FIELDS = ["query", "args", "chunks[].text"]
 DROPPED_FIELDS = ["prev_hash"]
 
 
@@ -135,8 +137,8 @@ def _rekey(key: bytes, value: Any) -> Any:
 
 
 def _transform(rec: Dict[str, Any], key: bytes) -> Dict[str, Any]:
-    out = {k: v for k, v in rec.items() if k not in ("prev_hash", "query")}
-    for field in ("query_hash", "session_id"):
+    out = {k: v for k, v in rec.items() if k not in ("prev_hash", "query", "args")}
+    for field in ("query_hash", "args_hash", "org_id", "session_id"):
         if out.get(field) is not None:
             out[field] = _rekey(key, out[field])
     chunks = []

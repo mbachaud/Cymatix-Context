@@ -1,6 +1,8 @@
 """Tests for `cymatix config show`."""
 from __future__ import annotations
 
+import pytest
+
 import json
 
 from tests.conftest import run_cli as _run
@@ -57,3 +59,27 @@ def test_config_show_text_mode_uses_json_scalars(monkeypatch, tmp_path):
     assert "= false" in out
     assert "= True" not in out
     assert "= False" not in out
+
+
+@pytest.mark.parametrize("how", [[], ["--text"]])
+def test_config_show_hides_the_admin_token(capsys, monkeypatch, how):
+    """As /admin/config-dump does: this output ends up in issues and chats."""
+    from cymatix_context.cli import cmd_config
+
+    monkeypatch.setenv("CYMATIX_ADMIN_TOKEN", "s3cret-token")
+    assert cmd_config.run(["show", *how]) == 0
+    out = capsys.readouterr().out
+    assert "s3cret-token" not in out
+    assert "<redacted>" in out
+
+
+def test_shown_settings_hold_no_password_of_an_address():
+    from cymatix_context.config import CymatixConfig, shown_config
+
+    config = CymatixConfig()
+    config.server.upstream = "http://me:s3c@ret@models:1/v1?key=s3cret&x=1"
+    config.encoder_daemon.url = "http://127.0.0.1:11440"
+    shown = shown_config(config)
+    assert shown["server"]["upstream"] == "http://<redacted>@models:1/v1?<redacted>"
+    assert shown["encoder_daemon"]["url"] == "http://127.0.0.1:11440"
+    assert config.server.upstream.startswith("http://me:")

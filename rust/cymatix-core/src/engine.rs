@@ -104,6 +104,25 @@ impl Default for Caller<'_> {
     }
 }
 
+/// What a person or a program at this computer asks (`api.py`). It sees the
+/// documents of every party.
+#[derive(Default)]
+pub struct Look<'a> {
+    pub query: &'a str,
+    /// At most about this many documents.
+    pub k: Option<i64>,
+    /// How the reader is told to read them.
+    pub decoder: Option<&'a str>,
+    /// The store may learn from the question.
+    pub learns: bool,
+}
+
+pub struct Found {
+    pub text: String,
+    pub gene_ids: Vec<String>,
+    pub est_tokens: i64,
+}
+
 /// Context for a chat.
 pub struct ChatContext {
     pub text: String,
@@ -812,6 +831,73 @@ impl Engine {
         Ok(body.into())
     }
 
+    /// `cymatix query`: one answer, without a verdict on it.
+    pub fn look(&self, look: &Look<'_>) -> Result<Found, EngineError> {
+        // A session of its own, which ends with the answer.
+        let session = match self.config.budget.session_delivery_enabled {
+            true => Some(format!("sess-{}", registry::random_id()?)),
+            false => None,
+        };
+        let request = WindowRequest {
+            query: look.query,
+            caller_class: "generic",
+            max_genes: look.k.map(|k| usize::try_from(k).unwrap_or(1).max(1)),
+            decoder: look.decoder,
+            learns: look.learns && self.writer.is_some(),
+            delivery_session: session.as_deref(),
+            ..WindowRequest::default()
+        };
+        let reader = self.store.reader()?;
+        let now = self.clock.now();
+        let mut window = build_window(&reader, &request, &self.config, now, None)?;
+        let (used, weights) = match window.lesson.take() {
+            Some(lesson) => (Some(lesson.gene_ids), lesson.weights),
+            None => (None, Vec::new()),
+        };
+        let new = std::mem::take(&mut window.new_deliveries);
+        let tail = TailWrites {
+            deliveries: session.map(|session| (session, new)),
+            now,
+            query: look.query.to_string(),
+            used,
+            weights,
+            health: window.delivery.is_some().then_some(window.health),
+            label: None,
+        };
+        self.record(reader, tail, Stages::default());
+        Ok(Found {
+            text: window.text,
+            gene_ids: window.gene_ids,
+            est_tokens: window.est_tokens,
+        })
+    }
+
+    /// `cymatix packet`: evidence that says how fresh it is.
+    pub fn evidence(
+        &self,
+        query: &str,
+        task: &str,
+        max_genes: i64,
+        raw: bool,
+    ) -> Result<Value, EngineError> {
+        let request = PacketRequest {
+            query,
+            party: None,
+            task,
+            max_genes: usize::try_from(max_genes).unwrap_or(0),
+            raw,
+            max_item_chars: None,
+        };
+        let (reader, now) = (self.store.reader()?, self.clock.now());
+        let packet = build_packet(&reader, &request, &self.config, now, &self.modified, None)?;
+        Ok(json!(packet))
+    }
+
+    /// `cymatix document`: one document, whoever it belongs to.
+    pub fn any_document(&self, id: &str) -> Result<Option<Value>, StoreError> {
+        inspect::document(&self.store.reader()?, id, None, self.clock.now())
+    }
+
     /// `GET /health/history`
     pub fn health_history(&self, limit: i64) -> Result<Value, StoreError> {
         inspect::health_history(&self.store.reader()?, limit)
@@ -1134,6 +1220,7 @@ impl Engine {
             session_context: fields.get("session_context"),
             party: party.as_deref(),
             caller_class,
+            max_genes: None,
             decoder: decoder.filter(|d| ["full", "condensed", "minimal", "none"].contains(d)),
             model: model.and_then(Value::as_str),
             learns: self.writer.is_some() && !is_read_only(fields),

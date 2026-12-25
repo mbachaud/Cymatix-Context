@@ -682,16 +682,12 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         """The configuration this process actually loaded (not the file on
         disk), plus engine and store identity — what a benchmark or
         `cymatix compare` receipt cites. Secrets are redacted."""
-        import dataclasses
         from .. import __version__
         from .. import clock, native
-        from ..config import config_source, deprecated_knobs_set
+        from ..config import config_source, deprecated_knobs_set, shown_config
         from ..lanes import current_lane
         from ..scoring.cymatics import math_backend
 
-        dumped = dataclasses.asdict(config)
-        if dumped.get("server", {}).get("admin_token"):
-            dumped["server"]["admin_token"] = "<redacted>"
         try:
             total_genes = cymatix.genome.stats()["total_genes"]
         except Exception:
@@ -703,7 +699,7 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
                        "native": native.status()},
             "genome": {"path": str(cymatix.genome.path), "total_genes": total_genes,
                        "reader_cache": _reader_cache_status(cymatix.genome)},
-            "config": dumped,
+            "config": shown_config(config),
             # Which cymatix.toml the settings came from, or "missing" when the
             # built-in defaults are in use (they differ from the shipped file).
             "config_source": config_source(),

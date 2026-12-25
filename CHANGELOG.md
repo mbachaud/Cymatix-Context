@@ -32,6 +32,17 @@
   `/admin/genome`, `/debug/pipeline/recent`, `/admin/reload` and
   `/admin/shutdown`. A reload applies every setting except those it names in
   `restart_required`.
+- `cymatix-rs` has the commands that read: `query`, `packet`,
+  `refresh-targets`, `document` (and `gene`), `diag`, `config show`, `status`,
+  `trace export` and `compare`, with the flags, output and exit codes of
+  `cymatix`. `neighbors` and `bench` say that they are gone.
+- `cymatix trace export` hashes the arguments and the organisation of recorded
+  tool calls again too. They kept their hash, so two exports could be matched.
+- `/admin/config-dump` and `cymatix config show` hide the user, password and
+  query of an address in the settings.
+- `cymatix config show` no longer prints the admin token, and `cymatix packet`
+  and `refresh-targets` refuse a `--max-genes` below zero, which cut documents
+  off the end of the list.
 - The Rust server sends metrics to an OpenTelemetry collector (`[telemetry]`,
   `CYMATIX_OTEL_*`; off by default): those of the Grafana dashboards, under the
   same names and labels. A collector that is slow or gone holds nothing up.

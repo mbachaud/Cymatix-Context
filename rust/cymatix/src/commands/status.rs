@@ -1,0 +1,302 @@
+//! `status`: whether the store, the settings and the servers are fine.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::Args;
+use cymatix_core::config::Config;
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{json, Value};
+
+use super::{client, load_config, Env};
+use crate::ingest::plain;
+use crate::output::print_wire;
+
+/// The store or the settings are not usable.
+const NOT_WELL: u8 = 3;
+const PATIENCE_S: f64 = 10.0;
+const MOST_PATIENCE_S: f64 = 60.0;
+/// No health report is longer.
+const MAX_REPLY: usize = 64 * 1024;
+
+#[derive(Args)]
+pub struct Options {
+    /// Answer as JSON
+    #[arg(long)]
+    json: bool,
+    /// Do not ask the servers
+    #[arg(long)]
+    no_network: bool,
+    /// The settings [default: CYMATIX_CONFIG, else ./cymatix.toml]
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
+}
+
+pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
+    let config = load_config(options.config.as_deref(), env);
+    if let Err(e) = &config {
+        log::warn!("the settings cannot be read, so this looks at genome.db: {e}");
+    }
+    let store = config.as_ref().map(|config| config.genome.path.as_str());
+    let mut genome = look_at_store(&plain(Path::new(store.unwrap_or("genome.db"))));
+    let shown = options.config.as_ref().map(|path| path.to_string_lossy());
+    let settings = look_at_settings(&config, shown.as_deref().unwrap_or("(defaults)"));
+    if config.is_err() {
+        genome["path_source"] = "fallback_default".into();
+    }
+    let mut report = json!({"genome": genome, "config": settings});
+    if !options.no_network {
+        let (server, launcher) = look_at_servers(env);
+        report["server"] = server;
+        report["launcher"] = launcher;
+    }
+
+    let problem = [("genome", "reachable"), ("config", "valid")]
+        .into_iter()
+        .find(|(part, is_fine)| report[part][is_fine] != true)
+        .map(|(part, _)| report[part]["next_action"].clone());
+    let is_well = problem.is_none();
+    report["next_action"] = problem.unwrap_or_else(|| next_step(&report).into());
+
+    if options.json {
+        let wire = config.map_or("legacy".into(), |config| config.budget.wire_format);
+        print_wire(report, &wire);
+    } else {
+        print(&report);
+    }
+    match is_well {
+        true => ExitCode::SUCCESS,
+        false => NOT_WELL.into(),
+    }
+}
+
+fn next_step(report: &Value) -> String {
+    let is_down = |name: &&str| report.get(name).is_some_and(|it| it["reachable"] != true);
+    let down: Vec<&str> = ["server", "launcher"].into_iter().filter(is_down).collect();
+    match down.is_empty() {
+        true => "Healthy \u{2014} try `cymatix query \"...\"`.".into(),
+        false => format!(
+            "Genome + config OK, but {} down \u{2014} start with `cymatix-server` / \
+             `cymatix-launcher`, or pass --no-network for an offline check.",
+            down.join(" and ")
+        ),
+    }
+}
+
+fn print(report: &Value) {
+    let text = |value: &Value| value.as_str().unwrap_or("?").to_string();
+    let genome = &report["genome"];
+    let is_there = genome["reachable"] == true;
+    let word = |is_up: bool| if is_up { "up" } else { "down" };
+    println!("Genome: {} ({})", word(is_there), text(&genome["path"]));
+    match is_there {
+        true => println!("  gene_count: {}", genome["gene_count"]),
+        false => println!("  fix: {}", text(&genome["next_action"])),
+    }
+    let config = &report["config"];
+    let is_valid = config["valid"] == true;
+    let state = if is_valid { "valid" } else { "invalid" };
+    println!("Config: {state} ({})", text(&config["path"]));
+    if !is_valid {
+        println!("  fix: {}", text(&config["next_action"]));
+    }
+    if let Some(server) = report.get("server") {
+        let is_up = server["reachable"] == true;
+        println!("Server: {} ({})", word(is_up), text(&server["url"]));
+    }
+    println!("\nNext action: {}", text(&report["next_action"]));
+}
+
+// -- The store and the settings ------------------------------------------------
+
+fn look_at_store(path: &Path) -> Value {
+    let shown = path.display().to_string();
+    if !path.exists() {
+        let next = format!(
+            "Create the genome by ingesting content: `cymatix ingest <path>`. Expected at {shown}."
+        );
+        return json!({
+            "reachable": false,
+            "path": shown,
+            "error": "file_not_found",
+            "next_action": next,
+        });
+    }
+    let count = || -> rusqlite::Result<i64> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        conn.query_row("SELECT COUNT(*) FROM genes", [], |row| row.get(0))
+    };
+    match count() {
+        Ok(count) => json!({
+            "reachable": true,
+            "path": shown,
+            "gene_count": count,
+            "next_action": "",
+        }),
+        Err(e) => json!({
+            "reachable": false,
+            "path": shown,
+            "error": "not_a_cymatix_genome",
+            "detail": e.to_string(),
+            "next_action":
+                "Delete the file and re-ingest, or point [genome] path at the correct DB.",
+        }),
+    }
+}
+
+fn look_at_settings(config: &Result<Config, String>, shown: &str) -> Value {
+    match config {
+        Ok(config) => json!({
+            "valid": true,
+            "path": shown,
+            "genome_path": config.genome.path,
+            "server_port": config.server.port,
+        }),
+        Err(e) => json!({
+            "valid": false,
+            "path": shown,
+            "error": "ConfigError",
+            "detail": e,
+            "next_action": "Fix the [genome]/[server]/... sections in cymatix.toml.",
+        }),
+    }
+}
+
+// -- The servers ---------------------------------------------------------------
+
+/// The Cymatix server and the launcher (`collect_status` in
+/// `cli/cymatix_status.py`).
+fn look_at_servers(env: Env<'_>) -> (Value, Value) {
+    let base = |name: &str, otherwise: &str| {
+        let url = env(name).unwrap_or_else(|| otherwise.into());
+        url.trim_end_matches('/').to_string()
+    };
+    let patience = patience(env);
+    let server = Target::read(&base("CYMATIX_STATUS_URL", "http://127.0.0.1:11437"));
+    // Nobody named this one here, so it is not asked when it is far away.
+    let health = server.request.as_ref().filter(|_| server.is_local);
+    let health = health.and_then(|url| ask(&format!("{url}/health"), patience));
+    let is_up = health.is_some_and(|health| health["status"] == "ok");
+    let launcher = Target::read(&base("CYMATIX_LAUNCHER_URL", "http://127.0.0.1:11438"));
+    let state = launcher.request.as_ref();
+    let state = state.and_then(|url| ask(&format!("{url}/api/state"), patience));
+    let is_there = state.is_some_and(|state| state["cymatix"]["running"].is_boolean());
+    (
+        json!({"reachable": is_up, "url": server.shown}),
+        json!({"reachable": is_there, "url": launcher.shown}),
+    )
+}
+
+fn patience(env: Env<'_>) -> Duration {
+    let Some(asked) = env("CYMATIX_STATUS_TIMEOUT_S") else {
+        return Duration::from_secs_f64(PATIENCE_S);
+    };
+    let seconds = asked.trim().parse().unwrap_or(f64::NAN);
+    let used = match seconds > 0.0 && f64::is_finite(seconds) {
+        true => seconds.min(MOST_PATIENCE_S),
+        false => PATIENCE_S,
+    };
+    if used != seconds {
+        eprintln!("CYMATIX_STATUS_TIMEOUT_S={asked:?} is not used; waiting at most {used} seconds");
+    }
+    Duration::from_secs_f64(used)
+}
+
+/// What a server answers, whatever its status. `None` when nobody is there,
+/// or when it is no object of JSON.
+fn ask(url: &str, patience: Duration) -> Option<Value> {
+    use std::io::Read;
+    let reply = client(patience).ok()?.get(url).send().ok()?;
+    if reply.status().is_redirection() {
+        return None;
+    }
+    let mut body = Vec::new();
+    let limit = MAX_REPLY as u64 + 1;
+    reply.take(limit).read_to_end(&mut body).ok()?;
+    let body = Some(body).filter(|body| body.len() <= MAX_REPLY)?;
+    serde_json::from_slice(&body).ok().filter(Value::is_object)
+}
+
+struct Target {
+    /// `None` when it must not be asked.
+    request: Option<String>,
+    is_local: bool,
+    /// Without anything secret an address can hold.
+    shown: String,
+}
+
+impl Target {
+    /// `_validate_status_base_url` and `_reported_url`.
+    fn read(url: &str) -> Self {
+        let bad = Self {
+            request: None,
+            is_local: false,
+            shown: "<invalid URL>".into(),
+        };
+        let Some((scheme, rest)) = url.split_once("://").filter(|_| url.len() <= 2048) else {
+            return bad;
+        };
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (place, after) = rest.split_at(end);
+        let (user, place) = place
+            .rsplit_once('@')
+            .map_or((None, place), |(u, p)| (Some(u), p));
+        let (host, port) = match place.rsplit_once(':') {
+            Some((host, port)) if !port.contains(']') => (host, Some(port)),
+            _ => (place, None),
+        };
+        let port = port.filter(|port| !port.is_empty());
+        if host.is_empty() || port.is_some_and(|port| port.parse::<u16>().is_err()) {
+            return bad;
+        }
+        let path = after.split(['?', '#']).next().unwrap_or_default();
+        let (scheme, host) = (scheme.to_lowercase(), host.to_lowercase());
+        let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+        let is_fine = ["http", "https"].contains(&scheme.as_str())
+            && user.is_none()
+            && path == after
+            && !url.contains(|c: char| c <= ' ' || c == '\u{7f}');
+        Self {
+            request: is_fine.then(|| url.to_string()),
+            is_local: is_loopback(&host),
+            shown: format!("{scheme}://{host}{port}{path}"),
+        }
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    let address = host.trim_start_matches('[').trim_end_matches(']').parse();
+    host == "localhost"
+        || address.is_ok_and(|address: std::net::IpAddr| address.to_canonical().is_loopback())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_addresses_are_asked() {
+        let fine = Target::read("HTTP://LocalHost:11437/x");
+        assert!(fine.is_local && fine.request.is_some());
+        assert_eq!(fine.shown, "http://localhost:11437/x");
+        for (url, shown) in [
+            ("http://me:s3cret@127.0.0.1:1/", "http://127.0.0.1:1/"),
+            ("http://127.0.0.1:1/?key=s3cret", "http://127.0.0.1:1/"),
+            ("ftp://127.0.0.1", "ftp://127.0.0.1"),
+            ("127.0.0.1:1", "<invalid URL>"),
+            ("http://:80", "<invalid URL>"),
+        ] {
+            let target = Target::read(url);
+            assert!(target.request.is_none(), "{url}");
+            assert_eq!(target.shown, shown);
+        }
+        for host in ["[::1]", "127.9.9.9", "[::ffff:127.0.0.1]"] {
+            assert!(Target::read(&format!("http://{host}:1")).is_local, "{host}");
+        }
+        assert!(!Target::read("http://localhost.example.org").is_local);
+    }
+}
