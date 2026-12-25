@@ -610,6 +610,32 @@ def test_a_verified_caller_without_a_party_cannot_ingest_for_everyone():
     assert ingest("oa-tok") == 200
 
 
+class _CookiePlugin:
+    """Signs people in by something other than the Authorization header."""
+    name = "cookie"
+    version = "0.1.0"
+    requires_core = ">=0.13.0"
+    tried = 0
+
+    def authenticate(self, request):
+        type(self).tried += 1
+        if request.cookies.get("session") == "right":
+            return Principal(subject="user1", org_id="org-a", roles=("member",), auth_method="cookie")
+        return None
+
+
+def test_health_does_not_tell_whether_a_cookie_is_right():
+    """Nobody counts the tries there, so there must be nothing to learn."""
+    _CookiePlugin.tried = 0
+    server = ServerConfig(upstream="http://localhost:11434", require_auth=True, rate_limit_rpm=50)
+    client = _make_plugin_client(make_cymatix_config(server=server), plugins=[_CookiePlugin()])
+    for cookie in ("wrong", "right"):
+        reply = client.get("/health", headers={"Cookie": f"session={cookie}"})
+        assert (reply.status_code, reply.json()) == (200, {"status": "ok"})
+    assert _CookiePlugin.tried == 0
+    assert client.get("/stats", headers={"Cookie": "session=right"}).status_code == 200
+
+
 class _RoleTokenPlugin:
     """Auth-only plugin (no authorize hook), so the admin-token gate decides."""
     name = "role-token"

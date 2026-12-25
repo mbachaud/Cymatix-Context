@@ -16,7 +16,7 @@ use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use cymatix_core::build_sidecars::Refresher;
@@ -29,6 +29,7 @@ use protect::Protections;
 use proxy::Upstream;
 use routes::Seats;
 use tokens::TokenCounter;
+use tokio::sync::Notify;
 
 /// How many questions are worked on at once; the rest wait.
 const WORKERS: usize = 8;
@@ -79,6 +80,12 @@ pub(crate) struct Shared {
     pub may_dump: bool,
     /// The moment `CYMATIX_TEST_NOW` froze the clock at.
     pub frozen_at: Option<f64>,
+    /// When somebody last asked or added something.
+    pub active: Mutex<Instant>,
+    /// The settings file this server was started with, if one was named.
+    pub settings: Option<PathBuf>,
+    /// `POST /admin/shutdown`
+    pub ends: Notify,
 }
 
 impl Shared {
@@ -86,6 +93,10 @@ impl Shared {
     pub fn engine(&self) -> Arc<Engine> {
         let engine = self.engine.read();
         engine.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub fn is_active(&self) {
+        *self.active.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
     }
 
     pub fn go_on_with(&self, engine: Arc<Engine>) {
@@ -117,10 +128,10 @@ impl Server {
         let protections = Protections::new(&config, host)?;
         plugins::refuse_guards(&config.plugins, env)?;
 
-        let store = match &options.store {
-            Some(path) => path.clone(),
-            None => PathBuf::from(&config.genome.path),
-        };
+        if let Some(path) = &options.store {
+            config.genome.path = path.to_string_lossy().into_owned();
+        }
+        let store = PathBuf::from(&config.genome.path);
         let clock = clock::from_env(env);
         let is_set = |name: &str| env(name).is_some_and(|v| !v.trim().is_empty());
         let frozen_at = is_set("CYMATIX_TEST_NOW")
@@ -161,6 +172,9 @@ impl Server {
                     && env("CYMATIX_STAGE_DUMP").is_some_and(|v| v.trim() == "1"),
                 protections: Arc::new(protections),
                 frozen_at,
+                active: Mutex::new(Instant::now()),
+                settings: options.config.clone(),
+                ends: Notify::new(),
             }),
         })
     }
@@ -188,8 +202,12 @@ impl Server {
                 let app = routes::router(self.shared);
                 let app = app.into_make_service_with_connect_info::<SocketAddr>();
                 let (asked, is_asked) = tokio::sync::oneshot::channel();
-                let stop = async {
-                    stop.await;
+                let ending = shared.clone();
+                let stop = async move {
+                    tokio::select! {
+                        () = stop => {}
+                        () = ending.ends.notified() => {}
+                    }
                     let _ = asked.send(());
                 };
                 let too_long = async {

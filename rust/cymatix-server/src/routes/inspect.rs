@@ -10,6 +10,7 @@ use axum::Json;
 use cymatix_core::engine::Engine;
 use cymatix_core::inspect::{resonance, DIRECTIONS, PROFILES};
 use cymatix_core::pytext::{lower, strip};
+use cymatix_core::recent::KEPT;
 use serde_json::{json, Value};
 
 use super::params::{Params, RawParams, Refused};
@@ -156,4 +157,15 @@ pub async fn health_history(State(shared): App, params: RawParams) -> Response {
 
 pub async fn tokens(State(shared): App) -> Json<Value> {
     Json(shared.tokens.snapshot())
+}
+
+/// How long the parts of the last answers took.
+pub async fn stages(State(shared): App, params: RawParams) -> Response {
+    match Params::from(params).whole("limit", 32) {
+        Ok(limit) => {
+            let events = shared.engine().recent().last(limit.clamp(1, 200) as usize);
+            Json(json!({"events": events, "ring_max": KEPT})).into_response()
+        }
+        Err(refused) => *refused,
+    }
 }

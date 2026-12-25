@@ -40,12 +40,16 @@ Not there:
 - Everything in the plan's phase 4, `--okf`, `[ingestion] symbol_graph`, sharded stores, `/consolidate`, `/bridge/*`, and
   `/admin/*` for tables and features the design drops (`compact-pki`, `ribosome/*`). The MCP tools `cymatix_neighbors`, `cymatix_document_neighbors`,
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
+- `/debug/pipeline/recent` has no timings per search, for the delivery log or for the question log, which is stored
+  together with the rest. The dashboard shows none of them.
 - Timings per stage in packet traces. `replay.config_hash` compares records of one engine only.
 
 Other:
 
 - Who ingests from where: the time zone is always recorded by its IANA name (`Europe/Berlin`). Python writes that only
   when the `tzlocal` package is installed, else the system's own name. `CYMATIX_TZ` wins in both.
+- `/admin/reload` applies every setting that a running server can change, and names all others that differ in
+  `restart_required`. Python applies and names fewer. If the file is broken, Rust goes on with the settings it has.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
 - After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.

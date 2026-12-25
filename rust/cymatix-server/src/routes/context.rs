@@ -89,6 +89,7 @@ async fn answer(
     if let Some(Extension(who)) = who {
         as_asked_by(&who, &mut fields);
     }
+    shared.is_active();
     let seat = shared.seats.questions.clone();
     let work = move || ask(&shared.engine(), &fields, shared.may_dump);
     let answer = match seated(&seat, work).await {

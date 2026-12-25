@@ -28,6 +28,13 @@
   `cymatix_native` of this release; an index gets the fixed order when it is
   next built. Building it takes a few seconds longer (93,467 documents: 11 s
   instead of 7 s).
+- The Rust server has the endpoints the dashboard asks: `/admin/components`,
+  `/admin/genome`, `/debug/pipeline/recent`, `/admin/reload` and
+  `/admin/shutdown`. A reload applies every setting except those it names in
+  `restart_required`.
+- `/admin/genome` shows the store that is open, also after `/admin/swap-db`, and
+  `/admin/shutdown` answers and cleans up on Windows, where it ended the
+  Python server on the spot.
 - The Rust server has the protections of the Python server: `require_auth` with
   the `admin_token`, `rate_limit_rpm`, `trusted_hosts`, `cors_allowed_origins`
   and `trust_proxy_headers`. It serves other computers only with sign-in.

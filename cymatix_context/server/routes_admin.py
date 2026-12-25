@@ -430,7 +430,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         from pathlib import Path as _Path
 
         path_str = str(getattr(config.genome, "path", "")) or "genome.db"
-        resolved = _Path(path_str)
+        # Not the configured one: /admin/swap-db may have opened another.
+        resolved = _Path(str(getattr(cymatix.genome, "path", "") or path_str))
         try:
             resolved = resolved.resolve()
         except OSError:
@@ -914,7 +915,8 @@ def setup_admin_routes(app: FastAPI, cymatix, config, registry, bridge, **_kw) -
         log.info("Shutdown requested by %s: %s", actor, reason)
 
         try:
-            _os.kill(_os.getpid(), _signal.SIGINT)
+            # Not os.kill: on Windows that ends the process before it answers.
+            _signal.raise_signal(_signal.SIGINT)
         except Exception:
             log.warning("SIGINT on self failed", exc_info=True)
 

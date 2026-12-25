@@ -509,7 +509,8 @@ class _SecurityASGIMiddleware:
 
         # 2. Pre-auth IP abuse throttle + Authentication.
         # /health tells a right token from a wrong one, so a request that brings
-        # one counts there as anywhere else.
+        # one counts there as anywhere else. Any other request to it is a probe:
+        # nobody is signed in, whatever else a plugin might recognise in it.
         require_auth = bool(getattr(self.config.server, "require_auth", False))
         enforce_auth = require_auth or bool(self.runtime.auth_plugins)
         is_probe = path == "/health" and not (enforce_auth and request.headers.get("authorization"))
@@ -525,7 +526,7 @@ class _SecurityASGIMiddleware:
                 return
 
         principal: Optional[Principal] = None
-        if enforce_auth:
+        if enforce_auth and not is_probe:
             try:
                 principal = await self.runtime.authenticate_request(request)
             except _SecurityError as exc:
