@@ -322,8 +322,15 @@ def whole_run() -> None:
             wait("the update", lambda: any(p.stat().st_size == second.stat().st_size and p.read_bytes() == second.read_bytes() for p in files()), 240)
             program = files()[0]
         check(chat.poll() is None, "the chat goes on with the program it has")
-        wait("the server of the new version", app.health, 120)
-        check("two tides" in json.dumps(ask()), "the store is still there after the update")
+        came_back = True
+        if WINDOWS:
+            # The installer starts the app through the shell, so with the folders and
+            # the port of this account. Whether it did is judged at the end.
+            came_back = is_soon(lambda: is_running(installed), 90)
+            print("the installer started the app again:", came_back, flush=True)
+        else:
+            wait("the server of the new version", app.health, 120)
+            check("two tides" in json.dumps(ask()), "the store is still there after the update")
         check(json.loads(settings.read_text(encoding="utf-8"))["mcpServers"].keys() == {"cymatix-context"}, "the update did not disconnect the chat")
         stop_all(installed)
         wait("the end of the server", lambda: app.health() is None)
@@ -332,6 +339,7 @@ def whole_run() -> None:
         app.dashboard()
         check(app.version() == "0.0.2", "it is the second version")
         wait("the server", app.health)
+        check("two tides" in json.dumps(ask()), "it still answers from the file")
         app.picture("after-the-update")
         store = data / "genomes/main/genome.db"
         if WINDOWS:
@@ -351,6 +359,7 @@ def whole_run() -> None:
         check(store.is_file() and (data / "cymatix.toml").is_file(), "the store and the settings are still there")
         wait("the end of the browser's files", lambda: not any((data / name).exists() for name in ("Cache", "Local Storage", "Cookies", "Preferences")), 20)
         check(other.is_file(), "the command line version was not touched")
+        check(came_back, "the app came back after the update by itself")
         print("left in the data folder:", *sorted(p.name for p in data.iterdir()), sep="\n  ", flush=True)
     except SystemExit:
         say(app)
@@ -360,6 +369,22 @@ def whole_run() -> None:
             chat.kill()
         stop_all(installed)
         shutil.rmtree(base, ignore_errors=True)
+
+
+def is_soon(look, seconds: float) -> bool:
+    until = time.monotonic() + seconds
+    while not look():
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def is_running(installed: Path) -> bool:
+    """Whether Windows runs the app of this folder."""
+    script = f"@(Get-Process Cymatix -ErrorAction Ignore | Where-Object Path -eq '{installed / 'Cymatix.exe'}').Count"
+    done = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
+    return done.stdout.strip() not in ("", "0")
 
 
 def second_is_installed(installed: Path) -> bool:
