@@ -107,7 +107,7 @@ fn closing_saves_what_is_queued() {
 fn closing_does_not_wait_forever() {
     let dir = TempDir::new("exchange");
     let path = dir.copy_fixture("store");
-    let writer = Writer::open(&path, &config()).unwrap();
+    let writer = Writer::open(&path, &config(), NOW).unwrap();
     writer.submit(|_| {
         std::thread::sleep(Duration::from_secs(3));
         Ok(())

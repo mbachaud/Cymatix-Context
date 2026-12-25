@@ -1,5 +1,7 @@
 //! The `cymatix-rs` command.
 
+mod ingest;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -33,6 +35,8 @@ enum Command {
         #[arg(long)]
         read_only: bool,
     },
+    /// Add a file, or a folder of files, to the store.
+    Ingest(ingest::Options),
     /// Offer Cymatix to chat programs as tools.
     Mcp {
         #[command(subcommand)]
@@ -90,6 +94,10 @@ fn main() -> ExitCode {
                 port,
                 read_only,
             })
+        }
+        Command::Ingest(options) => {
+            log_from("warn");
+            return ingest::run(&options, &env);
         }
         Command::Mcp {
             command: McpCommand::Serve(options),

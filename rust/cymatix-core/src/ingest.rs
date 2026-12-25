@@ -4,10 +4,13 @@
 //! [`prepare`] cuts and tags without a store, on any thread. [`store`] writes
 //! the result in the caller's transaction.
 
+use std::sync::Arc;
+
 use rusqlite::{params, Transaction};
 use serde_json::{Map, Value};
 
 use crate::chunk::{split, Kind};
+use crate::clock::Clock;
 use crate::config::Config;
 use crate::ownership::{self, Identity, Owner, Placed, CHUNK_OF, PARENT_CHARS};
 use crate::provenance::apply_provenance;
@@ -17,6 +20,7 @@ use crate::signals::is_true;
 use crate::store::StoreError;
 use crate::tagger::{Origin, Tagger};
 use crate::upsert::{shrink, upsert, Gate, GateRules, NewDocument};
+use crate::writer::Writer;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Item<'a> {
@@ -33,6 +37,46 @@ pub struct Tagged {
     /// The document that stands for the whole file, when there are several
     /// blocks and they have a source.
     parent: Option<NewDocument>,
+}
+
+/// What ingesting needs besides the store.
+pub struct Ingestor {
+    tagger: Tagger,
+    rules: Arc<GateRules>,
+    config: Arc<Config>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Ingestor {
+    pub fn new(
+        config: Arc<Config>,
+        rules: Arc<GateRules>,
+        clock: Arc<dyn Clock>,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Self {
+        Self {
+            tagger: Tagger::new(&config, env),
+            rules,
+            config,
+            clock,
+        }
+    }
+
+    pub fn prepare(&self, item: &Item<'_>) -> Result<Tagged, String> {
+        prepare(item, &self.tagger, self.clock.now())
+    }
+
+    /// Stores it in one transaction and returns the ids of the blocks.
+    pub fn store(
+        &self,
+        writer: &Writer,
+        tagged: Tagged,
+        owner: Option<Owner>,
+    ) -> Result<Vec<String>, StoreError> {
+        let (rules, config) = (self.rules.clone(), self.config.clone());
+        let now = self.clock.now();
+        writer.write(move |tx| store(tx, tagged, owner.as_ref(), &rules, &config, now))
+    }
 }
 
 /// Cuts and tags. Refuses metadata Python cannot use either.

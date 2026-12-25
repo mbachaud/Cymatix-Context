@@ -449,9 +449,11 @@ name = "cymatix"
 version = "0.0.1"
 dependencies = [
  "clap",
+ "cymatix-core",
  "cymatix-server",
  "env_logger",
  "log",
+ "serde_json",
  "tokio",
 ]
 
