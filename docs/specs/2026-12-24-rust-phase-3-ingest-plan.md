@@ -403,6 +403,10 @@ On 2026-12-24 one of two `serve --read-only` processes, started together on the 
 
 ---
 
+**Outcome on 2026-12-24:** 0 differences, row `2026-12-24-rust-ingest`. Step 3 first found 79 changed answers. The cause was the text index, which came out differently at every build, in Python too; #692 fixed that in both engines. Left out: the time to rebuild the indexes was measured only for the text index, and the Python build of the 947k bed was not run.
+
+---
+
 ## After this phase
 
 Phase 4 (launcher, plugins, install, update, uninstall) needs its own plan. The first changes that no longer have to match Python can start here, in Rust only: how chats are split, and what a packet delivers of a block.
