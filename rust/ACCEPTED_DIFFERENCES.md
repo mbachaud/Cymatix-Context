@@ -57,6 +57,9 @@ The launcher (`cymatix-rs launcher`):
   - It knows what only this version has: the data folders of plugins (yours, so kept without `--delete-data`), the logs of
     `update`, and all three entries in the keyring.
   - Processes of other accounts are never ended.
+  - It signs out: the account service is asked to end the session before the token is deleted. Python only deletes it.
+  - Settings of chat programs, skills and plugins behind a link that leads out of a project are left alone; so does
+    `mcp remove`. Python follows the link.
   - If the install script put the program there, it is removed too, last and only when all else went well. Windows deletes no
     program that runs, so there it prints the command for that, and takes the folder off the `PATH`.
   - The telemetry programs and the Docker stack in a source folder of the Python version are not looked for.

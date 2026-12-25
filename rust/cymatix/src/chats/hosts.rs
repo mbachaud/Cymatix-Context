@@ -140,10 +140,20 @@ pub struct Target {
     pub host: &'static str,
     pub scope: String,
     pub path: PathBuf,
+    /// The project it is in: it must not lead out of it.
+    pub project: Option<PathBuf>,
+}
+
+/// The project of a file that was noted, by where a chat program has it there.
+pub fn project_of(host: &str, path: &Path) -> Option<PathBuf> {
+    let place = all().get(host)?.config.get("workspace")?;
+    let above = path.ancestors().nth(place.split('/').count())?;
+    Some(above.into())
 }
 
 /// Every file a chat program reads, in the home folder and in the project.
 pub fn targets(roots: &Roots) -> Vec<Target> {
+    let project = |scope: &str| (scope == "workspace").then(|| roots.cwd.clone());
     let mut out = Vec::new();
     for (name, host) in all() {
         for scope in ["user", "workspace"] {
@@ -157,6 +167,7 @@ pub fn targets(roots: &Roots) -> Vec<Target> {
                     host: name,
                     scope: scope.into(),
                     path,
+                    project: project(scope),
                 }));
             }
         }
@@ -166,6 +177,7 @@ pub fn targets(roots: &Roots) -> Vec<Target> {
             host: name,
             scope: scope.clone(),
             path: under(base(roots, scope), place).join("mcp_config.json"),
+            project: project(scope),
         }));
     }
     out

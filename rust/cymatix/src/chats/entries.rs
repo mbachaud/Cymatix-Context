@@ -521,6 +521,17 @@ pub struct Entry {
     pub starts: Starts,
     /// As it is written there.
     pub program: Option<String>,
+    /// The project it is in, if it is in one.
+    pub project: Option<PathBuf>,
+}
+
+impl Entry {
+    /// Refuses one behind a link that leads out of its project.
+    pub fn stays_inside(&self) -> Result<(), String> {
+        let project = self.project.iter();
+        let mut checks = project.map(|project| stays_inside(&self.path, "workspace", project));
+        checks.try_for_each(|check| check)
+    }
 }
 
 /// `cymatix-context`, or that and the name of a lane.
@@ -566,6 +577,7 @@ pub fn scan(targets: &[Target]) -> (Vec<Entry>, Vec<String>) {
                     name: name.clone(),
                     starts,
                     program,
+                    project: target.project.clone(),
                 });
             }
         }
@@ -575,6 +587,7 @@ pub fn scan(targets: &[Target]) -> (Vec<Entry>, Vec<String>) {
 
 /// Takes one entry out of its file, which is read again.
 pub fn remove(entry: &Entry) -> Result<(String, Option<PathBuf>), String> {
+    entry.stays_inside()?;
     let host = &hosts::all()[entry.host];
     let (name, shown) = (&entry.name, entry.path.display());
     let mut data = load(&entry.path, host.format)?;

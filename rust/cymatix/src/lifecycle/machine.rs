@@ -28,6 +28,8 @@ pub trait Machine: Sync {
     /// Ends a process, or says why it did not.
     fn stop(&self, process: &Process) -> Result<(), String>;
     fn keyring(&self) -> &dyn Safe;
+    /// Asks the account service to end the session of the token in the keyring.
+    fn end_session(&self) -> bool;
     /// The shortcuts named like ours, and where each points, if that is known.
     fn shortcuts(&self) -> Vec<(PathBuf, Option<String>)>;
     /// Whether Windows has a service of our name. `None`: it did not say.
@@ -199,6 +201,13 @@ impl Machine for Computer {
 
     fn keyring(&self) -> &dyn Safe {
         &self.keyring
+    }
+
+    fn end_session(&self) -> bool {
+        crate::launcher::account::end_session(&self.keyring).unwrap_or_else(|e| {
+            log::info!("the session was not ended: {e}");
+            false
+        })
     }
 
     #[cfg(not(windows))]

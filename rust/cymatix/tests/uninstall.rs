@@ -74,6 +74,8 @@ struct Home {
     commands: HashMap<&'static str, PathBuf>,
     path: Mutex<Vec<PathBuf>>,
     unstoppable: Vec<u32>,
+    /// The account service cannot be reached.
+    is_offline: bool,
     /// Started when another ends.
     comes_back: Option<(u32, Raw)>,
     /// What a program of the system answers.
@@ -130,6 +132,7 @@ impl Home {
             commands: HashMap::new(),
             path: Mutex::default(),
             unstoppable: Vec::new(),
+            is_offline: false,
             comes_back: None,
             fails_with: None,
             log: Mutex::default(),
@@ -262,6 +265,11 @@ impl Machine for Home {
 
     fn keyring(&self) -> &dyn Safe {
         &self.keys
+    }
+
+    fn end_session(&self) -> bool {
+        self.log.lock().unwrap().push("sign out".into());
+        !self.is_offline
     }
 
     fn shortcuts(&self) -> Vec<(PathBuf, Option<String>)> {
@@ -489,6 +497,62 @@ fn links_are_not_followed() {
     home.put("data/cymatix-context/observability/a", "x");
     link(&home.places.telemetry.join("l"), &home.at("big"));
     assert_eq!(of(&home.list(), "telemetry")[0].size, 1);
+}
+
+/// A project can be somebody else's, and a link in it could have a file far
+/// from it changed.
+#[test]
+fn a_link_out_of_a_project_is_left_alone() {
+    let mut home = Home::new();
+    let own = home.places.roots.program.clone();
+    let text = servers(json!({"cymatix-context": entry(&own)}));
+    let far = home.put("far/mcp.json", &text);
+    home.put("far/skills/cymatix-context/SKILL.md", SKILL);
+    let far = far.parent().unwrap().to_path_buf();
+    // The folder it was started in, one that was named, and one of the record.
+    for project in ["work", "named", "noted"] {
+        link(&home.at(project).join(".cursor"), &far);
+    }
+    home.projects = vec![home.at("named")];
+    let noted = home.at("noted/.cursor/mcp.json");
+    let wrote = entries::Wrote::Config(&noted);
+    entries::record(&home.places.roots, "cursor", &wrote).unwrap();
+    let found = home.list();
+    let items = [of(&found, "mcp"), of(&found, "skill")].concat();
+    assert_eq!(items.len(), 4, "{items:#?}");
+    for item in items {
+        assert_eq!(
+            (item.action, item.reason.as_str()),
+            (Action::Keep, "is a link")
+        );
+    }
+    assert!(home.uninstall().0.is_complete());
+    assert_eq!(std::fs::read_to_string(far.join("mcp.json")).unwrap(), text);
+
+    // One that came after the list was made.
+    let near = home.put("other/.cursor/mcp.json", &text);
+    home.projects = vec![home.at("other")];
+    let listed = home.list();
+    assert_eq!(action(&listed, &near), Some(Action::Remove));
+    std::fs::remove_dir_all(near.parent().unwrap()).unwrap();
+    link(near.parent().unwrap(), &far);
+    let report = execute(&listed, &|| home.list(), &home, &mut |_| {});
+    assert!(report
+        .failed
+        .iter()
+        .any(|line| line.contains("leads out of the project")));
+    assert_eq!(std::fs::read_to_string(far.join("mcp.json")).unwrap(), text);
+
+    // In the home folder a link is the user's own.
+    let home = Home::new();
+    home.put(
+        "dotfiles/mcp.json",
+        &servers(json!({"cymatix-context": entry(&home.places.roots.program)})),
+    );
+    link(&home.at("home/.cursor"), &home.at("dotfiles"));
+    assert!(home.uninstall().0.is_complete());
+    let text = std::fs::read_to_string(home.at("dotfiles/mcp.json")).unwrap();
+    assert!(!text.contains("cymatix"), "{text}");
 }
 
 #[test]
@@ -906,7 +970,10 @@ fn what_another_account_runs_is_left_alone() {
     assert!(server.reason.contains("another account"));
     assert_eq!(found.other_install, None);
     assert!(home.uninstall().0.is_complete());
-    assert_eq!(home.log(), ["stop launcher", "stop telemetry", "stop mcp"]);
+    assert_eq!(
+        home.log()[..3],
+        ["stop launcher", "stop telemetry", "stop mcp"]
+    );
 }
 
 /// One of everything.
@@ -959,13 +1026,20 @@ fn all_that_is_ours_goes_and_the_users_data_stays() {
     assert_eq!(config, json!({"mcpServers": {"other": {"command": "x"}}}));
     assert!(said.contains(".bak-"), "{said}");
     assert_eq!(home.keys.values.lock().unwrap().len(), 0);
+    assert!(!said.contains("in your account"), "{said}");
     assert!(
         !home.places.launcher.exists(),
         "folders that are empty go, too"
     );
     assert!(!home.at("data/cymatix").exists() && !home.at("data/cymatix-context").exists());
-    let stops = ["stop launcher", "stop server", "stop telemetry", "stop mcp"];
-    assert_eq!(home.log(), stops);
+    let steps = [
+        "stop launcher",
+        "stop server",
+        "stop telemetry",
+        "stop mcp",
+        "sign out",
+    ];
+    assert_eq!(home.log(), steps);
 
     // Another time there is nothing to do.
     home.log.lock().unwrap().clear();
@@ -1056,7 +1130,7 @@ fn a_chat_that_starts_it_again_is_noticed() {
     again.pid = 9;
     home.comes_back = Some((1, again));
     assert!(home.uninstall().0.is_complete());
-    assert_eq!(home.log(), ["stop mcp", "stop mcp"]);
+    assert_eq!(home.log(), ["stop mcp", "stop mcp", "sign out"]);
 }
 
 #[test]
@@ -1178,6 +1252,18 @@ fn a_keyring_that_does_not_open_is_said() {
     home.put("data/cymatix/plugins/pro/plugin.json", "x");
     let (report, _) = home.uninstall();
     assert!(!report.is_complete() && !home.places.plugins.exists());
+
+    // The service is asked to end the session; without an answer the token goes
+    // all the same.
+    let mut home = Home::new();
+    home.keys.set("account-token", "t").unwrap();
+    home.is_offline = true;
+    let (report, said) = home.uninstall();
+    assert!(
+        report.is_complete() && said.contains("in your account"),
+        "{said}"
+    );
+    assert_eq!(home.keys.values.lock().unwrap().len(), 0);
 
     let mut home = Home::new();
     home.keys.set("account-token", "t").unwrap();

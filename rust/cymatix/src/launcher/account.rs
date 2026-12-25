@@ -406,9 +406,7 @@ impl Account {
             None => "skipped",
             Some(token) => {
                 let asked = self.post("/api/app/signout", &json!({}));
-                let answer = asked.bearer_auth(token).send();
-                let status = answer.map_or(0, |answer| answer.status().as_u16());
-                match [200, 204, 401].contains(&status) {
+                match is_ended(asked.bearer_auth(token)) {
                     true => "ok",
                     false => "failed",
                 }
@@ -417,6 +415,25 @@ impl Account {
         self.forget().map_err(Trouble::NoKeyring)?;
         Ok(json!({"ok": true, "remote": remote}))
     }
+}
+
+/// Whether the service has ended a session, or did not know it any more.
+fn is_ended(asked: RequestBuilder) -> bool {
+    let status = asked.send().map(|answer| answer.status().as_u16());
+    status.is_ok_and(|status| [200, 204, 401].contains(&status))
+}
+
+/// Asks the service that gave the token in this keyring to end the session,
+/// whatever service the settings name. `false` when it did not.
+pub fn end_session(safe: &dyn Safe) -> Result<bool, String> {
+    let Some(token) = safe.get(TOKEN)?.filter(|token| !token.is_empty()) else {
+        return Ok(true);
+    };
+    let origin = safe.get(ORIGIN)?;
+    let base = base_url(origin.as_deref().unwrap_or(DEFAULT_SERVICE))?;
+    let asked = client(&base).post(format!("{base}/api/app/signout"));
+    let asked = asked.header("Content-Type", "application/json").body("{}");
+    Ok(is_ended(asked.bearer_auth(token)))
 }
 
 fn odd_answer() -> Value {
@@ -457,6 +474,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_session_is_ended_where_it_began() {
+        use std::io::{BufRead, BufReader, Write};
+        struct Held(String);
+        impl Safe for Held {
+            fn get(&self, key: &str) -> Result<Option<String>, String> {
+                Ok(match key {
+                    TOKEN => Some("t0k".into()),
+                    ORIGIN => Some(self.0.clone()),
+                    _ => None,
+                })
+            }
+            fn set(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", service.local_addr().unwrap());
+        for (status, ended) in [(204, true), (401, true), (500, false)] {
+            let asked = std::thread::scope(|scope| {
+                let asked = scope.spawn(|| {
+                    let mut stream = service.accept().unwrap().0;
+                    let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                    let lines = lines.map(|line| line.unwrap().to_lowercase());
+                    let lines: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+                    write!(stream, "HTTP/1.1 {status} x\r\nContent-Length: 0\r\n\r\n").unwrap();
+                    lines
+                });
+                assert_eq!(end_session(&Held(base.clone())), Ok(ended));
+                asked.join().unwrap()
+            });
+            assert!(asked[0].starts_with("post /api/app/signout "));
+            assert!(asked.contains(&"authorization: bearer t0k".into()));
+        }
+        // It goes to no other place, and not in the clear.
+        assert!(end_session(&Held("http://example.org".into())).is_err());
     }
 
     #[test]

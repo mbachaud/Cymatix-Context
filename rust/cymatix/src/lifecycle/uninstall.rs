@@ -138,9 +138,17 @@ impl Run<'_> {
     }
 
     fn account(&mut self, item: &Item) {
+        let is_ended = self.machine.end_session();
         let keyring = self.machine.keyring();
         match KEYS.iter().try_for_each(|key| keyring.delete(key)) {
-            Ok(()) => self.ok(format!("removed {}", item.label)),
+            Ok(()) => {
+                self.ok(format!("removed {}", item.label));
+                if !is_ended {
+                    let how = "  The account service did not confirm that this computer is signed \
+                               out. You can end its session in your account.";
+                    (self.say)(how);
+                }
+            }
             Err(why) => self.fail(item, format!("could not delete the {}: {why}", item.label)),
         }
     }

@@ -459,6 +459,7 @@ impl<'a> Collector<'a> {
                 out.push(Target {
                     host,
                     scope: "workspace".into(),
+                    project: hosts::project_of(host, &row.path),
                     path: row.path,
                 });
             }
@@ -491,7 +492,8 @@ impl<'a> Collector<'a> {
         let bundles = self.host_plugins(entries);
         let is_in_bundle = |path: &Path| bundles.iter().any(|bundle| is_inside(path, bundle));
         for entry in entries.iter().filter(|entry| !is_in_bundle(&entry.path)) {
-            let is_ours = self.is_ours(entry);
+            let leads_out = entry.stays_inside().is_err();
+            let is_ours = !leads_out && self.is_ours(entry);
             self.items.push(Item {
                 kind: "mcp",
                 label: format!("{} in {}", entry.name, self.short(&entry.path)),
@@ -503,6 +505,7 @@ impl<'a> Collector<'a> {
                 size: 0,
                 reason: match entry.starts {
                     _ if is_ours => "",
+                    _ if leads_out => IS_LINK,
                     Starts::Desktop => "belongs to the desktop app",
                     Starts::Python => "belongs to another Python environment",
                     Starts::Rust => "belongs to another install",
@@ -560,6 +563,15 @@ impl<'a> Collector<'a> {
         out
     }
 
+    /// Whether a link in a project that was named leads this path out of it.
+    fn leads_out(&self, path: &Path) -> bool {
+        let mut projects = self.look.projects.iter();
+        projects.any(|project| {
+            let is_in_it = path.starts_with(project);
+            is_in_it && entries::stays_inside(path, "workspace", project).is_err()
+        })
+    }
+
     /// Whether this file is what an install of ours wrote.
     fn is_known_skill(&self, path: &Path) -> bool {
         let Ok(text) = std::fs::read_to_string(path) else {
@@ -585,7 +597,7 @@ impl<'a> Collector<'a> {
             }
             seen.push(path.clone());
             let label = format!("skill {}", self.short(&path));
-            if is_link(&path) || path.parent().is_some_and(is_link) {
+            if is_link(&path) || path.parent().is_some_and(is_link) || self.leads_out(&path) {
                 self.keep("skill", label, &path, IS_LINK);
             } else if self.is_known_skill(&path) {
                 self.shared("skill", label, vec![path]);
@@ -611,7 +623,7 @@ impl<'a> Collector<'a> {
             let label = format!("chat plugin {}", self.short(&folder));
             let inside = entries.iter().filter(|e| is_inside(&e.path, &folder));
             let inside: Vec<&Entry> = inside.collect();
-            if is_link(&folder) {
+            if is_link(&folder) || self.leads_out(&folder) {
                 self.keep("host-plugin", label, &folder, IS_LINK);
             } else if inside.iter().any(|entry| !self.is_ours(entry)) {
                 self.keep("host-plugin", label, &folder, "belongs to another install");
