@@ -17,6 +17,14 @@
   `kv-backfill` and `swap-db`, its MCP server `cymatix_swap_db`, and it follows
   the settings of the store it serves: a store frozen in the launcher is no
   longer written to, and its own folders are synced.
+- **The text index is the same every time it is built.** Its threads shared the
+  documents by chance, and that decided the order of documents with equal
+  scores: of 8,409 questions, 96 got another answer after rebuilding the index
+  of the same store. Now each thread takes a run of consecutive documents, and
+  the runs are joined in order, whatever the number of threads. Needs the
+  `cymatix_native` of this release; an index gets the fixed order when it is
+  next built. Building it takes a few seconds longer (93,467 documents: 11 s
+  instead of 7 s).
 - A hidden document stays hidden when its source file changes. The regular check
   for changed files made the old chunks of a synced file findable again.
 - `cymatix-rs serve` creates the store when there is none, as the Python server

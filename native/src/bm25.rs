@@ -28,6 +28,8 @@ use std::time::Instant;
 
 use rusqlite::{Connection, OpenFlags};
 use tantivy::collector::TopDocs;
+use tantivy::directory::MmapDirectory;
+use tantivy::indexer::merge_indices;
 use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery};
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value as TantivyValue,
@@ -36,7 +38,7 @@ use tantivy::schema::{
 use tantivy::tokenizer::{
     Language, LowerCaser, SimpleTokenizer, Stemmer, TextAnalyzer, Token, TokenStream, Tokenizer,
 };
-use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term};
+use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, SingleSegmentIndexWriter, TantivyDocument, Term};
 
 const TOKENIZER_NAME: &str = "cymatix_unicode61";
 const TOKENIZER_SPLIT_LOWER: &str = "cymatix_split_lower";
@@ -368,8 +370,39 @@ fn v1_text(gid: &str, content: &str, complement: &str, out: &mut String) {
     }
 }
 
+/// The fields of a new index.
+#[derive(Clone, Copy)]
+enum Fields {
+    V1 { gene_id: Field, body: Field },
+    V2 { gene_id: Field, exact: Field, stem: Field, meta: Field },
+}
+
+impl Fields {
+    fn document(self, row: &OverlayDoc, body: &mut String, meta: &mut String) -> TantivyDocument {
+        match self {
+            Self::V1 { gene_id, body: field } => {
+                v1_text(&row.gene_id, &row.content, &row.complement, body);
+                doc!(gene_id => row.gene_id.as_str(), field => body.as_str())
+            }
+            Self::V2 { gene_id, exact, stem, meta: field } => {
+                v2_text(&row.gene_id, &row.content, &row.complement, &row.source_id, body, meta);
+                doc!(
+                    gene_id => row.gene_id.as_str(),
+                    exact => body.as_str(),
+                    stem => body.as_str(),
+                    field => meta.as_str(),
+                )
+            }
+        }
+    }
+}
+
 /// Build a fresh Tantivy BM25 index from SQLite `genes`.
-/// Streams rows directly in Rust with multi-threaded Tantivy indexing.
+///
+/// Every thread indexes a run of consecutive rows, and the runs are joined in
+/// the order of the rows into one segment. So the index depends on the rows
+/// alone. When threads shared the rows as they came, chance decided the order
+/// of hits with equal scores.
 pub fn build_from_sqlite(
     db_path: &str,
     index_dir: &str,
@@ -395,118 +428,127 @@ fn build_from_sqlite_with_schema(
         std::fs::remove_dir_all(dir_path)
             .map_err(|e| format!("remove existing tantivy dir: {e}"))?;
     }
-    std::fs::create_dir_all(dir_path).map_err(|e| format!("create tantivy dir: {e}"))?;
+    let runs_dir = dir_path.join("runs");
+    std::fs::create_dir_all(&runs_dir).map_err(|e| format!("create tantivy dir: {e}"))?;
 
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("open sqlite {db_path}: {e}"))?;
-
-    let has_source_id = table_has_column(&conn, "genes", "source_id");
-    let sql_v2 = if has_source_id {
-        "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), COALESCE(source_id, '') FROM genes"
+    let (schema, fields) = if v2 {
+        let (schema, gene_id, exact, stem, meta) = build_schema_v2();
+        (schema, Fields::V2 { gene_id, exact, stem, meta })
     } else {
-        "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), '' FROM genes"
+        let (schema, gene_id, body) = build_schema_v1(TOKENIZER_NAME);
+        (schema, Fields::V1 { gene_id, body })
     };
-    let sql_v1 = "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, '') FROM genes";
-
     let threads = num_threads.clamp(1, 16);
-    let mem_bytes = heap_mb.clamp(64, 4096) * 1024 * 1024;
-    let mut count = 0usize;
+    let heap = heap_mb.clamp(64, 4096) * 1024 * 1024;
+    // An index in memory takes several times the space of its text.
+    let run_bytes = heap / threads / 4;
 
-    if v2 {
-        let (schema, gene_id_field, body_exact_field, body_stem_field, meta_field) =
-            build_schema_v2();
-        let index = Index::create_in_dir(dir_path, schema)
-            .map_err(|e| format!("create tantivy v2 index: {e}"))?;
-        register_tokenizers(&index);
-        let mut writer = index
-            .writer_with_num_threads(threads, mem_bytes)
-            .map_err(|e| format!("create tantivy writer: {e}"))?;
-
-        let mut stmt = conn
-            .prepare(sql_v2)
-            .map_err(|e| format!("prepare genes scan: {e}"))?;
-        let mut rows = stmt
-            .query([])
-            .map_err(|e| format!("query genes scan: {e}"))?;
-
-        let mut body_buf = String::with_capacity(4096);
-        let mut meta_buf = String::with_capacity(256);
-        while let Some(r) = rows
-            .next()
-            .map_err(|e| format!("step genes scan: {e}"))?
-        {
-            let gid: String = r.get(0).map_err(|e| format!("read gene_id: {e}"))?;
-            let content: String = r.get(1).map_err(|e| format!("read content: {e}"))?;
-            let complement: String = r.get(2).map_err(|e| format!("read complement: {e}"))?;
-            let source_id: String = r.get(3).map_err(|e| format!("read source_id: {e}"))?;
-
-            v2_text(&gid, &content, &complement, &source_id, &mut body_buf, &mut meta_buf);
-
-            writer
-                .add_document(doc!(
-                    gene_id_field => gid,
-                    body_exact_field => body_buf.as_str(),
-                    body_stem_field => body_buf.as_str(),
-                    meta_field => meta_buf.as_str(),
-                ))
-                .map_err(|e| format!("add_document: {e}"))?;
-            count += 1;
+    let (send, receive) = std::sync::mpsc::sync_channel::<(usize, Vec<OverlayDoc>)>(0);
+    // Held by the workers alone: once all have failed, sending fails too.
+    let receive = Arc::new(Mutex::new(receive));
+    let work = |receive: Arc<Mutex<std::sync::mpsc::Receiver<(usize, Vec<OverlayDoc>)>>>| -> Result<Vec<(usize, Index)>, String> {
+        let mut done = Vec::new();
+        loop {
+            let next = receive.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            let Ok((n, rows)) = next else {
+                return Ok(done);
+            };
+            let dir = runs_dir.join(n.to_string());
+            done.push((n, index_run(&dir, &schema, fields, rows, heap / threads)?));
         }
-        writer
-            .commit()
-            .map_err(|e| format!("commit tantivy index: {e}"))?;
-        // Merges run on background threads that outlive drop(writer) and keep
-        // files in the directory open; on Windows the caller's atomic rename of
-        // the finished sidecar then fails with "Access is denied".
-        writer
-            .wait_merging_threads()
-            .map_err(|e| format!("wait for tantivy merges: {e}"))?;
+    };
+    let (count, mut runs) = std::thread::scope(|scope| {
+        let work = &work;
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                let receive = receive.clone();
+                scope.spawn(move || work(receive))
+            })
+            .collect();
+        drop(receive);
+        let read = read_runs(db_path, run_bytes, |n, rows| send.send((n, rows)).is_ok());
+        drop(send);
+        let mut runs = Vec::new();
+        for worker in workers {
+            runs.extend(worker.join().map_err(|_| "a tantivy worker panicked".to_string())??);
+        }
+        Ok::<_, String>((read?, runs))
+    })?;
+    runs.sort_by_key(|(n, _)| *n);
+    let runs: Vec<Index> = runs.into_iter().map(|(_, index)| index).collect();
+    if runs.is_empty() {
+        Index::create_in_dir(dir_path, schema).map_err(|e| format!("create tantivy index: {e}"))?;
     } else {
-        let (schema, gene_id_field, body_field) = build_schema_v1(TOKENIZER_NAME);
-        let index = Index::create_in_dir(dir_path, schema)
-            .map_err(|e| format!("create tantivy index: {e}"))?;
-        register_tokenizers(&index);
-        let mut writer = index
-            .writer_with_num_threads(threads, mem_bytes)
-            .map_err(|e| format!("create tantivy writer: {e}"))?;
-
-        let mut stmt = conn
-            .prepare(sql_v1)
-            .map_err(|e| format!("prepare genes scan: {e}"))?;
-        let mut rows = stmt
-            .query([])
-            .map_err(|e| format!("query genes scan: {e}"))?;
-
-        let mut combined = String::with_capacity(4096);
-        while let Some(r) = rows
-            .next()
-            .map_err(|e| format!("step genes scan: {e}"))?
-        {
-            let gid: String = r.get(0).map_err(|e| format!("read gene_id: {e}"))?;
-            let content: String = r.get(1).map_err(|e| format!("read content: {e}"))?;
-            let complement: String = r.get(2).map_err(|e| format!("read complement: {e}"))?;
-            v1_text(&gid, &content, &complement, &mut combined);
-            writer
-                .add_document(doc!(
-                    gene_id_field => gid,
-                    body_field => combined.as_str(),
-                ))
-                .map_err(|e| format!("add_document: {e}"))?;
-            count += 1;
-        }
-        writer
-            .commit()
-            .map_err(|e| format!("commit tantivy index: {e}"))?;
-        // See the v2 branch: wait for background merges before returning.
-        writer
-            .wait_merging_threads()
-            .map_err(|e| format!("wait for tantivy merges: {e}"))?;
+        let out = MmapDirectory::open(dir_path).map_err(|e| format!("open tantivy dir: {e}"))?;
+        merge_indices(&runs, out).map_err(|e| format!("join tantivy runs: {e}"))?;
     }
-
+    // Windows deletes no file that is still open.
+    drop(runs);
+    std::fs::remove_dir_all(&runs_dir).map_err(|e| format!("remove tantivy runs: {e}"))?;
     Ok((count, t0.elapsed().as_secs_f64()))
+}
+
+/// Hands on every document in the order of the rows, in runs of about `bytes`
+/// of text, until `take` returns false. Returns how many there are.
+fn read_runs(
+    db_path: &str,
+    bytes: usize,
+    take: impl Fn(usize, Vec<OverlayDoc>) -> bool,
+) -> Result<usize, String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(db_path, flags).map_err(|e| format!("open sqlite {db_path}: {e}"))?;
+    let source_id = if table_has_column(&conn, "genes", "source_id") { "COALESCE(source_id, '')" } else { "''" };
+    let sql = format!(
+        "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), {source_id} FROM genes ORDER BY rowid"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| format!("prepare genes scan: {e}"))?;
+    let mut rows = stmt.query([]).map_err(|e| format!("query genes scan: {e}"))?;
+    let (mut count, mut n, mut size, mut run) = (0, 0, 0, Vec::new());
+    while let Some(r) = rows.next().map_err(|e| format!("step genes scan: {e}"))? {
+        let column = |at: usize| r.get::<_, String>(at).map_err(|e| format!("read genes column {at}: {e}"));
+        let row = OverlayDoc {
+            gene_id: column(0)?,
+            content: column(1)?,
+            complement: column(2)?,
+            source_id: column(3)?,
+        };
+        size += row.gene_id.len() + row.content.len() + row.complement.len() + row.source_id.len();
+        run.push(row);
+        count += 1;
+        if size >= bytes {
+            if !take(n, std::mem::take(&mut run)) {
+                return Ok(count);
+            }
+            n += 1;
+            size = 0;
+        }
+    }
+    if !run.is_empty() {
+        take(n, run);
+    }
+    Ok(count)
+}
+
+/// One segment of its own, in its own folder.
+fn index_run(
+    dir: &Path,
+    schema: &Schema,
+    fields: Fields,
+    rows: Vec<OverlayDoc>,
+    memory: usize,
+) -> Result<Index, String> {
+    std::fs::create_dir(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let index = Index::create_in_dir(dir, schema.clone()).map_err(|e| format!("create tantivy run: {e}"))?;
+    register_tokenizers(&index);
+    let mut writer = SingleSegmentIndexWriter::new(index, memory).map_err(|e| format!("create tantivy writer: {e}"))?;
+    let (mut body, mut meta) = (String::with_capacity(4096), String::with_capacity(256));
+    for row in &rows {
+        writer
+            .add_document(fields.document(row, &mut body, &mut meta))
+            .map_err(|e| format!("add_document: {e}"))?;
+    }
+    drop(rows);
+    writer.finalize().map_err(|e| format!("write tantivy run: {e}"))
 }
 
 fn tokenize_with(analyzer: &mut TextAnalyzer, raw: &str) -> Vec<String> {
@@ -965,6 +1007,61 @@ mod tests {
         assert_eq!(hits_phrase[0].0, "g1");
 
         clear_pool(Some(idx_dir.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Threads take documents as they come. Which one got a document must not
+    /// decide which of two equal hits comes first.
+    #[test]
+    fn equal_hits_come_in_the_order_of_the_rows() {
+        let base = std::env::temp_dir().join(format!("cymatix_bm25_order_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let db = base.join("test.db");
+        let mut conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT, source_id TEXT);",
+        )
+        .unwrap();
+        let ids: Vec<String> = (0..3000u32).map(|n| format!("{:08x}", n.wrapping_mul(2_654_435_761))).collect();
+        let text = format!("harbour lighthouse {}", "calm water ".repeat(180));
+        let tx = conn.transaction().unwrap();
+        for id in &ids {
+            tx.execute("INSERT INTO genes VALUES (?, ?, '', '')", [id, &text]).unwrap();
+        }
+        tx.commit().unwrap();
+        drop(conn);
+        for (v2, threads) in [(true, 1), (true, 4), (true, 8), (false, 8)] {
+            let dir = base.join("test.db.tantivy");
+            let dir = dir.to_str().unwrap();
+            let (n, _) = build_from_sqlite_with_schema(db.to_str().unwrap(), dir, threads, 64, v2).unwrap();
+            assert_eq!(n, ids.len());
+            let hits = search(dir, &["harbour".into(), "lighthouse".into()], 200, Boosts::default()).unwrap();
+            let found: Vec<&String> = hits.iter().map(|(id, _)| id).collect();
+            assert_eq!(found, ids[..200].iter().collect::<Vec<_>>(), "v2 {v2}, {threads} threads");
+            let left: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.path().is_dir()).collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+        clear_pool(base.join("test.db.tantivy").to_str());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_empty_store_has_an_empty_index() {
+        let base = std::env::temp_dir().join(format!("cymatix_bm25_empty_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let db = base.join("test.db");
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch("CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT);")
+            .unwrap();
+        let dir = base.join("test.db.tantivy");
+        let dir = dir.to_str().unwrap();
+        let (n, _) = build_from_sqlite_with_schema(db.to_str().unwrap(), dir, 4, 64, true).unwrap();
+        assert_eq!(n, 0);
+        assert!(search(dir, &["anything".into()], 5, Boosts::default()).unwrap().is_empty());
+        clear_pool(Some(dir));
         let _ = std::fs::remove_dir_all(&base);
     }
 
