@@ -367,3 +367,14 @@ def test_a_link_in_a_project_does_not_lead_out_of_it(machines, command, at):
         inside.mkdir() if at == ".cursor" else inside.write_text("{}\n", encoding="utf-8")
         link(machine.project / at, inside)
     assert same(machines, *command)[0] == 0
+
+
+@needs_rust
+def test_a_link_through_a_missing_folder_does_not_lead_out_either(machines):
+    for machine in machines:
+        (machine.home / "precious").write_text("{}\n", encoding="utf-8")
+        (machine.project / ".claude/skills/cymatix-context").mkdir(parents=True)
+        link(machine.project / ".claude/skills/cymatix-context/SKILL.md", Path("not-there/../../../../../home/precious"))
+    before = [machine.files() for machine in machines]
+    assert same(machines, "install-skill", "--host", "claude-code", only_code=True)[0] == 1
+    assert [machine.files() for machine in machines] == before

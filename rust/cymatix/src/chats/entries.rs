@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -100,8 +100,14 @@ fn with_numbers(json: String) -> String {
     let mut parts = json.split(LONG);
     let mut out = parts.next().unwrap_or_default().to_string();
     for part in parts {
-        let (number, rest) = part.split_once('"').unwrap_or((part, ""));
-        out.extend([number, rest]);
+        let is_number = |text: &str| {
+            let digits = text.strip_prefix('-').unwrap_or(text);
+            digits.len() > 18 && digits.bytes().all(|b| b.is_ascii_digit())
+        };
+        match part.split_once('"') {
+            Some((number, rest)) if is_number(number) => out.extend([number, rest]),
+            _ => out.extend([LONG, part]),
+        }
     }
     out
 }
@@ -348,7 +354,9 @@ fn write_new(path: &Path, content: &str, like: Option<&PathBuf>) -> io::Result<(
 /// else's, and a link in it could have any file overwritten.
 pub fn stays_inside(path: &Path, scope: &str, project: &Path) -> Result<(), String> {
     let (real, root) = (real_path(path), real_path(project));
-    if scope != "workspace" || real.starts_with(&root) {
+    // `..` behind a folder that is not there yet leads anywhere once it is.
+    let is_clear = !real.components().any(|part| part == Component::ParentDir);
+    if scope != "workspace" || (is_clear && real.starts_with(&root)) {
         return Ok(());
     }
     let (path, real) = (path.display(), real.display().to_string());
@@ -650,6 +658,15 @@ mod tests {
     }
 
     #[test]
+    fn a_path_through_a_missing_folder_is_not_trusted() {
+        let project = std::env::temp_dir();
+        let inside = |path: &str| stays_inside(&project.join(path), "workspace", &project);
+        assert!(inside("not-there-1/x.json").is_ok());
+        assert!(inside("not-there-1/../../x.json").is_err());
+        assert!(stays_inside(Path::new("/elsewhere"), "user", &project).is_ok());
+    }
+
+    #[test]
     fn long_numbers_come_out_as_they_went_in() {
         let long = "123456789012345678901";
         let text = format!(
@@ -659,5 +676,8 @@ mod tests {
         assert_eq!(held.matches(LONG).count(), 2, "{held}");
         assert!(serde_json::from_str::<Value>(&held).is_ok());
         assert_eq!(with_numbers(held), text);
+        // A text that only looks like one of ours stays a text.
+        let text = r#"{"a": "\u0001number:1, \"b\": 2", "c": "\u0001number:"}"#;
+        assert_eq!(with_numbers(text.into()), text);
     }
 }
