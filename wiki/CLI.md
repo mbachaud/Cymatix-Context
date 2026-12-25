@@ -40,6 +40,8 @@
 | `cymatix compare --lanes A,B --queries FILE` | Run the same queries against two lanes and write a diff receipt (0.11.0) |
 | `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
+| `cymatix-rs trace on\|off\|full\|status` | Turn the packet trace on or off (Rust program, not released yet) |
+| `cymatix-rs report [PACKET_ID] [--full]` | Write one file to attach to a bug report; nothing is sent (Rust program, not released yet) |
 | `cymatix plugins list` | The add-ons found, with source, signature check and status (0.12.0) |
 | `cymatix serve` | Deferred. Prints a pointer at `cymatix-server` and exits **4** |
 
@@ -204,6 +206,46 @@ machine-readable summary.
   `pyarrow` is installed (the `trace-export` extra,
   `pip install "cymatix-context[trace-export]"`). Exit **1** when the export
   is refused or the input is missing.
+
+**`cymatix-rs trace on|off|full|status`** (Rust program, not released yet)
+
+- `on` records ids, keyed hashes, ranks and times, never a question or a text.
+  That is the default. `full` records questions and texts of documents as well,
+  in a file on this computer. `off` records nothing.
+- It changes `[trace]` in `cymatix.toml` and leaves the rest of the file as it
+  is, comments included. The file from before stays beside it as
+  `cymatix.toml.bak-<time>`. A file that cannot be read is not changed.
+- A running Rust server with the same settings file follows at once. A Python
+  server has to be restarted, and the command says so. A `CYMATIX_TRACE_*`
+  variable goes before the file; that is said too.
+- Flags: `--config FILE`, `--url URL` of the server, `--no-network`; `status`
+  also takes `--json`.
+
+**`cymatix-rs report [PACKET_ID] [--full] [--out FILE]`** (Rust program, not released yet)
+
+- Writes one JSON file for a GitHub issue and says what is in it and where it
+  is. Nothing is sent anywhere, and no file is written over.
+- **The usual report is safe to share.** It has versions, the system, settings,
+  the size and state of the store, the running server's state, known problems
+  found in the logs, and the last 20 trace records (or those of `PACKET_ID`, the
+  `packet_id` of an answer). It has no question, no text of a document or an
+  answer, no path, address or key, and no name of a person, computer, party or
+  agent. Documents, sessions and questions are called `document-1` and so on,
+  the same thing always the same. Of a setting that is a free text it says only
+  whether it was changed.
+- **`--full` is private.** It is for finding out why an answer was wrong: the
+  question, the documents with the score each search gave them, what was
+  delivered, why the others were left out, the know/miss verdict, all settings
+  and the ends of the logs. Keys and passwords are looked for and taken out, but
+  one that does not look like one can stay in a text, so read the file before
+  you give it to somebody. There is no setting that makes it the default.
+- With `--full`: `--expected TEXT` marks the documents that hold the right
+  answer, `--answer FILE` adds the answer the model gave, and `--question TEXT`
+  gives the question, which a trace has only at level `full`. The question is
+  asked again without writing anything to the store.
+- It reads the traces of the Python server as well. Other flags: `--config FILE`,
+  `--log FILE` for a log the launcher did not write, `--url URL`,
+  `--no-network`.
 
 **`cymatix plugins list`** (0.12.0)
 

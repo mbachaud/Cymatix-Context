@@ -123,6 +123,14 @@ pub struct Found {
     pub est_tokens: i64,
 }
 
+/// An answer and how it came about.
+pub struct Explained {
+    pub window: Window,
+    pub verdict: Verdict,
+    /// What every step of the search left over.
+    pub stages: Value,
+}
+
 /// Context for a chat.
 pub struct ChatContext {
     pub text: String,
@@ -262,8 +270,14 @@ impl Engine {
                 let config = Arc::new(config.clone());
                 Ingestor::new(config, gate.clone(), self.clock.clone(), env)
             });
+        let mut traces = Settings::new(&config, self.store.path(), env);
+        traces.enabled &= self.access != Access::ReadOnly;
+        if config.trace.path == self.config.trace.path {
+            // Also after this server went on with another store.
+            traces.folder = self.tracer.folder().into();
+        }
         Ok(Self {
-            tracer: self.tracer.clone(),
+            tracer: Tracer::with_settings(&self.tracer, traces, &config),
             access: self.access,
             gate,
             ingestor: Arc::new(ingestor),
@@ -869,6 +883,29 @@ impl Engine {
             text: window.text,
             gene_ids: window.gene_ids,
             est_tokens: window.est_tokens,
+        })
+    }
+
+    /// Answers a question as `POST /context` does, and keeps all that led to
+    /// the answer. Nothing is written.
+    pub fn explain(&self, query: &str) -> Result<Explained, EngineError> {
+        let party = self.local_party.as_deref();
+        let request = WindowRequest {
+            query,
+            party,
+            caller_class: "generic",
+            ..WindowRequest::default()
+        };
+        let (reader, now) = (self.store.reader()?, self.clock.now());
+        let mut dump = StageDump::new(None);
+        let config = &self.config;
+        let window = build_window(&reader, &request, config, now, Some(&mut dump))?;
+        let cache = &self.modified;
+        let verdict = decide_for_window(&reader, &window, query, party, config, now, cache);
+        Ok(Explained {
+            window,
+            verdict,
+            stages: dump.as_json()["stages"].take(),
         })
     }
 

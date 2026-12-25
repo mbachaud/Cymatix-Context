@@ -682,8 +682,7 @@ const KNOW_INPUTS: [&str; 5] = [
     "freshness_min",
 ];
 
-/// `config._KNOWN_TOP_LEVEL_SECTIONS`. `[trace]` is missing there too, so
-/// both versions warn about it.
+/// `config._KNOWN_TOP_LEVEL_SECTIONS`
 const KNOWN_SECTIONS: [&str; 26] = [
     "ribosome",
     "budget",
@@ -1096,7 +1095,6 @@ impl Config {
                 "sync": config.sync,
                 "plugins": config.plugins,
                 "telemetry": config.telemetry,
-                "trace": config.trace,
                 "knowledge_store": {"path": config.genome.path},
                 "ingestion": {
                     "build_sidecars_on_ingest": config.ingestion.build_sidecars_on_ingest,
@@ -1117,7 +1115,6 @@ impl Config {
         self.sync = running.sync.clone();
         self.plugins = running.plugins.clone();
         self.telemetry = running.telemetry.clone();
-        self.trace = running.trace.clone();
         self.genome.path = running.genome.path.clone();
         self.sqlite_memory = running.sqlite_memory.clone();
         let (new, old) = (&mut self.ingestion, &running.ingestion);

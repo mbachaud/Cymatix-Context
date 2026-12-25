@@ -13,6 +13,17 @@
 - The login file for macOS is valid XML. A comment in it was not allowed.
 - Leaving the launcher stops the servers of all lanes it started, not only the
   main one, and `/api/lanes` names the store that was switched to.
+- **`cymatix-rs report` writes one file to attach to a bug report.** Nothing is
+  sent. The usual report has no question, text, path, address, key or name:
+  versions, settings, the state of the store and the server, known problems from
+  the logs, and trace records. `--full` adds the question, the documents, their
+  scores and why others were left out. It is private and says so; keys and
+  passwords are taken out as far as they look like one. It reads the traces of
+  the Python server too.
+- `cymatix-rs trace on|off|full|status` turns the packet trace on or off in
+  `cymatix.toml` and keeps the rest of the file. `/admin/reload` of the Rust
+  server now applies `[trace]`, and its `/admin/config-dump` says whether it
+  records. The trace stays on by default, without questions and texts.
 - **`cymatix-rs ingest` adds files to a store without Python,** with the flags,
   report and exit codes of `cymatix ingest`. From the same files both build the
   same store: 292,882 documents from nine folders without a difference. Rust took
