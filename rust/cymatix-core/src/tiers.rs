@@ -245,6 +245,24 @@ impl Pool {
     }
 
     /// Whether a tier found this document.
+    /// Forgets what the reader may not show.
+    pub fn keep_visible(&mut self, reader: &Reader<'_>) -> Result<(), StoreError> {
+        let ids: Vec<String> = match reader.is_limited() {
+            true => self
+                .scores
+                .keys()
+                .chain(self.contrib.keys())
+                .cloned()
+                .collect(),
+            false => return Ok(()),
+        };
+        if let Some(visible) = reader.visible(&ids)? {
+            self.scores.retain(|id, _| visible.contains(id));
+            self.contrib.retain(|id, _| visible.contains(id));
+        }
+        Ok(())
+    }
+
     pub fn contains(&self, id: &str) -> bool {
         self.scores.contains_key(id) || self.contrib.contains_key(id)
     }
@@ -375,15 +393,19 @@ pub fn run_tiers(
             Err(e) => log::warn!("full-text search failed: {e}"),
         }
     }
-    let only = worth_copying(
-        &pool,
-        &tags,
-        text.as_ref(),
-        terms,
-        party,
-        corpus,
-        dump.as_deref(),
-    );
+    let only = match reader.is_limited() {
+        // What must not be seen is taken out of the whole pool.
+        true => None,
+        false => worth_copying(
+            &pool,
+            &tags,
+            text.as_ref(),
+            terms,
+            party,
+            corpus,
+            dump.as_deref(),
+        ),
+    };
     let only = only.as_deref();
 
     for (id, score) in pairs_of(&tags.exact, only).iter() {

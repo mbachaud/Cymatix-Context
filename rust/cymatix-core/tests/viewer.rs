@@ -1,0 +1,416 @@
+//! What an engine tells somebody who may not see everything, and what it lets
+//! them store and erase. The rules themselves are tested in `scope.rs`.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use cymatix_core::clock;
+use cymatix_core::engine::{Access, Engine, NotIngested};
+use cymatix_core::erase::Selection;
+use cymatix_core::policy::{Changes, Incoming, Policy, Verdict};
+use cymatix_core::principal::{Principal, Viewer};
+use cymatix_core::scope::Scope;
+use rusqlite::Connection;
+use serde_json::{json, Map, Value};
+
+use common::{config, TempDir};
+
+fn fields(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+fn engine(dir: &TempDir) -> Engine {
+    let env = |name: &str| (name == "CYMATIX_TEST_NOW").then(|| "1798000000".to_string());
+    let path = dir.copy_fixture("store-parties");
+    let mut config = config();
+    config.trace.enabled = false;
+    Engine::open(
+        &path,
+        config,
+        Access::ReadWrite,
+        clock::from_env(&env),
+        &env,
+    )
+    .unwrap()
+}
+
+fn somebody(principal: Value, scope: Value) -> Viewer {
+    Viewer {
+        principal: Some(Arc::new(Principal::read(&principal).unwrap())),
+        scope: Some(Arc::new(Scope::read(&scope).unwrap())),
+        has_scopes: true,
+    }
+}
+
+fn party(name: &str) -> Viewer {
+    somebody(
+        json!({"subject": name, "org_id": "local", "party_id": name, "roles": ["member"]}),
+        json!({"party_id": name, "allow_unattributed": false}),
+    )
+}
+
+/// Every document id in an answer, wherever it stands.
+fn ids_in(value: &Value, known: &BTreeSet<String>) -> BTreeSet<String> {
+    let text = value.to_string();
+    known
+        .iter()
+        .filter(|id| text.contains(*id))
+        .cloned()
+        .collect()
+}
+
+fn owners(engine: &Engine) -> Vec<(String, Option<String>)> {
+    engine
+        .read(|conn, _| {
+            let sql = "SELECT g.gene_id, a.party_id FROM genes g LEFT JOIN gene_attribution a \
+                       ON a.gene_id = g.gene_id ORDER BY 1";
+            let mut find = conn.prepare(sql)?;
+            let rows = find.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+        .unwrap()
+}
+
+const QUERY: &str = "handbook travel policy";
+
+/// All that a caller can ask for documents.
+fn answers(engine: &Engine, ids: &BTreeSet<String>) -> Vec<(String, Value)> {
+    let body = |more: Value| {
+        let mut body =
+            fields(json!({"query": QUERY, "verbose": true, "read_only": true, "max_genes": 32}));
+        body.extend(fields(more));
+        body
+    };
+    let mut all = vec![
+        (
+            "context".to_string(),
+            engine.context(&body(json!({})), false).unwrap().body,
+        ),
+        (
+            "packet".into(),
+            engine.packet(&body(json!({})), false).unwrap().body,
+        ),
+        (
+            "mode".into(),
+            engine
+                .context(&body(json!({"response_mode": "packet"})), false)
+                .unwrap()
+                .body,
+        ),
+        (
+            "plan".into(),
+            engine.refresh_plan(&body(json!({}))).unwrap().body,
+        ),
+        (
+            "fingerprint".into(),
+            engine
+                .fingerprint(&body(json!({"profile": "quality"})))
+                .unwrap()
+                .body,
+        ),
+        (
+            "preview".into(),
+            engine.preview(QUERY, "quality", 50, 0.0, None).unwrap(),
+        ),
+        (
+            "chat".into(),
+            engine
+                .context_window(QUERY, "m", None, None)
+                .unwrap()
+                .text
+                .into(),
+        ),
+    ];
+    for id in ids {
+        for direction in ["forward", "backward", "sideways"] {
+            let mut found = engine.expand(id, direction, 50, None, None).unwrap();
+            found["gene_id"] = Value::Null;
+            all.push((format!("{direction} {id}"), found));
+        }
+    }
+    all
+}
+
+#[test]
+fn nothing_outside_the_scope_is_in_any_answer() {
+    let dir = TempDir::new("viewer");
+    let engine = engine(&dir);
+    let owners = owners(&engine);
+    let all: BTreeSet<String> = owners.iter().map(|(id, _)| id.clone()).collect();
+    let own: BTreeSet<String> = owners
+        .iter()
+        .filter(|(_, owner)| owner.as_deref() == Some("party-b"))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let unlimited = answers(&engine, &all);
+    assert!(
+        !ids_in(&unlimited[4].1, &all).is_subset(&own),
+        "else this proves nothing"
+    );
+
+    let limited = engine.seen_by(party("party-b"));
+    let mut seen = BTreeSet::new();
+    for (what, answer) in answers(&limited, &all) {
+        let found = ids_in(&answer, &all);
+        assert!(found.is_subset(&own), "{what}: {answer}");
+        seen.extend(found);
+    }
+    assert!(!seen.is_empty());
+    for (id, _) in &owners {
+        let found = limited.document(id, None).unwrap();
+        assert_eq!(found.is_some(), own.contains(id), "{id}");
+        // Naming another party does not help.
+        let found = limited.document(id, Some("party-c")).unwrap();
+        assert_eq!(found.is_some(), own.contains(id), "{id}");
+    }
+    // One that is hidden and one that is not there get the same answer.
+    let hidden = owners.iter().find(|(id, _)| !own.contains(id)).unwrap();
+    let ask = |id: &str| {
+        let mut found = limited.expand(id, "sideways", 5, None, None).unwrap();
+        found["gene_id"] = Value::Null;
+        found
+    };
+    assert_eq!(ask(&hidden.0), ask("no-such-id"));
+
+    let nothing = engine.seen_by(somebody(json!({"subject": "x"}), json!({"deny_all": true})));
+    for (what, answer) in answers(&nothing, &all) {
+        assert_eq!(ids_in(&answer, &all), BTreeSet::new(), "{what}");
+    }
+}
+
+fn owner_of(engine: &Engine, id: &str) -> (String, Option<String>) {
+    engine
+        .read(|conn, _| {
+            let sql = "SELECT party_id, org_id FROM gene_attribution WHERE gene_id = ?";
+            Ok(conn.query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?)))?)
+        })
+        .unwrap()
+}
+
+fn store(engine: &Engine, text: &str, more: Value) -> Result<String, String> {
+    let mut body = fields(json!({ "content": text }));
+    body.extend(fields(more));
+    match engine.ingest(&body) {
+        Ok(done) => Ok(done["gene_ids"][0].as_str().unwrap().to_string()),
+        Err(NotIngested::Refused(why)) => Err(why.into()),
+        Err(NotIngested::Denied(why)) => Err(why),
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn who_signed_in_stores_under_their_own_name() {
+    let dir = TempDir::new("viewer-ingest");
+    let engine = engine(&dir);
+    let is = |id: Result<String, String>, party: &str, org: &str| {
+        assert_eq!(
+            owner_of(&engine, &id.unwrap()),
+            (party.into(), Some(org.into()))
+        );
+    };
+    let scope = json!({"org_id": "acme"});
+    let member = engine.seen_by(somebody(
+        json!({"subject": "Ann", "org_id": "acme", "party_id": "ann", "roles": ["member"]}),
+        scope.clone(),
+    ));
+    is(
+        store(
+            &member,
+            "The kiln fires at dawn.",
+            json!({"party_id": "party-b", "org_id": "local"}),
+        ),
+        "ann",
+        "acme",
+    );
+    let admin = engine.seen_by(somebody(
+        json!({"subject": "Boss", "org_id": "acme", "roles": ["org_admin"]}),
+        scope.clone(),
+    ));
+    is(
+        store(
+            &admin,
+            "The boss counts the pots.",
+            json!({"party_id": "ann"}),
+        ),
+        "ann",
+        "acme",
+    );
+    is(
+        store(&admin, "The boss counts the lids.", json!({})),
+        "org:acme",
+        "acme",
+    );
+    for (more, why) in [
+        (
+            json!({"party_id": "party-b"}),
+            "party_id is not a party of the caller's org",
+        ),
+        (
+            json!({"party_id": "new-party"}),
+            "party_id is not a party of the caller's org",
+        ),
+        (
+            json!({"org_id": "local"}),
+            "org_admin may only ingest into its own org",
+        ),
+    ] {
+        assert_eq!(store(&admin, "Not for me.", more), Err(why.into()));
+    }
+    let nobody = engine.seen_by(somebody(
+        json!({"subject": "Eve", "party_id": "ann"}),
+        scope,
+    ));
+    let why = "Authenticated principal lacks org_id for scoped ingest";
+    assert_eq!(store(&nobody, "Whose is this?", json!({})), Err(why.into()));
+    let global = Viewer {
+        principal: Some(Arc::new(Principal::operator())),
+        ..Viewer::default()
+    };
+    let global = engine.seen_by(global);
+    is(
+        store(
+            &global,
+            "The operator may.",
+            json!({"party_id": "party-b", "org_id": "local"}),
+        ),
+        "party-b",
+        "local",
+    );
+}
+
+struct NoSecrets;
+
+impl Policy for NoSecrets {
+    fn decide(&self, incoming: &Incoming<'_>) -> Verdict {
+        match incoming.content {
+            text if text.contains("forbidden") => Verdict::Denied("not that".into()),
+            text if text.contains("unclear") => Verdict::Unknown,
+            text => Verdict::Allowed(Changes {
+                content: text
+                    .contains("4711")
+                    .then(|| text.replace("4711", "[number]")),
+                metadata: fields(json!({"looked_at": true})),
+            }),
+        }
+    }
+}
+
+#[test]
+fn a_policy_changes_or_refuses_what_is_stored() {
+    let dir = TempDir::new("viewer-policy");
+    let engine = engine(&dir).with_policy(Arc::new(NoSecrets));
+    let id = store(
+        &engine,
+        "The safe opens with 4711.",
+        json!({"metadata": {"path": "a.md"}}),
+    )
+    .unwrap();
+    let document = engine.any_document(&id).unwrap().unwrap();
+    assert_eq!(document["content"], "The safe opens with [number].");
+    assert_eq!(document["promoter"]["metadata"]["looked_at"], true);
+    assert_eq!(document["promoter"]["metadata"]["path"], "a.md");
+    assert_eq!(
+        store(&engine, "A forbidden text.", json!({})),
+        Err("not that".into())
+    );
+    assert_eq!(
+        store(&engine, "An unclear text.", json!({})),
+        Err("Ingest policy check failed".into())
+    );
+    // Also for the copy that a caller gets.
+    let somebody = engine.seen_by(party("party-b"));
+    assert_eq!(
+        store(&somebody, "A forbidden text.", json!({})),
+        Err("not that".into())
+    );
+}
+
+#[test]
+fn erasing_leaves_nothing_in_the_store() {
+    let dir = TempDir::new("viewer-erase");
+    let engine = engine(&dir);
+    let path = engine.store().path().to_path_buf();
+    let long = "The heliotrope ledger names every quokka keeper. ".repeat(400);
+    let mine = json!({"party_id": "party-b", "org_id": "local", "metadata": {"path": "ledger.md"}});
+    let first = store(&engine, &long, mine).unwrap();
+    let source = engine.any_document(&first).unwrap().unwrap()["source_id"].clone();
+    let selection = Selection {
+        source: Some(source.as_str().unwrap().into()),
+        ..Selection::default()
+    };
+    let count = || engine.corpus_size().unwrap();
+    let before = count();
+
+    // Somebody else cannot, and is not told that there is something.
+    let other = engine.seen_by(party("party-c"));
+    assert_eq!(other.erase(&selection, false).unwrap().unwrap().matched, 0);
+    let foreign = Selection {
+        org: Some("acme".into()),
+        ..selection.clone()
+    };
+    assert!(engine
+        .seen_by(party("party-b"))
+        .erase(&foreign, true)
+        .unwrap()
+        .is_err());
+    let nothing = Selection::default();
+    assert_eq!(engine.erase(&nothing, false).unwrap().unwrap().matched, 0);
+
+    let tried = engine.erase(&selection, true).unwrap().unwrap();
+    assert!(tried.matched > 1 && tried.deleted == 0 && tried.gene_ids.contains(&first));
+    assert_eq!(count(), before);
+    let done = engine
+        .seen_by(party("party-b"))
+        .erase(&selection, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.gene_ids, tried.gene_ids);
+    assert_eq!(done.deleted, done.matched + done.file_gene_ids.len());
+    assert_eq!(count(), before - done.deleted as i64);
+    engine.close();
+    drop(engine);
+
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("INSERT INTO genes_fts(genes_fts, rank) VALUES ('integrity-check', 1)")
+        .unwrap();
+    let hits: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM genes_fts WHERE genes_fts MATCH 'heliotrope'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hits, 0);
+    let tables: Vec<String> = db
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'genes_fts%'",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for table in tables.iter().filter(|table| *table != "sidecar_delta") {
+        let mut all = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let width = all.column_count();
+        let mut rows = all.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for at in 0..width {
+                let cell = format!("{:?}", row.get_ref(at).unwrap().as_str());
+                assert!(
+                    !cell.contains("heliotrope") && !cell.contains(&first),
+                    "{table}: {cell}"
+                );
+            }
+        }
+    }
+    drop(db);
+    let bytes = std::fs::read(&path).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        !text.contains("quokka keeper"),
+        "the text is still in the file"
+    );
+}

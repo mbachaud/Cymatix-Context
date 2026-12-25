@@ -843,6 +843,7 @@ pub(crate) fn documents_from(
             }
         }
     }
+    reader.keep_visible(&mut found, |document| &document.gene_id)?;
     found.sort_by(|a, b| {
         let key = |d: &Document| (d.source_id.clone(), d.sequence_index.unwrap_or(0));
         key(a).cmp(&key(b)).then_with(|| a.gene_id.cmp(&b.gene_id))

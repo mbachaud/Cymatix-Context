@@ -7,8 +7,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use indexmap::IndexMap;
 use regex::Regex;
+use rusqlite::params_from_iter;
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, OptionalExtension};
 use serde::Serialize;
 use toml::value::Datetime;
 
@@ -450,16 +450,18 @@ fn successor(reader: &Reader<'_>, id: &str, party: Option<&str>) -> Option<Strin
         let party = party_scope(reader, party)?;
         // The filter is in the query, so a hidden one does not mask another.
         let sql = format!(
-            "SELECT g.source_id FROM genes g WHERE g.supersedes = ?{} LIMIT 1",
-            party.clause()
+            "SELECT g.gene_id, g.source_id FROM genes g WHERE g.supersedes = ?{}{}",
+            party.clause(),
+            if reader.is_limited() { "" } else { " LIMIT 1" }
         );
         let params = std::iter::once(Sql::Text(id.to_string())).chain(party.params());
-        let source = reader
-            .connection()
-            .prepare_cached(&sql)?
-            .query_row(params_from_iter(params), |row| row.get(0))
-            .optional()?;
-        Ok(source.flatten())
+        let mut find = reader.connection().prepare_cached(&sql)?;
+        let found = find.query_map(params_from_iter(params), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        let mut found: Vec<(String, Option<String>)> = found.collect::<Result<_, _>>()?;
+        reader.keep_visible(&mut found, |(id, _)| id)?;
+        Ok(found.into_iter().next().and_then(|(_, source)| source))
     };
     find().unwrap_or_else(|e| {
         log::warn!("could not look for a newer document: {e}");

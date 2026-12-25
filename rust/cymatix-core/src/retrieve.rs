@@ -96,6 +96,10 @@ pub fn retrieve(
         now,
         dump.as_deref_mut(),
     )?;
+    pool.keep_visible(reader)?;
+    if pool.scores.is_empty() {
+        return Ok(Retrieved::default());
+    }
     report_tiers(&pool.contrib);
 
     // Only the shortlist can be ranked, unless full text found nothing.
@@ -302,6 +306,7 @@ fn linked_documents(
             found.push(document);
         }
     }
+    reader.keep_visible(&mut found, |document| &document.gene_id)?;
     Ok(found)
 }
 

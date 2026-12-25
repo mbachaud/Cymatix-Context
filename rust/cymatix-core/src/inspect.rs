@@ -196,10 +196,18 @@ pub fn document(
 }
 
 fn may_see(reader: &Reader<'_>, id: &str, party: Option<&str>) -> Result<bool, StoreError> {
+    if !is_in_scope(reader, id)? {
+        return Ok(false);
+    }
     Ok(match party {
         Some(party) => hidden_from(reader, party, &[id.to_string()])?.is_empty(),
         None => true,
     })
+}
+
+fn is_in_scope(reader: &Reader<'_>, id: &str) -> Result<bool, StoreError> {
+    let visible = reader.visible(&[id.to_string()])?;
+    Ok(visible.is_none_or(|visible| visible.contains(id)))
 }
 
 pub const DIRECTIONS: [&str; 3] = ["forward", "backward", "sideways"];
@@ -221,8 +229,13 @@ pub fn expand(reader: &Reader<'_>, request: &Expand<'_>, now: f64) -> Result<Val
     let mut neighbors = Vec::new();
     let mut skipped = 0;
     // An id that is not stored can still have links. Only a document that is
-    // there and somebody else's ends here.
-    let is_closed = !may_see(reader, id, request.party)? && exists(reader, id)?;
+    // there and somebody else's ends here. With a limit on what may be seen,
+    // both end here, or the links would tell which it is.
+    let is_there = exists(reader, id)?;
+    let is_closed = match may_see(reader, id, request.party)? {
+        true => reader.is_limited() && !is_there,
+        false => reader.is_limited() || is_there,
+    };
     // Some will be left out, so more are read, and if documents the caller
     // may not see use those up, more again.
     let mut limit = if is_closed { 0 } else { (k * 3).max(k + 5) };

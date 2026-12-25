@@ -18,8 +18,9 @@ use crate::clock::Clock;
 use crate::config::{Config, ProfileError};
 use crate::delivery::{delivery_session, manifest};
 use crate::dump::StageDump;
+use crate::erase::{self, Erased, Selection};
 use crate::exchange::{self, Exchange};
-use crate::filing::{Local, Who};
+use crate::filing::{Local, Refused, Who};
 use crate::ingest::{self, Ingestor, Item};
 use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
@@ -30,6 +31,8 @@ use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWri
 use crate::metrics::{self, Agents};
 use crate::packet::{build_packet, PacketRequest};
 use crate::party;
+use crate::policy::{self, Incoming, Policy};
+use crate::principal::{Bound, Viewer};
 use crate::pytext::{self, fmt_fixed, round_to};
 use crate::recent::{Recent, Stages};
 use crate::registry;
@@ -164,6 +167,10 @@ pub enum NotIngested {
     Nobody,
     /// Nothing may be added to this store.
     Frozen,
+    /// Who signed in may not store it under this name.
+    Refused(&'static str),
+    /// It may not be stored, by the rules somebody set.
+    Denied(String),
     Failed(String),
 }
 
@@ -191,6 +198,10 @@ pub struct Engine {
     tracer: Arc<Tracer>,
     recent: Arc<Recent>,
     agents: Arc<Agents>,
+    /// Who asks, and what they may see.
+    viewer: Viewer,
+    /// Who decides what may be stored.
+    policy: Option<Arc<dyn Policy>>,
 }
 
 impl Engine {
@@ -228,6 +239,8 @@ impl Engine {
             learned: Arc::default(),
             recent: Arc::new(Recent::new(env)),
             agents: Arc::new(Agents::new(env)),
+            viewer: Viewer::default(),
+            policy: None,
         })
     }
 
@@ -252,6 +265,8 @@ impl Engine {
             learned: self.learned.clone(),
             recent: self.recent.clone(),
             agents: self.agents.clone(),
+            viewer: Viewer::default(),
+            policy: self.policy.clone(),
         })
     }
 
@@ -293,7 +308,58 @@ impl Engine {
             learned: self.learned.clone(),
             recent: self.recent.clone(),
             agents: self.agents.clone(),
+            viewer: Viewer::default(),
+            policy: self.policy.clone(),
         })
+    }
+
+    /// The same engine for one caller: it answers with nothing they may not
+    /// see. For a request, not to be kept.
+    pub fn seen_by(&self, viewer: Viewer) -> Self {
+        Self {
+            config: self.config.clone(),
+            store: self.store.clone(),
+            writer: self.writer.clone(),
+            access: self.access,
+            clock: self.clock.clone(),
+            local_party: self.local_party.clone(),
+            modified: self.modified.clone(),
+            sessions: self.sessions.clone(),
+            gate: self.gate.clone(),
+            ingestor: self.ingestor.clone(),
+            local: self.local.clone(),
+            sync: self.sync.clone(),
+            learned: self.learned.clone(),
+            tracer: self.tracer.clone(),
+            recent: self.recent.clone(),
+            agents: self.agents.clone(),
+            viewer,
+            policy: self.policy.clone(),
+        }
+    }
+
+    /// The same engine, which stores only what `policy` allows.
+    pub fn with_policy(self, policy: Arc<dyn Policy>) -> Self {
+        Self {
+            policy: Some(policy),
+            ..self
+        }
+    }
+
+    pub fn viewer(&self) -> &Viewer {
+        &self.viewer
+    }
+
+    fn reader(&self) -> Result<Reader<'_>, StoreError> {
+        self.store.reader_for(self.viewer.scope.clone())
+    }
+
+    /// The organisation a record of this caller is filed under.
+    fn bound_org(&self) -> Option<String> {
+        match self.viewer.bound() {
+            Bound::Org(org) => Some(org),
+            Bound::Nothing | Bound::NoOrg => None,
+        }
     }
 
     /// How long the parts of the last answers took.
@@ -318,7 +384,7 @@ impl Engine {
         &self,
         job: impl FnOnce(&Connection, f64) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         job(reader.connection(), self.clock.now())
     }
 
@@ -367,7 +433,22 @@ impl Engine {
         let failed = |e: StoreError| NotIngested::Failed(e.to_string());
         let ingestor = self.ingestor.as_ref().as_ref();
         let ingestor = ingestor.map_err(|e| NotIngested::Failed(e.clone()))?;
-        let who = Arc::new(Who::read(fields));
+        let org_of = |party: &str| self.read(|conn, _| registry::org_of(conn, party));
+        let who = Who::read_for(fields, &self.viewer, org_of);
+        let who = Arc::new(who.map_err(|Refused(why)| NotIngested::Refused(why))?);
+        let content_type = match fields.get("content_type") {
+            None => "text".into(),
+            Some(Value::Null) => String::new(),
+            Some(value) => py_str(value),
+        };
+        let changed;
+        let fields = match self.checked(fields, &content_type)? {
+            Some(checked) => {
+                changed = checked;
+                &changed
+            }
+            None => fields,
+        };
         let filing = if who.is_open() {
             let (asked, local) = (who.clone(), self.local.clone());
             let filing = self.write(move |tx, now| asked.complete(tx, &local, now));
@@ -379,7 +460,7 @@ impl Engine {
             who.as_said(&self.local)
         };
         let owner = {
-            let reader = self.store.reader().map_err(failed)?;
+            let reader = self.reader().map_err(failed)?;
             let owner = who.owner(&filing, reader.connection());
             owner.map_err(|_| NotIngested::Nobody)?
         };
@@ -388,11 +469,6 @@ impl Engine {
             None => None,
             Some(Value::Object(metadata)) => Some(metadata),
             Some(_) => return Err(NotIngested::Failed("metadata is not an object".into())),
-        };
-        let content_type = match fields.get("content_type") {
-            None => "text".into(),
-            Some(Value::Null) => String::new(),
-            Some(value) => py_str(value),
         };
         let item = Item {
             text: fields
@@ -425,6 +501,43 @@ impl Engine {
         Ok(done)
     }
 
+    /// The fields as the policy wants them; `None` for as they are.
+    fn checked(&self, fields: &Fields, content_type: &str) -> Result<Option<Fields>, NotIngested> {
+        let Some(policy) = &self.policy else {
+            return Ok(None);
+        };
+        let content_type = if content_type.is_empty() {
+            "text"
+        } else {
+            content_type
+        };
+        let content = fields.get("content").and_then(Value::as_str);
+        let incoming = Incoming {
+            principal: self.viewer.principal.as_deref(),
+            content: content.unwrap_or_default(),
+            content_type,
+            metadata: fields.get("metadata").and_then(Value::as_object),
+        };
+        let changes = match policy.decide(&incoming) {
+            policy::Verdict::Allowed(changes) => changes,
+            policy::Verdict::Denied(why) => return Err(NotIngested::Denied(why)),
+            policy::Verdict::Unknown => {
+                return Err(NotIngested::Denied("Ingest policy check failed".into()))
+            }
+        };
+        let mut fields = fields.clone();
+        if let Some(content) = changes.content {
+            fields.insert("content".into(), content.into());
+        }
+        if !changes.metadata.is_empty() {
+            let metadata = fields.get("metadata").and_then(Value::as_object);
+            let mut metadata = metadata.cloned().unwrap_or_default();
+            metadata.extend(changes.metadata);
+            fields.insert("metadata".into(), metadata.into());
+        }
+        Ok(Some(fields))
+    }
+
     /// One pass of the folder sync; `None` when it is off.
     pub fn sync_folders(&self, allow_mass_delete: bool) -> Result<Option<PassReport>, StoreError> {
         let (Some(sync), Some(writer)) = (&self.sync, &self.writer) else {
@@ -433,7 +546,8 @@ impl Engine {
         let ingestor = self.ingestor.as_ref().as_ref();
         let ingestor = ingestor.map_err(|e| StoreError::Write(e.clone()))?;
         let clock = || self.clock.now();
-        let report = sync.run_pass(writer, ingestor, &clock, allow_mass_delete)?;
+        let policy = self.policy.as_deref();
+        let report = sync.run_pass(writer, ingestor, policy, &clock, allow_mass_delete)?;
         Ok(Some(report))
     }
 
@@ -462,6 +576,74 @@ impl Engine {
             let ids = upkeep::live_documents(tx, &source)?;
             upkeep::tombstone(tx, &ids)
         })
+    }
+
+    /// Deletes documents for good: of those that are selected the ones this
+    /// caller may see, in their own organisation if they are bound to one.
+    /// `Err` inside says why they may not.
+    pub fn erase(
+        &self,
+        selection: &Selection,
+        dry_run: bool,
+    ) -> Result<Result<Erased, &'static str>, StoreError> {
+        if self.content_writer().is_none() {
+            return Err(StoreError::ReadOnly);
+        }
+        let mut selection = selection.clone();
+        match self.viewer.bound() {
+            Bound::Nothing => {}
+            Bound::NoOrg => return Ok(Err("Authenticated principal lacks org_id")),
+            Bound::Org(org) => match &selection.org {
+                Some(asked) if *asked != org => return Ok(Err("org_id is not the caller's org")),
+                _ if selection.is_empty() => {}
+                _ => selection.org = Some(org),
+            },
+        }
+        let (ids, files) = {
+            let reader = self.reader()?;
+            let mut ids = selection.find(reader.connection())?;
+            reader.keep_visible(&mut ids, |id| id)?;
+            let mut files = erase::files_of(reader.connection(), &ids)?;
+            reader.keep_visible(&mut files, |id| id)?;
+            if let Some(org) = &selection.org {
+                let of_org = Selection {
+                    ids: Some(files),
+                    org: Some(org.clone()),
+                    ..Selection::default()
+                };
+                files = of_org.find(reader.connection())?;
+            }
+            (ids, files)
+        };
+        let mut done = Erased {
+            dry_run,
+            matched: ids.len(),
+            deleted: 0,
+            gene_ids: ids,
+            file_gene_ids: files,
+        };
+        if dry_run {
+            return Ok(Ok(done));
+        }
+        let all: Vec<String> = done
+            .gene_ids
+            .iter()
+            .chain(&done.file_gene_ids)
+            .cloned()
+            .collect();
+        // In parts, so that other writes get their turn.
+        for part in all.chunks(500) {
+            let part = part.to_vec();
+            done.deleted += self.write(move |tx, _| {
+                // What was deleted is written over in the file, too.
+                tx.pragma_update(None, "secure_delete", "ON")?;
+                erase::erase(tx, &part)
+            })?;
+        }
+        if let Err(e) = self.checkpoint(Checkpoint::Truncate) {
+            log::warn!("what was erased is still in the log of the store: {e}");
+        }
+        Ok(Ok(done))
     }
 
     /// Builds the search indexes again when they are due. See [`Refresher`].
@@ -508,7 +690,7 @@ impl Engine {
     }
 
     pub fn corpus_size(&self) -> Result<i64, StoreError> {
-        self.store.reader()?.corpus_size()
+        self.reader()?.corpus_size()
     }
 
     /// Looks at the source files again when a question needs to know them.
@@ -528,7 +710,7 @@ impl Engine {
         if self.access == Access::ReadOnly && !dry_run {
             return Err(StoreError::ReadOnly);
         }
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         let writer = self.content_writer().filter(|_| !dry_run);
         let now = self.clock.now();
         let done = upkeep::compact(reader.connection(), writer, &self.gate, now)?;
@@ -542,7 +724,7 @@ impl Engine {
     /// `POST /admin/kv-backfill`
     pub fn backfill_facts(&self) -> Result<usize, StoreError> {
         let writer = self.content_writer().ok_or(StoreError::ReadOnly)?;
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         upkeep::backfill_facts(reader.connection(), writer)
     }
 
@@ -551,7 +733,7 @@ impl Engine {
         let Some(writer) = self.content_writer() else {
             return Ok(0);
         };
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         upkeep::mark_changed_sources(reader.connection(), writer, self.clock.now())
     }
 
@@ -561,24 +743,46 @@ impl Engine {
 
     /// `POST /sessions/{id}/heartbeat`. With a note about what somebody is
     /// doing, others can find it. `None` for somebody unknown; else the id of
-    /// the note, if there is one.
+    /// the note, if there is one, or why it may not be stored.
     pub fn heartbeat(
         &self,
         participant: &str,
         note: &Fields,
-    ) -> Result<Option<Option<String>>, StoreError> {
+    ) -> Result<Option<Result<Option<String>, String>>, StoreError> {
         let id = participant.to_string();
         if !self.write(move |tx, now| registry::heartbeat(tx, &id, now))? {
             return Ok(None);
         }
         if note.is_empty() {
-            return Ok(Some(None));
+            return Ok(Some(Ok(None)));
         }
-        let note = registry::presence_note(participant, note, self.clock.now());
+        let mut note = note.clone();
+        if self.viewer.bound() != Bound::Nothing {
+            // The note would name a party that is not theirs.
+            note.shift_remove("party_id");
+        }
+        let note = registry::presence_note(participant, &note, self.clock.now());
+        if let Some(policy) = &self.policy {
+            let verdict = policy.decide(&Incoming {
+                principal: self.viewer.principal.as_deref(),
+                content: &note.content,
+                content_type: "text",
+                metadata: None,
+            });
+            // With other words it would be no note of theirs.
+            let is_fine = matches!(&verdict, policy::Verdict::Allowed(c) if c.content.is_none());
+            if !is_fine {
+                let why = match verdict {
+                    policy::Verdict::Denied(why) => why,
+                    _ => "Presence blocked by policy".into(),
+                };
+                return Ok(Some(Err(why)));
+            }
+        }
         let stored = self.store_document(note, Gate::Bypass);
         // The heartbeat itself has worked.
         let stored = stored.map_err(|e| log::warn!("a presence note was not stored: {e}"));
-        Ok(Some(stored.ok()))
+        Ok(Some(Ok(stored.ok())))
     }
 
     /// Whether this engine writes to its store.
@@ -671,7 +875,7 @@ impl Engine {
             let mut config = self.config.clone();
             config.context.freshness_basis = "clock".into();
             config.budget.full_text_delivery = false;
-            let reader = self.store.reader().map_err(EngineError::from)?;
+            let reader = self.reader().map_err(EngineError::from)?;
             let now = self.clock.now();
             let packet = build_packet(&reader, &request, &config, now, &self.modified, None)?;
             Ok(json!({
@@ -727,7 +931,7 @@ impl Engine {
                 score_floor,
                 limit_name: "max_results",
             };
-            let reader = self.store.reader().map_err(EngineError::from)?;
+            let reader = self.reader().map_err(EngineError::from)?;
             let found = inspect::search(&reader, &request, &self.config, self.clock.now());
             let mut body = found.map_err(EngineError::from)?;
 
@@ -786,7 +990,7 @@ impl Engine {
             score_floor,
             limit_name: "max_genes",
         };
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         let mut body = inspect::search(&reader, &request, &self.config, self.clock.now())?;
         let rows = body.get_mut("fingerprints").and_then(Value::as_array_mut);
         for row in rows.into_iter().flatten() {
@@ -802,7 +1006,7 @@ impl Engine {
     /// somebody else's.
     pub fn document(&self, id: &str, party: Option<&str>) -> Result<Option<Value>, StoreError> {
         let party = self.party_named(party);
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         inspect::document(&reader, id, party.as_deref(), self.clock.now())
     }
 
@@ -824,12 +1028,12 @@ impl Engine {
             session,
             party: party.as_deref(),
         };
-        inspect::expand(&self.store.reader()?, &request, self.clock.now())
+        inspect::expand(&self.reader()?, &request, self.clock.now())
     }
 
     /// `GET /stats`
     pub fn stats(&self) -> Result<Value, StoreError> {
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         let mut body = inspect::stats(&reader, &self.config)?;
         if metrics::is_on() {
             if let Err(e) = inspect::report_sizes(&reader) {
@@ -861,7 +1065,7 @@ impl Engine {
             delivery_session: session.as_deref(),
             ..WindowRequest::default()
         };
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         let now = self.clock.now();
         let mut window = build_window(&reader, &request, &self.config, now, None)?;
         let (used, weights) = match window.lesson.take() {
@@ -896,7 +1100,7 @@ impl Engine {
             caller_class: "generic",
             ..WindowRequest::default()
         };
-        let (reader, now) = (self.store.reader()?, self.clock.now());
+        let (reader, now) = (self.reader()?, self.clock.now());
         let mut dump = StageDump::new(None);
         let config = &self.config;
         let window = build_window(&reader, &request, config, now, Some(&mut dump))?;
@@ -925,19 +1129,19 @@ impl Engine {
             raw,
             max_item_chars: None,
         };
-        let (reader, now) = (self.store.reader()?, self.clock.now());
+        let (reader, now) = (self.reader()?, self.clock.now());
         let packet = build_packet(&reader, &request, &self.config, now, &self.modified, None)?;
         Ok(json!(packet))
     }
 
     /// `cymatix document`: one document, whoever it belongs to.
     pub fn any_document(&self, id: &str) -> Result<Option<Value>, StoreError> {
-        inspect::document(&self.store.reader()?, id, None, self.clock.now())
+        inspect::document(&self.reader()?, id, None, self.clock.now())
     }
 
     /// `GET /health/history`
     pub fn health_history(&self, limit: i64) -> Result<Value, StoreError> {
-        inspect::health_history(&self.store.reader()?, limit)
+        inspect::health_history(&self.reader()?, limit)
     }
 
     /// Turns a refusal into its answer and gives the fields their configured
@@ -1010,14 +1214,28 @@ impl Engine {
     /// `_request_party_id`: who asks. They find their own documents and those
     /// nobody owns. Without sign-in the request says who it is.
     fn party(&self, fields: &Fields) -> Option<String> {
-        let named = fields.get("party_id").and_then(identity);
-        named.or_else(|| self.local_party.clone())
+        self.party_or(fields.get("party_id").and_then(identity))
+    }
+
+    /// The party a caller acts as who names this one. Who signed in with a
+    /// party of their own is that one, whatever they name.
+    fn party_or(&self, named: Option<String>) -> Option<String> {
+        let Some(principal) = &self.viewer.principal else {
+            return named.or_else(|| self.local_party.clone());
+        };
+        let named = match &principal.party_id {
+            Some(own) => party::name(own),
+            None => named,
+        };
+        named.or_else(|| match principal.is_operator() {
+            true => self.local_party.clone(),
+            false => Some(self.config.session.default_party_id.clone()),
+        })
     }
 
     /// The same for a name from an address.
     fn party_named(&self, name: Option<&str>) -> Option<String> {
-        let named = name.and_then(party::name);
-        named.or_else(|| self.local_party.clone())
+        self.party_or(name.and_then(party::name))
     }
 
     /// The verdict under its name, the packet's fields, and its id.
@@ -1030,7 +1248,7 @@ impl Engine {
         trace: Trace<'_>,
         dump: Option<&mut StageDump>,
     ) -> Result<(Option<(String, Value)>, Fields, String), EngineError> {
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         let now = self.clock.now();
         let packet = build_packet(&reader, request, config, now, &self.modified, dump)?;
         let know = match (&packet.know, &packet.miss) {
@@ -1055,6 +1273,7 @@ impl Engine {
                 (None, Some(miss)) => traced_miss(miss),
                 (None, None) => json!({ "kind": null }),
             };
+            let org = self.bound_org();
             let traced = trace::Packet {
                 packet_id: &packet_id,
                 session: trace.session.as_deref(),
@@ -1066,6 +1285,7 @@ impl Engine {
                 verdict,
                 total_ms: milliseconds(trace.started),
                 parent: trace.caller.traceparent.and_then(Parent::parse),
+                org: org.as_deref(),
             };
             self.tracer.emit(&traced, &reader);
         }
@@ -1096,9 +1316,29 @@ impl Engine {
 
     /// `GET /session/{id}/manifest`
     pub fn manifest(&self, session: &str, limit: i64) -> Result<Value, StoreError> {
-        let reader = self.store.reader()?;
-        let rows = manifest(reader.connection(), session, limit.clamp(1, 5000))?;
+        let reader = self.reader()?;
+        let mut rows = manifest(reader.connection(), session, limit.clamp(1, 5000))?;
+        reader.keep_visible(&mut rows, |row| row["gene_id"].as_str().unwrap_or_default())?;
         Ok(json!({"session_id": session, "count": rows.len(), "deliveries": rows}))
+    }
+
+    /// `GET /sessions/{handle}/recent`: what somebody added.
+    pub fn recently_added(
+        &self,
+        handle: &str,
+        party: Option<&str>,
+        since: Option<f64>,
+        limit: i64,
+    ) -> Result<Vec<Value>, StoreError> {
+        let own = self.viewer.principal.as_ref();
+        let own = own.and_then(|principal| principal.party_id.as_deref());
+        let reader = self.reader()?;
+        let party = own.or(party);
+        let mut found = registry::recent(reader.connection(), handle, party, since, limit)?;
+        reader.keep_visible(&mut found, |row| {
+            row["gene_id"].as_str().unwrap_or_default()
+        })?;
+        Ok(found)
     }
 
     /// Stores what a question left behind, before its answer goes out. The
@@ -1140,8 +1380,7 @@ impl Engine {
     ) -> Result<ChatContext, EngineError> {
         let class = class.map(py_str).unwrap_or_default();
         let class = CALLER_CLASSES.into_iter().find(|c| *c == class);
-        let party = party.and_then(identity);
-        let party = party.or_else(|| self.local_party.clone());
+        let party = self.party_or(party.and_then(identity));
         let stages = Stages::default();
         let request = WindowRequest {
             query,
@@ -1152,7 +1391,7 @@ impl Engine {
             stages: Some(&stages),
             ..WindowRequest::default()
         };
-        let reader = self.store.reader()?;
+        let reader = self.reader()?;
         let now = self.clock.now();
         let mut window = build_window(&reader, &request, &self.config, now, None)?;
         stages.skip();
@@ -1267,7 +1506,7 @@ impl Engine {
             stages: Some(&stages),
         };
 
-        let reader = self.store.reader().map_err(EngineError::from)?;
+        let reader = self.reader().map_err(EngineError::from)?;
         let now = self.clock.now();
         let mut dump = dump;
         let mut window = build_window(&reader, &request, &config, now, dump.as_deref_mut())
@@ -1384,6 +1623,7 @@ impl Engine {
                 score: window.scores.get(&document.gene_id).copied(),
                 source_kind: document.source_kind.as_deref(),
             });
+            let org = self.bound_org();
             let traced = trace::Packet {
                 packet_id: &packet_id,
                 session: labelled.as_deref(),
@@ -1398,6 +1638,7 @@ impl Engine {
                 },
                 total_ms: milliseconds(started),
                 parent: caller.traceparent.and_then(Parent::parse),
+                org: org.as_deref(),
             };
             self.tracer.emit(&traced, &reader);
         }

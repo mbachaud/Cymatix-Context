@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
+use crate::principal::Bound;
 use crate::pytext::{lower, round_to, split_ws, strip};
 use crate::store::{Reader, StoreError};
 use crate::tiers::Contributions;
@@ -150,6 +151,8 @@ pub struct Packet<'a> {
     pub verdict: Value,
     pub total_ms: f64,
     pub parent: Option<Parent>,
+    /// Of a caller who may only see the records of this one.
+    pub org: Option<&'a str>,
 }
 
 /// Something an agent did with a packet.
@@ -160,6 +163,17 @@ pub struct Action<'a> {
     /// Else the last one of the session.
     pub packet_id: Option<&'a str>,
     pub parent: Option<Parent>,
+    pub org: Option<&'a str>,
+}
+
+/// Whether somebody may read this record. One without an organisation is only
+/// for those who may read everything.
+fn is_within(record: &Value, bound: &Bound) -> bool {
+    match bound {
+        Bound::Nothing => true,
+        Bound::Org(org) => record["org_id"] == *org,
+        Bound::NoOrg => false,
+    }
 }
 
 // -- Recording ---------------------------------------------------------------
@@ -324,6 +338,9 @@ impl Tracer {
         if !pool.is_empty() {
             event["pool"] = json!(pool);
         }
+        if let Some(org) = packet.org {
+            event["org_id"] = org.into();
+        }
         if let Some(parent) = &packet.parent {
             event["trace"] = parent.as_json();
         }
@@ -391,6 +408,9 @@ impl Tracer {
         if let Some(parent) = &action.parent {
             event["trace"] = parent.as_json();
         }
+        if let Some(org) = action.org {
+            event["org_id"] = org.into();
+        }
         if self.settings.full {
             event["args"] = action.args.clone();
         }
@@ -432,19 +452,28 @@ impl Tracer {
 
     // -- Reading -------------------------------------------------------------
 
-    /// The newest record about this packet.
-    pub fn get(&self, packet_id: &str) -> Option<Value> {
+    /// The newest record about this packet, if it may be read.
+    pub fn get(&self, packet_id: &str, bound: &Bound) -> Option<Value> {
         self.find(1, |record| record["packet_id"] == packet_id)
             .pop()
+            .filter(|record| is_within(record, bound))
     }
 
     /// The newest records, at most 500, of one session or kind if asked.
-    pub fn recent(&self, session: Option<&str>, limit: i64, event: Option<&str>) -> Vec<Value> {
+    pub fn recent(
+        &self,
+        session: Option<&str>,
+        limit: i64,
+        event: Option<&str>,
+        bound: &Bound,
+    ) -> Vec<Value> {
         let is = |record: &Value, name: &str, wanted: Option<&str>| {
             wanted.is_none_or(|wanted| record[name] == wanted)
         };
         self.find(limit.clamp(1, 500) as usize, |record| {
-            is(record, "session_id", session) && is(record, "event", event)
+            is(record, "session_id", session)
+                && is(record, "event", event)
+                && is_within(record, bound)
         })
     }
 
