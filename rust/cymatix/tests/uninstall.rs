@@ -980,6 +980,24 @@ fn a_process_belongs_to_who_started_it() {
     assert_eq!(owner(&found), wanted);
     assert_eq!(found[1].port, Some(12));
 
+    // On Windows the Python of an environment starts that of the system, which
+    // may have a Cymatix of its own.
+    let gone = home.python("gone", false);
+    let app = ["-m", "uvicorn", "cymatix_context._asgi:app"];
+    let before = home.processes().len();
+    home.runs(20, &gone, &app);
+    home.runs(21, &theirs, &app);
+    home.runs(22, &theirs, &["-m", "cymatix_context.launcher"]);
+    let mut pair = home.processes().split_off(before);
+    (pair[1].parent, pair[2].parent) = (Some(20), Some(20));
+    let wanted = [
+        (20, Owner::Unknown),
+        (21, Owner::Unknown),
+        (22, Owner::Other),
+    ];
+    assert_eq!(owner(&find(&pair, 99, &[], &owners)), wanted);
+    home.processes.lock().unwrap().truncate(before);
+
     // This command was started by the launcher; the numbers go in a circle.
     all[4].parent = Some(5);
     all[0].parent = Some(9);

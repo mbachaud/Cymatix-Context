@@ -159,6 +159,18 @@ fn whose(process: &Raw, owners: &Owners<'_>) -> Option<Whose> {
     is_absolute(&process.started).then(|| owners.of(&process.started, Whose::Other))
 }
 
+/// The process that was meant. On Windows the Python of an environment starts the
+/// Python it was made with, with the same words, and that one says nothing about
+/// where Cymatix is.
+fn meant<'a>(process: &'a Raw, all: &HashMap<u32, &'a Raw>) -> &'a Raw {
+    let words = |one: &'a Raw| one.line.get(1..).unwrap_or_default();
+    let is_python = |one: &Raw| one.line.first().is_some_and(|p| is_python(&stem(p)));
+    let parent = process.parent.and_then(|pid| all.get(&pid));
+    let is_same =
+        |one: &&&'a Raw| is_python(one) && is_python(process) && words(one) == words(process);
+    parent.filter(is_same).map_or(process, |one| *one)
+}
+
 /// Ours when it, or a process of Cymatix that started it, runs from here. Other
 /// parents say nothing.
 fn owner(process: &Raw, all: &HashMap<u32, &Raw>, owners: &Owners<'_>) -> Owner {
@@ -166,7 +178,7 @@ fn owner(process: &Raw, all: &HashMap<u32, &Raw>, owners: &Owners<'_>) -> Owner 
         let one = all[&pid];
         classify(&one.line).is_some() && whose(one, owners) == Some(Whose::This)
     });
-    match whose(process, owners) {
+    match whose(meant(process, all), owners) {
         _ if ours => Owner::This,
         Some(Whose::Other) => Owner::Other,
         _ => Owner::Unknown,

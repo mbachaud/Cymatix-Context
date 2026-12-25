@@ -183,7 +183,7 @@ def rust_rounds(binary: Path, base: Path) -> None:
     env = {k: v for k, v in env.items() if not k.startswith("CYMATIX_")}
     # A Cymatix on the PATH is another install, whose things stay.
     # Python itself can lie one folder above its commands.
-    places = [Path(sub) / f"{name}{exe}" for sub in (".", "Scripts") for name in ("cymatix", "cymatix-rs")]
+    places = [Path(sub) / f"{name}{exe}" for sub in (".", "Scripts", "bin") for name in ("cymatix", "cymatix-rs")]
     env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not any((Path(p) / x).exists() for x in places))
     health = "http://127.0.0.1:11442/health"
     note = "# Tides\n\nThe moon raises two tides a day in most harbours.\n"
