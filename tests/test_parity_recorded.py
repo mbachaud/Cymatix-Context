@@ -12,7 +12,7 @@ import pytest
 
 from scripts.parity import cli_check, ingest_check, recorded, trace_check
 from scripts.parity.build_fixture import REPO
-from scripts.parity.client import NO_WINDOW
+from scripts.parity.client import NO_WINDOW, Server
 
 CHECKS = ("board", "record_board", "goldens", "write_check", "trace_check", "cli_check", "launcher_check", "ingest_check")
 
@@ -130,3 +130,32 @@ def test_there_is_a_recorded_launcher_for_every_system():
 def test_only_the_last_digits_of_a_number_may_differ(one, other, same):
     """Two systems round the last one differently."""
     assert cli_check.is_same_text(one, other) is same
+
+
+@pytest.mark.parametrize("system", ["windows", "posix"])
+def test_no_recorded_dashboard_knows_the_size_of_a_disk(system):
+    def volumes(value, name=""):
+        if isinstance(value, dict):
+            if name == "volume":
+                yield from value.values()
+            for key, inner in value.items():
+                yield from volumes(inner, key)
+        elif isinstance(value, list):
+            for inner in value:
+                yield from volumes(inner)
+        elif isinstance(value, str) and "SPACE of" in value:
+            yield from (line.strip() for line in value.split("\n") if "SPACE of" in line)
+
+    found = set(map(str, volumes(recorded.load_json(f"launcher-{system}"))))
+    assert found and found <= {"number", "str", "SPACE of SPACE"}, found
+
+
+def test_a_server_that_ends_on_its_own_is_explained(tmp_path, capsys):
+    log = tmp_path / "log"
+    log.write_text("the last words", encoding="utf-8")
+    process = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"], creationflags=NO_WINDOW)
+    process.wait(timeout=60)
+    with pytest.raises(ConnectionError), Server("http://127.0.0.1:1", process, log):
+        raise ConnectionError("refused")
+    said = capsys.readouterr().err
+    assert "exit code 3" in said and "the last words" in said

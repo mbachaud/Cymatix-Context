@@ -71,6 +71,10 @@ class Server:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        code = self.process.poll()
+        if code is not None and exc[0] is not None:
+            words = self.log.read_text(encoding="utf-8", errors="replace")[-3000:]
+            print(f"{self.url} had ended with exit code {code}. Its last words:\n{words}", file=sys.stderr, flush=True)
         self.stop()
 
 
