@@ -1,6 +1,6 @@
 # The answer key
 
-What the Python engine answered and wrote, recorded on 2026-12-25 before it is deleted. The Rust program is compared
+What the Python engine answered and wrote, recorded on 2026-12-25 and 26 before it was deleted. The Rust program is compared
 with this. Nothing here needs `cymatix_context`.
 
 **The last Python tree** is `49b6ef7c` (`beta`, v0.15.0 with the fixes of phase 4). Its folders `cymatix_context/`
@@ -9,7 +9,8 @@ questions.
 
 ## In this repository
 
-`python scripts/parity/NAME.py check --rust BINARY` compares a program with these files; `record` made them.
+`python scripts/parity/NAME.py check --rust BINARY` compares a program with these files. The commands that recorded them went with
+Python; they are at the tag `tombstone/python-engine`.
 
 | Check | Recorded in | What it holds |
 |---|---|---|
@@ -28,7 +29,7 @@ under the path a Mac uses; the commands and the launcher have one for everything
 A recording is only made if Python does the same twice, under two hash seeds, where the check allows that (writes and
 ingest). It is refused if it holds a path or name of the computer it was made on.
 
-**These files are not recorded again** once Python is deleted. If an answer changes on purpose, the new answer comes
+**These files are not recorded again** since Python is gone. If an answer changes on purpose, the new answer comes
 from the Rust program, and the commit says why.
 
 ## The 13,095 questions
@@ -41,7 +42,7 @@ The answers, questions and right documents are in the private receipts archive, 
     python scripts/parity/board.py compare --recorded KEY_DIR --b DIR --out REPORT.json
 
 The server has to run read-only on the recorded store with `cymatix.toml` of `49b6ef7c` and the environment in
-`build_fixture.ENV`. A store that differs by one byte, a missing store and a missing question are errors. `--beds`
+`fixture.ENV`. A store that differs by one byte, a missing store and a missing question are errors. `--beds`
 compares some of the stores.
 
 `cymatix-rs` built from `1a25f442` gives all of these answers exactly.

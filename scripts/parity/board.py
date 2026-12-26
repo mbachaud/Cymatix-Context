@@ -7,7 +7,7 @@
 
 Works on any engine that serves ``/context`` and ``/admin/config-dump`` and was
 started with ``CYMATIX_STAGE_DUMP=1`` (the final ranking comes from the stage
-dump). Start it on a *copy* of the bed: the Python engine writes to its store.
+dump). Start it on a *copy* of the bed: a server writes to its store.
 
 ``run`` appends one JSON line per question and carries on where it stopped, but
 only for the same engine build, bed and questions. ``import-receipt`` turns a
@@ -77,7 +77,7 @@ def _read_rows(path: Path) -> List[dict]:
     return rows
 
 
-def _row(needle: dict, gold: set, answer: dict, wall_ms: float) -> dict:
+def _row(needle: dict, gold: set, answer: dict, wall_ms: float, keep: int = 0) -> dict:
     body = answer["body"][0] if isinstance(answer["body"], list) and answer["body"] else answer["body"]
     ok = answer["status"] == 200 and isinstance(body, dict)
     if ok and "stage_dump" not in body:
@@ -85,8 +85,9 @@ def _row(needle: dict, gold: set, answer: dict, wall_ms: float) -> dict:
     ranked = body["stage_dump"]["stages"].get("ranked", []) if ok else []
     delivered = (body.get("delivery") or {}).get("delivered_gene_ids", []) if ok else []
     text = body.get("content", "") if ok else ""
+    kept = {"ranked_gene_ids": ranked[:keep]} if keep else {}
     return {
-        "needle": needle["name"], "status": answer["status"],
+        "needle": needle["name"], "status": answer["status"], **kept,
         "final_rank_of_first_gold": next((i for i, g in enumerate(ranked, 1) if g in gold), None),
         "delivered_gene_ids": delivered, "delivered_chars": len(text),
         "delivered_gold": int(any(g in gold for g in delivered)),
@@ -159,7 +160,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             answer, retries = _ask(args.url + "/context", {
                 "query": needle["query"], "clean": True, "read_only": True,
                 "ignore_delivered": True, "stage_dump": STAGES}, args.timeout)
-            row = _row(needle, gold.get(needle["name"], set()), answer, (time.perf_counter() - t0) * 1000)
+            row = _row(needle, gold.get(needle["name"], set()), answer, (time.perf_counter() - t0) * 1000, args.rank_dump)
             if retries:
                 row["retries"] = retries
             failed += row["status"] != 200
@@ -307,6 +308,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     run.add_argument("--gold", type=Path, required=True)
     run.add_argument("--out", type=Path, required=True)
     run.add_argument("--limit", type=int, default=0, help="first N questions only (0 = all)")
+    run.add_argument("--rank-dump", type=int, default=0, metavar="N",
+                     help="keep the first N documents of every ranking (benchmarks/dogfood/beir/beir_ndcg.py reads them)")
     run.add_argument("--timeout", type=float, default=300.0, help="seconds per question")
     imp = sub.add_parser("import-receipt", help="convert a release receipt")
     imp.add_argument("--receipt", type=Path, required=True)

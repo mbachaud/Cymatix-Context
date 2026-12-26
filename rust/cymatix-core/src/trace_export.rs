@@ -284,5 +284,5 @@ fn manifest(count: usize, files: Vec<String>) -> Value {
     })
 }
 
-pub const PARQUET: &str = "skipped (only the Python version writes it)";
+pub const PARQUET: &str = "not written";
 pub const CONSENT: &str = "not_shareable";

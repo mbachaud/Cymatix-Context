@@ -58,7 +58,7 @@ def test_argparse_bench_files_are_discovered():
     """Guard against the glob silently matching nothing (vacuous pass)."""
     files = _argparse_bench_files()
     assert files, "no argparse bench scripts found under benchmarks/"
-    assert any(p.name == "bench_claude_matrix.py" for p in files)
+    assert any(p.name == "bench_babilong.py" for p in files)
 
 
 def test_argparse_help_text_is_ascii():

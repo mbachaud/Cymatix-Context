@@ -15,7 +15,7 @@ from PIL import Image, ImageChops
 
 REPO = Path(__file__).resolve().parents[1]
 BRAND = REPO / "assets" / "brand"
-TRAY_ICONS = REPO / "cymatix_context" / "launcher" / "static" / "icons"
+LAUNCHER = REPO / "rust/cymatix/src/launcher"
 ACCENT = (255, 159, 67)
 
 
@@ -74,12 +74,6 @@ def test_committed_outputs_match_a_fresh_render(tmp_path):
             assert _max_diff(a, b) <= 2, f"{rel} is stale; run scripts/build_brand_icons.py"
 
 
-@pytest.mark.parametrize("size", [16, 24, 32, 48, 64])
-def test_tray_pngs_ship_with_the_launcher(size):
-    img = Image.open(TRAY_ICONS / f"tray-{size}.png")
-    assert img.size == (size, size) and img.mode == "RGBA"
-
-
 def test_app_icons():
     gen = BRAND / "generated"
     ico = Image.open(gen / "icon.ico")
@@ -94,20 +88,6 @@ def test_app_icons():
 
 
 def test_favicon_is_served_and_linked():
-    assert set(Image.open(TRAY_ICONS / "favicon.ico").info["sizes"]) >= {(16, 16), (32, 32)}
-    layout = (REPO / "cymatix_context/launcher/templates/layout.html").read_text(encoding="utf-8")
+    assert set(Image.open(LAUNCHER / "static/icons/favicon.ico").info["sizes"]) >= {(16, 16), (32, 32)}
+    layout = (LAUNCHER / "templates/layout.html").read_text(encoding="utf-8")
     assert 'href="/static/icons/favicon.ico"' in layout
-
-
-def test_tray_uses_the_packaged_mark():
-    from cymatix_context.launcher.tray import _build_icon_image
-    img = _build_icon_image(64).convert("RGBA")
-    opaque = [p[:3] for p in _pixels(img) if p[3] == 255]
-    assert opaque and all(p == ACCENT for p in opaque)
-
-
-def test_tray_falls_back_when_icons_are_missing(monkeypatch, tmp_path):
-    from cymatix_context.launcher import tray
-    monkeypatch.setattr(tray, "_ICON_DIR", tmp_path)
-    img = tray._build_icon_image(64)
-    assert img.size == (64, 64)  # programmatic fallback, no crash

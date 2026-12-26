@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **The Python version is gone. Cymatix is one program, `cymatix`, written in
+  Rust.** It opens the stores of 0.14 and 0.15 as they are and gives the same
+  answers (13,095 questions, `docs/benchmarks/BASELINES.md`). The last commit
+  with Python has the tag `tombstone/python-engine`.
+  - Not carried over: sharded stores, Obsidian export, Open Knowledge Format
+    import (`cymatix ingest --okf`), the symbol graph, `[mem_sync]`, the headroom
+    proxy, language models and encoders inside Cymatix, `/consolidate`,
+    `/bridge/*`, `cymatix neighbors`, `cymatix bench`, the Bench page, and
+    plugins written in Python. The full list is in
+    `rust/ACCEPTED_DIFFERENCES.md`.
+  - The stack for metrics that the Python launcher installed and started
+    (`scripts/setup-grafana-telem`, `tools/native-otel`) is gone too. The one with
+    Docker in `deploy/otel` stays.
+  - `import cymatix_context` no longer works: programs ask the server over HTTP
+    or MCP.
+- `cymatix config reference` prints every setting with its default and what it
+  does. `docs/config-reference.md` is that output.
+- Benchmark and migration scripts that imported the Python package are in
+  `archive/`.
 - The optional extension `cymatix_native` for Python is no longer built from this
   repository. Its search code is part of the Rust program (`rust/cymatix-core`).
   The rerank server moved from `native/rerank-daemon` to `rust/rerank-daemon`.

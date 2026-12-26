@@ -79,7 +79,7 @@ CATEGORY_NAMES = {
     5: "locomo_adversarial",
 }
 
-MIN_BYTES = 50  # build_fixture_matrix ingest size gate (lower bound)
+MIN_BYTES = 50  # the published beds: size gate (lower bound)
 
 
 def _safe(s: str) -> str:

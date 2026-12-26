@@ -26,7 +26,7 @@ use crate::tiers::Contributions;
 // -- Prompts ----------------------------------------------------------------
 
 /// The instructions that go with the documents. Exported from Python by
-/// `scripts/parity/assemble_vectors.py`; not to be edited here.
+/// `scripts/parity/assemble_vectors.py` at the tag `tombstone/python-engine`.
 pub fn decoder_prompt(mode: &str, canonical: bool) -> Option<&'static str> {
     static PROMPTS: LazyLock<HashMap<String, HashMap<String, String>>> = LazyLock::new(|| {
         serde_json::from_str(include_str!("prompts.json")).expect("valid prompts.json")

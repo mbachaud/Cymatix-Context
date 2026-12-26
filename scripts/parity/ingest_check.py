@@ -1,21 +1,17 @@
-"""Ingest one folder with two engines and compare the stores, row by row.
+"""Ingest one folder and compare the store with the one Python made of it, row by row.
 
     python scripts/parity/ingest_check.py folder DIR
-    python scripts/parity/ingest_check.py build --engine python --folder DIR --out STORE
-    python scripts/parity/ingest_check.py build --engine rust --rust BINARY --folder DIR --out STORE
+    python scripts/parity/ingest_check.py build --rust BINARY --folder DIR --out STORE
     python scripts/parity/ingest_check.py compare STORE STORE
-    python scripts/parity/ingest_check.py record [--place macos]
     python scripts/parity/ingest_check.py check --rust BINARY
 
 ``folder`` writes the awkward files: they are made here and not kept in git,
-which would change line ends and bytes that are no text. ``record`` keeps the
-store Python makes of them, if Python under another hash seed makes the same
-one. ``check`` compares Rust with it and needs no Python engine.
+which would change line ends and bytes that are no text. ``check`` compares
+with the recorded store.
 
-Both engines have to read the same folder: its path is in the store, and the
-ids of some documents are made from it. So there is one fixed ``PLACES`` for
-each system. On macOS the path differs from the one it is recorded on:
-``record --place macos`` runs on Linux where ``/private/tmp`` can be written.
+It has to be the same folder as then: its path is in the store, and the ids of
+some documents are made from it. So there is one fixed ``PLACES`` for each
+system.
 """
 from __future__ import annotations
 
@@ -36,9 +32,9 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.parity import recorded
-from scripts.parity.build_fixture import ENV, NOW, REPO, TOPICS
+from scripts.parity.fixture import ENV, NOW, REPO, TOPICS
 from scripts.parity.client import NO_WINDOW, clean_env
-from scripts.parity.write_check import MISSING, compare_stores, settle
+from scripts.parity.write_check import MISSING, compare_stores
 
 __all__ = ["MISSING", "build", "write_folder"]
 
@@ -216,23 +212,20 @@ def write_folder(folder: Path) -> Path:
 # ── building ──────────────────────────────────────────────────────────
 
 
-def build(engine: str, folder: Path, out: Path, rust: Optional[Path] = None, hash_seed: str = "0", workers: int = 1,
-          timeout: float = 7200.0) -> Path:
+def build(rust: Path, folder: Path, out: Path, workers: int = 1, timeout: float = 7200.0) -> Path:
     """Ingest ``folder`` into a new store at ``out`` with the shipped settings and a frozen clock."""
     if out.exists():
         raise FileExistsError(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    env = clean_env({k: ENV[k] for k in ("CYMATIX_TEST_NOW", "CYMATIX_COVER_INDEX_AUTOBUILD", "PYTHONUTF8")})
-    env.update(PYTHONHASHSEED=hash_seed, CYMATIX_CONFIG=str(REPO / "cymatix.toml"), CYMATIX_GENOME_PATH=str(out.resolve()),
-               PYTHONPATH=str(REPO))
-    program = [str(rust.resolve())] if engine == "rust" else [sys.executable, "-m", "cymatix_context.cli"]
-    command = [*program, "ingest", str(folder.resolve()), "--recursive", "--json", "--workers", str(workers)]
+    env = clean_env({k: ENV[k] for k in ("CYMATIX_TEST_NOW", "CYMATIX_COVER_INDEX_AUTOBUILD")})
+    env.update(CYMATIX_CONFIG=str(REPO / "cymatix.toml"), CYMATIX_GENOME_PATH=str(out.resolve()))
+    command = [str(rust.resolve()), "ingest", str(folder.resolve()), "--recursive", "--json", "--workers", str(workers)]
     for extension in EXTENSIONS:
         command += ["--ext", extension]
     done = subprocess.run(command, cwd=out.parent, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=timeout, creationflags=NO_WINDOW)
     if done.returncode or not out.is_file():
-        raise RuntimeError(f"{engine} ingest failed ({done.returncode})\n{done.stdout[-2000:]}\n{done.stderr[-2000:]}")
+        raise RuntimeError(f"ingest failed ({done.returncode})\n{done.stdout[-2000:]}\n{done.stderr[-2000:]}")
     # The command leaves its last writes in the -wal file; a copy of the store alone would lack them.
     with closing(sqlite3.connect(out)) as conn:
         if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
@@ -265,19 +258,11 @@ def _place(name: str) -> Iterator[Path]:
         shutil.rmtree(base)
 
 
-def record(place: str) -> None:
-    with tempfile.TemporaryDirectory(prefix="cymatix-ingest-") as tmp, _place(place) as folder:
-        python = build("python", folder, Path(tmp) / "python.db")
-        if show("Python under another hash seed", python, build("python", folder, Path(tmp) / "control.db", hash_seed="7")):
-            raise RuntimeError("Python differs from itself; nothing recorded")
-        recorded.save(f"ingest-{place}.db", settle(python).read_bytes())
-
-
 def check(rust: Path) -> int:
     with tempfile.TemporaryDirectory(prefix="cymatix-ingest-") as tmp, _place(PLACE) as folder:
         python = Path(tmp) / "python.db"
         python.write_bytes(recorded.load(f"ingest-{PLACE}.db"))
-        return 1 if show("Rust against recorded Python", python, build("rust", folder, Path(tmp) / "rust.db", rust=rust)) else 0
+        return 1 if show("Rust against recorded Python", python, build(rust, folder, Path(tmp) / "rust.db")) else 0
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -285,8 +270,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("folder").add_argument("folder", type=Path)
     one = sub.add_parser("build")
-    one.add_argument("--engine", choices=("python", "rust"), required=True)
-    one.add_argument("--rust", type=Path)
+    one.add_argument("--rust", type=Path, required=True)
     one.add_argument("--folder", type=Path, required=True)
     one.add_argument("--out", type=Path, required=True)
     one.add_argument("--workers", type=int, default=1)
@@ -294,22 +278,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     two.add_argument("stores", type=Path, nargs=2)
     both = sub.add_parser("check")
     both.add_argument("--rust", type=Path, required=True)
-    keeper = sub.add_parser("record")
-    keeper.add_argument("--place", choices=tuple(PLACES), default=PLACE)
     args = parser.parse_args(argv)
     if args.command == "folder":
         print(write_folder(args.folder))
         return 0
     if args.command == "build":
-        if args.engine == "rust" and not args.rust:
-            parser.error("--engine rust needs --rust BINARY")
-        print(build(args.engine, args.folder, args.out, rust=args.rust, workers=args.workers))
+        print(build(args.rust, args.folder, args.out, workers=args.workers))
         return 0
     if args.command == "compare":
         return 1 if show(f"{args.stores[1]} against {args.stores[0]}", *args.stores) else 0
-    if args.command == "record":
-        record(args.place)
-        return 0
     return check(args.rust)
 
 

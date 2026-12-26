@@ -1,10 +1,8 @@
-"""Compare the packet traces two engines write for the same requests.
+"""Compare the packet traces with those the Python version wrote for the same requests.
 
-    python scripts/parity/trace_check.py record
     python scripts/parity/trace_check.py check --rust BINARY
 
-``record`` keeps what Python writes; ``check`` compares Rust with that. Both
-engines get the same secret, so equal texts have equal hashes, and answer the
+Both got the same secret, so equal texts have equal hashes, and answered the
 same requests at both levels. Every record has to follow
 ``docs/specs/packet-trace-v0.schema.json`` and, apart from times, random ids
 and what names the engine, be the same. Then Rust adds to a chain that Python
@@ -28,8 +26,8 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
 import jsonschema
 
 from scripts.parity import recorded
-from scripts.parity.build_fixture import ENV, REPO
-from scripts.parity.client import request, start_python_server, start_rust_server
+from scripts.parity.fixture import ENV, REPO
+from scripts.parity.client import request, start_rust_server
 from scripts.parity.goldens import Difference, _first_difference
 from scripts.parity.write_check import load_sequence
 
@@ -43,7 +41,7 @@ ACTIONS: List[dict] = [
 ]
 
 
-def run(engine: str, level: str, folder: Path, work: Path, binary: Path = Path()) -> List[dict]:
+def run(level: str, folder: Path, work: Path, binary: Path) -> List[dict]:
     work.mkdir(parents=True)
     store = work / "store.db"
     recorded.start_store("store.db", store)
@@ -52,12 +50,9 @@ def run(engine: str, level: str, folder: Path, work: Path, binary: Path = Path()
                       + f"\n[trace]\nlevel = '{level}'\npath = '{folder.as_posix()}'\nhash_chain = true\n",
                       encoding="utf-8")
     env = {k: v for k, v in ENV.items() if k != "CYMATIX_DISABLE_LEARN"}
-    start = start_python_server if engine == "python" else (
-        lambda *a, **kw: start_rust_server(binary, *a, read_only=False, **kw))
     asked = [r for r in load_sequence() if r["path"] in ("/context", "/context/packet")][:45]
-    # Python must have counted the store before the first record.
     before = len(records(folder))
-    with start(store, config, env, log=work / "engine.log") as server:
+    with start_rust_server(binary, store, config, env, log=work / "engine.log", read_only=False) as server:
         for line in asked:
             request(server.url + line["path"], line["body"])
         for action in ACTIONS:
@@ -133,31 +128,22 @@ def _folder(path: Path, began: str = "") -> Path:
     return path
 
 
-def _run_all(engine: str, root: Path, binary: Path = Path()) -> List[List[dict]]:
+def _run_all(root: Path, binary: Path) -> List[List[dict]]:
     with ThreadPoolExecutor(len(LEVELS)) as pool:
-        return list(pool.map(lambda level: run(engine, level, root / level, root / f"run-{level}", binary),
+        return list(pool.map(lambda level: run(level, root / level, root / f"run-{level}", binary),
                              [_folder(root / level).name for level in LEVELS]))
-
-
-def record(root: Path) -> None:
-    kept = dict(zip(LEVELS, _run_all("python", root)))
-    for level in LEVELS:
-        if not is_intact(root / level / PACKETS_FILE):
-            raise RuntimeError(f"Python's chain is broken at level {level}; nothing recorded")
-    began = (root / "metadata" / PACKETS_FILE).read_text(encoding="utf-8")
-    recorded.save_json("trace", {"records": kept, "metadata_file": began})
 
 
 def check(root: Path, binary: Path) -> int:
     failed, kept = 0, recorded.load_json("trace")
-    for level, found in zip(LEVELS, _run_all("rust", root, binary)):
+    for level, found in zip(LEVELS, _run_all(root, binary)):
         differences = compare(kept["records"][level], found)
         failed += len(differences)
         print(f"{level}: {len(kept['records'][level])} records, {len(differences)} differences")
         for d in differences[:10]:
             print(d)
     _folder(root / "continued", kept["metadata_file"])
-    added = run("rust", "metadata", root / "continued", root / "run-on", binary)
+    added = run("metadata", root / "continued", root / "run-on", binary)
     failed += not added
     for name in (*LEVELS, "continued"):
         intact = is_intact(root / name / PACKETS_FILE)
@@ -169,13 +155,9 @@ def check(root: Path, binary: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("record", help="run Python and keep what it writes")
     actions.add_parser("check").add_argument("--rust", type=Path, required=True, metavar="BINARY")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cymatix-trace-", ignore_cleanup_errors=True) as tmp:
-        if args.action == "record":
-            record(Path(tmp))
-            return 0
         return 1 if check(Path(tmp), args.rust.resolve()) else 0
 
 

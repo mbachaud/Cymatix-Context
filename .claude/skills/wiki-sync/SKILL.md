@@ -21,7 +21,7 @@ The fix belongs in the same PR as the change, not after the release.
    For a changed CLI flag, env var or endpoint (not config), search for it
    yourself: `rg -n "<flag-or-path>" wiki README.md CLAUDE.md docs/clients`.
 2. **Read the code, not the PR text.** For each item, find where it is read
-   (`git grep -n "<key>" cymatix_context`) and state its real scope: which
+   (`git grep -n "<key>" rust`) and state its real scope: which
    entry points read it (CLI only? server? MCP?), conditions (file counts,
    extras installed), env override and what an invalid value does. PR
    descriptions and commit subjects are routinely wrong about scope.
@@ -29,14 +29,15 @@ The fix belongs in the same PR as the change, not after the release.
    behaviour without naming the key (search the feature words too, e.g.
    `spaCy`, `opt-in`, `off by default`). Use the recipe below.
 4. **Regenerate, never hand-edit, generated docs:**
-   `python scripts/gen_config_reference.py` (change the field comment in
-   `config.py` to change its text), then `--check`.
+   `cymatix config reference > docs/config-reference.md` with a program you
+   just built (change the field's comment in `rust/cymatix-core/src/config.rs`
+   to change its text). A Rust test fails while the page is out of date.
 5. **CLAUDE.md** `[section]` row: keys and shipped defaults only, reasoning
    lives in the wiki. **CHANGELOG.md** Unreleased entry for any user-visible
    change.
 6. **Verify:**
    ```powershell
-   python -m pytest tests/test_wiki_config_defaults_sync.py tests/test_config_reference_sync.py tests/test_build_wiki_site.py tests/test_no_helix_leftovers.py -q -p no:cacheprovider
+   python -m pytest tests/test_wiki_config_defaults_sync.py tests/test_config_reference_sync.py tests/test_build_wiki_site.py -q -p no:cacheprovider
    python scripts/wiki_drift.py
    ```
    Every changed key now has a `wiki/` hit and the tests pass.
@@ -45,8 +46,8 @@ The fix belongs in the same PR as the change, not after the release.
 
 - **The shipped value as a TOML literal** in `wiki/Configuration.md`'s
   "Every section" table: `` `key = value` ``. The ratchet test parses these
-  and compares them with `cymatix.toml`, else the `config.py` default.
-- **The version, relative to a release.** Read `version` in `pyproject.toml`
+  and compares them with `cymatix.toml`, else the built-in default.
+- **The version, relative to a release.** Read `version` in `rust/Cargo.toml`
   (call it X). Unreleased changes say "after X" and, where the old behaviour
   still matters, "X and earlier". Release notes in the table use
   `*(0.9.1; was 60)*`.

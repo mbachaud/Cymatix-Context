@@ -1,6 +1,6 @@
 //! Python's text, number and random functions, repeated exactly.
 //!
-//! The expected values come from `scripts/parity/text_vectors.py`.
+//! The expected values are recorded from Python.
 
 use std::sync::OnceLock;
 

@@ -571,7 +571,6 @@ impl Launcher {
             "launcher_port": port,
             "embedded": is_embedded,
             "mcp_hosts": hosts::with_config(),
-            "lacks_bench": true,
             "has_support": true,
             "plugin_panels": self.plugins.panels(),
         });

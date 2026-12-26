@@ -1,7 +1,7 @@
 //! Python's text and number behaviour, where Rust's own differs or could.
 //!
 //! Lengths and positions are characters, as in Python, never bytes. Expected
-//! results are recorded from Python by `scripts/parity/text_vectors.py`.
+//! results are recorded from Python.
 
 use std::sync::LazyLock;
 
