@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use rusqlite::{params_from_iter, Connection, Transaction};
@@ -28,6 +28,7 @@ use crate::know::{
     calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, KnowBlock,
     MissBlock, MtimeCache, Verdict,
 };
+use crate::know_own::{self, Calibration, Own};
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
 use crate::metrics::{self, Agents};
 use crate::packet::{build_packet, PacketRequest};
@@ -238,6 +239,8 @@ impl Engine {
             .map_err(|e| e.to_string())
             .map(|()| Ingestor::new(Arc::new(config.clone()), gate.clone(), clock.clone(), env));
         let sync = writer.as_ref().filter(|_| access == Access::ReadWrite);
+        let store = Arc::new(Store::open(store, &config)?);
+        let config = with_own_calibration(config, &store)?;
         Ok(Self {
             tracer: Arc::new(Tracer::open(traces, &config)),
             access,
@@ -245,7 +248,7 @@ impl Engine {
             ingestor: Arc::new(ingestor),
             local: Local::new(local_party.clone(), env),
             sync: sync.and_then(|writer| folder_sync(&config, writer).map(Arc::new)),
-            store: Arc::new(Store::open(store, &config)?),
+            store,
             writer: writer.map(Arc::new),
             local_party,
             config,
@@ -264,6 +267,8 @@ impl Engine {
     /// in step: those belong to the store this server was started with.
     pub fn with_store(&self, store: &Path, access: Access) -> Result<Self, StoreError> {
         let writer = open_writer(store, &self.config, access, &self.clock)?;
+        let store = Arc::new(Store::open(store, &self.config)?);
+        let config = with_own_calibration(self.config.clone(), &store)?;
         Ok(Self {
             tracer: self.tracer.clone(),
             access,
@@ -271,10 +276,10 @@ impl Engine {
             ingestor: self.ingestor.clone(),
             local: self.local.clone(),
             sync: None,
-            store: Arc::new(Store::open(store, &self.config)?),
+            store,
             writer: writer.map(Arc::new),
             local_party: self.local_party.clone(),
-            config: self.config.clone(),
+            config,
             clock: self.clock.clone(),
             modified: Arc::default(),
             sessions: Arc::default(),
@@ -290,9 +295,11 @@ impl Engine {
     /// that a running server cannot change must be the same in both.
     pub fn with_config(
         &self,
-        config: Config,
+        mut config: Config,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, StoreError> {
+        // Made again soon if the new settings change answers.
+        config.know.own = self.config.know.own.clone();
         let gate = Arc::new(GateRules::new(&config)?);
         let ingestor = config
             .check_ingest(env)
@@ -748,6 +755,19 @@ impl Engine {
         refresher.tick(writer, self.store.path(), &self.config, now)
     }
 
+    /// Finds out when a match in this store can be trusted, if that is due.
+    /// `rest` is asked after every question, see [`know_own::calibrate`].
+    pub fn calibrate_know(&self, rest: &dyn Fn(Duration) -> bool) -> Result<bool, StoreError> {
+        let is_new = know_own::calibrate(&self.store, &self.config, self.clock.now(), rest)?;
+        if is_new && self.access != Access::ReadOnly {
+            if let Some(made) = self.config.know.own.get() {
+                made.save(self.store.path())
+                    .unwrap_or_else(|e| log::warn!("the calibration was not kept: {e}"));
+            }
+        }
+        Ok(is_new)
+    }
+
     /// Moves what was written from the log into the store.
     pub fn checkpoint(&self, mode: Checkpoint) -> Result<(), StoreError> {
         let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
@@ -951,6 +971,9 @@ impl Engine {
             let (config, profile) = self.profiled(fields)?;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
             let party = self.party(fields);
+            if self.config.know.self_calibrate {
+                self.config.know.own.note(&query);
+            }
             let request = PacketRequest {
                 query: &query,
                 party: party.as_deref(),
@@ -1338,7 +1361,11 @@ impl Engine {
         };
         let refused = |e: ProfileError| Refusal::with_allowed(&e.to_string(), &e.allowed);
         Ok(match self.config.get_profile(name).map_err(refused)? {
-            Some(config) => (Cow::Owned(config), name.map(pytext::strip)),
+            Some(mut config) => {
+                // The store calibrated itself with other settings.
+                config.know.own = Own::default();
+                (Cow::Owned(config), name.map(pytext::strip))
+            }
             None => (Cow::Borrowed(&self.config), None),
         })
     }
@@ -1727,6 +1754,9 @@ impl Engine {
         }
         let new = std::mem::take(&mut window.new_deliveries);
         let labelled = self.label_session(fields, caller);
+        if self.config.know.self_calibrate {
+            self.config.know.own.note(query);
+        }
         let tail = TailWrites {
             deliveries: delivery_session.map(|session| (session, new)),
             now,
@@ -2016,6 +2046,19 @@ fn open_writer(
     let clock = clock.clone();
     let upkeep = move |tx: &Transaction<'_>| registry::sweep(tx, clock.now());
     Writer::with_upkeep(store, config, now, Box::new(upkeep)).map(Some)
+}
+
+/// The settings with what the store found out about itself earlier.
+fn with_own_calibration(mut config: Config, store: &Store) -> Result<Config, StoreError> {
+    config.know.own = Own::default();
+    if config.know.self_calibrate {
+        if let Some(made) = Calibration::load(store.path()) {
+            if made.fits(&store.reader()?, &config)? {
+                config.know.own.set(made);
+            }
+        }
+    }
+    Ok(config)
 }
 
 /// Without it the store still answers.
