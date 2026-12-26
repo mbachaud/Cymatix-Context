@@ -55,6 +55,9 @@ fn belongs_to_lanes(key: &str) -> bool {
     key.starts_with("lanes_")
 }
 
+/// Settings that came after the Python version.
+const NEW: [&str; 1] = ["fiscal_year_terms"];
+
 fn assert_section(case: &str, section: &str, rust: &Value, python: &Value) {
     let (rust, python) = (rust.as_object().unwrap(), python.as_object().unwrap());
     for (key, want) in python {
@@ -64,7 +67,7 @@ fn assert_section(case: &str, section: &str, rust: &Value, python: &Value) {
     }
     for key in rust.keys() {
         assert!(
-            python.contains_key(key),
+            python.contains_key(key) || NEW.contains(&key.as_str()),
             "{case}: {section}.{key} is not in Python"
         );
     }
