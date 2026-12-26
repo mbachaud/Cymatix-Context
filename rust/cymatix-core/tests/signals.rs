@@ -159,3 +159,27 @@ fn word_characters_are_pythons() {
         assert!(!is_word(c), "{c:?}");
     }
 }
+
+#[test]
+fn a_fiscal_year_brings_its_plain_year() {
+    for (query, want) in [
+        ("3M's FY2018 capex?", "3M's FY2018 2018 capex?"),
+        ("capex in FY'18", "capex in FY'18 2018"),
+        ("capex in FY\u{2019}18.", "capex in FY\u{2019}18 2018."),
+        ("FY22 and FY 23", "FY22 2022 and FY 23 2023"),
+        ("(FY2018)-FY2019", "(FY2018 2018)-FY2019 2019"),
+        (
+            "\u{e9}t\u{e9} FY2020 \u{20ac}",
+            "\u{e9}t\u{e9} FY2020 2020 \u{20ac}",
+        ),
+        // Has the plain year already, is no year, or may be a name.
+        ("capex in FY 2018", "capex in FY 2018"),
+        (
+            "AMPLIFY2018 fy2018 FY123456 FY1 FY",
+            "AMPLIFY2018 fy2018 FY123456 FY1 FY",
+        ),
+        ("", ""),
+    ] {
+        assert_eq!(with_fiscal_years(query), want);
+    }
+}

@@ -1,0 +1,123 @@
+{
+ "date": "2026-12-26",
+ "base": "3af2f9c71015e01fdbfd04978edab2909b83845c",
+ "setting": "[retrieval] fiscal_year_terms",
+ "financebench": {
+  "questions": 150,
+  "off": {
+   "answered": 25,
+   "p50_ms": 18.0,
+   "p95_ms": 47.7
+  },
+  "on": {
+   "answered": 35,
+   "p50_ms": 19.4,
+   "p95_ms": 46.8
+  },
+  "gained": [
+   "financebench_id_00460",
+   "financebench_id_00563",
+   "financebench_id_00684",
+   "financebench_id_01077",
+   "financebench_id_01346",
+   "financebench_id_02608",
+   "financebench_id_02981",
+   "financebench_id_03031",
+   "financebench_id_04254",
+   "financebench_id_05718"
+  ],
+  "lost": [],
+  "answered": {
+   "off": [
+    "financebench_id_00215",
+    "financebench_id_00382",
+    "financebench_id_00407",
+    "financebench_id_00476",
+    "financebench_id_00494",
+    "financebench_id_00651",
+    "financebench_id_00705",
+    "financebench_id_00746",
+    "financebench_id_00822",
+    "financebench_id_00859",
+    "financebench_id_00882",
+    "financebench_id_01163",
+    "financebench_id_01244",
+    "financebench_id_01474",
+    "financebench_id_01476",
+    "financebench_id_01482",
+    "financebench_id_01488",
+    "financebench_id_01490",
+    "financebench_id_01491",
+    "financebench_id_01928",
+    "financebench_id_01935",
+    "financebench_id_02024",
+    "financebench_id_02049",
+    "financebench_id_03531",
+    "financebench_id_03620"
+   ],
+   "on": [
+    "financebench_id_00215",
+    "financebench_id_00382",
+    "financebench_id_00407",
+    "financebench_id_00460",
+    "financebench_id_00476",
+    "financebench_id_00494",
+    "financebench_id_00563",
+    "financebench_id_00651",
+    "financebench_id_00684",
+    "financebench_id_00705",
+    "financebench_id_00746",
+    "financebench_id_00822",
+    "financebench_id_00859",
+    "financebench_id_00882",
+    "financebench_id_01077",
+    "financebench_id_01163",
+    "financebench_id_01244",
+    "financebench_id_01346",
+    "financebench_id_01474",
+    "financebench_id_01476",
+    "financebench_id_01482",
+    "financebench_id_01488",
+    "financebench_id_01490",
+    "financebench_id_01491",
+    "financebench_id_01928",
+    "financebench_id_01935",
+    "financebench_id_02024",
+    "financebench_id_02049",
+    "financebench_id_02608",
+    "financebench_id_02981",
+    "financebench_id_03031",
+    "financebench_id_03531",
+    "financebench_id_03620",
+    "financebench_id_04254",
+    "financebench_id_05718"
+   ]
+  },
+  "earlier_runs": {
+   "pr_528_word_for_word": {
+    "answered": 27,
+    "p50_ms": 18.9,
+    "p95_ms": 50.2
+   },
+   "year_in_place_of_fiscal_year": {
+    "answered": 35,
+    "p50_ms": 20.1,
+    "p95_ms": 52.4
+   }
+  }
+ },
+ "swebench_control": {
+  "questions": 489,
+  "off": {
+   "answered": 328,
+   "p50_ms": 27.2,
+   "p95_ms": 48.5
+  },
+  "on": {
+   "answered": 328,
+   "p50_ms": 27.2,
+   "p95_ms": 48.8
+  },
+  "answers_with_other_documents": 0
+ }
+}
