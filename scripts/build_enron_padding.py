@@ -46,7 +46,7 @@ from pathlib import Path
 
 log = logging.getLogger("build_enron_padding")
 
-SIZE_MIN, SIZE_MAX = 50, 200_000  # matches build_fixture_matrix walker gate
+SIZE_MIN, SIZE_MAX = 50, 200_000  # the published beds: gate
 _BAD_WIN = re.compile(r'[<>:"|?*\\]')
 
 

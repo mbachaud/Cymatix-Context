@@ -1,5 +1,5 @@
 //! Opening stores, and reading rows as Python reads them
-//! (`scripts/parity/document_vectors.py`).
+//! (recorded from Python).
 
 mod common;
 

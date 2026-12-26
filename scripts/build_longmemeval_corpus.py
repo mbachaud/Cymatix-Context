@@ -5,7 +5,7 @@ LongMemEval (Wu et al. 2024, ``xiaowu0162/longmemeval-cleaned``, MIT) asks
 has its own haystack of ~48 sessions (19,195 distinct sessions overall), and
 the standard protocol searches only that question's haystack. So every
 question is its own bed: ``<base>/<qid>/corpus``, built through the on-demand
-``longmemeval_s_<qid>`` profile of ``scripts/build_fixture_matrix.py``.
+``longmemeval_s_<qid>`` profile of the builder of the published beds.
 
 Each session is written as ``<qid>/corpus/<shard>/<safe session id>.txt``
 holding the session id and date, a blank line, then one ``role: content`` line

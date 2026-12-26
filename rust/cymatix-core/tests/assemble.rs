@@ -230,7 +230,7 @@ fn splice_targets_match_python() {
 }
 
 /// The recorded answers show no prompt, only its size, so both sets are
-/// compared as text with the file `assemble_vectors.py` exports.
+/// compared as text with the file that Python exported.
 #[test]
 fn prompts_match_python() {
     let exported: Value = serde_json::from_str(include_str!("../src/prompts.json")).unwrap();

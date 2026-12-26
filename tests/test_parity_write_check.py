@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
@@ -149,20 +148,6 @@ def test_saved_values_are_filled_in():
         "path": "/sessions/x1/announce", "n": [1, "y"]}
     with pytest.raises(KeyError, match="NOBODY"):
         wc.fill("$NOBODY", values)
-
-
-@pytest.mark.parametrize("name", ["store", "store-parties"])
-def test_two_python_runs_with_other_hash_seeds_agree(tmp_path, name):
-    source = STORE.with_name(f"{name}.db")
-    with ThreadPoolExecutor(2) as pool:
-        runs = list(pool.map(lambda seed: wc.run("python", source, tmp_path / seed, hash_seed=seed), ("1", "2")))
-    assert [str(d) for d in wc.compare_runs(*runs)] == []
-    with closing(sqlite3.connect(wc.store_of(runs[0]))) as conn:
-        count = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-                 for t in ("health_log", "cwola_log", "session_delivery_log", "participants", "hitl_events")}
-        saved = conn.execute("SELECT COUNT(*) FROM genes WHERE content LIKE 'User query: %'").fetchone()[0]
-    assert all(count.values()), count
-    assert saved >= 3
 
 
 def test_a_short_id_is_not_taken_for_that_of_something_else(pair):

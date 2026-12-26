@@ -103,18 +103,6 @@ def wait_ready(server: Server, timeout: float = 900.0) -> Server:
         encoding="utf-8", errors="replace")[-3000:])
 
 
-def start_python_server(store: Path, config: Path, env: Mapping[str, str],
-                        port: Optional[int] = None, log: Optional[Path] = None) -> Server:
-    """The Python engine from this checkout. It writes to ``store``: pass a copy."""
-    port = port or free_port()
-    if log is None:
-        log = Path(tempfile.gettempdir()) / f"cymatix-parity-{port}.log"
-    full = clean_env({**env, "CYMATIX_GENOME_PATH": str(store), "CYMATIX_CONFIG": str(config)})
-    full["PYTHONPATH"] = os.pathsep.join(p for p in (str(REPO), full.get("PYTHONPATH", "")) if p)
-    return _start([sys.executable, "-m", "uvicorn", "cymatix_context._asgi:app", "--host", "127.0.0.1",
-                   "--port", str(port), "--log-level", "warning"], full, port, log)
-
-
 def start_rust_server(binary: Path, store: Path, config: Path, env: Mapping[str, str],
                       port: Optional[int] = None, log: Optional[Path] = None, read_only: bool = True) -> Server:
     """``cymatix serve``. With ``read_only=False`` it writes to ``store``: pass a copy."""

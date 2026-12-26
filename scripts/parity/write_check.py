@@ -1,21 +1,18 @@
-"""Run one sequence of requests on an engine, and compare what two runs stored.
+"""Run one sequence of requests, and compare what two runs stored.
 
-    python scripts/parity/write_check.py run --engine python --store STORE --out DIR
-    python scripts/parity/write_check.py run --engine rust --rust BINARY --store STORE --out DIR
+    python scripts/parity/write_check.py run --rust BINARY --store STORE --out DIR
     python scripts/parity/write_check.py compare DIR DIR
-    python scripts/parity/write_check.py record
     python scripts/parity/write_check.py check --rust BINARY
 
-``record`` keeps what Python answers and stores for both fixture stores, if
-Python under another hash seed does the same. ``check`` compares Rust with it
-and needs no Python engine.
+``check`` compares Rust with what the Python version answered and stored for
+both fixture stores.
 
 ``run`` works on a copy of STORE and writes ``store.db`` and ``answers.jsonl``
 into DIR. Each line of ``tests/parity/sequence.jsonl`` is one request:
 
     {"at": seconds, "method": "POST", "path": "/context", "body": {...}}
 
-``at`` moves the clock both engines read, counted from ``build_fixture.NOW``.
+``at`` moves the clock the engine reads, counted from ``fixture.NOW``.
 ``"save": {"NAME": "json.path"}`` keeps a value from the answer; a later
 ``"$NAME"`` in a path or body is replaced with it. ``"stores": true`` waits
 until the exchange, which is saved after the answer, is in the store.
@@ -44,8 +41,8 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.parity import recorded
-from scripts.parity.build_fixture import ENV, NOW, OUT, REPO
-from scripts.parity.client import request, start_python_server, start_rust_server
+from scripts.parity.fixture import ENV, NOW, OUT, REPO
+from scripts.parity.client import request, start_rust_server
 from scripts.parity.goldens import _MISSING as MISSING
 from scripts.parity.goldens import Difference, _first_difference, compare
 from scripts.parity.stub_upstream import StubUpstream
@@ -112,14 +109,6 @@ def _config(out: Path) -> Path:
     return path
 
 
-def _bring_up_to_date(store: Path) -> None:
-    """Open the store once with Python, which adds and repairs what an older
-    version left out. Both engines are compared on what this leaves."""
-    from cymatix_context.knowledge_store import KnowledgeStore
-
-    KnowledgeStore(path=str(store), cover_index_autobuild=False).close()
-
-
 def settle(store: Path) -> Path:
     """Everything in the one file: a server that was ended leaves its last writes in the log."""
     with closing(sqlite3.connect(store)) as conn:
@@ -137,11 +126,10 @@ def _wait_until_stored(store: Path, at: float, timeout: float = 30.0) -> None:
             time.sleep(0.01)
 
 
-def run(engine: str, store: Path, out: Path, rust: Optional[Path] = None, hash_seed: str = "0",
-        sequence: Path = SEQUENCE) -> Path:
-    """Send the sequence to ``engine`` on a copy of ``store``; return ``out``.
+def run(rust: Path, store: Path, out: Path, sequence: Path = SEQUENCE) -> Path:
+    """Send the sequence to ``rust`` on a copy of ``store``; return ``out``.
 
-    A fixture store begins as Python once left it, the same for both engines."""
+    A fixture store begins as Python once left it."""
     out.mkdir(parents=True)
     copy, moment = store_of(out), out / "now"
     if store.parent == OUT:
@@ -151,14 +139,11 @@ def run(engine: str, store: Path, out: Path, rust: Optional[Path] = None, hash_s
     _set_clock(moment, 0)
     with StubUpstream() as upstream:
         env = {k: v for k, v in ENV.items() if k != "CYMATIX_DISABLE_LEARN"}
-        # Ingests are filed under these; the time zone's name depends on the packages Python finds.
+        # Ingests are filed under these.
         env.update(CYMATIX_USER="parity-user", CYMATIX_TZ="Europe/Berlin")
-        env.update(CYMATIX_TEST_NOW=f"@{moment.resolve()}", CYMATIX_SERVER_UPSTREAM=upstream.url,
-                   PYTHONHASHSEED=hash_seed)
-        start = (lambda *a, **kw: start_rust_server(rust.resolve(), *a, read_only=False, **kw)) if engine == "rust" \
-            else start_python_server
+        env.update(CYMATIX_TEST_NOW=f"@{moment.resolve()}", CYMATIX_SERVER_UPSTREAM=upstream.url)
         values: Dict[str, str] = {}
-        with start(copy, _config(out), env, log=out / "engine.log") as server, \
+        with start_rust_server(rust.resolve(), copy, _config(out), env, log=out / "engine.log", read_only=False) as server, \
                 open(out / "answers.jsonl", "w", encoding="utf-8", newline="\n") as answers:
             for n, line in enumerate(load_sequence(sequence), 1):
                 _set_clock(moment, line["at"])
@@ -373,31 +358,11 @@ def compare_runs(a: Path, b: Path) -> List[Difference]:
 RUN_FILES = ("store.db", "answers.jsonl", "upstream.jsonl")
 
 
-def record() -> None:
-    """The start of both stores, and what Python makes of them."""
-    with tempfile.TemporaryDirectory(prefix="cymatix-writes-", ignore_cleanup_errors=True) as tmp:
-        for name in STORES:
-            start = Path(tmp) / f"{name}.db"
-            shutil.copy2(OUT / f"{name}.db", start)
-            _bring_up_to_date(start)
-            recorded.save(f"start/{name}.db", settle(start).read_bytes())
-        jobs = [(name, seed) for name in STORES for seed in ("0", "4711")]
-        with ThreadPoolExecutor(len(jobs)) as pool:
-            done = dict(zip(jobs, pool.map(lambda job: run("python", OUT / f"{job[0]}.db", Path(tmp) / "-".join(job), hash_seed=job[1]), jobs)))
-        files = {}
-        for name in STORES:
-            if differences := compare_runs(done[name, "0"], done[name, "4711"]):
-                raise RuntimeError(f"Python differs from itself, nothing recorded: {differences[0]}")
-            settle(store_of(done[name, "0"]))
-            files.update({f"{name}/{file}": done[name, "0"] / file for file in RUN_FILES})
-        recorded.save_files("write", files)
-
-
 def check(rust: Path, out: Path) -> int:
     """How many differences there are from what Python did, printed per store."""
     kept = recorded.load_files("write", out / "recorded")
     with ThreadPoolExecutor(len(STORES)) as pool:
-        done = list(pool.map(lambda name: run("rust", OUT / f"{name}.db", out / f"{name}-rust", rust), STORES))
+        done = list(pool.map(lambda name: run(rust, OUT / f"{name}.db", out / f"{name}-rust"), STORES))
     total = 0
     for name, ran in zip(STORES, done):
         differences = compare_runs(kept / name, ran)
@@ -412,11 +377,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     actions = parser.add_subparsers(dest="action", required=True)
     runner = actions.add_parser("run")
-    runner.add_argument("--engine", choices=("python", "rust"), required=True)
-    runner.add_argument("--rust", type=Path, metavar="BINARY")
+    runner.add_argument("--rust", type=Path, metavar="BINARY", required=True)
     runner.add_argument("--store", type=Path, required=True, help="copied, never changed")
     runner.add_argument("--out", type=Path, required=True, help="a folder that does not exist yet")
-    runner.add_argument("--hash-seed", default="0")
     runner.add_argument("--sequence", type=Path, default=SEQUENCE)
     comparer = actions.add_parser("compare")
     comparer.add_argument("a", type=Path)
@@ -424,11 +387,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     checker = actions.add_parser("check")
     checker.add_argument("--rust", type=Path, metavar="BINARY", required=True)
     checker.add_argument("--out", type=Path, help="keep the runs in this new folder")
-    actions.add_parser("record", help="run Python and keep what it does")
     args = parser.parse_args(argv)
-    if args.action == "record":
-        record()
-        return 0
     if args.action == "check":
         if args.out:
             args.out.mkdir(parents=True)
@@ -436,10 +395,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         with tempfile.TemporaryDirectory(prefix="cymatix-writes-", ignore_cleanup_errors=True) as tmp:
             return 1 if check(args.rust, Path(tmp)) else 0
     if args.action == "run":
-        if (args.engine == "rust") != bool(args.rust):
-            parser.error("--rust goes with --engine rust")
-        run(args.engine, args.store, args.out, args.rust, args.hash_seed, args.sequence)
-        print(f"{args.engine}: {len(load_sequence(args.sequence))} requests, {args.out}")
+        run(args.rust, args.store, args.out, args.sequence)
+        print(f"{len(load_sequence(args.sequence))} requests, {args.out}")
         return 0
     differences = compare_runs(args.a, args.b)
     print(f"{len(differences)} differences")

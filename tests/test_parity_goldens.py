@@ -1,12 +1,10 @@
-"""The answer checker catches real differences, and Python passes its own goldens."""
+"""The answer checker catches real differences, and the recorded answers are what they are said to be."""
 from __future__ import annotations
 
 import copy
-import os
 
 import pytest
 
-from cymatix_context import native
 from scripts.parity import goldens
 
 
@@ -113,13 +111,6 @@ def test_two_engines_that_crash_alike_do_not_match():
     assert goldens.compare([crash], [crash])[0].path == "status"
 
 
-def test_a_crash_is_never_recorded(monkeypatch, tmp_path):
-    monkeypatch.setattr(goldens, "golden_path", lambda variant: tmp_path / "g.jsonl.gz")
-    with pytest.raises(RuntimeError, match="q1"):
-        goldens.save_goldens("fts", [{"id": "q1", "status": 500, "body": "boom"}])
-    assert not (tmp_path / "g.jsonl.gz").exists()
-
-
 @pytest.mark.parametrize("variant", goldens.VARIANTS)
 def test_goldens_cover_every_question(variant):
     ids = [q["id"] for q in goldens.load_queries(variant=variant)]
@@ -150,25 +141,8 @@ def test_the_other_text_formats_are_really_on():
     assert sum(len(t) > len(normal[qid]) for qid, t in fulltext.items()) >= 5
 
 
-def _needs_native(variant):
-    if variant != "tantivy" or os.environ.get("CYMATIX_REQUIRE_NATIVE") == "1":
-        return
-    # Installed is not enough: CYMATIX_NATIVE=0 turns the extension off.
-    status = native.status()
-    if not status["available"]:
-        pytest.skip(f"native extension unavailable: {status['reason']}")
-
-
-@pytest.mark.parametrize("variant", goldens.VARIANTS)
-def test_python_matches_its_own_goldens(variant, tmp_path):
-    _needs_native(variant)
-    differences = goldens.compare(goldens.load_goldens(variant), goldens.answers_from_python(variant, tmp_path))
-    assert not differences, "\n".join(map(str, differences[:10]))
-
-
-def test_tantivy_variant_really_uses_the_sidecars(tmp_path):
+def test_tantivy_variant_really_uses_the_sidecars():
     """Otherwise it would silently repeat the ``fts`` variant."""
-    _needs_native("tantivy")
     fts = {a["id"]: goldens.normalise(a)["stages"].get("tier.fts5") for a in goldens.load_goldens("fts")}
     tantivy = {a["id"]: goldens.normalise(a)["stages"].get("tier.fts5") for a in goldens.load_goldens("tantivy")}
     assert sum(fts[q] != tantivy[q] for q in fts) > 50

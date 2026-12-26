@@ -1,7 +1,7 @@
-"""Plugins that control access: both servers do what the same rules say.
+"""Plugins that control access: the server does what their rules say, as the Python server did.
 
-The rules are functions of the test. A Python plugin asks them for the Python
-server, and the program ``test-plugin`` for the Rust one. Needs ``CYMATIX_RS``
+The rules are functions of the test, and the program ``test-plugin`` asks
+them. Needs ``CYMATIX_RS``
 or a built ``cymatix``, and ``test-plugin`` beside it; CI runs it on all
 systems.
 """
@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 import math
 import shutil
+import sqlite3
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -31,66 +32,6 @@ if HELPER is not None and not HELPER.exists():
 pytestmark = pytest.mark.skipif(BINARY is None or not HELPER.exists(), reason="no cymatix or test-plugin program")
 
 GUARDS = ("authenticate", "authorize", "retrieval_scope", "ingest_policy", "audit")
-
-PYTHON_PLUGIN = '''
-import dataclasses, json, urllib.request
-from cymatix_context.plugins.api import AuthzDecision, IngestDecision, Principal, QueryScope
-
-
-def ask(part, question):
-    request = urllib.request.Request("http://127.0.0.1:PORT/v1/" + part, json.dumps(question).encode())
-    with urllib.request.urlopen(request, timeout=10) as reply:
-        return json.loads(reply.read())
-
-
-def told(principal):
-    return None if principal is None else {**dataclasses.asdict(principal)}
-
-
-class Plugin:
-    name, version, requires_core = "guard", "1", ">=0"
-
-
-def authenticate(self, request):
-    headers = {}
-    for name, value in request.headers.items():
-        if name in ("authorization", "cookie") or name.startswith("x-"):
-            headers.setdefault(name, []).append(value)
-    who = ask("authenticate", {"method": request.method, "path": request.url.path, "headers": headers,
-                               "client_ip": request.client.host})["principal"]
-    if who is None:
-        return None
-    who = {"auth_method": "plugin", **who}
-    return Principal(**{k: tuple(v) if isinstance(v, list) else v for k, v in who.items()})
-
-
-def authorize(self, principal, action, resource):
-    answer = ask("authorize", {"principal": told(principal), "action": action, "path": resource["path"], "method": resource["method"]})
-    return AuthzDecision(allowed=answer["allowed"], reason=answer.get("reason", ""))
-
-
-def retrieval_scope(self, principal, meta):
-    scope = ask("retrieval_scope", {"principal": told(principal), **meta})["scope"]
-    return None if scope is None else QueryScope(**{k: tuple(v) if isinstance(v, list) else v for k, v in scope.items()})
-
-
-def ingest_policy(self, content, content_type, metadata, principal):
-    return IngestDecision(**ask("ingest_policy", {"principal": told(principal), "content": content, "content_type": content_type, "metadata": metadata}))
-
-
-def on_audit_event(self, event):
-    event = dataclasses.asdict(event)
-    event["subject"] = event.pop("principal_subject")
-    ask("audit", {"events": [event]})
-
-
-for part, hook in {"authenticate": authenticate, "authorize": authorize, "retrieval_scope": retrieval_scope,
-                   "ingest_policy": ingest_policy, "audit": on_audit_event}.items():
-    if part in OFFERS:
-        setattr(Plugin, hook.__name__, hook)
-make = Plugin
-'''
-
 
 class Rules:
     """Answers the plugins of one server, and remembers what was asked."""
@@ -132,11 +73,8 @@ class Rules:
 class PythonRules:
     """What the plugin of the Python server was asked."""
 
-    def __init__(self, live: Rules) -> None:
-        self.live = live
-
     def told(self, part):
-        return tape.answer(["told", part], lambda: self.live.told(part))
+        return tape.answer(["told", part])
 
 
 def data_folder(home: Path) -> Path:
@@ -147,43 +85,30 @@ def data_folder(home: Path) -> Path:
     return home / "share" / "cymatix"
 
 
-def plugin(home: Path, engine: str, port: int, offers, name="guard") -> None:
+def plugin(home: Path, port: int, offers, name="guard") -> None:
     folder = data_folder(home) / "plugins" / name
     folder.mkdir(parents=True)
-    if engine == "python":
-        (folder / "src").mkdir()
-        source = PYTHON_PLUGIN.replace("PORT", str(port)).replace("OFFERS", repr(tuple(offers)))
-        (folder / "src" / "guard_rules.py").write_text(source, encoding="utf-8")
-        old = {"authenticate": "auth", "authorize": "authz"}
-        manifest = {"name": name, "version": "1", "publisher": "tests", "requires_core": ">=0", "entry": "guard_rules:make", "requires": [],
-                    "capabilities": [old.get(part, part) for part in offers], "files": {}}
-    else:
-        program = "guard" + HELPER.suffix
-        shutil.copy2(HELPER, folder / program)
-        systems = [f"{system}-{cpu}" for system in ("windows", "linux", "macos") for cpu in ("x64", "arm64")]
-        manifest = {"protocol": 1, "name": name, "version": "1", "publisher": "tests", "requires_core": ">=0",
-                    "programs": {system: program for system in systems}, "provides": list(offers), "files": {}}
-        mode = home / ".cymatix" / "plugin-data" / name / "mode"
-        mode.parent.mkdir(parents=True)
-        mode.write_text(f"ask {port}", encoding="utf-8")
+    program = "guard" + HELPER.suffix
+    shutil.copy2(HELPER, folder / program)
+    systems = [f"{system}-{cpu}" for system in ("windows", "linux", "macos") for cpu in ("x64", "arm64")]
+    manifest = {"protocol": 1, "name": name, "version": "1", "publisher": "tests", "requires_core": ">=0",
+                "programs": {system: program for system in systems}, "provides": list(offers), "files": {}}
+    mode = home / ".cymatix" / "plugin-data" / name / "mode"
+    mode.parent.mkdir(parents=True)
+    mode.write_text(f"ask {port}", encoding="utf-8")
     (folder / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
 @contextmanager
 def guarded(tmp_path: Path, rules: dict, settings="", offers=None, **env):
-    """The two servers, each with a plugin that goes by these rules."""
+    """What the Python server did, and the Rust server, with a plugin that goes by these rules."""
     offers = [part for part in GUARDS if part in rules] if offers is None else offers
-    asked, homes, more = [], [], []
-    for engine in ("python", "rust"):
-        home = tmp_path / f"{engine}-home"
-        asked.append(Rules(**rules))
-        plugin(home, engine, asked[-1].port, offers)
-        homes.append({"HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "local"),
-                      "XDG_DATA_HOME": str(home / "share")})
-        # Python asks Windows for its folder, which no variable moves.
-        more.append(f"[plugins]\ndir = '{(data_folder(home) / 'plugins').as_posix()}'")
-    with both(tmp_path, settings, engines=homes, more=more, CYMATIX_ALLOW_UNSIGNED_PLUGINS="1", **env) as servers:
-        yield servers, (PythonRules(asked[0]), asked[1])
+    home, asked = tmp_path / "rust-home", Rules(**rules)
+    plugin(home, asked.port, offers)
+    env = {"HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "local"), "XDG_DATA_HOME": str(home / "share"), **env}
+    more = f"[plugins]\ndir = '{(data_folder(home) / 'plugins').as_posix()}'"
+    with both(tmp_path, settings, more=more, CYMATIX_ALLOW_UNSIGNED_PLUGINS="1", **env) as servers:
+        yield servers, (PythonRules(), asked)
 
 
 PEOPLE = {
@@ -257,7 +182,6 @@ def ids_in(value, known):
 
 
 def owners(tmp_path):
-    import sqlite3
     conn = sqlite3.connect(tmp_path / "rust" / "store.db")
     rows = conn.execute("SELECT g.gene_id, a.party_id FROM genes g LEFT JOIN gene_attribution a USING (gene_id)").fetchall()
     conn.close()
@@ -400,15 +324,11 @@ def test_storing(tmp_path):
         assert same(servers, "POST", "/ingest", {"content": "A forbidden word."}, headers=as_("ann"))[2] == {"error": "not that"}
         python, rust = asked
         assert rust.told("ingest_policy") == python.told("ingest_policy")
-        import sqlite3
-        def attributed(engine):
-            conn = sqlite3.connect(tmp_path / engine / "store.db")
+        with closing(sqlite3.connect(tmp_path / "rust" / "store.db")) as conn:
             found = conn.execute(
                 "SELECT gene_id, org_id, party_id, participant_id IS NULL, agent_id, content, json_extract(promoter, '$.metadata') "
                 "FROM gene_attribution JOIN genes USING (gene_id) ORDER BY 1").fetchall()
-            conn.close()
-            return [list(row) for row in found]
-        rows = [tape.answer("attribution", lambda: attributed("python")), attributed("rust")]
+        rows = [tape.answer("attribution"), [list(row) for row in found]]
         assert rows[0] == rows[1]
         new = [row for row in rows[1] if row[0] in stored]
         assert len(new) == 4 and all("[number]" in row[5] and '"seen_by":"policy"' in row[6].replace(" ", "") for row in new)
@@ -421,8 +341,7 @@ def test_the_record(tmp_path):
                     ("POST", "/admin/refresh", None, as_("bob")), ("GET", "/genes/not-there", None, as_("bob")),
                     ("GET", "/nowhere", None, as_("bob")), ("POST", "/ingest", {"content": ""}, as_("bob"))]
         time.sleep(0.3)
-        for rules in (asked[0].live, asked[1]):
-            rules.asked.clear()  # the first questions were whether the server is there
+        asked[1].asked.clear()  # the first questions were whether the server is there
         for method, path, body, headers in requests:
             for ask in servers:
                 ask(method, path, body, headers={**headers, "X-Request-Id": "r-1"})
@@ -474,10 +393,10 @@ def test_this_list_has_every_route():
 @contextmanager
 def alone(tmp_path, rules, offers=None, settings="", more=""):
     """Only the Rust server."""
-    from scripts.parity.build_fixture import ENV, REPO
+    from scripts.parity.fixture import ENV, REPO
     from scripts.parity.client import start_rust_server
     asked, home = Rules(**rules), tmp_path / "home"
-    plugin(home, "rust", asked.port, offers or [part for part in GUARDS if part in rules])
+    plugin(home, asked.port, offers or [part for part in GUARDS if part in rules])
     text = (REPO / "cymatix.toml").read_text(encoding="utf-8").replace("\n[server]\n", f"\n[server]\n{settings}\n", 1)
     if more:
         assert "\n[plugins]" not in text
@@ -561,7 +480,6 @@ def test_pages_of_a_plugin(tmp_path):
 def test_erasing(tmp_path):
     with alone(tmp_path, ALL | {"authorize": {"allowed": True}}) as (ask, asked):
         owner = {}
-        import sqlite3
         conn = sqlite3.connect(tmp_path / "store.db")
         owner = dict(conn.execute("SELECT gene_id, party_id FROM gene_attribution"))
         conn.close()
@@ -721,7 +639,6 @@ def test_one_record_that_is_refused_does_not_hold_up_the_others(tmp_path):
 def test_a_trace_shows_no_more_than_a_scope_allows(tmp_path):
     with alone(tmp_path, dict(ALL), more="\n[trace]\nenabled = true\nlevel = 'full'") as (ask, _):
         owner = {}
-        import sqlite3
         conn = sqlite3.connect(tmp_path / "store.db")
         owner = dict(conn.execute("SELECT gene_id, party_id FROM gene_attribution"))
         conn.close()

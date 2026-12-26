@@ -1,16 +1,14 @@
 """Run the launcher and compare what its dashboard shows and does with what Python's did.
 
-    python scripts/parity/launcher_check.py record --rust rust/target/debug/cymatix
     python scripts/parity/launcher_check.py check --rust rust/target/debug/cymatix
 
-``record`` runs Python's launcher and keeps its answers. Each launcher gets a project, a home folder and a server of its
-own, all alike. The servers are ``cymatix`` for both, so that only the launchers differ. What this version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-
-machine-plan.md, decision 5) is taken out of Python's first; ``serve-python`` starts that one.
+The launcher gets a project, a home folder and a server of its own, like Python's when it was recorded. What this
+version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-machine-plan.md, decision 5) was taken out of
+Python's first.
 """
 from __future__ import annotations
 
 import argparse
-import functools
 import json
 import os
 import re
@@ -32,7 +30,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.parity import recorded
-from scripts.parity.build_fixture import OUT, REPO
+from scripts.parity.fixture import OUT
 from scripts.parity.client import NO_WINDOW, clean_env, free_port, request
 from scripts.parity.stub_server import CODEX_SKILL, codex, server
 
@@ -69,42 +67,13 @@ program = '{program}'
 """
 
 
-# ── the two launchers ─────────────────────────────────────────────────
-
-
-def serve_python(argv: List[str]) -> int:
-    """Python's launcher without the parts this version drops, with ``cymatix`` for its servers."""
-    from cymatix_context.launcher import app, collector, genome_registry, update_check
-
-    binary, port, *rest = argv
-    real_templates, real_switchboard = app._get_templates, collector.StateCollector._switchboard_panel
-
-    def templates() -> Any:
-        env = real_templates()
-        env.globals.update(lacks_bench=True, has_support=True)
-        return env
-
-    def switchboard(self: Any) -> Dict[str, Any]:
-        panel = real_switchboard(self)
-        panel["settings"] = [s for s in panel["settings"] if s["label"] != "ribosome_backend"]
-        return panel
-
-    app._get_templates = templates
-    app.is_headroom_installed = lambda: False
-    collector.StateCollector._switchboard_panel = switchboard  # type: ignore[method-assign]
-    # It serves the folder of its source; the Rust launcher has none.
-    genome_registry._repo_root = Path.cwd
-    update_check.installed_version = lambda *_: "0.0.1"
-    app.CymatixSupervisor = functools.partial(  # type: ignore[assignment,misc]
-        app.CymatixSupervisor, command=[binary, "serve", "--host", "127.0.0.1", "--port", port], cwd=str(Path.cwd()))
-    return app.main(["--headless", "--port", "0", "--cymatix-port", port, *rest])
+# ── the launcher ─────────────────────────────────────────────────────
 
 
 @dataclass
 class World:
     """A project, a home folder and one launcher that runs there."""
 
-    engine: str
     binary: Path
     base: Path
     ollama: str
@@ -154,17 +123,11 @@ class World:
 
     def env(self) -> Dict[str, str]:
         env = clean_env({"HOME": str(self.home), "USERPROFILE": str(self.home), "APPDATA": str(self.home / "appdata"), "CYMATIX_OBSERVABILITY": "0",
-                         "CYMATIX_LAUNCHER_TOKEN": TOKEN, "CYMATIX_STATUS_URL": f"http://127.0.0.1:{self.port}", "CYMATIX_COVER_INDEX_AUTOBUILD": "0",
-                         "PYTHONUTF8": "1"})
-        env["PYTHONPATH"] = str(REPO)
+                         "CYMATIX_LAUNCHER_TOKEN": TOKEN, "CYMATIX_STATUS_URL": f"http://127.0.0.1:{self.port}", "CYMATIX_COVER_INDEX_AUTOBUILD": "0"})
         return env
 
     def start(self) -> None:
-        more = ["--ollama-base-url", self.ollama]
-        line = {
-            "python": [sys.executable, str(Path(__file__).resolve()), "serve-python", str(self.binary), str(self.port), *more],
-            "rust": [str(self.binary), "launcher", "--headless", "--port", "0", "--cymatix-port", str(self.port), *more],
-        }[self.engine]
+        line = [str(self.binary), "launcher", "--headless", "--port", "0", "--cymatix-port", str(self.port), "--ollama-base-url", self.ollama]
         with (self.base / "stderr.log").open("wb") as log:
             self.process = subprocess.Popen(line, cwd=self.project, env=self.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                             stderr=log, creationflags=NO_WINDOW)
@@ -175,10 +138,10 @@ class World:
                 ready = json.loads(text[len(READY):])
                 assert ready["host"] == "127.0.0.1" and ready["pid"] > 0, ready
                 self.url = f"http://127.0.0.1:{ready['port']}"
-                # Python logs every request there: a full pipe would stop it.
+                # A full pipe would stop it.
                 Thread(target=self.process.stdout.read, daemon=True).start()
                 return
-        raise RuntimeError(f"{self.engine}: no launcher\n{self.log()}")
+        raise RuntimeError(f"no launcher\n{self.log()}")
 
     def log(self) -> str:
         """Its end, without the lines about each request."""
@@ -392,13 +355,11 @@ def run(world: World) -> List[Tuple[str, Any]]:
         except OSError as exc:
             raise RuntimeError(f"{step}: {exc!r}\n{world.log()}") from exc
         if (took := time.monotonic() - began) > 5:
-            print(f"{world.engine}: {method} {path} took {took:.0f} s", file=sys.stderr)
+            print(f"{method} {path} took {took:.0f} s", file=sys.stderr)
         shown = plain_html(answer, world) if kind.startswith("text/html") else plain(answer, world)
         name = f"{method} {path} {json.dumps(body) if body is not None else ''} {json.dumps(headers) if headers else ''}".rstrip()
         # Python asks the system for the type of a script and of an icon.
         kind = "a file" if path.endswith((".js", ".ico")) and status == 200 else kind
-        if path.startswith("/static/") and isinstance(shown, str):
-            shown = shown.replace("\r\n", "\n")  # as git checked the file out
         out.append((name, {"status": status, "type": kind, "body": shown}))
 
     world.fill()
@@ -418,7 +379,7 @@ def run(world: World) -> List[Tuple[str, Any]]:
         assert world.process is not None
         out.append(("exit code", world.process.wait(timeout=20)))
     except Exception as exc:  # noqa: BLE001 - what was answered until then is compared
-        out.append((f"failed: {exc!r}", f"{world.engine}: {exc}"))
+        out.append((f"failed: {exc!r}", str(exc)))
         return out
     finally:
         world.stop()
@@ -427,11 +388,11 @@ def run(world: World) -> List[Tuple[str, Any]]:
     return out
 
 
-def _run_one(engine: str, binary: Path) -> List[List[Any]]:
+def _run_one(binary: Path) -> List[List[Any]]:
     base = Path(tempfile.mkdtemp(prefix="cymatix-launchers-")).resolve()
     try:
         with server(OLLAMA) as ollama:
-            world = World(engine, binary.resolve(), base / engine, ollama)
+            world = World(binary.resolve(), base / "rust", ollama)
             world.project.mkdir(parents=True)
             world.home.mkdir()
             return recorded.plain(run(world))
@@ -440,16 +401,12 @@ def _run_one(engine: str, binary: Path) -> List[List[Any]]:
         shutil.rmtree(base, ignore_errors=True)
 
 
-def record(binary: Path) -> int:
-    kept = _run_one("python", binary)
-    if failed := [problem for name, problem in kept if name.startswith("failed: ")]:
-        raise RuntimeError(f"nothing recorded: {failed}")
-    recorded.save_json(f"launcher-{recorded.SYSTEM}", kept)
-    return 0
-
-
 def check(binary: Path) -> int:
-    python, rust = recorded.load_json(f"launcher-{recorded.SYSTEM}"), _run_one("rust", binary)
+    python, rust = recorded.load_json(f"launcher-{recorded.SYSTEM}"), _run_one(binary)
+    for name, answer in [*python, *rust]:
+        # The scripts and styles may change: what counts is what the pages hold and do.
+        if name.startswith("GET /static/") and answer["status"] == 200:
+            del answer["body"]
     wrong = [line for (name, a), (_, b) in zip(python, rust) for line in differences(name, a, b)]
     if [name for name, _ in python] != [name for name, _ in rust]:
         wrong.append("they did not write the same files")
@@ -473,14 +430,11 @@ def end_servers(binary: Path, base: Path) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["serve-python"]:
-        return serve_python(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("record", "check"))
+    parser.add_argument("command", choices=("check",))
     parser.add_argument("--rust", type=Path, required=True)
     args = parser.parse_args(argv)
-    return record(args.rust) if args.command == "record" else check(args.rust)
+    return check(args.rust)
 
 
 if __name__ == "__main__":

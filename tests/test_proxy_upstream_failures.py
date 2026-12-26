@@ -1,55 +1,32 @@
-"""What a chat client gets when the model server refuses, is missing or dies.
-
-Over real sockets: a test client that runs the app in-process raises the error
-instead of showing what a client on the network receives.
-"""
+"""What a chat client gets when the model server refuses, is missing or dies."""
 from __future__ import annotations
 
 import http.client
 import json
-import socket
 import sqlite3
-import threading
 import time
 from contextlib import closing
 
 import pytest
-import uvicorn
 
-from cymatix_context.config import load_config
-from cymatix_context.server import create_app
-from scripts.parity.build_fixture import REPO
+from scripts.parity.client import free_port, start_rust_server
+from scripts.parity.fixture import REPO
 from scripts.parity.stub_upstream import StubUpstream
+from tests.test_rust_ingest_command import BINARY
 
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 
 
 @pytest.fixture
-def proxy(tmp_path, monkeypatch):
+def proxy(tmp_path):
     """``proxy(upstream_url)`` starts a server and returns ``ask`` and its store."""
-    # Bench modules that other tests import set it for the whole process.
-    monkeypatch.delenv("CYMATIX_DISABLE_LEARN", raising=False)
     running = []
 
     def start(upstream: str):
-        store = tmp_path / f"{len(running)}" / "store.db"
-        store.parent.mkdir()
-        monkeypatch.setenv("CYMATIX_GENOME_PATH", str(store))
-        config = load_config(str(REPO / "cymatix.toml"))
-        config.server.upstream = upstream
-        app = create_app(config, plugins=[])
-        port = _free_port()
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-        thread = threading.Thread(target=server.run, daemon=True)
-        thread.start()
-        running.append((server, thread))
-        deadline = time.monotonic() + 30
-        while not server.started and time.monotonic() < deadline:
-            time.sleep(0.02)
+        store = tmp_path / "store.db"
+        server = start_rust_server(BINARY, store, REPO / "cymatix.toml", {"CYMATIX_SERVER_UPSTREAM": upstream}, log=tmp_path / "log", read_only=False)
+        running.append(server)
+        port = int(server.url.rsplit(":", 1)[1])
 
         def ask(question: str, stream: bool, role: str = "user"):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
@@ -65,9 +42,8 @@ def proxy(tmp_path, monkeypatch):
         return ask, store
 
     yield start
-    for server, thread in running:
-        server.should_exit = True
-        thread.join(20)
+    for server in running:
+        server.stop()
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -81,7 +57,7 @@ def test_a_refusal_keeps_its_status(proxy, stream):
 
 @pytest.mark.parametrize("stream,role", [(False, "user"), (True, "user"), (False, "system")])
 def test_a_missing_model_server_is_a_bad_gateway(proxy, stream, role):
-    ask, _ = proxy(f"http://127.0.0.1:{_free_port()}")
+    ask, _ = proxy(f"http://127.0.0.1:{free_port()}")
     status, body = ask("hello", stream, role)
     assert status == 502
     assert "unreachable" in json.loads(body)["detail"]

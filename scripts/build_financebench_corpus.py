@@ -42,7 +42,7 @@ CORPUS = Path(r"F:/Projects/financebench/corpus")
 QA = REPO / "data/financebench_open_source.jsonl"
 BENCH = Path("benchmarks/dogfood/financebench")
 
-MIN_BYTES = 50  # build_fixture_matrix ingest size gate (lower bound)
+MIN_BYTES = 50  # the published beds: size gate (lower bound)
 
 
 def norm(s: str) -> str:

@@ -364,7 +364,7 @@ fn python_entry(program: &str) -> Value {
 
 // -- The list ------------------------------------------------------------------------
 
-/// `scripts/parity/uninstall_vectors.py`
+/// Recorded from Python.
 #[test]
 fn python_lists_the_same() {
     let cases: Vec<Value> =

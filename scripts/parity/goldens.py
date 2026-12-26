@@ -1,19 +1,15 @@
-"""Record the Python engine's answers, or check an engine against them.
+"""Check an engine against the answers the Python version once gave.
 
-    python scripts/parity/goldens.py record
-    python scripts/parity/goldens.py record-indexes
-    python scripts/parity/goldens.py check                      # this Python tree
     python scripts/parity/goldens.py check --rust rust/target/release/cymatix
     python scripts/parity/goldens.py check --url http://127.0.0.1:11437 --store store --variant fts
 
-Variants: ``fts`` has no sidecars and searches with SQLite; ``tantivy`` builds
-the BM25 and tag sidecars first (``record-indexes`` keeps those Python built,
-and every run uses them). The others are ``fts`` under
+Variants: ``fts`` has no sidecars and searches with SQLite; ``tantivy`` has the
+BM25 and tag sidecars that Python built. The others are ``fts`` under
 ``tests/parity/config-<variant>.toml``: ``tight`` reaches the budget tiers,
 trimming and "know"; ``canonical`` and ``fulltext`` are the other text formats
 and ask every fourth question. With ``--url`` the engine is already running on
 a copy of that store, with that config and the environment in
-``build_fixture.ENV``.
+``fixture.ENV``.
 
 Same answer means: status, ids, order, counts and text identical, and scores
 within a relative 1e-9. ``check`` exits 0 only if every question was answered.
@@ -29,16 +25,15 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Iterable, List, Optional, Tuple
+from typing import Any, Iterable, List, Optional, Tuple
 
 if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.parity import recorded
-from scripts.parity.build_fixture import ENV, OUT, REPO
-from scripts.parity.client import Server, ask, start_python_server, start_rust_server
+from scripts.parity.fixture import ENV, OUT, REPO
+from scripts.parity.client import ask, start_rust_server
 
 STORES = ("store", "store-parties")
 VARIANTS = ("fts", "tantivy", "tight", "canonical", "fulltext")
@@ -172,40 +167,16 @@ def prepare(store: str, variant: str, workdir: Path) -> Path:
     return copy
 
 
-def record_indexes(workdir: Path) -> None:
-    from cymatix_context.storage.sidecars import build_all_sidecars
-    from scripts.parity.write_check import settle
-
-    for store in STORES:
-        copy = workdir / store / f"{store}.db"
-        copy.parent.mkdir()
-        shutil.copy2(OUT / f"{store}.db", copy)
-        report = build_all_sidecars(str(copy), num_threads=1)
-        if report["skipped"] or report["errors"] or not (report["tagidx"] and report["tantivy"]):
-            raise RuntimeError(f"sidecars were not built: {report}")
-        settle(copy)
-        recorded.save_files(f"start/tantivy-{store}", {p.name: p for p in copy.parent.iterdir() if not p.name.endswith(("-wal", "-shm"))})
-
-
 def answers_from_url(url: str, store: str, variant: str) -> List[dict]:
     return [ask(url, q) for q in load_queries(store, variant)]
 
 
-def answers_from_python(variant: str, workdir: Path, extra_env: Optional[dict] = None) -> List[dict]:
-    return _answers_from(start_python_server, variant, workdir, extra_env)
-
-
 def answers_from_rust(binary: Path, variant: str, workdir: Path) -> List[dict]:
-    return _answers_from(partial(start_rust_server, binary), variant, workdir)
-
-
-def _answers_from(start: Callable[..., Server], variant: str, workdir: Path,
-                  extra_env: Optional[dict] = None) -> List[dict]:
     """Every question, one server per store, in ``queries.jsonl`` order."""
     def run(store: str) -> List[dict]:
         copy = prepare(store, variant, workdir)
-        with start(copy, config_for(variant), {**ENV, **(extra_env or {})},
-                   log=workdir / f"{store}-{variant}.log") as server:
+        with start_rust_server(binary, copy, config_for(variant), ENV,
+                               log=workdir / f"{store}-{variant}.log") as server:
             return answers_from_url(server.url, store, variant)
 
     with ThreadPoolExecutor(len(STORES)) as pool:
@@ -220,55 +191,28 @@ def load_goldens(variant: str, store: Optional[str] = None) -> List[dict]:
     return [r for r in rows if r["id"] in ids]
 
 
-def save_goldens(variant: str, answers: List[dict]) -> None:
-    crashed = [a["id"] for a in answers if a["status"] >= 500]
-    if crashed:
-        raise RuntimeError(f"the engine failed on {', '.join(crashed)}; nothing recorded")
-    lines = "".join(json.dumps(_stored(a), ensure_ascii=False, separators=(",", ":")) + "\n" for a in answers)
-    # mtime=0 and no name: recording the same answers gives the same bytes.
-    with open(golden_path(variant), "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as fh:
-        fh.write(lines.encode("utf-8"))
-
-
-def _stored(answer: dict) -> dict:
-    n = normalise(answer)
-    body = n["body"]
-    if n["stages"]:
-        body = {**body, "stage_dump": {"version": 1, "stages": n["stages"]}}
-    return {"id": n["id"], "status": n["status"], "body": body}
-
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("record", "record-indexes", "check"))
+    parser.add_argument("action", choices=("check",))
     parser.add_argument("--variant", choices=VARIANTS, action="append", help="default: all")
     parser.add_argument("--url", help="check an engine that is already running")
-    parser.add_argument("--rust", type=Path, metavar="BINARY", help="check this cymatix instead of the Python tree")
+    parser.add_argument("--rust", type=Path, metavar="BINARY", help="start and check this cymatix")
     parser.add_argument("--store", choices=STORES, help="the store the engine at --url has open")
     parser.add_argument("--show", type=int, default=20, help="differences to print")
     args = parser.parse_args(argv)
-    if bool(args.url) != bool(args.store) or (args.url and (args.action != "check" or len(args.variant or ()) != 1)):
-        parser.error("--url needs check, --store and exactly one --variant")
-    if args.rust and (args.url or args.action != "check"):
-        parser.error("--rust is for check, without --url")
+    if bool(args.url) == bool(args.rust):
+        parser.error("give either --rust or --url")
+    if bool(args.url) != bool(args.store) or (args.url and len(args.variant or ()) != 1):
+        parser.error("--url needs --store and exactly one --variant")
 
-    if args.action == "record-indexes":
-        with tempfile.TemporaryDirectory(prefix="cymatix-parity-", ignore_cleanup_errors=True) as tmp:
-            record_indexes(Path(tmp))
-        return 0
     failed = 0
     with tempfile.TemporaryDirectory(prefix="cymatix-parity-", ignore_cleanup_errors=True) as tmp:
         for variant in args.variant or VARIANTS:
             if args.url:
                 answers = answers_from_url(args.url, args.store, variant)
-            elif args.rust:
-                answers = answers_from_rust(args.rust.resolve(), variant, Path(tmp))
             else:
-                answers = answers_from_python(variant, Path(tmp))
-            if args.action == "record":
-                save_goldens(variant, answers)
-                print(f"{variant}: recorded {len(answers)} answers, {golden_path(variant).stat().st_size:,} bytes")
-                continue
+                answers = answers_from_rust(args.rust.resolve(), variant, Path(tmp))
             differences = compare(load_goldens(variant, args.store), answers)
             failed += len(differences)
             print(f"{variant}: {len(answers)} answers, {len(differences)} differences")

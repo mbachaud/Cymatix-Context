@@ -12,8 +12,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.bench_chain.erb500k_scored import _rel_after_sources
 from scripts.bench_chain.erb_dsid_adapter import (
+    _rel_after_sources,
     build_inverted_index,
     source_id_to_dsid,
     transform_rows,

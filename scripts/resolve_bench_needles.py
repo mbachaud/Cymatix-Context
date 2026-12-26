@@ -41,7 +41,7 @@ from pathlib import Path
 
 log = logging.getLogger("resolve_bench_needles")
 
-MIN_FILE_SIZE = 50        # mirrors scripts/build_fixture_matrix.py
+MIN_FILE_SIZE = 50        # the builder of the published beds had this floor
 MAX_FILE_SIZE = 200_000
 
 
@@ -74,7 +74,7 @@ def main(argv=None) -> int:
     ap.add_argument("--bench-dir", required=True)
     ap.add_argument("--corpus-root", required=True)
     ap.add_argument("--min-file-bytes", type=int, default=MIN_FILE_SIZE,
-                    help="the bed profile's size floor (build_fixture_matrix "
+                    help="the bed profile's size floor (the builder "
                          "min_file_bytes); only labels gold as size-gated")
     args = ap.parse_args(argv)
 

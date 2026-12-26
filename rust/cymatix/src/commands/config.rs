@@ -1,4 +1,4 @@
-//! `config show`: the settings this program runs with.
+//! `config show`: the settings this program runs with. `config reference`: all there are.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,10 +20,15 @@ pub enum Action {
         #[arg(long, value_name = "FILE")]
         config: Option<PathBuf>,
     },
+    /// Print every setting there is, with its default and what it does
+    Reference,
 }
 
 pub fn run(action: &Action, env: Env<'_>) -> ExitCode {
-    let Action::Show { text, config } = action;
+    let Action::Show { text, config } = action else {
+        print!("{}", cymatix_core::config::reference::markdown());
+        return ExitCode::SUCCESS;
+    };
     let config = match load_config(config.as_deref(), env) {
         Ok(config) => config,
         Err(error) => {

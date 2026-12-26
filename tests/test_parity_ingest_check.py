@@ -8,24 +8,26 @@ from contextlib import closing
 
 import pytest
 
-from cymatix_context.storage.indexes import COMPRESSED_PREFIX, fetch_indexed_fts_row
 from scripts.parity import ingest_check as ic
-from scripts.parity.write_check import compare_stores
+from scripts.parity import recorded
+from scripts.parity.write_check import COMPRESSED_PREFIX, compare_stores
+from tests.test_rust_ingest_command import BINARY
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
-    """The folder, and two stores Python made from it under different hash seeds."""
+    """The folder, and the store Python made of it."""
     root = tmp_path_factory.mktemp("ingest")
-    folder = ic.write_folder(root / "files")
-    return folder, [ic.build("python", folder, root / f"{seed}.db", hash_seed=seed) for seed in "12"]
+    store = root / "python.db"
+    store.write_bytes(recorded.load(f"ingest-{ic.PLACE}.db"))
+    return ic.write_folder(root / "files"), store
 
 
 @pytest.fixture
 def pair(built, tmp_path):
     copies = [tmp_path / "a.db", tmp_path / "b.db"]
-    for store, copy in zip(built[1], copies):
-        shutil.copy2(store, copy)
+    for copy in copies:
+        shutil.copy2(built[1], copy)
     return copies
 
 
@@ -44,7 +46,7 @@ def edit(path, sql, *args):
 # ── the comparison ────────────────────────────────────────────────────
 
 
-def test_python_against_itself_is_equal(pair):
+def test_a_store_against_its_copy_is_equal(pair):
     assert compare_stores(*pair) == []
 
 
@@ -73,18 +75,14 @@ def test_a_word_missing_from_a_shrunk_documents_index_is_reported(pair):
     gene_id, content = rows(pair[1], "SELECT gene_id, content FROM genes WHERE compression_tier = 1 AND source_id LIKE '%meadow.txt'")[0]
     assert content.startswith(COMPRESSED_PREFIX)
     with closing(sqlite3.connect(pair[1])) as conn:
-        rowid, gid, text, summary = fetch_indexed_fts_row(conn.cursor(), gene_id)
+        rowid, gid, summary = conn.execute("SELECT rowid, gene_id, complement FROM genes_fts_source WHERE gene_id = ?", (gene_id,)).fetchone()
+        text = " ".join(term for term, in conn.execute("SELECT term FROM genes_fts_vocab WHERE doc = ? AND col = 'content' ORDER BY offset", (rowid,)))
         fields = "INSERT INTO genes_fts({}rowid, gene_id, content, complement) VALUES ({}?, ?, ?, ?)"
         conn.execute(fields.format("genes_fts, ", "'delete', "), (rowid, gid, text, summary))
         conn.execute(fields.format("", ""), (rowid, gid, text.replace("meadow", "", 1), summary))
         conn.commit()
     found = compare_stores(*pair)
     assert [(d.stage, d.id) for d in found] == [("genes_fts", "meadow")], found
-
-
-def test_a_store_is_complete_without_its_wal_file(built, pair):
-    counts = [rows(path, "SELECT COUNT(*) FROM genes") for path in (built[1][0], pair[0])]
-    assert counts[0] == counts[1] and counts[0][0][0] > 80
 
 
 # ── the folder ────────────────────────────────────────────────────────
@@ -110,7 +108,7 @@ def test_the_folder_holds_the_awkward_bytes(built):
 
 
 def test_the_store_covers_every_way_a_document_is_kept(built):
-    store = built[1][0]
+    store = built[1]
     assert {t for t, in rows(store, "SELECT DISTINCT compression_tier FROM genes")} == {0, 1, 2}
     assert rows(store, "SELECT COUNT(*) FROM genes WHERE key_values LIKE '%is_parent=true%'")[0][0] >= 3
     assert rows(store, "SELECT COUNT(*) FROM genes WHERE is_fragment = 1")[0][0] >= 1
@@ -120,6 +118,7 @@ def test_the_store_covers_every_way_a_document_is_kept(built):
     assert "\r" not in text  # the command translates line ends
 
 
+@pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 def test_an_engine_that_fails_is_an_error(built, tmp_path):
     with pytest.raises(RuntimeError, match="ingest failed"):
-        ic.build("python", tmp_path / "no-such-folder", tmp_path / "x.db")
+        ic.build(BINARY, tmp_path / "no-such-folder", tmp_path / "x.db")

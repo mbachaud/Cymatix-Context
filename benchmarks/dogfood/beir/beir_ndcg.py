@@ -1,6 +1,6 @@
-"""BEIR-standard NDCG@10 / recall@k over an ablation-ladder ``--rank-dump`` receipt.
+"""BEIR-standard NDCG@10 / recall@k over the rankings of a board run (``--rank-dump``).
 
-Issue #482. Scores the ranked gene ids the ladder recorded per needle the way
+Issue #482. Scores the ranked document ids recorded per needle the way
 the BEIR evaluator (pytrec_eval / trec_eval ``ndcg_cut``) scores a run:
 
 * document level — the bed's genes are mapped to the emitted document files
@@ -24,9 +24,12 @@ BEIR-comparable number.
 
 Usage:
   python -P benchmarks/dogfood/beir/beir_ndcg.py --tag beir_scifact \\
-      --receipt benchmarks/dogfood/beir_scifact/receipts/ladder_beir_scifact_2026-10-03.json \\
+      --receipt RUN/beir_scifact.jsonl \\
       --db F:/tmp/beir_scifact_bed/beir_scifact.db \\
       --out benchmarks/dogfood/beir_scifact/receipts/beir_ndcg_beir_scifact_2026-10-03.json
+
+RUN is what ``scripts/parity/board.py run --rank-dump 100`` wrote. A receipt of
+the older ``ablation_ladder.py`` works too.
 """
 from __future__ import annotations
 
@@ -136,13 +139,17 @@ def main(argv=None) -> int:
     finally:
         conn.close()
 
-    receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
-    arm = next(a for a in receipt["arms"] if a["arm"] == args.arm)
-    key = "score_ranked_ids" if args.basis == "score" else "final_ranked_ids"
+    if args.receipt.endswith(".jsonl"):
+        lines = Path(args.receipt).read_text(encoding="utf-8").splitlines()
+        arm, key = {"per_query": [json.loads(line) for line in lines]}, "ranked_gene_ids"
+    else:
+        receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
+        arm = next(a for a in receipt["arms"] if a["arm"] == args.arm)
+        key = "score_ranked_ids" if args.basis == "score" else "final_ranked_ids"
     by_needle = {r["needle"]: r for r in arm["per_query"]}
     dump_depth = max((len(r.get(key) or []) for r in arm["per_query"]), default=0)
     if dump_depth == 0:
-        raise SystemExit(f"receipt has no {key}: run the ladder with --per-query --rank-dump N")
+        raise SystemExit(f"receipt has no {key}: run board.py with --rank-dump N")
 
     rows, sums = [], defaultdict(float)
     n_run = 0
