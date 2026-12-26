@@ -25,6 +25,15 @@ const VARIABLE: &str = "CYMATIX_RELEASES_URL";
 /// The key that releases are signed with, in hex. It is a part of the program,
 /// and nothing changes it later. Without one there are no updates.
 const KEY: Option<&str> = option_env!("CYMATIX_RELEASE_KEY");
+/// What is built to be given to people must know it. This is set there.
+const _: () = {
+    let is_release = matches!(option_env!("CYMATIX_RELEASE_BUILD"), Some(set) if !set.is_empty());
+    let has_key = matches!(KEY, Some(key) if key.len() == 64);
+    assert!(
+        has_key || !is_release,
+        "a release needs CYMATIX_RELEASE_KEY, the public half of its key"
+    );
+};
 const LARGEST_ARCHIVE: u64 = 200 * 1024 * 1024;
 const LARGEST_PROGRAM: u64 = 400 * 1024 * 1024;
 const LARGEST_TEXT: u64 = 1024 * 1024;

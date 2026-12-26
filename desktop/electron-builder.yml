@@ -12,6 +12,8 @@ files:
   - src/**/*
   - package.json
 extraResources:
+  - from: ../THIRD-PARTY-LICENSES.txt
+    to: THIRD-PARTY-LICENSES.txt
   - from: dist-engine
     to: engine
   - from: ../assets/brand

@@ -2,22 +2,23 @@
 Release helper for the beta-branch flow described in docs/RELEASING.md.
 
 Stdlib only, Windows-safe (preserves each file's newline style and never
-prints anything the cp1252 console cannot show). It edits pyproject.toml,
-cymatix_context/__init__.py, CHANGELOG.md and the version line of the desktop
-plugin manifests (PLUGIN_MANIFESTS) and never runs git commit, git tag or git push itself: every subcommand
-prints the git / gh commands the operator runs next.
+prints anything the cp1252 console cannot show). It edits rust/Cargo.toml,
+rust/Cargo.lock, CHANGELOG.md and the version line of the desktop plugin
+manifests (PLUGIN_MANIFESTS) and never runs git commit, git tag or git push
+itself: every subcommand prints the git / gh commands the operator runs next.
 
 Subcommands:
 
-    check                       pyproject version == __init__ version,
+    check                       one version in Cargo.toml, Cargo.lock and the
+                                plugin manifests,
                                 CHANGELOG has a non-empty "## Unreleased"
                                 section, git working tree is clean
-    pre --n N [--version X.Y.Z] bump both version files to X.Y.ZbN (the
-                                X.Y.Z it previews: --version, else the next
+    pre --n N [--version X.Y.Z] bump the version to X.Y.Z-bN (the X.Y.Z
+                                it previews: --version, else the next
                                 patch after a released version, else the
-                                base of the current X.Y.ZbM) and add a
+                                base of the current X.Y.Z-bM) and add a
                                 pre-release note under "## Unreleased"
-    final --version X.Y.Z       bump both version files, roll
+    final --version X.Y.Z       bump the version, roll
                                 "## Unreleased" into "## X.Y.Z (YYYY-MM-DD)"
                                 and leave a fresh empty "## Unreleased"
                                 heading above it
@@ -54,10 +55,10 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PYPROJECT = "pyproject.toml"
-INIT = "cymatix_context/__init__.py"
+CARGO = "rust/Cargo.toml"
+LOCK = "rust/Cargo.lock"
 CHANGELOG = "CHANGELOG.md"
-EDITED_FILES = (PYPROJECT, INIT, CHANGELOG)
+EDITED_FILES = (CARGO, LOCK, CHANGELOG)
 # Desktop plugin manifests that repeat the package version. Bumped when
 # present, so a tree without them still releases.
 PLUGIN_MANIFESTS = (
@@ -68,11 +69,12 @@ PLUGIN_MANIFESTS = (
 
 UNRELEASED_HEADING = "## Unreleased"
 
-# X.Y.Z or X.Y.ZbN (PEP 440 beta pre-release; the only pre-release form the
-# flow uses).
-_VERSION_RE = re.compile(r"^(?P<base>\d+\.\d+\.\d+)(?:b(?P<beta>\d+))?$")
-_PYPROJECT_LINE_RE = re.compile(r'^version = "(?P<v>[^"]+)"$', re.MULTILINE)
-_INIT_LINE_RE = re.compile(r'^__version__ = "(?P<v>[^"]+)"$', re.MULTILINE)
+# X.Y.Z or X.Y.Z-bN. Cargo needs the dash; pip reads it as X.Y.ZbN.
+_VERSION_RE = re.compile(r"^(?P<base>\d+\.\d+\.\d+)(?:-b(?P<beta>\d+))?$")
+_CARGO_LINE_RE = re.compile(r'^version = "(?P<v>[^"]+)"$', re.MULTILINE)
+# Our own packages in the lock file; the libraries keep theirs.
+_LOCK_LINE_RE = re.compile(
+    r'^(?P<name>name = "cymatix(?:-core|-plugins|-server)?"\nversion = )"(?P<v>[^"]+)"$', re.MULTILINE)
 _MANIFEST_LINE_RE = re.compile(r'^  "version": "(?P<v>[^"]+)"', re.MULTILINE)
 # [ \t]* rather than \s*: a \s* would swallow the newline after the heading
 # and shift every offset computed from m.end().
@@ -116,38 +118,39 @@ def _diff(rel: str, old: str, new: str) -> str:
 
 
 def parse_version(text: str) -> tuple[str, int | None]:
-    """Split "0.9.2b1" into ("0.9.2", 1); "0.9.2" into ("0.9.2", None)."""
+    """Split "0.9.2-b1" into ("0.9.2", 1); "0.9.2" into ("0.9.2", None)."""
     m = _VERSION_RE.match(text.strip())
     if not m:
         raise ReleaseError(
-            f"version {text!r} is not X.Y.Z or X.Y.ZbN (the only forms the flow uses)"
+            f"version {text!r} is not X.Y.Z or X.Y.Z-bN (the only forms the flow uses)"
         )
     beta = m.group("beta")
     return m.group("base"), (int(beta) if beta is not None else None)
 
 
-def read_pyproject_version(text: str) -> str:
-    m = _PYPROJECT_LINE_RE.search(text)
+def read_cargo_version(text: str) -> str:
+    m = _CARGO_LINE_RE.search(text)
     if not m:
-        raise ReleaseError(f'{PYPROJECT}: no top-level version = "..." line found')
+        raise ReleaseError(f'{CARGO}: no version = "..." line found')
     return m.group("v")
 
 
-def read_init_version(text: str) -> str:
-    m = _INIT_LINE_RE.search(text)
-    if not m:
-        raise ReleaseError(f'{INIT}: no __version__ = "..." line found')
-    return m.group("v")
+def read_lock_version(text: str) -> str:
+    """The version of our packages; all of them, if they differ."""
+    found = sorted({m.group("v") for m in _LOCK_LINE_RE.finditer(text)})
+    if not found:
+        raise ReleaseError(f"{LOCK}: none of our packages found")
+    return ", ".join(found)
 
 
-def set_pyproject_version(text: str, version: str) -> str:
-    read_pyproject_version(text)
-    return _PYPROJECT_LINE_RE.sub(f'version = "{version}"', text, count=1)
+def set_cargo_version(text: str, version: str) -> str:
+    read_cargo_version(text)
+    return _CARGO_LINE_RE.sub(f'version = "{version}"', text, count=1)
 
 
-def set_init_version(text: str, version: str) -> str:
-    read_init_version(text)
-    return _INIT_LINE_RE.sub(f'__version__ = "{version}"', text, count=1)
+def set_lock_version(text: str, version: str) -> str:
+    read_lock_version(text)
+    return _LOCK_LINE_RE.sub(lambda m: f'{m.group("name")}"{version}"', text)
 
 
 # --------------------------------------------------------------------------
@@ -279,10 +282,10 @@ def cmd_check(root: Path, skip_git: bool) -> int:
     files = _load_tree(root)
     problems: list[str] = []
 
-    pv = read_pyproject_version(files[PYPROJECT][0])
-    iv = read_init_version(files[INIT][0])
+    pv = read_cargo_version(files[CARGO][0])
+    iv = read_lock_version(files[LOCK][0])
     if pv != iv:
-        problems.append(f"version mismatch: {PYPROJECT} says {pv}, {INIT} says {iv}")
+        problems.append(f"version mismatch: {CARGO} says {pv}, {LOCK} says {iv}")
     else:
         try:
             parse_version(pv)
@@ -297,7 +300,7 @@ def cmd_check(root: Path, skip_git: bool) -> int:
             problems.append(str(exc))
         else:
             if mv != pv:
-                problems.append(f"version mismatch: {PYPROJECT} says {pv}, {rel} says {mv}")
+                problems.append(f"version mismatch: {CARGO} says {pv}, {rel} says {mv}")
 
     try:
         body = unreleased_body(files[CHANGELOG][0])
@@ -345,6 +348,12 @@ def _apply(root: Path, files: dict[str, tuple[str, str]], updates: dict[str, str
         print("(dry run; pass --write to apply)")
 
 
+_AFTER_THE_TAG = (
+    "(rust-release.yml builds everything, waits for your approval to sign it, and makes a draft release)",
+    "(look at the draft and publish it; publish.yml then uploads its wheels to PyPI)",
+)
+
+
 def _print_next(lines: list[str]) -> None:
     print("")
     print("next (the script never runs these itself):")
@@ -355,9 +364,9 @@ def _print_next(lines: list[str]) -> None:
 def next_prerelease_base(current: str, requested: str | None) -> str:
     """Pick the X.Y.Z a pre-release is a preview of.
 
-    A pre-release X.Y.ZbN sorts BEFORE X.Y.Z, so it must preview a version
+    A pre-release X.Y.Z-bN sorts BEFORE X.Y.Z, so it must preview a version
     that is not released yet. --version wins when given; otherwise a tree
-    already on X.Y.ZbM stays on X.Y.Z, and a tree on a final X.Y.Z (the
+    already on X.Y.Z-bM stays on X.Y.Z, and a tree on a final X.Y.Z (the
     state right after a release) moves to the next patch number. The
     operator sees the result in the dry-run diff before --write.
     """
@@ -365,10 +374,10 @@ def next_prerelease_base(current: str, requested: str | None) -> str:
     if requested is not None:
         base, beta = parse_version(requested)
         if beta is not None:
-            raise ReleaseError("pre --version takes the final X.Y.Z it previews, not X.Y.ZbN")
+            raise ReleaseError("pre --version takes the final X.Y.Z it previews, not X.Y.Z-bN")
         if base == cur_base and cur_beta is None:
             raise ReleaseError(
-                f"{base}bN would sort before the already-released {current}; "
+                f"{base}-bN would sort before the already-released {current}; "
                 "pass the next version instead"
             )
         return base
@@ -382,9 +391,9 @@ def cmd_pre(root: Path, n: int, write: bool, date: str, version_base: str | None
     if n < 1:
         raise ReleaseError("--n must be >= 1")
     files = _load_tree(root)
-    current = read_pyproject_version(files[PYPROJECT][0])
-    if current != read_init_version(files[INIT][0]):
-        raise ReleaseError("version files disagree; run `release.py check` first")
+    current = read_cargo_version(files[CARGO][0])
+    if current != read_lock_version(files[LOCK][0]):
+        raise ReleaseError("the versions disagree; run `release.py check` first")
     # Same precondition as `final`: the pre-release's tag message and GitHub
     # release notes are drafted from "## Unreleased" (see cmd_tag_message's
     # fallback), so an empty section would ship an empty release.
@@ -393,30 +402,28 @@ def cmd_pre(root: Path, n: int, write: bool, date: str, version_base: str | None
             f"{CHANGELOG}: '## Unreleased' is empty; nothing to pre-release"
         )
     base = next_prerelease_base(current, version_base)
-    version = f"{base}b{n}"
+    version = f"{base}-b{n}"
     tag = f"v{version}"
     if version == current:
         raise ReleaseError(f"tree is already at {current}; pick a higher --n")
 
     updates = {
-        PYPROJECT: set_pyproject_version(files[PYPROJECT][0], version),
-        INIT: set_init_version(files[INIT][0], version),
+        CARGO: set_cargo_version(files[CARGO][0], version),
+        LOCK: set_lock_version(files[LOCK][0], version),
         CHANGELOG: insert_prerelease_note(files[CHANGELOG][0], tag, version, date),
         **_manifest_updates(files, version),
     }
     print(f"pre-release: {current} -> {version} (tag {tag})")
     _apply(root, files, updates, write)
     _print_next([
-        "python -m pytest tests/test_version.py -q",
+        "python -m pytest tests/test_release_files.py -q",
         f"git add {' '.join(updates)}",
         f'git commit -m "release: {tag} pre-release"',
         "git push origin HEAD:refs/heads/beta",
         f"python scripts/release.py tag-message --version {version} > tagmsg.txt",
-        f"python scripts/release.py tag-message --version {version} --body-only > notes.md",
         f"git tag -a {tag} -F tagmsg.txt",
         f"git push origin {tag}",
-        f'gh release create {tag} --prerelease --title "{tag}" --notes-file notes.md',
-        "(publish.yml fires on the published pre-release and uploads it to PyPI)",
+        *_AFTER_THE_TAG,
     ])
     return 0
 
@@ -424,23 +431,23 @@ def cmd_pre(root: Path, n: int, write: bool, date: str, version_base: str | None
 def cmd_final(root: Path, version: str, write: bool, date: str) -> int:
     base, beta = parse_version(version)
     if beta is not None:
-        raise ReleaseError("final --version takes X.Y.Z; use `pre` for X.Y.ZbN")
+        raise ReleaseError("final --version takes X.Y.Z; use `pre` for X.Y.Z-bN")
     files = _load_tree(root)
-    current = read_pyproject_version(files[PYPROJECT][0])
-    if current != read_init_version(files[INIT][0]):
-        raise ReleaseError("version files disagree; run `release.py check` first")
+    current = read_cargo_version(files[CARGO][0])
+    if current != read_lock_version(files[LOCK][0]):
+        raise ReleaseError("the versions disagree; run `release.py check` first")
     tag = f"v{version}"
 
     updates = {
-        PYPROJECT: set_pyproject_version(files[PYPROJECT][0], version),
-        INIT: set_init_version(files[INIT][0], version),
+        CARGO: set_cargo_version(files[CARGO][0], version),
+        LOCK: set_lock_version(files[LOCK][0], version),
         CHANGELOG: roll_unreleased(files[CHANGELOG][0], version, date),
         **_manifest_updates(files, version),
     }
     print(f"final release: {current} -> {version} (tag {tag}, CHANGELOG section dated {date})")
     _apply(root, files, updates, write)
     _print_next([
-        "python -m pytest tests/test_version.py -q",
+        "python -m pytest tests/test_release_files.py -q",
         f"python scripts/release.py tag-message --version {version} > tagmsg.txt",
         f"python scripts/release.py tag-message --version {version} --body-only > notes.md",
         f"git add {' '.join(updates)}",
@@ -451,8 +458,7 @@ def cmd_final(root: Path, version: str, write: bool, date: str) -> int:
         "git fetch origin && git checkout master && git pull --ff-only",
         f"git tag -a {tag} -F tagmsg.txt",
         f"git push origin {tag}",
-        f'gh release create {tag} --title "{tag}" --notes-file notes.md',
-        "(publish.yml fires on the published release and uploads it to PyPI)",
+        *_AFTER_THE_TAG,
     ])
     return 0
 
@@ -511,13 +517,13 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--date", default=None,
                        help="YYYY-MM-DD to stamp instead of today (tests, backdated cuts)")
 
-    p_pre = sub.add_parser("pre", help="bump to X.Y.ZbN and note the pre-release")
-    p_pre.add_argument("--n", type=int, required=True, help="beta number N in X.Y.ZbN")
+    p_pre = sub.add_parser("pre", help="bump to X.Y.Z-bN and note the pre-release")
+    p_pre.add_argument("--n", type=int, required=True, help="beta number N in X.Y.Z-bN")
     p_pre.add_argument(
         "--version",
         default=None,
         help="the final X.Y.Z this pre-release previews (default: next patch after a "
-             "released version, or the base of the current X.Y.ZbM)",
+             "released version, or the base of the current X.Y.Z-bM)",
     )
     add_edit_flags(p_pre)
 

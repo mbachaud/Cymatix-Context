@@ -17,6 +17,17 @@
     Docker in `deploy/otel` stays.
   - `import cymatix_context` no longer works: programs ask the server over HTTP
     or MCP.
+- **`pip install cymatix-context` installs the program and nothing else.** Wheels
+  are there for Windows, macOS and Linux on x64 and ARM (not Windows on ARM), and
+  there is no source package. `pip install -U` over 0.15.0 keeps the store. The
+  commands `cymatix-server`, `cymatix-launcher`, `cymatix-status` and
+  `cymatix-vault` are gone: they are `cymatix serve`, `cymatix launcher` and
+  `cymatix status` now. Extras such as `[all]` do nothing.
+- **The plugins for Claude Code, Codex, Gemini CLI, Antigravity and Perplexity
+  start `cymatix mcp serve`,** not Python, so `cymatix` has to be on the `PATH`.
+  The bundle for Claude Desktop (`.mcpb`) holds the program itself, one for each
+  system, and needs no Python. Settings left blank there no longer reach
+  Cymatix as `${user_config...}`.
 - `cymatix config reference` prints every setting with its default and what it
   does. `docs/config-reference.md` is that output.
 - Benchmark and migration scripts that imported the Python package are in
@@ -29,6 +40,8 @@
 - The optional extension `cymatix_native` for Python is no longer built from this
   repository. Its search code is part of the Rust program (`rust/cymatix-core`).
   The rerank server moved from `native/rerank-daemon` to `rust/rerank-daemon`.
+- **Every download holds the licenses of the libraries inside it**
+  (`THIRD-PARTY-LICENSES.txt`).
 - **The Rust program is called `cymatix` now,** as the Python command is. `cymatix
   serve` takes the port of the settings, else 11437. `cymatix status` says when the
   Python version still comes first on the `PATH`, and which chats start it, with

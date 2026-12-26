@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "cymatix-context": {
-      "command": "python",
+      "command": "cymatix",
       "args": [
-        "-m",
-        "cymatix_context.mcp_server"
+        "mcp",
+        "serve"
       ],
       "disabled": false,
       "env": {
