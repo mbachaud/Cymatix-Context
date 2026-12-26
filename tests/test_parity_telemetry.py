@@ -111,8 +111,7 @@ SETTINGS = {
     'freshness_basis = "clock"': 'freshness_basis = "source"',
     "emit_floor = 0.45": "emit_floor = 0.01",
 }
-MORE = "[abstain]
-ratio_threshold_rrf_norm = 1.95"
+MORE = "[abstain]\nratio_threshold_rrf_norm = 1.95"
 
 
 def sent_by(tmp_path):
