@@ -114,6 +114,9 @@ jobs:
               secrets.AZURE_PUBLISHER_NAME, secrets.AZURE_SIGNING_ENDPOINT,
               secrets.AZURE_SIGNING_ACCOUNT, secrets.AZURE_CERT_PROFILE) || '' }}
         run: |
+          # A secret that does not exist is empty here, which would be read as
+          # the name of a file.
+          for name in ${!CSC_*} ${!APPLE_*} ${!AZURE_*}; do [ -n "${!name}" ] || unset "$name"; done
           npx electron-builder --config electron-builder.yml --${{ matrix.target }} --${{ matrix.arch }} --publish never \
             ${VERSION:+-c.extraMetadata.version=${VERSION#desktop-v}} \
             ${RELEASE_KEY:+-c.extraMetadata.releaseKey=$RELEASE_KEY} $SIGN_ARGS
@@ -122,13 +125,19 @@ jobs:
       - name: Install, use, update, remove
         if: ${{ matrix.arch == 'x64' && matrix.target != 'mac' }}
         timeout-minutes: 20
-        run: ${{ matrix.target == 'linux' && 'xvfb-run -a ' || '' }}python scripts/smoke_desktop.py
+        run: ${{ matrix.target == 'linux' && 'xvfb-run -a ' || '' }}python scripts/smoke_desktop.py --pictures pictures
 
       # Without a signature macOS installs no updates (#477).
       - name: It starts
         if: ${{ matrix.target == 'mac' && matrix.arch == 'arm64' }}
         timeout-minutes: 10
-        run: python scripts/smoke_desktop.py --only-start desktop/dist/mac-arm64/Cymatix.app
+        run: python scripts/smoke_desktop.py --only-start desktop/dist/mac-arm64/Cymatix.app --pictures pictures
+
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('pictures/*.png') != ''
+        with:
+          name: pictures-${{ matrix.target }}-${{ matrix.arch }}
+          path: pictures
 
       - uses: actions/upload-artifact@v4
         with:

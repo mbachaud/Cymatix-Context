@@ -140,6 +140,20 @@ fn by_hand(spec: &Spec) -> Stranger {
 
 // -- Lanes -------------------------------------------------------------------
 
+/// Windows takes two seconds to say that nobody listens on a port.
+#[test]
+fn a_server_is_not_kept_waiting_for_an_answer_that_cannot_come() {
+    let folder = Folder::new();
+    let one = Supervisor::new(folder.spec(free_port()));
+    let since = Instant::now();
+    assert!(one.adopt().is_none(), "nobody is there");
+    assert!(
+        since.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        since.elapsed()
+    );
+}
+
 #[test]
 fn lanes_are_judged_as_python_judges_them() {
     let rows: Vec<Value> = serde_json::from_str(include_str!("data/lane_vectors.json")).unwrap();

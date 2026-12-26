@@ -21,11 +21,15 @@
   Neither is of use before the first release of the Rust version.
 - **The desktop app runs on `cymatix-rs`, without Python.** Chats it connects
   start the same program. It downloads updates in the background, checks that we
-  signed them and installs
-  them when you agree, and it can be removed completely: by the uninstaller on
-  Windows, from the tray on macOS and Linux. Your stores stay unless you say
-  otherwise. Python plugins do not run in it. No version of the app has been
-  released yet.
+  signed them, and installs them when you agree. It can be removed completely: by
+  the uninstaller on Windows, from the tray on macOS and Linux. Your stores stay
+  unless you say otherwise. Python plugins do not run in it. No version of the app
+  has been released yet.
+- On Windows the launcher of `cymatix-rs` has its server running two seconds
+  sooner. It waited for an answer from a port where nobody listens.
+- `cymatix-rs` starts on a system without root certificates, such as a small
+  container. Before, neither the server, the launcher nor a chat did. Only
+  addresses with `https` need them.
 - **`cymatix-rs uninstall` takes Cymatix off a computer,** also what a Python
   version that is gone left behind: chat entries, the login service, shortcuts
   and servers that still run. Knowledge stores, traces, vaults, settings and the

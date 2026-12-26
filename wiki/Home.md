@@ -55,12 +55,12 @@ path.
 - **No removal date is set.** Python goes only when the Rust program can do
   everything it does, and a release will announce it first. Your stores stay
   usable: both engines read the same files.
-- **Where Rust stands:** it answers questions, learns from use, keeps sessions,
-  proxies chats and serves MCP. After 0.15.0 it also creates stores, ingests
-  files, syncs folders and does the store upkeep, and builds the same store as
-  Python from the same files. It has no launcher, no plugins and no OKF import,
-  and is not in the package. It can be built from source
-  and tried on a copy of a store:
+- **Where Rust stands:** after 0.15.0 it does what a computer needs without
+  Python: it installs, ingests, answers, serves MCP and the proxy, connects chat
+  programs, shows the dashboard, runs plugins, updates itself and uninstalls.
+  From the same files it builds the same store and gives the same answers. It has
+  no OKF import and does not run Python plugins. It is not released: it can be
+  built from source and tried on a copy of a store:
   [`[[lanes]] program`](Configuration#lanes-several-stores-and-engine-builds-at-once-0110).
 
 ## What it is

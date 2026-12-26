@@ -149,15 +149,20 @@ fn is_page_of(base: &str, url: &str) -> bool {
 
 /// Asks the service. It is never led to another one.
 pub fn client(base: &str) -> Client {
-    let client = Client::builder()
-        .timeout(PATIENCE)
-        .redirect(reqwest::redirect::Policy::none());
+    let plain = || {
+        Client::builder()
+            .timeout(PATIENCE)
+            .redirect(reqwest::redirect::Policy::none())
+    };
     // No proxy leads back to this computer.
     let client = match base.starts_with("https:") {
-        true => client,
-        false => client.no_proxy(),
+        // A system without certificates trusts nobody, and says so then.
+        true => plain()
+            .build()
+            .or_else(|_| plain().tls_certs_only([]).build()),
+        false => plain().no_proxy().tls_certs_only([]).build(),
     };
-    client.build().expect("a client with plain settings")
+    client.expect("a client with plain settings")
 }
 
 /// The answer as JSON, `null` if it is none.

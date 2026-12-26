@@ -239,18 +239,23 @@ impl Supervisor {
         is_server(line, spec.port, spec.command.first())
     }
 
-    /// Whether something listens on the port.
+    /// Whether something listens on the port. On this computer that is known at
+    /// once, and Windows takes two seconds to say that nobody does.
     fn is_taken(&self) -> bool {
         let spec = self.spec();
         let address = (spec.host.as_str(), spec.port).to_socket_addrs();
         let connects = |address: SocketAddr| {
-            TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
+            let patience = if address.ip().is_loopback() { 200 } else { 500 };
+            TcpStream::connect_timeout(&address, Duration::from_millis(patience)).is_ok()
         };
         address.is_ok_and(|mut addresses| addresses.any(connects))
     }
 
     /// `/health`, if a server answers there.
     fn health(&self) -> Option<Value> {
+        if !self.is_taken() {
+            return None;
+        }
         let spec = self.spec();
         let url = format!("http://{}:{}/health", spec.host, spec.port);
         let reply = client(ASK_WITHIN).ok()?.get(url).send().ok()?;

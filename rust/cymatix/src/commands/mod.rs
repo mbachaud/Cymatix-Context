@@ -60,11 +60,15 @@ fn with_engine<T>(
 
 /// For servers on this computer: never through a proxy, never led elsewhere.
 pub fn client(patience: Duration) -> Result<reqwest::blocking::Client, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(patience)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build();
+    let plain = || {
+        reqwest::blocking::Client::builder()
+            .timeout(patience)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+    };
+    // Without certificates in the system only `https` does not work.
+    let client = plain().build();
+    let client = client.or_else(|_| plain().tls_certs_only([]).build());
     client.map_err(|e| e.to_string())
 }
 
