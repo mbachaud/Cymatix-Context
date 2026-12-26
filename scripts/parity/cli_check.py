@@ -37,6 +37,8 @@ from scripts.parity.write_check import compare_stores, settle
 
 #: Sections of features the Rust version does not have.
 DROPPED_SECTIONS = {"headroom", "hardware", "plr", "vault"}
+#: Settings that came after the Python version, by section, and what they have to be so that answers are Python's.
+NEW_SETTINGS = {"retrieval": {"fiscal_year_terms": False}}
 #: Where Claude Desktop keeps its settings, below the home folder.
 CLAUDE_DESKTOP = {"win32": "AppData/Roaming/Claude/claude_desktop_config.json", "darwin": "Library/Application Support/Claude/claude_desktop_config.json"}.get(
     sys.platform, ".config/Claude/claude_desktop_config.json")
@@ -347,12 +349,15 @@ def _files(ran: Ran) -> Dict[str, Any]:
 
 def _shown_config(text: str, as_text: bool) -> Any:
     if as_text:
+        new = {f"{section}.{key} = {json.dumps(value)}" for section, keys in NEW_SETTINGS.items() for key, value in keys.items()}
         return sorted(line for line in text.splitlines()
-                      if line.split(".")[0] not in DROPPED_SECTIONS and not line.startswith("know.lanes_"))
+                      if line not in new and line.split(".")[0] not in DROPPED_SECTIONS and not line.startswith("know.lanes_"))
     text = re.sub(r"(?<=: )(PORT_\w+)(?=,?$)", r'"\1"', text, flags=re.M)  # a number until it got a name
     shown = {k: v for k, v in json.loads(text).items() if k not in DROPPED_SECTIONS}
     # The model these belong to is refused by the Rust version.
     shown["know"] = {k: v for k, v in shown["know"].items() if not k.startswith("lanes_")}
+    for section, keys in NEW_SETTINGS.items():
+        shown[section] = {k: v for k, v in shown[section].items() if k not in keys or v is not keys[k]}
     return shown
 
 
