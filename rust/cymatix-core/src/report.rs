@@ -397,7 +397,7 @@ pub fn system(os_version: Option<String>, kernel: Option<String>) -> Value {
 
 pub fn program() -> Value {
     json!({
-        "name": "cymatix-rs",
+        "name": "cymatix",
         "version": env!("CARGO_PKG_VERSION"),
         "commit": option_env!("CYMATIX_BUILD_COMMIT"),
     })

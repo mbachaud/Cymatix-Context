@@ -9,7 +9,7 @@ import pytest
 from scripts.parity.build_fixture import REPO
 from tests.test_parity_security import ADMIN, BINARY, QUERY, both, same
 
-pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
+pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 
 
 def test_components(tmp_path):

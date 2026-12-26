@@ -52,54 +52,54 @@ export CYMATIX_RELEASES_URL=http://127.0.0.1:8123
 step "install"
 sh /harness/install.sh
 export PATH="$HOME/.local/bin:$PATH"
-has 0.0.1 "$(cymatix-rs --version)" "the first version is installed"
+has 0.0.1 "$(cymatix --version)" "the first version is installed"
 
 step "the dashboard, which starts the server"
 mkdir "$HOME/work"; cd "$HOME/work"
-cymatix-rs launcher --headless > /tmp/launcher.log 2>&1 &
+cymatix launcher --headless > /tmp/launcher.log 2>&1 &
 launcher=$!
 until_up http://127.0.0.1:11438/
 has "<title>" "$(get http://127.0.0.1:11438/)" "the dashboard is there"
 until_up http://127.0.0.1:11437/health
-has '"cymatix-rs"' "$(get http://127.0.0.1:11437/health)" "its server is the Rust one"
+has '"cymatix"' "$(get http://127.0.0.1:11437/health)" "its server is the Rust one"
 
 step "ingest and ask"
 printf '# Tides\n\nThe moon raises two tides a day in most harbours.\n' > note.md
-cymatix-rs ingest note.md
+cymatix ingest note.md
 ask() { get -H 'content-type: application/json' -d '{"query": "How many tides a day are there?", "ignore_delivered": true}' http://127.0.0.1:11437/context; }
 has "two tides" "$(ask)" "the server answers from the file"
-has "two tides" "$(cymatix-rs query 'How many tides a day are there?')" "so does the command"
+has "two tides" "$(cymatix query 'How many tides a day are there?')" "so does the command"
 
 step "connect a chat"
 mkdir -p "$HOME/.cursor"
-cymatix-rs mcp install --host cursor --scope user
-has cymatix-rs "$(cat "$HOME/.cursor/mcp.json")" "the chat starts the program"
+cymatix mcp install --host cursor --scope user
+has cymatix "$(cat "$HOME/.cursor/mcp.json")" "the chat starts the program"
 said=$({
   echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
   echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
   echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cymatix_context","arguments":{"query":"How many tides a day are there?"}}}'
   sleep 5
-} | cymatix-rs mcp serve 2>/tmp/mcp.log)
+} | cymatix mcp serve 2>/tmp/mcp.log)
 has "two tides" "$said" "and gets the answer from it"
 
 step "update"
 rm -rf /tmp/site/*; cp -r /harness/site2/. /tmp/site/
-cymatix-rs update --yes
-has 0.0.2 "$(cymatix-rs --version)" "the second version is there"
+cymatix update --yes
+has 0.0.2 "$(cymatix --version)" "the second version is there"
 n=0; until get http://127.0.0.1:11437/health 2>/dev/null | grep -q '"0.0.2"'; do n=$((n + 1)); [ $n -lt 150 ] || fail "the server is not the new one"; sleep 0.2; done
 echo "ok: the server is the new one"
 has "two tides" "$(ask)" "the store is still there"
 
 step "uninstall"
-cymatix-rs uninstall --yes
+cymatix uninstall --yes
 if get http://127.0.0.1:11437/health >/dev/null 2>&1; then fail "the server still runs"; fi
 if get http://127.0.0.1:11438/ >/dev/null 2>&1; then fail "the dashboard still runs"; fi
-if ps -eo args | grep -v grep | grep cymatix-rs; then fail "something still runs"; fi
+if ps -eo args | grep -v grep | grep cymatix; then fail "something still runs"; fi
 echo "ok: nothing runs"
 has '"mcpServers": {}' "$(cat "$HOME/.cursor/mcp.json")" "the chat is disconnected"
 [ -s genomes/main/genome.db ] || fail "the store is gone"
 echo "left in the home folder:"; find "$HOME" -type f | sort
-if find "$HOME" -name '*cymatix-rs*' | grep .; then fail "the program is still there"; fi
+if find "$HOME" -type f \( -name cymatix -o -name 'cymatix.*' -o -name '.cymatix*' \) ! -name cymatix.toml | grep .; then fail "the program is still there"; fi
 [ ! -e "$HOME/.cymatix" ] || fail "~/.cymatix is still there"
 echo "ok: only the store, the settings and the note are left"
 """

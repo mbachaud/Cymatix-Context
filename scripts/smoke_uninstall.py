@@ -4,7 +4,7 @@ For throwaway machines only: it runs ``cymatix uninstall`` against the real
 home folder. It refuses to start unless ``CI=true``.
 
     python scripts/smoke_uninstall.py
-    python scripts/smoke_uninstall.py --rust rust/target/debug/cymatix-rs
+    python scripts/smoke_uninstall.py --rust rust/target/debug/cymatix
 
 Two rounds in one fresh virtual environment: a plain install (no psutil, no
 platformdirs, no keyring), then one with the ``[launcher]`` extra.
@@ -185,7 +185,7 @@ def rust_rounds(binary: Path, base: Path) -> None:
     # Python itself can lie one folder above its commands.
     places = [Path(sub) / f"{name}{exe}" for sub in (".", "Scripts", "bin") for name in ("cymatix", "cymatix-rs")]
     env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not any((Path(p) / x).exists() for x in places))
-    health = "http://127.0.0.1:11442/health"
+    health = "http://127.0.0.1:11437/health"
     note = "# Tides\n\nThe moon raises two tides a day in most harbours.\n"
 
     print("\n=== where the install script puts it", flush=True)
@@ -193,11 +193,11 @@ def rust_rounds(binary: Path, base: Path) -> None:
     work.mkdir()
     folder = home / ("AppData/Local/Programs/cymatix-cli" if WINDOWS else ".local/share/cymatix/bin")
     folder.mkdir(parents=True)
-    program = folder / f"cymatix-rs{exe}"
+    program = folder / f"cymatix{exe}"
     shutil.copy2(binary, program)
-    (folder / ".cymatix-rs-install.json").write_text("{}", encoding="utf-8")
-    (folder / f"cymatix-rs.old{exe}").write_text("x", encoding="utf-8")
-    link = home / ".local" / "bin" / "cymatix-rs"
+    (folder / ".cymatix-install.json").write_text("{}", encoding="utf-8")
+    (folder / f"cymatix.old{exe}").write_text("x", encoding="utf-8")
+    link = home / ".local" / "bin" / "cymatix"
     if WINDOWS:
         put_on_path(folder)
     else:
@@ -210,7 +210,7 @@ def rust_rounds(binary: Path, base: Path) -> None:
     chats = set_up_chats(program, work, home, env, "mcp", "install-skill", "--host", "claude-code", "--scope", "user")
     server = start_server([program, "serve"], work, health, env)
 
-    second = base / "second" / f"cymatix-rs{exe}"
+    second = base / "second" / f"cymatix{exe}"
     second.parent.mkdir()
     shutil.copy2(binary, second)
     other = start_server([second, "serve", "--port", "11452", "--store", base / "second" / "s.db"], work,
@@ -259,7 +259,7 @@ def rust_rounds(binary: Path, base: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--rust", type=Path, metavar="BIN", help="check this cymatix-rs instead")
+    parser.add_argument("--rust", type=Path, metavar="BIN", help="check this cymatix instead")
     args = parser.parse_args()
     if os.environ.get("CI") != "true":
         print("refusing to run: this uninstalls Cymatix from the real home folder. "

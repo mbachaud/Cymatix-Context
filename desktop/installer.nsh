@@ -20,7 +20,7 @@
     ${endif}
     # The settings are read from the folder the engine starts in.
     SetOutPath "$APPDATA\${PRODUCT_NAME}"
-    nsExec::ExecToLog '"$INSTDIR\resources\engine\cymatix-rs.exe" uninstall --yes$R8'
+    nsExec::ExecToLog '"$INSTDIR\resources\engine\cymatix.exe" uninstall --yes$R8'
     Pop $R9
     ${if} $R9 != "0"
       MessageBox MB_OK|MB_ICONEXCLAMATION "Some parts of Cymatix could not be removed, for example because a chat program still uses them. Your knowledge stores are safe unless you chose to delete them." /SD IDOK

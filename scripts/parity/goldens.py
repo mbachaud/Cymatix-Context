@@ -3,7 +3,7 @@
     python scripts/parity/goldens.py record
     python scripts/parity/goldens.py record-indexes
     python scripts/parity/goldens.py check                      # this Python tree
-    python scripts/parity/goldens.py check --rust rust/target/release/cymatix-rs
+    python scripts/parity/goldens.py check --rust rust/target/release/cymatix
     python scripts/parity/goldens.py check --url http://127.0.0.1:11442 --store store --variant fts
 
 Variants: ``fts`` has no sidecars and searches with SQLite; ``tantivy`` builds
@@ -243,7 +243,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("action", choices=("record", "record-indexes", "check"))
     parser.add_argument("--variant", choices=VARIANTS, action="append", help="default: all")
     parser.add_argument("--url", help="check an engine that is already running")
-    parser.add_argument("--rust", type=Path, metavar="BINARY", help="check this cymatix-rs instead of the Python tree")
+    parser.add_argument("--rust", type=Path, metavar="BINARY", help="check this cymatix instead of the Python tree")
     parser.add_argument("--store", choices=STORES, help="the store the engine at --url has open")
     parser.add_argument("--show", type=int, default=20, help="differences to print")
     args = parser.parse_args(argv)

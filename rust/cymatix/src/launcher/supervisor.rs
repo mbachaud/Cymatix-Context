@@ -99,7 +99,7 @@ pub struct Version {
 impl Version {
     pub fn this() -> Self {
         Self {
-            name: "cymatix-rs".into(),
+            name: "cymatix".into(),
             version: env!("CARGO_PKG_VERSION").into(),
         }
     }
@@ -574,8 +574,13 @@ fn is_server(line: &[String], port: u16, own: Option<&String>) -> bool {
     };
     let program = line.first().map(stem);
     let is_rust = line.get(1).is_some_and(|word| word == "serve")
-        && (program == Some("cymatix-rs".into()) || program == own.map(stem));
-    (is_python || is_rust) && port_in(line) == Some(port)
+        && (["cymatix", "cymatix-rs"]
+            .map(|name| Some(name.into()))
+            .contains(&program)
+            || program == own.map(stem));
+    // It may have another port from its settings: who asks also looks who answers.
+    let usual = (program == Some("cymatix".into())).then_some(11437);
+    (is_python || is_rust) && port_in(line).or(usual) == Some(port)
 }
 
 #[cfg(test)]
@@ -590,6 +595,7 @@ mod tests {
         };
         for line in [
             "C:\\x\\Cymatix-RS.exe serve --store s --port 11500",
+            "C:\\x\\Cymatix.exe serve --port 11500",
             "/x/cymatix-rs serve --port=11500",
             "/x/server serve --port 11500",
             "python3 -m uvicorn cymatix_context._asgi:app --host 127.0.0.1 --port 11500",
@@ -606,5 +612,8 @@ mod tests {
         ] {
             assert!(!is_ours(line), "{line}");
         }
+        // Without a port it is the usual one.
+        let usual: Vec<String> = ["/x/cymatix", "serve"].map(String::from).into();
+        assert!(is_server(&usual, 11437, None) && !is_server(&usual, 11500, None));
     }
 }

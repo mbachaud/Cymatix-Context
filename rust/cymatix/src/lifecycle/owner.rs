@@ -102,14 +102,18 @@ pub struct Owners<'a> {
 }
 
 impl Owners<'_> {
-    /// This program, also one that an update has put aside.
+    /// This program, also one that an update has put aside, or one beside it
+    /// with the name from before the first release.
     pub fn is_ours(&self, program: &Path) -> bool {
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
         if is_same(program, self.program) || is_same(&real(program), &real(self.program)) {
             return true;
         }
         let stem = stem(&name_of(program));
-        let is_older = stem.starts_with("cymatix-rs.old");
+        let is_older = ["cymatix.old", "cymatix-rs.old"]
+            .iter()
+            .any(|old| stem.starts_with(old))
+            || stem == "cymatix-rs";
         let is_engine = self.is_desktop && stem == "cymatix-engine";
         let is_beside = || {
             let folder = |path: &Path| path.parent().map(real);

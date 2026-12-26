@@ -40,9 +40,9 @@
 | `cymatix compare --lanes A,B --queries FILE` | Run the same queries against two lanes and write a diff receipt (0.11.0) |
 | `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
-| `cymatix-rs uninstall [--dry-run] [--delete-data]` | The same for the Rust program, and for what a Python version that is gone left behind (not released yet) |
-| `cymatix-rs trace on\|off\|full\|status` | Turn the packet trace on or off (Rust program, not released yet) |
-| `cymatix-rs report [PACKET_ID] [--full]` | Write one file to attach to a bug report; nothing is sent (Rust program, not released yet) |
+| `cymatix uninstall [--dry-run] [--delete-data]` | The same for the Rust program, and for what a Python version that is gone left behind (not released yet) |
+| `cymatix trace on\|off\|full\|status` | Turn the packet trace on or off (Rust program, not released yet) |
+| `cymatix report [PACKET_ID] [--full]` | Write one file to attach to a bug report; nothing is sent (Rust program, not released yet) |
 | `cymatix plugins list` | The add-ons found, with source, signature check and status (0.12.0) |
 | `cymatix serve` | Deferred. Prints a pointer at `cymatix-server` and exits **4** |
 
@@ -208,7 +208,7 @@ machine-readable summary.
   `pip install "cymatix-context[trace-export]"`). Exit **1** when the export
   is refused or the input is missing.
 
-**`cymatix-rs trace on|off|full|status`** (Rust program, not released yet)
+**`cymatix trace on|off|full|status`** (Rust program, not released yet)
 
 - `on` records ids, keyed hashes, ranks and times, never a question or a text.
   That is the default. `full` records questions and texts of documents as well,
@@ -223,7 +223,7 @@ machine-readable summary.
   also takes `--json`. A server on another computer is asked only when `--url`
   names it. That goes for `report` too.
 
-**`cymatix-rs report [PACKET_ID] [--full] [--out FILE]`** (Rust program, not released yet)
+**`cymatix report [PACKET_ID] [--full] [--out FILE]`** (Rust program, not released yet)
 
 - Writes one JSON file for a GitHub issue and says what is in it and where it
   is. Nothing is sent anywhere, and no file is written over.

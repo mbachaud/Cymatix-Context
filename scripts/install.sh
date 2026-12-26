@@ -1,11 +1,11 @@
 #!/bin/sh
-# Installs the Rust version of Cymatix (cymatix-rs) for this user.
+# Installs Cymatix for this user.
 #
 #   sh install.sh [--version X.Y.Z] [--dir FOLDER] [--no-link]
 #
 # It downloads the program, checks its hash, and puts it into
 # ~/.local/share/cymatix/bin with a link in ~/.local/bin. It never asks for
-# admin rights and changes no shell settings. `cymatix-rs update` updates it.
+# admin rights and changes no shell settings. `cymatix update` updates it.
 set -eu
 
 say() { printf '%s\n' "$*"; }
@@ -75,24 +75,30 @@ main() {
   get "$from/$file" "$work/$file"
   [ "$(hash_of "$work/$file")" = "$wanted" ] || fail "$file has another hash than the release says"
   tar -xzf "$work/$file" -C "$work"
-  new="$work/${file%.tar.gz}/cymatix-rs"
+  new="$work/${file%.tar.gz}/cymatix"
   chmod 755 "$new"
   is="$("$new" --version)" || fail "the program does not run on this computer"
 
-  mv -f "$new" "$dir/cymatix-rs"
-  printf '{"installed_by": "install.sh"}\n' > "$dir/.cymatix-rs-install.json"
+  mv -f "$new" "$dir/cymatix"
+  printf '{"installed_by": "install.sh"}\n' > "$dir/.cymatix-install.json"
   say "Installed $is in $dir"
 
   [ "$links" = 1 ] || return 0
-  link="$HOME/.local/bin/cymatix-rs"
+  link="$HOME/.local/bin/cymatix"
   mkdir -p "$HOME/.local/bin"
-  if [ -e "$link" ] && [ ! -L "$link" ]; then
-    say "$link is another program and stays. Start this one as $dir/cymatix-rs"
+  # A link of pipx or uv leads to the Python version, which has a command of this name too.
+  if [ -L "$link" ] && [ -e "$link" ]; then to="$(readlink "$link")"; else to=""; fi
+  if [ -e "$link" ] && [ "$to" != "$dir/cymatix" ]; then
+    say "$link is another program and stays. Start this one as $dir/cymatix"
     return 0
   fi
-  ln -sf "$dir/cymatix-rs" "$link"
+  ln -sf "$dir/cymatix" "$link"
+  first="$(command -v cymatix || true)"
+  if [ -n "$first" ] && [ "$first" != "$link" ]; then
+    say "In a terminal $first comes first on the PATH, not this program. Remove it, or start this one as $link"
+  fi
   case ":$PATH:" in
-    *":$HOME/.local/bin:"*) say "Start it with: cymatix-rs launcher" ;;
+    *":$HOME/.local/bin:"*) say "Start it with: cymatix launcher" ;;
     *)
       say "Add this line to the settings of your shell, such as ~/.profile, and open a new terminal:"
       say "  export PATH=\"\$HOME/.local/bin:\$PATH\""

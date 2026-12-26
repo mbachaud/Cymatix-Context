@@ -2,7 +2,7 @@
 
 The rules are functions of the test. A Python plugin asks them for the Python
 server, and the program ``test-plugin`` for the Rust one. Needs ``CYMATIX_RS``
-or a built ``cymatix-rs``, and ``test-plugin`` beside it; CI runs it on all
+or a built ``cymatix``, and ``test-plugin`` beside it; CI runs it on all
 systems.
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from tests.test_rust_ingest_command import BINARY
 HELPER = None if BINARY is None else Path(BINARY).with_name("test-plugin" + Path(BINARY).suffix)
 if HELPER is not None and not HELPER.exists():
     HELPER = Path(__file__).resolve().parents[1] / "rust/target/debug" / HELPER.name
-pytestmark = pytest.mark.skipif(BINARY is None or not HELPER.exists(), reason="no cymatix-rs or test-plugin program")
+pytestmark = pytest.mark.skipif(BINARY is None or not HELPER.exists(), reason="no cymatix or test-plugin program")
 
 GUARDS = ("authenticate", "authorize", "retrieval_scope", "ingest_policy", "audit")
 

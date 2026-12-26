@@ -17,7 +17,7 @@ use cymatix_core::config::{Config, Lane};
 use rusqlite::Connection;
 use serde_json::Value;
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_cymatix-rs");
+const PROGRAM: &str = env!("CARGO_BIN_EXE_cymatix");
 
 /// A folder of its own. Servers that a failed test left are ended with it.
 struct Folder(PathBuf);
@@ -422,7 +422,7 @@ fn another_version_is_started_again_if_it_is_ours_and_named_if_not() {
     let (folder, port) = (Folder::new(), free_port());
     let newer = Spec {
         version: Some(Version {
-            name: "cymatix-rs".into(),
+            name: "cymatix".into(),
             version: "99.0.0".into(),
         }),
         ..folder.spec(port)
@@ -432,7 +432,7 @@ fn another_version_is_started_again_if_it_is_ours_and_named_if_not() {
     let server = Supervisor::new(newer.clone());
     assert_eq!(server.adopt().unwrap().pid, stranger.0.id());
     let note = server.version_note().unwrap();
-    assert!(note.contains("installed cymatix-rs 99.0.0"), "{note}");
+    assert!(note.contains("installed cymatix 99.0.0"), "{note}");
     // Also for the launcher after that.
     let next = Supervisor::new(newer.clone());
     assert_eq!(next.adopt().unwrap().pid, stranger.0.id());

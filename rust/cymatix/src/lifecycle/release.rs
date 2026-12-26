@@ -239,7 +239,7 @@ impl Release {
     fn program(&self, archive: &[u8]) -> Result<Vec<u8>, String> {
         let bad = |why: String| format!("{} is damaged: {why}", self.file);
         let suffix = std::env::consts::EXE_SUFFIX;
-        let wanted = format!("cymatix-{}-{}/cymatix-rs{suffix}", self.version, system());
+        let wanted = format!("cymatix-{}-{}/cymatix{suffix}", self.version, system());
         let mut program = Vec::new();
         if self.file.ends_with(".zip") {
             let mut zip = zip::ZipArchive::new(Cursor::new(archive));

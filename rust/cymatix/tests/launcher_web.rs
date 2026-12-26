@@ -1,4 +1,4 @@
-//! `cymatix-rs launcher` as the desktop app starts it, in a made-up home.
+//! `cymatix launcher` as the desktop app starts it, in a made-up home.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use cymatix::launcher::processes::{command_line, end, find};
 use reqwest::blocking::{Client, RequestBuilder};
 use serde_json::{json, Value};
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_cymatix-rs");
+const PROGRAM: &str = env!("CARGO_BIN_EXE_cymatix");
 const TOKEN: &str = "s3cret";
 
 /// A launcher with a project and a home folder of its own. Whatever it leaves
@@ -629,7 +629,7 @@ fn who_cannot_ask_the_server_gets_no_help_from_the_dashboard() {
             assert!(private.1["message"]
                 .as_str()
                 .unwrap()
-                .contains("cymatix-rs report"));
+                .contains("cymatix report"));
         }
         // Or they could switch off the plugin that asks for sign-in.
         for action in ["disable", "uninstall", "install", "enable"] {

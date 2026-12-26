@@ -1,10 +1,10 @@
 """Run the launcher and compare what its dashboard shows and does with what Python's did.
 
-    python scripts/parity/launcher_check.py record --rust rust/target/debug/cymatix-rs
-    python scripts/parity/launcher_check.py check --rust rust/target/debug/cymatix-rs
+    python scripts/parity/launcher_check.py record --rust rust/target/debug/cymatix
+    python scripts/parity/launcher_check.py check --rust rust/target/debug/cymatix
 
 ``record`` runs Python's launcher and keeps its answers. Each launcher gets a project, a home folder and a server of its
-own, all alike. The servers are ``cymatix-rs`` for both, so that only the launchers differ. What this version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-
+own, all alike. The servers are ``cymatix`` for both, so that only the launchers differ. What this version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-
 machine-plan.md, decision 5) is taken out of Python's first; ``serve-python`` starts that one.
 """
 from __future__ import annotations
@@ -73,7 +73,7 @@ program = '{program}'
 
 
 def serve_python(argv: List[str]) -> int:
-    """Python's launcher without the parts this version drops, with ``cymatix-rs`` for its servers."""
+    """Python's launcher without the parts this version drops, with ``cymatix`` for its servers."""
     from cymatix_context.launcher import app, collector, genome_registry, update_check
 
     binary, port, *rest = argv
@@ -334,7 +334,7 @@ DROPPED = {"observability", "bench"}
 PASSING_HTML = (
     (r"\d{4}-\d\d-\d\dT[\d:.]+Z", "TIME"), (r"[\d.]+s ago", "AGO"), (r"[\d.]+ ms", "MS"), (r"(?<=last / )[\d.]+ avg / [\d.]+ p95", "MS"),
     (r"pid \d+", "pid N"), (r"(?<=<dt>PID</dt>\n      <dd>)\d+", "N"), (r'data-(fresh-for|age)-s="[\d.]+"', "AGE"), (r"[\d.]+ [KMGT]?B used · [\d.]+ [KMGT]?B free", "SPACE"),
-    (r'aria-valuenow="[\d.]+"', "SPACE"), (r'style="width: [\d.]+%"', "SPACE"), (r"PID \d+", "PID N"), (r"<code>[0-9a-f-]{8,}</code>", "ID"),
+    (r"(?<=SPACE of )[\d.]+ [KMGT]?B", "SPACE"), (r'aria-valuenow="[\d.]+"', "SPACE"), (r'style="width: [\d.]+%"', "SPACE"), (r"PID \d+", "PID N"), (r"<code>[0-9a-f-]{8,}</code>", "ID"),
     (r"(agent-id\">|full id )[0-9a-f-]+", "ID"),
     # Questions add some, and the count is kept for 30 seconds.
     (r"\d+</strong> harmonic links", "N harmonic links"), (r'data-refresh-state="\w+"', ""), (r"<dt>Refresh</dt><dd>\w+</dd>", ""),
@@ -345,6 +345,8 @@ def plain(value: Any, world: World, name: str = "") -> Any:
     if value is not None and (name in PASSING or world.is_changing and name.startswith(("sidecar_", "total_disk_"))):
         return "number" if isinstance(value, (int, float)) and not isinstance(value, bool) else type(value).__name__
     if isinstance(value, dict):
+        if name == "volume":  # the disk of this computer
+            return {k: "number" if isinstance(v, (int, float)) else type(v).__name__ for k, v in value.items()}
         if name in ("stages", "latency_ms") or name == "host_status" and world.is_changing:
             return sorted(value)
         return {k: plain(v, world, k) for k, v in value.items() if k not in DROPPED}

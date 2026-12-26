@@ -56,8 +56,8 @@ impl Support {
         }
         let why =
             "Your server asks for sign-in and this dashboard does not, so it cannot tell who \
-                   asks. Use the desktop app, or a terminal: `cymatix-rs report --full`, \
-                   `cymatix-rs trace`, and [plugins] in the settings.";
+                   asks. Use the desktop app, or a terminal: `cymatix report --full`, \
+                   `cymatix trace`, and [plugins] in the settings.";
         Some((403, json!({"error": "forbidden", "message": why})))
     }
 

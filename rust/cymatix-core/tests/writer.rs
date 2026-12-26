@@ -111,7 +111,7 @@ fn a_store_without_current_tables_is_refused() {
             .unwrap()
             .to_string();
         assert!(refused.contains(missing), "{refused}");
-        assert!(refused.contains("once with Python"), "{refused}");
+        assert!(refused.contains("once with version 0.15.0"), "{refused}");
         assert_eq!(before, sha256(&std::fs::read(&path).unwrap()), "{change}");
         // Reading it is still fine.
         let clock = Arc::new(FixedClock(NOW));

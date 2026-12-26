@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The Rust program is called `cymatix` now,** as the Python command is. `cymatix
+  serve` takes the port of the settings, else 11437. `cymatix status` says when the
+  Python version still comes first on the `PATH`, and which chats start it, with
+  the command that connects them anew. The install script leaves a `cymatix` link
+  of pipx or uv alone. Not released yet.
 - **Plugins can control access to the Rust server:** who somebody is, what they
   may do, which documents exist for them, what may be stored, and the record of
   it all. If one does not answer, nobody passes. Scopes were compared with
@@ -11,45 +16,45 @@
   without, in both versions.
 - `POST /admin/documents/delete` of the Rust server erases documents by id,
   organisation, participant, source or age, with a dry run.
-- `cymatix-rs mcp serve --http` hands each caller's own sign-in on with
+- `cymatix mcp serve --http` hands each caller's own sign-in on with
   `CYMATIX_MCP_FORWARD_AUTH=1`, and ends with the program that started it with
   `--until-stdin-closes`.
-- **`cymatix-rs update` puts a newer version in its place:** it checks the
+- **`cymatix update` puts a newer version in its place:** it checks the
   signature and the hash, starts servers again that ran, and brings the old
   version back if one does not come up. `scripts/install.sh` and
   `scripts/install.ps1` install the program for one user, without admin rights.
   Neither is of use before the first release of the Rust version.
-- **The desktop app runs on `cymatix-rs`, without Python.** Chats it connects
+- **The desktop app runs on `cymatix`, without Python.** Chats it connects
   start the same program. It downloads updates in the background, checks that we
   signed them, and installs them when you agree. It can be removed completely: by
   the uninstaller on Windows, from the tray on macOS and Linux. Your stores stay
   unless you say otherwise. Python plugins do not run in it. No version of the app
   has been released yet.
-- On Windows the launcher of `cymatix-rs` has its server running two seconds
+- On Windows the launcher of `cymatix` has its server running two seconds
   sooner. It waited for an answer from a port where nobody listens.
-- `cymatix-rs` starts on a system without root certificates, such as a small
+- `cymatix` starts on a system without root certificates, such as a small
   container. Before, neither the server, the launcher nor a chat did. Only
   addresses with `https` need them.
-- **`cymatix-rs uninstall` takes Cymatix off a computer,** also what a Python
+- **`cymatix uninstall` takes Cymatix off a computer,** also what a Python
   version that is gone left behind: chat entries, the login service, shortcuts
   and servers that still run. Knowledge stores, traces, vaults, settings and the
   data of plugins stay unless you say `--delete-data`. If another install is
   there, its things and what both use stay. `--dry-run` only lists.
-- `cymatix uninstall` recognises a running `cymatix-rs launcher`.
-- **The dashboard of `cymatix-rs launcher` has a Support tab.** It makes a bug
+- `cymatix uninstall` recognises a running `cymatix launcher`.
+- **The dashboard of `cymatix launcher` has a Support tab.** It makes a bug
   report to download, safe to share unless you ask for a private one, and turns
   the packet trace on, off or to full. Nothing is sent anywhere.
-- **The dashboard of `cymatix-rs launcher` has the Plugins page:** sign in,
-  see what there is, install, update, switch off and remove. `cymatix-rs
+- **The dashboard of `cymatix launcher` has the Plugins page:** sign in,
+  see what there is, install, update, switch off and remove. `cymatix
   plugins list` shows what is in the plugin folder and why something does not
   run. Bundles need a signature, and this version trusts no publisher yet, so
   for now every download is refused.
-- **`cymatix-rs launcher` runs plugins as programs of their own,** in any
+- **`cymatix launcher` runs plugins as programs of their own,** in any
   language, and shows their panels, buttons, menu and state. A plugin that
   crashes or hangs cannot take Cymatix with it, and is started again. Python
   plugins need a new version for it. The guide is `docs/plugins.md`, with a
   working example in `examples/plugin/`.
-- **`cymatix-rs launcher` shows the dashboard and looks after the servers
+- **`cymatix launcher` shows the dashboard and looks after the servers
   without Python.** It looks and works as before: 112 answers, pages and files
   of both launchers were compared without a difference. The panels for the
   compressor, Headroom, Grafana and benchmarks are gone.
@@ -60,23 +65,23 @@
 - The login file for macOS is valid XML. A comment in it was not allowed.
 - Leaving the launcher stops the servers of all lanes it started, not only the
   main one, and `/api/lanes` names the store that was switched to.
-- **`cymatix-rs report` writes one file to attach to a bug report.** Nothing is
+- **`cymatix report` writes one file to attach to a bug report.** Nothing is
   sent. The usual report has no question, text, path, address, key or name:
   versions, settings, the state of the store and the server, known problems from
   the logs, and trace records. `--full` adds the question, the documents, their
   scores and why others were left out. It is private and says so; keys and
   passwords are taken out as far as they look like one. It reads the traces of
   the Python server too.
-- `cymatix-rs trace on|off|full|status` turns the packet trace on or off in
+- `cymatix trace on|off|full|status` turns the packet trace on or off in
   `cymatix.toml` and keeps the rest of the file. `/admin/reload` of the Rust
   server now applies `[trace]`, and its `/admin/config-dump` says whether it
   records. The trace stays on by default, without questions and texts.
-- `cymatix-rs trace` and `cymatix-rs report` look up the settings file a server
+- `cymatix trace` and `cymatix report` look up the settings file a server
   names only when it lies on a drive of this computer. A server on another
   computer is asked only when `--url` names it.
-- `cymatix-rs report --full` also goes by the names of fields when it takes out
+- `cymatix report --full` also goes by the names of fields when it takes out
   keys and passwords, and looks at a log as a whole.
-- **`cymatix-rs ingest` adds files to a store without Python,** with the flags,
+- **`cymatix ingest` adds files to a store without Python,** with the flags,
   report and exit codes of `cymatix ingest`. From the same files both build the
   same store: 292,882 documents from nine folders without a difference. Rust took
   38 to 69% of the time and at most 39% of the memory (single runs, folders of
@@ -106,15 +111,15 @@
   `/admin/genome`, `/debug/pipeline/recent`, `/admin/reload` and
   `/admin/shutdown`. A reload applies every setting except those it names in
   `restart_required`.
-- The Python launcher goes on with a `cymatix-rs` server it finds on its port,
+- The Python launcher goes on with a `cymatix` server it finds on its port,
   as it does with a Python one.
-- `cymatix-rs mcp install`, `install-skill`, `install-plugin`, `remove` and
+- `cymatix mcp install`, `install-skill`, `install-plugin`, `remove` and
   `lanes` connect and disconnect the same chat programs as `cymatix mcp`, and
   leave the same files. `mcp serve` takes `--lane`.
 - `cymatix mcp install` keeps a linked settings file linked, and who may read
   it. It replaced the link by a file only its owner could read. A link in a
   project that leads out of it is refused.
-- `cymatix-rs` has the commands that read: `query`, `packet`,
+- `cymatix` has the commands that read: `query`, `packet`,
   `refresh-targets`, `document` (and `gene`), `diag`, `config show`, `status`,
   `trace export` and `compare`, with the flags, output and exit codes of
   `cymatix`. `neighbors` and `bench` say that they are gone.
@@ -142,7 +147,7 @@
   e.g. from `/admin/refresh`. The Python server still has this.
 - A hidden document stays hidden when its source file changes. The regular check
   for changed files made the old chunks of a synced file findable again.
-- `cymatix-rs serve` creates the store when there is none, as the Python server
+- `cymatix serve` creates the store when there is none, as the Python server
   does, and brings a store last opened by 0.14.0 or later up to date. An older
   one it still refuses: open that once with Python.
 - The `[ast]` extra installs fixed releases of the tree-sitter grammars. They

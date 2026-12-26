@@ -196,7 +196,7 @@ fn the_usual_report_still_says_enough() {
     let made = make(&place, &["--url", &server.url]);
     let report = &made.report;
     assert_eq!(report["report"]["private"], false);
-    assert_eq!(report["program"]["name"], "cymatix-rs");
+    assert_eq!(report["program"]["name"], "cymatix");
     assert_eq!(report["program"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(report["system"]["os"], std::env::consts::OS);
 

@@ -48,7 +48,7 @@ path.
 ## The move to Rust
 
 - **The Python engine is pending deprecation** (from 0.15.0). A Rust program,
-  `cymatix-rs`, is to replace it, so that installing Cymatix no longer needs
+  `cymatix` like its command, is to replace it, so that installing Cymatix no longer needs
   Python.
 - **Nothing changes for you now.** The Python package stays the supported way to
   run Cymatix. It gets fixes, but no new features.

@@ -1,6 +1,6 @@
-"""The install scripts of ``cymatix-rs``, into a made-up home, without the PATH of the user.
+"""The install scripts of ``cymatix``, into a made-up home, without the PATH of the user.
 
-Needs ``CYMATIX_RS`` or a built ``cymatix-rs``. The whole way with an update is
+Needs ``CYMATIX_RS`` or a built ``cymatix``. The whole way with an update is
 ``scripts/smoke_install.py``, for CI only.
 """
 from __future__ import annotations
@@ -23,12 +23,12 @@ import pytest
 from scripts import rust_release
 from tests.test_rust_ingest_command import BINARY
 
-pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
+pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = sys.platform == "win32"
 CPU = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower(), "x64")
 SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux") + f"-{CPU}"
-NAME = "cymatix-rs" + (".exe" if WINDOWS else "")
+NAME = "cymatix" + (".exe" if WINDOWS else "")
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -57,7 +57,9 @@ def world(tmp_path):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = {**os.environ, "HOME": str(home), "LOCALAPPDATA": str(home), "XDG_DATA_HOME": str(home / "share"),
-           "CYMATIX_RELEASES_URL": f"http://127.0.0.1:{server.server_address[1]}"}
+           "CYMATIX_RELEASES_URL": f"http://127.0.0.1:{server.server_address[1]}",
+           # The script says when another one comes first.
+           "PATH": os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep) if not (Path(p) / NAME).exists())}
     target = home / "bin"
 
     def install(*more, **changed):
@@ -83,13 +85,13 @@ def test_it_installs_and_installs_again(world):
     for more in ((), ("-Version" if WINDOWS else "--version", "0.0.1")):
         code, said = install(*more)
         assert code == 0, said
-        assert there(target) == [".cymatix-rs-install.json", NAME]
-        assert json.loads((target / ".cymatix-rs-install.json").read_text())["installed_by"].startswith("install.")
+        assert there(target) == [".cymatix-install.json", NAME]
+        assert json.loads((target / ".cymatix-install.json").read_text())["installed_by"].startswith("install.")
     version = subprocess.run([str(target / NAME), "--version"], capture_output=True, text=True, timeout=60,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    assert version.startswith("cymatix-rs ") and version.strip() in said
+    assert version.startswith("cymatix ") and version.strip() in said
     if not WINDOWS:
-        assert (home / ".local/bin/cymatix-rs").resolve() == (target / NAME).resolve()
+        assert (home / ".local/bin/cymatix").resolve() == (target / NAME).resolve()
 
 
 def test_what_is_wrong_installs_nothing(world):
@@ -116,12 +118,45 @@ def test_what_is_wrong_installs_nothing(world):
 @pytest.mark.skipif(WINDOWS, reason="a link is only made elsewhere")
 def test_another_program_of_that_name_stays(world):
     install, _, _, home = world
-    other = home / ".local/bin/cymatix-rs"
+    other = home / ".local/bin/cymatix"
     other.parent.mkdir(parents=True)
     other.write_text("mine")
     code, said = install()
     assert code == 0 and "stays" in said
     assert other.read_text() == "mine"
+
+
+@pytest.mark.skipif(WINDOWS, reason="a link is only made elsewhere")
+def test_a_link_of_pipx_stays_and_our_own_is_renewed(world):
+    """pipx and uv put links there too, and the Python version has a command of this name."""
+    install, target, _, home = world
+    python = home / "pipx/venvs/cymatix-context/bin/cymatix"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/v/bin/python\n")
+    link = home / ".local/bin/cymatix"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(python)
+    code, said = install()
+    assert code == 0 and "stays" in said and str(target / NAME) in said
+    assert link.resolve() == python.resolve()
+    link.unlink()
+    link.symlink_to(target / NAME)
+    code, said = install()
+    assert code == 0 and "stays" not in said
+    assert link.resolve() == (target / NAME).resolve()
+
+
+def test_a_command_that_comes_first_on_the_path_is_named(world):
+    install, target, _, home = world
+    first = home / "python-env"
+    first.mkdir()
+    other = first / NAME
+    shutil.copy2(BINARY, other)
+    code, said = install(PATH=os.pathsep.join([str(first), os.environ["PATH"]]))
+    assert code == 0, said
+    assert str(other) in said and "comes first" in said
+    code, said = install()
+    assert "comes first" not in said
 
 
 def test_the_signed_list_and_the_wheel(tmp_path, monkeypatch):
@@ -143,5 +178,5 @@ def test_the_signed_list_and_the_wheel(tmp_path, monkeypatch):
     wheel = rust_release.wheel(program, "1.2.3", "linux-x64", tmp_path)
     with zipfile.ZipFile(wheel) as zipped:
         names = zipped.namelist()
-        assert "cymatix_context-1.2.3.data/scripts/cymatix-rs" in names and not [n for n in names if n.endswith(".py")]
+        assert "cymatix_context-1.2.3.data/scripts/cymatix" in names and not [n for n in names if n.endswith(".py")]
         assert zipped.getinfo(names[0]).external_attr >> 16 & 0o111

@@ -1,6 +1,6 @@
-"""``cymatix-rs ingest`` against ``cymatix ingest``: same files, report and exit code.
+"""``cymatix ingest`` against ``cymatix ingest``: same files, report and exit code.
 
-What the two store is compared by ``scripts/parity/ingest_check.py``. Needs a built ``cymatix-rs``: ``CYMATIX_RS`` names
+What the two store is compared by ``scripts/parity/ingest_check.py``. Needs a built ``cymatix``: ``CYMATIX_RS`` names
 it, else the newest one in ``rust/target``.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from cymatix_context.cli.cmd_ingest import _DEFAULT_EXCLUDE_DIRS
 
 REPO = Path(__file__).resolve().parents[1]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-NAME = "cymatix-rs.exe" if sys.platform == "win32" else "cymatix-rs"
+NAME = "cymatix.exe" if sys.platform == "win32" else "cymatix"
 
 
 def _binary() -> Path | None:
@@ -30,7 +30,7 @@ def _binary() -> Path | None:
 
 
 BINARY = _binary()
-pytestmark = pytest.mark.skipif(BINARY is None and not os.environ.get("CYMATIX_RS"), reason="cymatix-rs is not built")
+pytestmark = pytest.mark.skipif(BINARY is None and not os.environ.get("CYMATIX_RS"), reason="cymatix is not built")
 
 
 @pytest.fixture

@@ -71,6 +71,10 @@ class Server:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        code = self.process.poll()
+        if code is not None and exc[0] is not None:
+            words = self.log.read_text(encoding="utf-8", errors="replace")[-3000:]
+            print(f"{self.url} had ended with exit code {code}. Its last words:\n{words}", file=sys.stderr, flush=True)
         self.stop()
 
 
@@ -113,7 +117,7 @@ def start_python_server(store: Path, config: Path, env: Mapping[str, str],
 
 def start_rust_server(binary: Path, store: Path, config: Path, env: Mapping[str, str],
                       port: Optional[int] = None, log: Optional[Path] = None, read_only: bool = True) -> Server:
-    """``cymatix-rs serve``. With ``read_only=False`` it writes to ``store``: pass a copy."""
+    """``cymatix serve``. With ``read_only=False`` it writes to ``store``: pass a copy."""
     port = port or free_port()
     if log is None:
         log = Path(tempfile.gettempdir()) / f"cymatix-parity-{port}.log"

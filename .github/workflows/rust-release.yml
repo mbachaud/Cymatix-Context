@@ -1,6 +1,6 @@
 name: rust-release
 
-# Builds cymatix-rs for all five systems and keeps the archives as artifacts.
+# Builds cymatix for all five systems and keeps the archives as artifacts.
 # It publishes nothing. A manual run, and one for each change to what is here.
 
 on:
@@ -47,7 +47,7 @@ jobs:
         run: |
           rustup target add ${{ matrix.target }}
           cargo build --locked --release -p cymatix --target ${{ matrix.target }}
-          echo "PROGRAM=rust/target/${{ matrix.target }}/release/cymatix-rs${{ matrix.system == 'windows-x64' && '.exe' || '' }}" >> "$GITHUB_ENV"
+          echo "PROGRAM=rust/target/${{ matrix.target }}/release/cymatix${{ matrix.system == 'windows-x64' && '.exe' || '' }}" >> "$GITHUB_ENV"
 
       # With an old C library, so that it runs on systems of the last years.
       - name: Build for Linux
@@ -59,7 +59,7 @@ jobs:
             . "$HOME/.cargo/env"
             cargo build --locked --release -p cymatix'
           sudo chown -R "$USER" rust/target
-          echo "PROGRAM=rust/target/release/cymatix-rs" >> "$GITHUB_ENV"
+          echo "PROGRAM=rust/target/release/cymatix" >> "$GITHUB_ENV"
 
       - name: It runs
         run: |
@@ -70,11 +70,11 @@ jobs:
         if: ${{ matrix.image }}
         run: |
           for image in debian:12-slim ubuntu:22.04; do
-            docker run --rm -v "$PWD/rust/target/release/cymatix-rs:/cymatix-rs:ro" -v "$PWD/README.md:/docs/README.md:ro" "$image" sh -ec '
-              /cymatix-rs --version
+            docker run --rm -v "$PWD/rust/target/release/cymatix:/cymatix:ro" -v "$PWD/README.md:/docs/README.md:ro" "$image" sh -ec '
+              /cymatix --version
               cd /tmp
-              /cymatix-rs ingest /docs/README.md
-              /cymatix-rs query "What is Cymatix?" | head -5'
+              /cymatix ingest /docs/README.md
+              /cymatix query "What is Cymatix?" | head -5'
           done
 
       - name: Pack
@@ -84,7 +84,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: cymatix-rs-${{ matrix.system }}
+          name: cymatix-${{ matrix.system }}
           path: out
           if-no-files-found: error
 
@@ -105,7 +105,7 @@ jobs:
           test "$(grep -c '"file"' out/manifest.json)" = 5
       - uses: actions/upload-artifact@v4
         with:
-          name: cymatix-rs-manifest
+          name: cymatix-manifest
           path: out/manifest.json
 
   # Apart from all that builds, and only from where releases are made. The key
@@ -136,5 +136,5 @@ jobs:
           test -s out/manifest.sig
       - uses: actions/upload-artifact@v4
         with:
-          name: cymatix-rs-signed-manifest
+          name: cymatix-signed-manifest
           path: out/manifest.*

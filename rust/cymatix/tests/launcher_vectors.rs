@@ -179,7 +179,7 @@ fn an_entry_that_starts_this_program_is_a_good_one() {
     let base = std::env::temp_dir().join(format!("cymatix-own-entry-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
     let entry = json!({"mcpServers": {"cymatix-context": {
-        "command": "C:\\x\\cymatix-rs.exe",
+        "command": "C:\\x\\cymatix.exe",
         "args": ["mcp", "serve"],
         "env": {"CYMATIX_MCP_URL": "http://127.0.0.1:9"},
     }}});

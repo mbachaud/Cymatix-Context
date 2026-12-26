@@ -4,11 +4,11 @@
 > updating and removing. Signing is wired but not set up.
 
 An Electron window and tray around the Cymatix launcher. The app runs
-`cymatix-rs launcher` as a child process (the *sidecar*) and shows the
+`cymatix launcher` as a child process (the *sidecar*) and shows the
 launcher's own dashboard. Nothing in it needs Python.
 
 ```
-Electron main ──spawn──▶ cymatix-rs launcher --headless --port 0
+Electron main ──spawn──▶ cymatix launcher --headless --port 0
      │                     │  prints CYMATIX_LAUNCHER_READY {"port": …}
      │                     └─ supervises the lanes (stable 11437, bench, staging…)
      ├─ BrowserWindow ──▶ http://127.0.0.1:<port>/?embedded=1   (token cookie)
@@ -50,8 +50,8 @@ Electron main ──spawn──▶ cymatix-rs launcher --headless --port 0
 
   The state is shown as the tray icon, the Windows taskbar overlay, the
   macOS dock badge, or the Linux badge count.
-- **Connect a chat**: runs `cymatix-rs mcp install --host … --lane …`. The
-  entry starts the engine of the app (`cymatix-rs mcp serve`).
+- **Connect a chat**: runs `cymatix mcp install --host … --lane …`. The
+  entry starts the engine of the app (`cymatix mcp serve`).
 - **Data**: packaged builds keep `cymatix.toml` and every store in the app's
   user-data folder, never inside the app bundle, so updates cannot wipe them.
   An AppImage also keeps a copy of its engine there: the image itself is only
@@ -71,7 +71,7 @@ Electron main ──spawn──▶ cymatix-rs launcher --headless --port 0
 A tag `desktop-vX.Y.Z` builds the app, signs the lists of updates and makes a
 draft release. Publishing the draft gives the version to everyone: only then do
 its files go to `desktop-latest`. Before the first one the repository needs, as
-for `cymatix-rs update`:
+for `cymatix update`:
 
 - the environment `release`, which asks a person first and lets only release
   tags in, with the secret `CYMATIX_RELEASE_SIGNING_KEY`;
@@ -91,7 +91,7 @@ npm test
 npm start
 ```
 
-`npm start` runs the newest `cymatix-rs` in `rust/target/`, in the checkout;
+`npm start` runs the newest `cymatix` in `rust/target/`, in the checkout;
 `CYMATIX_PROGRAM` names another one.
 
 `npm install` does not download the Electron binary. Since Electron 44 the

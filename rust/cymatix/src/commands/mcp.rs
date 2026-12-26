@@ -236,7 +236,7 @@ fn install_entry(options: &Install, env: Env<'_>) -> Result<(), Refusal> {
     let (entry, lane) = (entry_name(&lane.name), &lane.name);
     println!("{entry} -> {url} (lane {lane}) written to {shown}");
     if edit.replaces_python {
-        println!("{entry} starts cymatix-rs now; it started the Python version before");
+        println!("{entry} starts this program now; it started the Python version before");
     }
     if let Some(backup) = backup {
         println!("previous file backed up to {}", backup.display());

@@ -63,7 +63,7 @@ pub fn open_as(
         config: Some(config),
         store: Some(store),
         host: host.into(),
-        port: 0,
+        port: Some(0),
         read_only,
         plugin_data: dir.join("plugin-data"),
     };

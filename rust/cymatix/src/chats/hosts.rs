@@ -320,8 +320,10 @@ fn is_canonical(entry: &Value) -> bool {
     let command = entry["command"].as_str().unwrap_or_default();
     let is_python = command == "python" && args == ["-m", "cymatix_context.mcp_server"];
     let program = command.rsplit(['/', '\\']).next().unwrap_or_default();
-    let is_rust = ["cymatix-rs", "cymatix-rs.exe"].contains(&program.to_lowercase().as_str())
-        && args.starts_with(&["mcp", "serve"]);
+    let program = program.to_lowercase();
+    let program = program.strip_suffix(".exe").unwrap_or(&program);
+    let is_rust =
+        ["cymatix", "cymatix-rs"].contains(&program) && args.starts_with(&["mcp", "serve"]);
     let url = entry["env"]["CYMATIX_MCP_URL"].as_str();
     (is_python || is_rust) && url.is_some_and(|url| !url.is_empty())
 }

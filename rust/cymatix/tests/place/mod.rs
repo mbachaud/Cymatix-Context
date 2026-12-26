@@ -48,7 +48,7 @@ impl Place {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_cymatix-rs"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cymatix"));
         #[cfg(windows)]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;

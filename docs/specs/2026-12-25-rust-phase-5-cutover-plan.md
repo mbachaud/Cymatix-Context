@@ -70,10 +70,10 @@
 
 **Files:** `rust/cymatix/Cargo.toml`, `rust/cymatix/src/{lib.rs,lifecycle/*,launcher/supervisor.rs,chats/*,commands/*}`, `scripts/{install.sh,install.ps1,rust_release.py}`, `desktop/src/engine.js`, `desktop/scripts/build-engine.js`, `desktop/installer.nsh`.
 
-- [ ] **Step 1: Failing tests:** the program is called `cymatix`; `serve` takes port 11437, or that of the settings; `/health` names the engine `cymatix`; uninstall finds a `cymatix-rs` in every place it is found today; the launcher takes over a server of either name; a Python `cymatix` earlier on the `PATH` is named by `cymatix status`, with its path.
-- [ ] **Step 2:** Rename. The installed file is `cymatix[.exe]`, in the folder the install script uses today.
-- [ ] **Step 3:** `cymatix status` lists chat entries that start the Python version and says which command renews them (decision 4).
-- [ ] **Done when** the install, update and uninstall tests pass under the new name on Windows and Linux.
+- [x] **Step 1: Failing tests:** the program is called `cymatix`; `serve` takes port 11437, or that of the settings; `/health` names the engine `cymatix`; uninstall finds a `cymatix-rs` in every place it is found today; the launcher takes over a server of either name; a Python `cymatix` earlier on the `PATH` is named by `cymatix status`, with its path.
+- [x] **Step 2:** Rename. The installed file is `cymatix[.exe]`, in the folder the install script uses today.
+- [x] **Step 3:** `cymatix status` lists chat entries that start the Python version and says which command renews them (decision 4).
+- [x] **Done when** the install, update and uninstall tests pass under the new name on Windows and Linux.
 
 ### Task 3: One Cargo workspace
 

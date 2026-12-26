@@ -58,7 +58,7 @@ pub async fn health(State(shared): State<Arc<Shared>>, who: Caller) -> Response 
 
 fn engine() -> Value {
     json!({
-        "name": "cymatix-rs",
+        "name": "cymatix",
         "version": env!("CARGO_PKG_VERSION"),
         "commit": option_env!("CYMATIX_BUILD_COMMIT"),
     })

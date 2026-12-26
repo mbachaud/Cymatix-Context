@@ -1,4 +1,4 @@
-"""Installs ``cymatix-rs`` with the install script, uses it, and updates it.
+"""Installs ``cymatix`` with the install script, uses it, and updates it.
 
 For CI only: it runs the real scripts, which on Windows change the PATH of the
 user. It builds the program twice, as 0.0.1 and as 0.0.2, with a throwaway key,
@@ -46,7 +46,7 @@ def build(version: str, public: str, out: Path) -> Path:
     finally:
         settings.write_text(text, encoding="utf-8")
     copy = out / f"{version}{EXE}"
-    shutil.copy2(ROOT / f"rust/target/debug/cymatix-rs{EXE}", copy)
+    shutil.copy2(ROOT / f"rust/target/debug/cymatix{EXE}", copy)
     return copy
 
 
@@ -116,7 +116,7 @@ def main() -> int:
             return run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts/install.ps1"), *more, fails=fails)
         return run("sh", str(ROOT / "scripts/install.sh"), *more, fails=fails)
 
-    program = home / ("local/Programs/cymatix-cli/cymatix-rs.exe" if WINDOWS else "share/cymatix/bin/cymatix-rs")
+    program = home / ("local/Programs/cymatix-cli/cymatix.exe" if WINDOWS else "share/cymatix/bin/cymatix")
     # A wrong hash installs nothing.
     listed = site / "latest/download/manifest.json"
     good = listed.read_bytes()  # signed as it is, line ends included
@@ -126,14 +126,14 @@ def main() -> int:
     listed.write_bytes(good)
 
     install()
-    assert run(str(program), "--version").strip() == "cymatix-rs 0.0.1"
-    assert sorted(p.name for p in program.parent.iterdir()) == [".cymatix-rs-install.json", program.name]
+    assert run(str(program), "--version").strip() == "cymatix 0.0.1"
+    assert sorted(p.name for p in program.parent.iterdir()) == [".cymatix-install.json", program.name]
     if WINDOWS:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
             assert str(program.parent) in winreg.QueryValueEx(key, "Path")[0]
     else:
-        assert (home / ".local/bin/cymatix-rs").resolve() == program
+        assert (home / ".local/bin/cymatix").resolve() == program
 
     port = free_port()
     serving = subprocess.Popen([str(program), "serve", "--port", str(port), "--store", str(work / "store.db")], cwd=work, env=env,
@@ -145,19 +145,16 @@ def main() -> int:
         assert "0.0.2" in run(str(program), "update", "--check")
         assert "--yes" in run(str(program), "update", fails=True)
         run(str(program), "update", "--yes")
-        assert run(str(program), "--version").strip() == "cymatix-rs 0.0.2"
+        assert run(str(program), "--version").strip() == "cymatix 0.0.2"
         health(port, "0.0.2")
         # Again over what is there, while it runs, and an older one by name.
         install("--version" if not WINDOWS else "-Version", "0.0.1")
-        assert run(str(program), "--version").strip() == "cymatix-rs 0.0.1"
+        assert run(str(program), "--version").strip() == "cymatix 0.0.1"
     finally:
         serving.kill()
         serving.wait()
         # The update started another one, by hand of this program.
-        if WINDOWS:
-            subprocess.run(["taskkill", "/F", "/IM", "cymatix-rs*"], capture_output=True, timeout=60, creationflags=NO_WINDOW)
-        else:
-            subprocess.run(["pkill", "-f", str(program)], timeout=60)
+        end_programs_in(program.parent)
 
     # The wheel holds only the program, and update leaves it to pip.
     wheel = rust_release.wheel(new, "0.0.2", system(), base)
@@ -165,10 +162,23 @@ def main() -> int:
     run(sys.executable, "-m", "venv", str(venv))
     scripts = venv / ("Scripts" if WINDOWS else "bin")
     run(str(scripts / f"python{EXE}"), "-m", "pip", "install", "--no-index", str(wheel))
-    assert run(str(scripts / f"cymatix-rs{EXE}"), "--version").strip() == "cymatix-rs 0.0.2"
-    assert "pip install --upgrade" in run(str(scripts / f"cymatix-rs{EXE}"), "update", "--yes")
+    assert run(str(scripts / f"cymatix{EXE}"), "--version").strip() == "cymatix 0.0.2"
+    assert "pip install --upgrade" in run(str(scripts / f"cymatix{EXE}"), "update", "--yes")
     print("installed, served, updated, and installed again")
     return 0
+
+
+def end_programs_in(folder: Path) -> None:
+    """Only those of this test: others on this computer can have the same name."""
+    import psutil
+
+    for process in psutil.process_iter(["exe"]):
+        try:
+            if process.info["exe"] and Path(process.info["exe"]).resolve().parent == folder.resolve():
+                process.kill()
+                process.wait(timeout=30)
+        except psutil.Error:
+            continue
 
 
 if __name__ == "__main__":

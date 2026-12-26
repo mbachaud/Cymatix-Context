@@ -1,4 +1,4 @@
-//! The `cymatix-rs` command.
+//! The `cymatix` command.
 
 pub mod chats;
 pub mod commands;
@@ -21,9 +21,9 @@ use cymatix_server::{mcp, Options, Server, ServerError};
 
 use commands::mcp as chats_mcp;
 
-/// The Rust version of Cymatix (in development; use the Python `cymatix`).
+/// Cymatix finds what matters in your files and gives it to your chat programs.
 #[derive(Parser)]
-#[command(name = "cymatix-rs", version)]
+#[command(name = "cymatix", version)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -42,8 +42,9 @@ enum Command {
         /// A loopback address
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
-        #[arg(long, default_value_t = 11442)]
-        port: u16,
+        /// [default: the one of the settings, else 11437]
+        #[arg(long)]
+        port: Option<u16>,
         /// Write nothing at all to the store
         #[arg(long)]
         read_only: bool,
@@ -255,7 +256,7 @@ pub fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cymatix-rs: {e}");
+            eprintln!("cymatix: {e}");
             ExitCode::FAILURE
         }
     }
@@ -271,7 +272,7 @@ fn ask_for_more(command: &mut clap::Command) -> ExitCode {
 fn plugin(words: &[String]) -> ExitCode {
     let (name, words) = words.split_first().expect("clap found a word");
     let wrong = |problem: &str| {
-        eprintln!("cymatix-rs {name}: {problem}");
+        eprintln!("cymatix {name}: {problem}");
         output::BAD_ARGUMENTS.into()
     };
     let found = Config::load(None, &env).map_err(|e| e.to_string());
@@ -320,7 +321,7 @@ fn plugin(words: &[String]) -> ExitCode {
 }
 
 fn gone(command: &str, why: &str) -> ExitCode {
-    eprintln!("cymatix-rs {command} is gone: {why}");
+    eprintln!("cymatix {command} is gone: {why}");
     output::BAD_ARGUMENTS.into()
 }
 
@@ -359,7 +360,7 @@ async fn ctrl_c() {
 
 fn serve(options: &Options) -> Result<(), ServerError> {
     let server = Server::open(options, &env)?;
-    eprintln!("cymatix-rs listens on http://{}", server.address());
+    eprintln!("cymatix listens on http://{}", server.address());
     server.run(interrupted())
 }
 

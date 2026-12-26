@@ -10,8 +10,11 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
 use super::{client, load_config, Env};
-use crate::chats::hosts::configured_url;
+use crate::chats::entries::{self, Starts};
+use crate::chats::hosts::{self, configured_url};
 use crate::ingest::plain;
+use crate::lifecycle::machine::{Computer, Machine};
+use crate::lifecycle::python::is_command;
 use crate::output::print_wire;
 use crate::roots::Roots;
 
@@ -53,6 +56,9 @@ pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
         report["server"] = server;
         report["launcher"] = launcher;
     }
+    if let Some(left) = look_for_python(env) {
+        report["python_version"] = left;
+    }
 
     let problem = [("genome", "reachable"), ("config", "valid")]
         .into_iter()
@@ -79,8 +85,8 @@ fn next_step(report: &Value) -> String {
     match down.is_empty() {
         true => "Healthy \u{2014} try `cymatix query \"...\"`.".into(),
         false => format!(
-            "Genome + config OK, but {} down \u{2014} start with `cymatix-server` / \
-             `cymatix-launcher`, or pass --no-network for an offline check.",
+            "Genome + config OK, but {} down \u{2014} start with `cymatix serve` / \
+             `cymatix launcher`, or pass --no-network for an offline check.",
             down.join(" and ")
         ),
     }
@@ -106,6 +112,18 @@ fn print(report: &Value) {
     if let Some(server) = report.get("server") {
         let is_up = server["reachable"] == true;
         println!("Server: {} ({})", word(is_up), text(&server["url"]));
+    }
+    let left = &report["python_version"];
+    if let Some(command) = left["command"].as_str() {
+        println!("Python version: `cymatix` in a terminal starts it, not this program ({command})");
+        println!("  fix: {}", text(&left["next_action"]));
+    }
+    for chat in left["chats"].as_array().into_iter().flatten() {
+        println!(
+            "Chat that starts the Python version: {}",
+            text(&chat["path"])
+        );
+        println!("  fix: {}", text(&chat["next_action"]));
     }
     println!("\nNext action: {}", text(&report["next_action"]));
 }
@@ -165,6 +183,69 @@ fn look_at_settings(config: &Result<Config, String>, shown: &str) -> Value {
             "next_action": "Fix the [genome]/[server]/... sections in cymatix.toml.",
         }),
     }
+}
+
+// -- What is left of the Python version ----------------------------------------
+
+/// Its command when that comes first on the `PATH`, and the chat programs that
+/// start it. `None` when there is neither.
+fn look_for_python(env: Env<'_>) -> Option<Value> {
+    let mut left = json!({});
+    let first = Computer::new(env).command("cymatix");
+    if let Some(command) = first.filter(|path| is_command(path)) {
+        left["command"] = command.display().to_string().into();
+        left["next_action"] = "Remove it where it is installed: `pip uninstall cymatix-context`, \
+                               `pipx uninstall cymatix-context` or `uv tool uninstall \
+                               cymatix-context`. The store stays."
+            .into();
+    }
+    let chats = chats_with_python(env);
+    if !chats.is_empty() {
+        left["chats"] = chats.into();
+    }
+    left.as_object()
+        .is_some_and(|left| !left.is_empty())
+        .then_some(left)
+}
+
+fn chats_with_python(env: Env<'_>) -> Vec<Value> {
+    let Ok(roots) = Roots::real(env) else {
+        return Vec::new();
+    };
+    let targets = hosts::targets(&roots);
+    let (entries, _) = entries::scan(&targets);
+    let mut out: Vec<Value> = Vec::new();
+    for entry in entries.iter().filter(|one| one.starts == Starts::Python) {
+        let path = entry.path.display().to_string();
+        // Several programs can read one file.
+        if out
+            .iter()
+            .any(|o| o["path"] == *path && o["name"] == *entry.name)
+        {
+            continue;
+        }
+        let same = |target: &&hosts::Target| target.path == entry.path && target.host == entry.host;
+        let scope = targets
+            .iter()
+            .find(same)
+            .map(|target| target.scope.as_str());
+        let lane = entry.name.strip_prefix("cymatix-context-");
+        let lane = lane
+            .map(|lane| format!(" --lane {lane}"))
+            .unwrap_or_default();
+        let command = format!(
+            "cymatix mcp install --host {} --scope {}{lane}",
+            entry.host,
+            scope.unwrap_or("user")
+        );
+        out.push(json!({
+            "host": entry.host,
+            "name": entry.name,
+            "path": path,
+            "next_action": command,
+        }));
+    }
+    out
 }
 
 // -- The servers ---------------------------------------------------------------

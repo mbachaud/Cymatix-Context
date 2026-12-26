@@ -17,7 +17,7 @@ use super::files::{
 use super::machine::Machine;
 use super::owner::{is_absolute, stem, Owners, Whose};
 use super::processes::{self, Owner, Process};
-use super::update::{Kind, MARKER};
+use super::update::{Kind, MARKER, OLD_MARKER};
 use crate::chats::entries::{self, backups_of, digest, recorded, Entry, Starts};
 use crate::chats::hosts::{self, Target};
 use crate::commands::mcp::SKILL;
@@ -30,6 +30,8 @@ pub const WINDOWS_SERVICE: &str = "CymatixLauncher";
 const NOT_RECOGNISED: &str = "not recognised";
 const IS_LINK: &str = "is a link";
 const CHOICE: &str = "selected_genome.json";
+/// Of the program, now and before its first release.
+const NAMES: [&str; 2] = ["cymatix", "cymatix-rs"];
 const STAGING: &str = ".cymatix-plugin-staging";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1107,18 +1109,21 @@ impl<'a> Collector<'a> {
         let is_ours = |path: &PathBuf| {
             let name = name_of(path);
             path == program
-                || name == MARKER
+                || name == format!("cymatix-rs{}", std::env::consts::EXE_SUFFIX)
+                || [MARKER, OLD_MARKER].contains(&name.as_str())
                 || is_older_program(&name)
                 || (is_broken_install(&name) && is_folder(path))
         };
         let (ours, others): (Vec<_>, Vec<_>) = children(folder).into_iter().partition(is_ours);
         let label = format!("program {}", self.short(program));
         if self.roots().platform != "win32" {
-            let link = under(&self.roots().home, ".local/bin/cymatix-rs");
-            let leads_here = || link.canonicalize().ok() == program.canonicalize().ok();
-            if is_link(&link) && leads_here() {
-                let label = format!("command {}", self.short(&link));
-                self.add("command", label, Action::Remove, vec![link], "");
+            for name in NAMES {
+                let link = under(&self.roots().home, ".local/bin").join(name);
+                let leads_here = || link.canonicalize().is_ok_and(|to| self.owners.is_ours(&to));
+                if is_link(&link) && leads_here() {
+                    let label = format!("command {}", self.short(&link));
+                    self.add("command", label, Action::Remove, vec![link], "");
+                }
             }
             self.add("package", label, Action::Remove, ours, "");
             return;
@@ -1182,7 +1187,7 @@ impl<'a> Collector<'a> {
                 return Some(format!("the login service starts {program}"));
             }
         }
-        for name in ["cymatix", "cymatix-rs"] {
+        for name in NAMES {
             let found = self.look.machine.command(name);
             if let Some(path) = found.filter(|path| !self.owners.is_ours(path)) {
                 return Some(format!(
@@ -1192,14 +1197,15 @@ impl<'a> Collector<'a> {
             }
         }
         let places = self.look.places;
-        let scripted = places
-            .scripted
-            .join(format!("cymatix-rs{}", std::env::consts::EXE_SUFFIX));
-        if is_there(&places.scripted.join(MARKER))
-            && scripted.is_file()
-            && !self.owners.is_ours(&scripted)
-        {
-            return Some(format!("cymatix-rs is installed at {}", scripted.display()));
+        for (name, marker) in NAMES.iter().zip([MARKER, OLD_MARKER]) {
+            let program = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+            let program = places.scripted.join(program);
+            if is_there(&places.scripted.join(marker))
+                && program.is_file()
+                && !self.owners.is_ours(&program)
+            {
+                return Some(format!("{name} is installed at {}", program.display()));
+            }
         }
         if self.look.kind == Kind::Desktop {
             return None;
@@ -1210,6 +1216,8 @@ impl<'a> Collector<'a> {
                 let names = [
                     "cymatix-engine",
                     "cymatix-engine.exe",
+                    "cymatix",
+                    "cymatix.exe",
                     "cymatix-rs",
                     "cymatix-rs.exe",
                 ];
@@ -1269,13 +1277,14 @@ fn is_log(name: &str) -> bool {
         || name.strip_prefix("update-").is_some_and(is_number)
 }
 
-/// `cymatix-rs.old` and `cymatix-rs.old-<number>`, and the same with `new`: what an
+/// `cymatix.old` and `cymatix.old-<number>`, and the same with `new`: what an
 /// update puts aside, or did not finish.
 fn is_older_program(name: &str) -> bool {
     let name = name
         .strip_suffix(std::env::consts::EXE_SUFFIX)
         .unwrap_or(name);
-    let rest = name.strip_prefix("cymatix-rs.");
+    let behind = |own: &&str| name.strip_prefix(*own)?.strip_prefix('.');
+    let rest = NAMES.iter().find_map(behind);
     let rest = rest.and_then(|rest| rest.strip_prefix("old").or(rest.strip_prefix("new")));
     rest.is_some_and(|rest| {
         let number = rest.strip_prefix('-').unwrap_or(rest);

@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-Installs the Rust version of Cymatix (cymatix-rs) for this user.
+Installs Cymatix for this user.
 
 .DESCRIPTION
 Downloads the program, checks its hash, puts it into
 %LOCALAPPDATA%\Programs\cymatix-cli and adds that folder to the PATH of the user.
-It never asks for admin rights. "cymatix-rs update" updates it.
+It never asks for admin rights. "cymatix update" updates it.
 #>
 param(
     [string]$Version = "",
@@ -76,15 +76,15 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
         $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         if ($hash -ne $one.sha256) { throw "$($one.file) has another hash than the release says" }
         Expand-Archive -LiteralPath $archive -DestinationPath $work
-        $new = Join-Path $work (Join-Path ($one.file -replace '\.zip$', '') "cymatix-rs.exe")
+        $new = Join-Path $work (Join-Path ($one.file -replace '\.zip$', '') "cymatix.exe")
         $is = & $new --version
         if ($LASTEXITCODE -ne 0) { throw "the program does not run on this computer" }
 
-        $program = Join-Path $Dir "cymatix-rs.exe"
+        $program = Join-Path $Dir "cymatix.exe"
         $old = $null
         if (Test-Path -LiteralPath $program) {
             # A program that runs cannot be written over, but it can be renamed.
-            $old = Join-Path $Dir ("cymatix-rs.old-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".exe")
+            $old = Join-Path $Dir ("cymatix.old-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".exe")
             Move-Item -LiteralPath $program -Destination $old
         }
         try {
@@ -94,12 +94,16 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
             throw
         }
         if ($old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
-        [IO.File]::WriteAllText((Join-Path $Dir ".cymatix-rs-install.json"), "{`"installed_by`": `"install.ps1`"}`n")
+        [IO.File]::WriteAllText((Join-Path $Dir ".cymatix-install.json"), "{`"installed_by`": `"install.ps1`"}`n")
         Write-Output "Installed $is in $Dir"
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
 
+    $first = Get-Command cymatix -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($first -and $first.Source -ne (Join-Path $Dir "cymatix.exe")) {
+        Write-Output "In a terminal $($first.Source) comes first on the PATH, not this program. Remove it, or start this one as $(Join-Path $Dir 'cymatix.exe')"
+    }
     if ($NoPath) { return }
     # As it is written: what is in % signs must stay.
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
@@ -114,7 +118,7 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
     } finally {
         $key.Close()
     }
-    Write-Output "Open a new terminal and start it with: cymatix-rs launcher"
+    Write-Output "Open a new terminal and start it with: cymatix launcher"
 }
 
 Install-Cymatix -Version $Version -Dir $Dir -NoPath $NoPath.IsPresent

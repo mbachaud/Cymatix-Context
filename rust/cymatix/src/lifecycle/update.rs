@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use cymatix_core::config::Config;
 use cymatix_plugins::order;
 use serde_json::Value;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -20,7 +21,9 @@ use crate::commands::client;
 use crate::launcher::processes::{detached, end, is_gone_within};
 
 /// The install script leaves this beside the program.
-pub const MARKER: &str = ".cymatix-rs-install.json";
+pub const MARKER: &str = ".cymatix-install.json";
+/// The same, before the first release.
+pub const OLD_MARKER: &str = ".cymatix-rs-install.json";
 
 #[derive(Default)]
 pub struct Wanted {
@@ -215,12 +218,28 @@ impl Running {
     }
 
     fn port(&self) -> u16 {
-        let usual = match self.role() {
-            Role::Launcher => 11438,
-            _ => 11442,
-        };
         let port = self.after("--port").and_then(|port| port.parse().ok());
-        port.unwrap_or(usual)
+        port.unwrap_or_else(|| match self.role() {
+            Role::Launcher => 11438,
+            _ => self.port_of_settings().unwrap_or(11437),
+        })
+    }
+
+    /// `serve` without a port takes this one: the settings are those it found
+    /// from its own folder and with its own variables.
+    fn port_of_settings(&self) -> Option<u16> {
+        let env = |name: &str| {
+            let mut all = self.env.iter();
+            all.find(|(one, _)| one == name).map(|(_, v)| v.clone())
+        };
+        let named = self.after("--config").map(String::from);
+        let named = named.or_else(|| env("CYMATIX_CONFIG").filter(|path| !path.is_empty()));
+        let path = self
+            .folder
+            .as_ref()?
+            .join(named.unwrap_or("cymatix.toml".into()));
+        let (config, _) = Config::load(Some(&path), &env).ok()?;
+        config.server.port.try_into().ok()
     }
 
     fn url(&self) -> String {
@@ -398,7 +417,7 @@ fn check(new: &Path, version: &str) -> Result<(), String> {
         .wait_with_output()
         .map_err(|e| cannot(e.to_string()))?;
     let said = String::from_utf8_lossy(&done.stdout).trim().to_string();
-    match said.strip_prefix("cymatix-rs ") {
+    match said.strip_prefix("cymatix ") {
         Some(is) if is == version => Ok(()),
         Some(is) => Err(format!(
             "the new program says it is {is}, and not {version}"
@@ -416,11 +435,11 @@ pub fn update(wanted: &Wanted, setup: &Setup<'_>) -> Result<Done, String> {
     let compared = order(&version, current);
     let is_newer = compared.is_some_and(|order| order.is_gt());
     if version == current || (wanted.version.is_none() && !is_newer) {
-        say(&format!("cymatix-rs {current} is the newest version."));
+        say(&format!("cymatix {current} is the newest version."));
         return Ok(Done::Current);
     }
     say(&format!(
-        "cymatix-rs {version} can take the place of {current}."
+        "cymatix {version} can take the place of {current}."
     ));
     if !is_newer {
         say(

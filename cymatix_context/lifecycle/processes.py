@@ -137,7 +137,7 @@ def _script_kind(stem: str, args: Sequence[str]) -> Optional[str]:
         return "server"
     if stem == "cymatix-launcher":
         return "launcher"
-    if stem == "cymatix-rs" and args and args[0] in ("serve", "launcher"):
+    if stem in ("cymatix", "cymatix-rs") and args and args[0] in ("serve", "launcher"):
         return "server" if args[0] == "serve" else "launcher"
     if stem in ("cymatix", "cymatix-rs"):
         return "mcp" if list(args[:2]) == ["mcp", "serve"] else None

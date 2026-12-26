@@ -1,6 +1,6 @@
 'use strict';
 
-// "Connect a chat": run `cymatix-rs mcp install` for a host + lane. The host
+// "Connect a chat": run `cymatix mcp install` for a host + lane. The host
 // list comes from the CLI's own install table (the dashboard offers exactly
 // those ids), so no host names live here. This module only checks the
 // *shape* of the choices before they reach a command line; the CLI rejects
