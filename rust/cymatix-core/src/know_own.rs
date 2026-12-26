@@ -57,6 +57,9 @@ pub struct Matched {
     pub words: Vec<String>,
     /// How well documents match them.
     pub scores: HashMap<String, f64>,
+    /// The documents chosen for the answer. It may bring others along, which
+    /// say nothing about the match. Empty when it brings none.
+    pub chosen: HashSet<String>,
 }
 
 /// One document of an answer, as far as the signals look at it.
@@ -601,8 +604,10 @@ pub fn known(
     let calibration = config.know.own.get()?;
     let rule = calibration.rule(way);
     rule.cut?;
-    let documents = documents.iter().copied().take(way.seats());
-    let seen = see(reader, config, matched, documents)
+    let is_chosen =
+        |d: &&Document| matched.chosen.is_empty() || matched.chosen.contains(&d.gene_id);
+    let documents = documents.iter().copied().filter(is_chosen);
+    let seen = see(reader, config, matched, documents.take(way.seats()))
         .inspect_err(|e| log::warn!("could not rate a match: {e}"))
         .ok()??;
     rule.known(&signals(&seen.counts, seen.total, &seen.found)?)

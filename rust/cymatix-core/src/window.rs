@@ -278,6 +278,10 @@ fn build(
         "frontier" => false,
         _ => server_wants_slate(config) || request.model.is_some_and(wants_slate),
     };
+    let matched = Matched {
+        chosen: kept.documents.iter().map(|d| d.gene_id.clone()).collect(),
+        ..found.matched
+    };
     let input = AssembleInput {
         documents: kept.documents,
         query,
@@ -330,7 +334,7 @@ fn build(
         lesson,
         topics,
         new_deliveries: done.new_deliveries,
-        matched: found.matched,
+        matched,
     })
 }
 

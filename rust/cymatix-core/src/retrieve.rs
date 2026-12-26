@@ -194,6 +194,7 @@ pub fn retrieve(
         matched: Matched {
             words: terms.text,
             scores: pool.text_scores,
+            chosen: HashSet::new(),
         },
     })
 }

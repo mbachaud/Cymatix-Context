@@ -3,14 +3,17 @@
 
 mod common;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
 use cymatix_core::config::Config;
+use cymatix_core::document::Document;
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::know::{decide_for_window, MtimeCache, Verdict};
 use cymatix_core::know_own::{
-    file_of, signals, Calibration, Evidence, Look, Rule, Way, FEWEST_QUESTIONS, SIGNALS,
+    file_of, known, look_at, signals, Calibration, Evidence, Look, Rule, Way, FEWEST_QUESTIONS,
+    SIGNALS,
 };
 use cymatix_core::packet::{build_packet, PacketRequest};
 use cymatix_core::store::Store;
@@ -293,6 +296,49 @@ fn only_the_verdict_changes_and_only_when_it_is_on() {
     config.know.own.set(calibration(&path, &config, silent));
     assert_eq!(window_verdict(&path, &config), (before, text));
     assert_eq!(packet(&path, &config), packet_before);
+}
+
+/// An answer may bring more than the search found, such as the neighbours of a
+/// piece. They have no score, and the store was not calibrated with them.
+#[test]
+fn only_what_the_search_found_is_judged() {
+    let dir = TempDir::new("know-own-extra");
+    let path = prepared(&dir);
+    let mut config = config();
+    config.know.self_calibrate = true;
+    let store = Store::open(&path, &config).unwrap();
+    let reader = store.reader().unwrap();
+    let request = WindowRequest {
+        query: QUESTION,
+        caller_class: "generic",
+        ..WindowRequest::default()
+    };
+    let window = build_window(&reader, &request, &config, NOW, None).unwrap();
+    let ids: HashSet<&String> = window.gene_ids.iter().collect();
+    let all: Vec<String> = Connection::open(&path)
+        .unwrap()
+        .prepare("SELECT gene_id FROM genes")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let others: Vec<String> = all.into_iter().filter(|id| !ids.contains(id)).collect();
+    let others = reader.documents(&others[..6], NOW).unwrap();
+    let found: Vec<&Document> = window.documents.iter().collect();
+    let with_more: Vec<&Document> = others.values().chain(found.iter().copied()).collect();
+
+    let look = look_at(&reader, &config, Way::Context, QUESTION, NOW).unwrap();
+    let rate = sure().rate(&look.unwrap().target);
+    for (cut, is_known) in [(rate - 1e-9, true), (rate + 1e-9, false)] {
+        let mut rule = sure();
+        rule.cut = Some(cut);
+        config.know.own.set(calibration(&path, &config, rule));
+        for documents in [&found, &with_more] {
+            let known = known(&reader, &config, Way::Context, &window.matched, documents);
+            assert_eq!(known.is_some(), is_known);
+        }
+    }
 }
 
 #[test]
