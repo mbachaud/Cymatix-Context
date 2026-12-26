@@ -35,8 +35,9 @@ use crate::window::{build_window, WindowRequest};
 
 /// How many numbers describe how well an answer matches.
 pub const SIGNALS: usize = 9;
-/// With fewer questions a store does not judge itself.
-pub const FEWEST_QUESTIONS: usize = 100;
+/// With fewer questions a store does not judge itself: by chance it would too
+/// often promise too much.
+pub const FEWEST_QUESTIONS: usize = 200;
 /// The newest ones count.
 const MOST_QUESTIONS: usize = 500;
 /// Of those it calls known, at least this share should be right.

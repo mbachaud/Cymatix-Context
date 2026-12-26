@@ -594,7 +594,7 @@ the repo yet.
 ### `[know] self_calibrate`: a store finds out by itself (Rust version only, off)
 
 - With `self_calibrate = true` a store works out when its best match can be
-  trusted. It needs no right answers and no language model, only 100 questions it
+  trusted. It needs no right answers and no language model, only 200 questions it
   was asked. It takes the newest 500 from its question log and, for
   `/context/packet`, from memory.
 - It looks at every question again without the best match and its copies. If such
@@ -615,6 +615,8 @@ the repo yet.
 - It needs the full-text index beside the store. A request with a
   `retrieval_profile`, or from somebody who may see only a part of the store, is
   judged as before.
+- With `rephrasings` the verdict goes by what the question finds by itself, and that
+  best match has to be in the answer. When it finds nothing there is no `know`.
 - Only a `miss` with the reason `sparse` can become a `know`. A changed, replaced or
   missing source still wins, so a store without its source files needs
   `[context] freshness_basis = "source"`. Documents, order and text never change.
