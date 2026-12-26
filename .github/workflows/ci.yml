@@ -13,6 +13,8 @@ on:
   push:
     branches: [master, beta, "release/**"]
   pull_request:
+    # A draft that becomes ready runs again, now with macOS.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Cancel in-progress runs on the same ref so a fast follow-up push
 # doesn't keep a stale run alive.
@@ -46,7 +48,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        # A draft runs without macOS, unless it has the label full-ci when it is
+        # pushed. The check of macOS is required, so nothing merges without it.
+        os: ${{ fromJSON(github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'full-ci') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
