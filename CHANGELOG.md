@@ -16,10 +16,12 @@
   among themselves and join the result. FinanceBench with rephrasings: 134 instead of
   119 of 150.
 - `[know] self_calibrate = true` (Rust version only, off by default): each store
-  finds out from its own questions, without right answers, when it can say `know`,
-  and never says it when its scores do not tell hits from misses. Documents, order
-  and text stay the same. With `rephrasings` the question's own search is judged.
-  See `docs/benchmarks/2026-12-26-know-self-calibration.md` and `-round-2.md`.
+  estimates from its own questions, without right answers, when it can say `know`.
+  It aims at 85% right and does not reach that everywhere: on 22 unseen stores 5
+  fell below it on `/context`, one to 5% right. Check a store before turning it on.
+  Documents, order and text stay the same. With `rephrasings` the question's own
+  search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
+  `-round-2.md` and `-marks.md`.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page

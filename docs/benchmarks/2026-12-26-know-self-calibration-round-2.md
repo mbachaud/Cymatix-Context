@@ -5,6 +5,10 @@ Written by Claude (Opus 5.6) from runs it launched. Receipt:
 [2026-12-26-know-self-calibration.md](2026-12-26-know-self-calibration.md). "Right" means that a document
 the benchmark marks as right was delivered.
 
+> **Correction, same day:** on twelve further unseen stores this did not keep 85%. What it called known was 83%
+> right on `/context` and 81% on packets, and on CoIR apps 5%. Read [2026-12-26-know-self-calibration-marks.md](2026-12-26-know-self-calibration-marks.md)
+> before turning it on.
+
 ## Result
 
 - **The calibration of PR 724 holds on ten stores it had never seen:** 96% of what it calls known on
@@ -148,5 +152,5 @@ handful sets a threshold that is too low. It needs a stricter rule and stores no
 ## What counts as seen now
 
 All 24 stores were used for choosing, and the ten of BEIR are spent. The 1,000 questions set aside for the
-next ranking round were left out of every run of this round. Not looked at so far: seven more CQADupStack
-groups of BEIR, and the CoIR stores.
+next ranking round were left out of every run of this round. Seven more CQADupStack
+groups of BEIR and five CoIR stores were left; [the third round](2026-12-26-know-self-calibration-marks.md) used them.
