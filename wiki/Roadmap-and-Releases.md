@@ -11,13 +11,29 @@
 - **The forward plan is
   [`docs/ROADMAP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROADMAP.md)** —
   the sequencing layer that says which track a piece of work sits under.
-- **Install from PyPI:** `pip install cymatix-context`. Released versions are
-  git-tagged (`v0.15.0`, `v0.14.2`, `v0.14.1`, `v0.14.0`, `v0.13.3`, `v0.13.2`, `v0.13.1`, `v0.13.0`, `v0.12.0`,
-  `v0.11.3`, …) on the repository; pre-releases (`vX.Y.ZbN`, cut from
-  `beta`) install with `pip install --pre cymatix-context`.
-- This wiki documents **v0.15.0** (2026-12-24), the newest published
-  release. Each item below carries its PR or issue number. Sections run
-  newest first.
+- **Install:** [Getting Started](Getting-Started). Versions are git-tagged
+  (`v0.16.0`, `v0.15.0`, …) on the repository; pre-releases (`vX.Y.Z-bN`, cut from
+  `beta`) are on the releases page and install with
+  `pip install --pre cymatix-context`.
+- This wiki documents **v0.16.0**. Each item below carries its PR or issue
+  number. Sections run newest first.
+
+## 0.16.0 — release contents
+
+**Cymatix without Python.** The engine, the server, the launcher and the command
+line are one program written in Rust. Stores, settings, HTTP, MCP and answers stay
+as they were; `import cymatix_context` and Python plugins go. What to do, once:
+[Coming from Python](Coming-from-Python).
+
+| Thread | What it is | Default impact |
+|---|---|---|
+| The program | `cymatix`, for Windows, macOS and Linux, from a script, a download or pip. It needs no Python, also when pip installs it | The commands `cymatix-server`, `cymatix-launcher` and `cymatix-status` are `cymatix serve`, `cymatix launcher` and `cymatix status` |
+| Same answers | 13,095 of 13,095 questions on 24 stores gave the same documents, order and text as Python. BASELINES row `2026-12-25-rust-machine` | None |
+| What is gone | Models inside Cymatix, the spaCy tagger, sharded stores, the Obsidian vault, traces and logs over OpenTelemetry, OKF import. Each with what to do instead: [Coming from Python](Coming-from-Python#what-is-gone) | None at shipped defaults |
+| Stricter | A broken `cymatix.toml` stops the start. Other computers reach the server only with sign-in on | Files with mistakes in them must be put right |
+| `cymatix update` | Checks the signature of a release, replaces the program and starts running servers again | New command |
+| Bug report and trace | `cymatix report`, and `cymatix trace on`, `off`, `full` | New commands |
+| Fiscal years ([#715](https://github.com/mbachaud/Cymatix-Context/pull/715)) | A question for `FY2018` also searches for `2018` | Off: `[retrieval] fiscal_year_terms` |
 
 ## 0.15.0 (2026-12-24) — release contents
 
@@ -29,7 +45,7 @@ upgrading from 0.14.0 or earlier still needs a rebuild.
 | Thread | What it is | Default impact |
 |---|---|---|
 | Release gate | 24 beds, 13,095 questions at shipped defaults. The 10 release beds (7,039 questions) are **per-question EXACT** against 0.14.2. The other 14 (BRIGHT, MultiHop-RAG, MuSiQue) were last measured on 0.13.1. BASELINES row `2026-12-24-v0150-release-board` | None |
-| Python is pending deprecation | A Rust program, `cymatix-rs`, is to replace the Python engine. It gave the same documents, order and text on all 13,095 questions. No removal date is set: see [The move to Rust](Home#the-move-to-rust) | None now. Python gets fixes, but no new features |
+| Python is pending deprecation | A Rust program is to replace the Python engine. It gave the same documents, order and text on all 13,095 questions. It did in 0.16.0 | None now. Python gets fixes, but no new features |
 | One party could get another's documents ([#659](https://github.com/mbachaud/Cymatix-Context/pull/659), [#660](https://github.com/mbachaud/Cymatix-Context/pull/660), [#661](https://github.com/mbachaud/Cymatix-Context/pull/661), [#662](https://github.com/mbachaud/Cymatix-Context/pull/662), [#663](https://github.com/mbachaud/Cymatix-Context/pull/663), [#669](https://github.com/mbachaud/Cymatix-Context/pull/669), [#670](https://github.com/mbachaud/Cymatix-Context/pull/670)) | Linked documents, packets, refresh plans, the preview, chats, saved exchanges, reads by id and "superseded" hints did not all check who owns a document. They do now | Only stores that hold documents of several parties. A chat client that names no party acts as the server's own party. An id you saved for another party's document answers 404 unless you send its `party_id` |
 | Who owns an ingested text ([#667](https://github.com/mbachaud/Cymatix-Context/pull/667), [#671](https://github.com/mbachaud/Cymatix-Context/pull/671)) | The same text ingested by two parties was stored once, for the last one. Each now keeps its own copy. `/ingest` answers 400 instead of storing for everyone when it cannot tell who is asking | Ids of documents a party owns change for new texts. A client with an old `participant_id` must register again |
 | Trace files ([#672](https://github.com/mbachaud/Cymatix-Context/pull/672), [#674](https://github.com/mbachaud/Cymatix-Context/pull/674)) | On Linux and macOS other accounts could read the packet traces | Traces are readable by their owner only |
@@ -463,15 +479,6 @@ software terms — is a separate story, told on [Lexicon](Lexicon).
 - **The `entity_graph` layer ships on and has never been ablated** on the
   delivered basis. It sits on the retrieval-layer ledger as a
   REMOVE-CANDIDATE, and the arm is still owed.
-- **Sharded stores are slower than a single store.** From 0.14.1 a sharded store delivers about as much as a single store on the
-  three beds compared (gold document delivered, sharded against single:
-  CodeRAG docs 221 / 212 of 709, SWE-bench 296 / 286 of 489, CodeRAG
-  solutions 663 / 663; [#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
-  Queries are several times slower: median 433 ms against 69 ms on SWE-bench.
-  It needs the native extension and a current text index on every shard;
-  without them the older, weaker merge runs. The ~31pp recall@10 gap measured
-  earlier on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) has
-  not been re-run. Prefer a single store when query speed matters.
 - **Issue ledger carried forward from v0.9.1:**
 
 | Item | What it is |
@@ -491,7 +498,7 @@ software terms — is a separate story, told on [Lexicon](Lexicon).
   `release/vX.Y.Z` branch cut from `beta` and merged to `master` by pull
   request; a `hotfix/*` branch is cut from `master` and merged back into
   `beta` afterwards.
-- **Pre-releases come from `beta`.** A `vX.Y.ZbN` tag on `beta` is published
+- **Pre-releases come from `beta`.** A `vX.Y.Z-bN` tag on `beta` is published
   as a GitHub pre-release and lands on PyPI as a beta. Opt in with
   `pip install --pre cymatix-context`; a plain install keeps resolving to the
   last final release.
@@ -534,7 +541,7 @@ software terms — is a separate story, told on [Lexicon](Lexicon).
   [`docs/RELEASING.md`](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/RELEASING.md)**:
   exact commands for pre-releases, the final cut, the post-release wiki
   sync, and the `scripts/release.py` helper that bumps the version and rolls
-  the changelog. It links to `beta`, not `master`, because it describes the
+  the changelog. A tag builds and signs the program for every system. It links to `beta`, not `master`, because it describes the
   process rather than a shipped version.
 
 ## Go deeper

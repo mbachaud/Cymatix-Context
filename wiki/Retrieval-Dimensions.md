@@ -12,8 +12,6 @@
   measurement is linked. The corresponding cost figures are on
   [Benchmarks and Receipts](Benchmarks-and-Receipts).
 
-![Shipped-defaults switchboard](assets/defaults-switchboard.svg)
-
 ## The dimensions
 
 | Dimension | Signal | Cost | Default state (v0.12.0) |
@@ -72,9 +70,6 @@ Auxiliary tiers that fire but are not numbered dimensions:
 - Measured together on the 829k bed at n=470: gold-document delivery
   **0.555 → 0.630**, recall@12 **0.651 → 0.681**, median gold rank **3 → 2**,
   **zero question-type regressions**.
-- The cross-shard merge constant deliberately stays at **60** — that surface
-  was not measured, and is annotated as unmeasured in the code rather than
-  flipped on faith.
 
 ## Cymatics, honestly
 
@@ -117,7 +112,7 @@ of current shipped state**, and several defaults have moved since.
 | Path-key index | REMOVE-CANDIDATE — neutral-to-positive to remove at both 100k and 829k, zero delivery flips | Shipped default-off 2026-08-17 ([#370](https://github.com/mbachaud/Cymatix-Context/issues/370)); removed in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | Tags (D2) | **SPLIT** — the delivered-gold gain at 100k did **not** replicate at 829k; the storage half is unmeasured | Still on; a `no_lex_anchor` arm ([#355](https://github.com/mbachaud/Cymatix-Context/issues/355)) is owed before any storage action |
 | Cymatics | KEEP-CHEAP, now measured — indistinguishable from random binning | Still on, still labelled experimental |
-| Co-activation / harmonic | TRIM-CANDIDATE — a post-rank pull-forward, invisible to rank-based recall@12 by construction | Still on; the delivered-basis metric it needs is now armed. On pools over SQLite's bind limit the tier is skipped unless the opt-in `harmonic_batching_enabled` is set |
+| Co-activation / harmonic | TRIM-CANDIDATE — a post-rank pull-forward, invisible to rank-based recall@12 by construction | Still on; the delivered-basis metric it needs is now armed. On pools over SQLite's bind limit the tier is skipped |
 | Entity graph | REMOVE-CANDIDATE, plus a read-path flag leak the ledger found | Flag leak fixed; ingest-side edge building still ships **on** and has **never been ablated on the delivered basis** — deferred in the [#377](https://github.com/mbachaud/Cymatix-Context/issues/377) ledger |
 | SEMA (query-side) | REMOVE-CANDIDATE — null even after backfilling every vector | Ingest-side SEMA embedding default-off since 2026-08-19; SEMA **removed** in 0.14.0 ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | Synonyms | TRIM-CANDIDATE — the shipped map netted zero-to-negative on that bed: one entry load-bearing, two pool-bloating | Feature kept, map retune still open |
@@ -152,8 +147,7 @@ comparison you run:
 
 ## Go deeper
 
-- [`docs/architecture/DIMENSIONS.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/DIMENSIONS.md) — the formal dimension inventory, per-lane implementation status, and the decision gates each lane must clear
-- [`docs/architecture/PIPELINE_LANES.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/PIPELINE_LANES.md) — which table each signal reads at query time
+- [`DIMENSIONS.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/archive/python/architecture/DIMENSIONS.md) — the formal inventory of the signals, written for the Python version
 - [`docs/benchmarks/2026-08-06-retrieval-layer-ledger.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-08-06-retrieval-layer-ledger.md) — the full cost/impact ledger, its addenda, and its scope limits
 - [`docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md) — the four-scale receipts behind the dense and SPLADE default-off flips
 - [`docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-07-06-sike-run2-fts-depth-fusion.md) — the RRF-versus-additive receipt

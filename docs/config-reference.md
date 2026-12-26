@@ -205,7 +205,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `enabled` | on or off | `true` | Compare documents by their spectrum. Sort questions into classes, which decide how many documents are given. |
+| `enabled` | on or off | `true` | Compare documents by their spectrum. |
 | `peak_width` | number | unset | Width of a peak in the spectrum. Unset goes by `[budget] splice_aggressiveness`. |
 | `harmonic_links` | on or off | `true` | Remember which documents are given together. |
 | `distance_metric` | text | `"cosine"` | `cosine`. The other one, `w1`, is not in this version and refused. |
@@ -247,7 +247,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `enabled` | on or off | `true` | Write down for each answer how it came about, on this computer only. Sort questions into classes, which decide how many documents are given. |
+| `enabled` | on or off | `true` | Write down for each answer how it came about, on this computer only. |
 | `level` | text | `"metadata"` | `metadata` keeps hashes and ids, `full` also texts, `off` nothing. |
 | `path` | text | `""` | The folder. Empty means `traces` beside the store. |
 | `hash_chain` | on or off | `false` | Each record holds the hash of the one before, so that a change shows. |
@@ -270,7 +270,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `enabled` | on or off | `true` | Load plugins. Sort questions into classes, which decide how many documents are given. |
+| `enabled` | on or off | `true` | Load plugins. |
 | `disabled` | list | `[]` | Names of plugins to leave out. |
 | `required` | list | `[]` | The server does not start without these. |
 | `dir` | text | `""` | The folder of the plugins. Empty means the usual one. |

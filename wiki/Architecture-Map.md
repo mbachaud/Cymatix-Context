@@ -1,62 +1,47 @@
 # Architecture Map
 
-- One import package, `cymatix_context`, organized into **17 sub-packages**
-  plus a handful of top-level orchestration modules.
+- One program, `cymatix`, written in Rust. It is the command line, the server,
+  the MCP server and the launcher.
 - One store per server: a **single SQLite file** in WAL mode with an FTS5
   index. Back it up by copying the file; delete it to start fresh.
-- The server on `127.0.0.1:11437` and the optional supervisor on `:11438`. The
-  supervisor can also run extra servers, one per `[[lanes]]` entry, each on its
-  own port and store (0.11.0). An optional rerank server (`rust/rerank-daemon`)
-  takes `:11440` when you score the cross-encoder rerank out of process.
+- The server listens on `127.0.0.1:11437`, the optional launcher on `:11438`.
+  The launcher can also run extra servers, one per `[[lanes]]` entry, each on its
+  own port and store (0.11.0).
 - This page is the *where things live* map. What the code does per turn is
   [Pipeline](Pipeline); what each retrieval signal is, is
   [Retrieval Dimensions](Retrieval-Dimensions).
 
-## Package layout
+## The code
 
-| Package | Purpose |
+All of it is under [`rust/`](https://github.com/mbachaud/Cymatix-Context/tree/master/rust).
+
+| Crate | What is in it |
 |---|---|
-| `adapters/` | Cache, data-access layer, external retriever protocol |
-| `backends/` | Compressor (legacy: ribosome), cross-encoder rerank, DeBERTa, NLI |
-| `cli/` | The `cymatix` CLI: query, packet, refresh-targets, ingest, document, neighbors, diag, config, status, mcp, compare, trace, serve |
-| `encoding/` | Chunking, fragment encoding, legibility headers, splice trim |
-| `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
-| `okf/` | Open Knowledge Format (OKF v0.1) bundle reader, canonical digest, ingest adapter |
-| `pipeline/` | Tier logic and pipeline-stage helpers |
-| `retrieval/` | Expand, freshness gate, RRF fusion, post-fusion rerank combinators, PLR, intent router, SR, seeded edges, query classifier, tie-break |
-| `scoring/` | Cymatics, know-calibration, know-decision, know lanes model, ray-trace, TCM, blending |
-| `server/` | FastAPI app factory plus route modules (context, ingest, registry, admin, sync, trace) |
-| `storage/` | DDL, indexes, co-activation graph |
-| `sync/` | In-process delta sync of tracked folders (`[sync]`, off by default): tracker and worker |
-| `telemetry/` | OpenTelemetry metrics and histogram instrumentation, plus the packet trace (writer, eval checks, label taxonomy, export) |
-| `vault/` | Obsidian vault export — read-only diagnostic traces |
-| `launcher/` | System-tray supervisor for the backend, extra lanes, and the telemetry stack |
-| `mcp/` | The MCP tool surface for Claude Code, Codex, Gemini CLI, and Antigravity |
-| `integrations/` | ScoreRift bridge, MCP host profiles |
+| `cymatix-core` | The engine: store, ingest, search, assembly. It knows nothing of HTTP |
+| `cymatix-server` | The HTTP routes, the chat proxy, MCP, sign-in and metrics |
+| `cymatix-plugins` | Finding, checking and running plugins, and the Plugins page |
+| `cymatix` | The program: commands, launcher and dashboard, connecting chat programs, update and uninstall |
+| `rerank-daemon` | A separate server that re-ranks with a model on a GPU. Nothing uses it in this version |
 
-Top-level orchestration modules:
+Where to look in `cymatix-core/src`:
 
-- `context_manager.py` — the pipeline orchestrator; every stage on
-  [Pipeline](Pipeline) is dispatched from here.
-- `knowledge_store.py` — SQLite DDL plus the retrieval query itself. The
-  fusion, tier weighting, and gating all live in this module.
-- `config.py` — the `cymatix.toml` loader, alias resolution, and env-var
-  precedence. `schemas.py` — the Pydantic request and response models.
-- `context_packet.py` — the agent-safe packet builder behind
-  `/context/packet`. `wire.py` — the opt-in canonical wire projection.
-- `lanes.py` — `[[lanes]]` resolution and validation. `store_settings.py` —
-  the per-store sidecar (auto-sync folders, Freeze).
-- `tagger.py` — the CPU ingest tagger. `tagger_rules.py` is its default
-  regex and word-list backend from 0.13.2; spaCy NER + EntityRuler is the
-  `[ingestion] tagger_impl = "spacy"` option. `storage/sidecars.py` builds
-  the native `.tagidx` / `.tantivy` sidecars after `cymatix ingest`. The
-  chunker and fragment encoder live in `encoding/fragments.py`.
-- `genome.py`, `ribosome.py`, `codons.py`, `replication.py`, `hgt.py`, and
-  `mcp_server.py` are **shims** that re-export from the modules above. They
-  are the domain metaphor, not a second implementation. `server` needs no
-  shim: the `server/` package keeps the old `cymatix_context.server` import
-  path working. The `helix_context` alias package was removed in 0.8.5 —
-  import `cymatix_context`. Full vocabulary crosswalk: [Lexicon](Lexicon).
+- **Ingest:** `files.rs`, `chunk.rs` and `chunk_code.rs` cut files into
+  documents, `tagger/` tags them, `upsert.rs` stores them, `build_sidecars.rs`
+  writes the `.tagidx` and `.tantivy` files beside the store.
+- **A question:** `signals.rs` and `tiers.rs` find candidates, `rank.rs` and
+  `kernels/` order them, `budget.rs` and `assemble.rs` make the text,
+  `know.rs` decides between `know` and `miss`. `window.rs` runs `/context`,
+  `packet.rs` runs `/context/packet`.
+- **Settings:** `config.rs`. The [settings reference](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/config-reference.md)
+  is written from it.
+- **The store:** `schema.json` and `schema.rs`, `store.rs`, `writer.rs`,
+  `upkeep.rs`.
+- **Folders:** `sync.rs`. **Traces:** `trace.rs`. **Names in answers:**
+  `wire.rs`.
+
+The desktop app is in [`desktop/`](https://github.com/mbachaud/Cymatix-Context/tree/master/desktop) and runs the launcher. The
+engine gives the same answers as the Python version before it, which is checked
+against recorded answers in [`tests/parity`](https://github.com/mbachaud/Cymatix-Context/tree/master/tests/parity).
 
 ## The knowledge store
 
@@ -185,26 +170,18 @@ the identity vocabulary is on [Lexicon](Lexicon).
 
 ## Launcher
 
-The launcher is a small supervisor process that answers "who starts the
-server". It runs its own FastAPI app on `:11438`, spawns and monitors the
-backend on `:11437`, and renders a poll-driven dashboard of what is actually
-running — parties and participants from the registry, loaded models, active
-subsystems, store size and compression ratio, token counters. It never imports
-the server package; it talks to it over HTTP only, so it stays light and keeps
-working while the backend is stopped. It **adopts** an already-running backend
-it finds on the port instead of failing, which means starting the server by
-hand and then opening the launcher does the sensible thing. Optional modes: a
-native window, a system-tray icon (the tray extra is LGPL and opt-in, so the
-wheel itself stays Apache-2.0-clean), and a print-only `install-service`
-recipe that deliberately never runs `systemctl enable` or its equivalents for
-you. Architecture and failure-mode table:
-[`docs/architecture/LAUNCHER.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/LAUNCHER.md).
+`cymatix launcher` starts the server and keeps it running. It has a dashboard on
+`:11438`: sessions, documents, sync, plugins, support, and the numbers of the
+store. It talks to the server over HTTP only, so it keeps working while the server
+is stopped, and it takes over a server that already runs on the port. It answers
+only this computer. `cymatix launcher install-service` writes what starts it at
+login, and leaves switching that on to you. The window and the tray icon are in
+the desktop app.
 
 Since 0.11.0 the launcher also supervises **lanes**: each `[[lanes]]` entry is
 one more server on its own port and its own store directory, and
 `genome_source = "snapshot:<lane>"` serves a consistent copy of another lane's
-store so a newer engine build never writes to the live one. The experimental
-desktop app (`desktop/`, Electron) runs the launcher as a headless sidecar.
+store so a newer version never writes to the live one.
 Lane keys: [Configuration](Configuration); `cymatix compare` and
 `cymatix mcp install --lane`: [CLI](CLI).
 
@@ -227,34 +204,17 @@ Lane keys: [Configuration](Configuration); `cymatix compare` and
   `<store>.db.cymatix.json` beside each store holds its auto-sync folders and a
   **Freeze** flag. A frozen store opens read-only: documents, tiers, links and
   health records are not written (including by queries, compaction and
-  tombstoning), its sync is off, and `/ingest` and `/consolidate` answer 409.
+  tombstoning), its sync is off, and `/ingest` answers 409.
   Session, delivery-log and query-log tables still write, so the file is not
   byte-identical after use. With no sidecar nothing changes.
-- **Sharded stores.** Everything above describes the *unsharded* engine,
-  which is where the published 829,131-fragment operating point was measured.
-  From 0.14.1 a sharded store delivers about as much as a single store on the
-  three beds compared (gold document delivered, sharded against single:
-  CodeRAG docs 221 / 212 of 709, SWE-bench 296 / 286 of 489, CodeRAG
-  solutions 663 / 663; [#649](https://github.com/mbachaud/Cymatix-Context/pull/649)).
-  Queries are several times slower: median 433 ms against 69 ms on SWE-bench.
-  It needs the native extension and a current text index on every shard;
-  without them the older, weaker merge runs. The ~31pp recall@10 gap measured
-  earlier on the xl bed ([#275](https://github.com/mbachaud/Cymatix-Context/issues/275)) has
-  not been re-run. Prefer a single store when query speed matters.
-- **Ports.** `11437` server, `11438` launcher, `11440` optional rerank server
-  (`[encoder_daemon] url`, empty by default = rerank scores in-process;
-  `rust/rerank-daemon` binds it by default; from 0.14.0 the Python encoder
-  daemon that used to take this port is gone, #593).
-  `11439` is the bench port and is deliberately distinct
-  ([#376](https://github.com/mbachaud/Cymatix-Context/issues/376)). Extra
-  lanes take the ports you declare; validation rejects duplicates and the
-  reserved `11438`, `11440` and `8787` (Headroom).
+- **Ports.** `11437` server, `11438` launcher, `11439` the server for benchmarks
+  ([#376](https://github.com/mbachaud/Cymatix-Context/issues/376)), `11441` MCP
+  over HTTP. Extra lanes take the ports you name. Two lanes on one port and the
+  reserved `11438`, `11440` and `8787` are refused.
 
 ## Go deeper
 
-- [`docs/architecture/KNOWLEDGE_GRAPH.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/KNOWLEDGE_GRAPH.md) — the store as a graph: node anatomy, edge types, a worked traversal
 - [`docs/architecture/SESSION_REGISTRY.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/SESSION_REGISTRY.md) — party/participant schema, endpoints, TTL and sweep, the deferred trust model
-- [`docs/architecture/LAUNCHER.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/LAUNCHER.md) — supervisor lifecycle, adoption, tray and service modes
 - [`docs/architecture/FEDERATION_LOCAL.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/FEDERATION_LOCAL.md) — the four-layer attribution model every ingest writes through
-- [`docs/architecture/PIPELINE_LANES.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/PIPELINE_LANES.md) — which component writes which table, and which tables each query path reads
+- [`docs/archive/python/architecture/`](https://github.com/mbachaud/Cymatix-Context/tree/master/docs/archive/python/architecture) — the store as a graph, the lanes of the pipeline and the launcher, as written for the Python version
 - Next: [Pipeline](Pipeline) · [Retrieval Dimensions](Retrieval-Dimensions) · [Configuration](Configuration) · [Lexicon](Lexicon)
