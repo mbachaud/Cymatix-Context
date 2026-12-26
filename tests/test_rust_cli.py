@@ -1,4 +1,4 @@
-"""The commands of ``cymatix-rs`` have the flags of ``cymatix``, and those that are gone say so.
+"""The commands of ``cymatix`` have the flags of ``cymatix``, and those that are gone say so.
 
 What they print is compared by ``scripts/parity/cli_check.py``.
 """
@@ -15,7 +15,7 @@ from scripts.parity.build_fixture import REPO
 from scripts.parity.client import NO_WINDOW, clean_env
 from tests.test_rust_ingest_command import BINARY
 
-pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
+pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 
 PYTHON = [sys.executable, "-m", "cymatix_context.cli"]
 RUST = [str(BINARY)]
@@ -48,7 +48,7 @@ def test_what_is_gone_says_so(command, tmp_path):
         done = ran(RUST, command, *args, cwd=tmp_path)
         assert done.returncode == 2
         assert done.stdout == ""
-        assert re.fullmatch(rf"cymatix-rs {command} is gone: .+\n", done.stderr)
+        assert re.fullmatch(rf"cymatix {command} is gone: .+\n", done.stderr)
     assert not os.listdir(tmp_path)
 
 

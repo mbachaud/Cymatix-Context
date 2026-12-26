@@ -71,7 +71,7 @@ jobs:
         run: |
           rustup target add ${{ matrix.rust }}
           cargo build --locked --release -p cymatix --target ${{ matrix.rust }}
-          echo "PROGRAM=../rust/target/${{ matrix.rust }}/release/cymatix-rs${{ matrix.target == 'win' && '.exe' || '' }}" >> "$GITHUB_ENV"
+          echo "PROGRAM=../rust/target/${{ matrix.rust }}/release/cymatix${{ matrix.target == 'win' && '.exe' || '' }}" >> "$GITHUB_ENV"
 
       # With an old C library, so that it runs on systems of the last years.
       - name: Build the engine for Linux
@@ -83,7 +83,7 @@ jobs:
             . "$HOME/.cargo/env"
             cargo build --locked --release -p cymatix'
           sudo chown -R "$USER" rust/target
-          echo "PROGRAM=../rust/target/release/cymatix-rs" >> "$GITHUB_ENV"
+          echo "PROGRAM=../rust/target/release/cymatix" >> "$GITHUB_ENV"
 
       - name: Install desktop dependencies
         working-directory: desktop

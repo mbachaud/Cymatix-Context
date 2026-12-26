@@ -179,7 +179,7 @@ class CymatixSupervisor:
         port = ("--port", str(self.cymatix_port))
         if not program:
             name = ntpath.basename(cmdline[0]).lower().removesuffix(".exe") if cmdline else ""
-            is_rust = name == "cymatix-rs" and cmdline[1:2] == ["serve"] and port in zip(cmdline, cmdline[1:])
+            is_rust = name in ("cymatix", "cymatix-rs") and cmdline[1:2] == ["serve"] and port in zip(cmdline, cmdline[1:])
             return is_rust or any("cymatix_context._asgi:app" in part for part in cmdline)
         return (
             [os.path.normcase(part) for part in cmdline[:2]]

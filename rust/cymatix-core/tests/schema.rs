@@ -129,7 +129,7 @@ fn an_older_store_is_refused_and_unchanged() {
         let mut db = Connection::open(&path).unwrap();
         let error = prepare(&mut db, Options::default(), NOW).unwrap_err();
         let error = error.to_string();
-        assert!(error.contains(named) && error.contains("Python"), "{error}");
+        assert!(error.contains(named) && error.contains("0.15.0"), "{error}");
         drop(db);
         assert_eq!(sha256(&std::fs::read(&path).unwrap()), before);
     }

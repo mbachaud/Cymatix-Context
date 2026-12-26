@@ -34,13 +34,19 @@ Refused where Python answers 500 or lets it pass:
 - `mcp serve --http` accepts this computer only, and does not start with an API token of its own unless
   `CYMATIX_MCP_HTTP_TOKEN` is set too.
 
-Chat programs (`cymatix-rs mcp install` and `remove`):
+Chat programs (`cymatix mcp install` and `remove`):
 
-- An entry starts `cymatix-rs mcp serve` by its full path. One that started the Python version, or a `cymatix-rs`
+- An entry starts `cymatix mcp serve` by its full path. One that started the Python version, or a `cymatix-rs`
   elsewhere, starts this one from then on. The output says so when it was the Python version. Python keeps the command that is there.
 - TOML is changed in place, so comments and the order stay. Python writes the file anew.
 
-The launcher (`cymatix-rs launcher`):
+The name (after 0.15.0 the program is called `cymatix`, as Python's command is):
+
+- `serve` and `launcher` take the place of `cymatix-server` and `cymatix-launcher`, and `status` names those.
+- `status` says when the Python version still comes first on the `PATH`, and which chats start it, with the command that
+  connects them anew.
+
+The launcher (`cymatix launcher`):
 
 - It is for this computer only: another `--host` is refused, and so is a request that names another host. Python serves
   any address and logs nothing about it.
@@ -64,7 +70,7 @@ The launcher (`cymatix-rs launcher`):
   - The telemetry programs and the Docker stack in a source folder of the Python version are not looked for.
 - The dashboard has a Support tab with the bug report and the switch of the packet trace. Python has neither.
 - `--tray` and `--native` say that the desktop app has both, and end with exit code 2.
-- The file `install-service` writes starts `cymatix-rs launcher`; on Windows the advice names it.
+- The file `install-service` writes starts `cymatix launcher`; on Windows the advice names it.
 
 Plugins (`docs/plugins.md`):
 
@@ -116,10 +122,10 @@ Not there:
   `cymatix_bridge_status` and `cymatix_consolidate` are not offered: nothing is behind them, or a language model.
 - `/debug/pipeline/recent` has no timings per search, for the delivery log or for the question log, which is stored
   together with the rest. The dashboard shows none of them.
-- `cymatix-rs neighbors` and `bench`: they say so and end with exit code 2.
-- `cymatix-rs config show` lacks `[plr]`, `[headroom]`, `[hardware]`, `[vault]` and the `lanes_*` keys of `[know]`, as
+- `cymatix neighbors` and `bench`: they say so and end with exit code 2.
+- `cymatix config show` lacks `[plr]`, `[headroom]`, `[hardware]`, `[vault]` and the `lanes_*` keys of `[know]`, as
   nothing reads them. Broken TOML is an error there, as for the server; Python shows the built-in defaults.
-- `cymatix-rs trace export` writes no Parquet file.
+- `cymatix trace export` writes no Parquet file.
 - `[telemetry]` sends metrics only, those of our Grafana dashboards: no traces, no log, so the panel "Proxy call log"
   stays empty. `sampler_ratio`, `redact_query`, `logs_enabled` and `logs_level` have no effect.
   `cymatix_genome_signal_seconds` lacks six parts of a search that Rust does not do apart, and three stages are missing
@@ -135,7 +141,7 @@ Other:
 - `/admin/reload` applies every setting that a running server can change, and names all others that differ in
   `restart_required`. Python applies and names fewer; `[trace]` it reads only when it starts. If the file is broken,
   Rust goes on with the settings it has.
-- Only `cymatix-rs` has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
+- Only the Rust program has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
   `trace` whether the server records.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.

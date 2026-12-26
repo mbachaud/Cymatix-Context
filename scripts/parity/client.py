@@ -117,7 +117,7 @@ def start_python_server(store: Path, config: Path, env: Mapping[str, str],
 
 def start_rust_server(binary: Path, store: Path, config: Path, env: Mapping[str, str],
                       port: Optional[int] = None, log: Optional[Path] = None, read_only: bool = True) -> Server:
-    """``cymatix-rs serve``. With ``read_only=False`` it writes to ``store``: pass a copy."""
+    """``cymatix serve``. With ``read_only=False`` it writes to ``store``: pass a copy."""
     port = port or free_port()
     if log is None:
         log = Path(tempfile.gettempdir()) / f"cymatix-parity-{port}.log"

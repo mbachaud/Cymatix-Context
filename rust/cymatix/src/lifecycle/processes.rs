@@ -69,10 +69,9 @@ fn kind_of_script(stem: &str, args: &[String]) -> Option<Kind> {
     let word = |at: usize| args.get(at).map(String::as_str);
     let is_mcp = word(0) == Some("mcp") && word(1) == Some("serve");
     match (stem, word(0)) {
-        ("cymatix-server", _) | ("cymatix-rs", Some("serve")) => Some(Kind::Server),
-        ("cymatix-launcher", _) | ("cymatix-rs" | "cymatix-engine", Some("launcher")) => {
-            Some(Kind::Launcher)
-        }
+        ("cymatix-server", _) | ("cymatix" | "cymatix-rs", Some("serve")) => Some(Kind::Server),
+        ("cymatix-launcher", _)
+        | ("cymatix" | "cymatix-rs" | "cymatix-engine", Some("launcher")) => Some(Kind::Launcher),
         ("cymatix" | "cymatix-rs", _) if is_mcp => Some(Kind::Mcp),
         ("cymatix-engine", Some("mcp")) => Some(Kind::Mcp),
         ("cymatix-engine", Some("cli")) => kind_of_script("cymatix", &args[1..]),
@@ -121,10 +120,12 @@ fn port_of(line: &[String], kind: Kind) -> Option<u16> {
     if kind != Kind::Server {
         return None;
     }
-    let is_rust = line
-        .first()
-        .is_some_and(|program| stem(program) == "cymatix-rs");
-    let usual = is_rust.then_some(11442);
+    let usual = match line.first().map(|program| stem(program)).as_deref() {
+        Some("cymatix") => Some(11437),
+        // Its name, and its port, before the first release.
+        Some("cymatix-rs") => Some(11442),
+        _ => None,
+    };
     let named = line.iter().enumerate().find_map(|(at, word)| {
         let after = || line.get(at + 1).map(String::as_str);
         let value = match word.strip_prefix("--port") {
@@ -185,6 +186,21 @@ fn owner(process: &Raw, all: &HashMap<u32, &Raw>, owners: &Owners<'_>) -> Owner 
     }
 }
 
+/// The one server whose port is only a guess, as it is that of its settings.
+fn only_guess(found: &[Process], answers: &[(u16, u32)]) -> Option<usize> {
+    let is_guess = |one: &Process| {
+        let program = one.line.first().map(|program| stem(program));
+        let says_port = one.line.iter().any(|word| word.starts_with("--port"));
+        let answers = answers.iter().any(|(port, _)| one.port == Some(*port));
+        one.kind == Kind::Server && program.as_deref() == Some("cymatix") && !says_port && !answers
+    };
+    let mut all = found.iter().enumerate().filter(|(_, one)| is_guess(one));
+    match (all.next(), all.next()) {
+        (Some((at, _)), None) => Some(at),
+        _ => None,
+    }
+}
+
 /// The processes of Cymatix besides `own`. `answers` tells for some ports which
 /// process says that it serves there, 0 when it does not say.
 pub fn find(all: &[Raw], own: u32, answers: &[(u16, u32)], owners: &Owners<'_>) -> Vec<Process> {
@@ -213,12 +229,13 @@ pub fn find(all: &[Raw], own: u32, answers: &[(u16, u32)], owners: &Owners<'_>) 
             continue;
         }
         // Only one can listen there, so it need not say which it is.
-        let is_it = |one: &&mut Process| match pid {
+        let is_it = |one: &Process| match pid {
             0 => one.port == Some(*port),
             pid => one.pid == *pid,
         };
-        let known = found.iter_mut().find(is_it);
-        match known {
+        let at = found.iter().position(is_it);
+        let at = at.or_else(|| (*pid == 0).then(|| only_guess(&found, answers)).flatten());
+        match at.map(|at| &mut found[at]) {
             Some(one) => one.port = Some(*port),
             // Whatever answers there chooses the number it names. One that is
             // not in the list of servers is not trusted.

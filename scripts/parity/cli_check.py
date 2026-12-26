@@ -1,7 +1,7 @@
 """Run command lines that Python once ran: same output, exit code and store afterwards.
 
     python scripts/parity/cli_check.py record
-    python scripts/parity/cli_check.py check --rust rust/target/debug/cymatix-rs [--only TEXT]
+    python scripts/parity/cli_check.py check --rust rust/target/debug/cymatix [--only TEXT]
 
 Each command gets its own copy of a fixture store in a folder of its own, and an empty home folder. The clock stands
 still. Two small servers stand in for the lanes of ``compare`` and for what ``status`` asks.
@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import sqlite3
@@ -301,7 +302,10 @@ def _furnish(folder: Path, stores: Mapping[str, Path], case: Case, ports: Mappin
 
 def _run(program: Sequence[str], case: Case, folder: Path, config: Path, ports: Mapping[str, int]) -> Ran:
     home = str(folder / "home")
+    # ``status`` says when another ``cymatix`` comes first there.
+    path = [p for p in os.environ["PATH"].split(os.pathsep) if not any((Path(p) / name).exists() for name in ("cymatix", "cymatix.exe"))]
     env = {**ENV, "CYMATIX_CONFIG": str(config), "CYMATIX_GENOME_PATH": "store.db", "PYTHONPATH": str(REPO), "HOME": home, "USERPROFILE": home,
+           "PATH": os.pathsep.join(path),
            "CYMATIX_STATUS_URL": f"http://127.0.0.1:{ports['one']}", "CYMATIX_LAUNCHER_URL": f"http://127.0.0.1:{ports['two']}", **case.env}
     done = subprocess.run([*program, *case.args], cwd=folder, env=clean_env(env), capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=120, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
@@ -365,6 +369,16 @@ def _see(case: Case, ran: Ran, names: recorded.Names) -> Seen:
             conn.execute("UPDATE session_delivery_log SET session_id = 'sess' WHERE session_id LIKE 'sess-%'")
             conn.commit()
     return Seen(ran.code, names(ran.out), names(ran.err), {k: names(v) for k, v in _files(ran).items()}, sorted(left), kind)
+
+
+#: What a program without Python's commands has to say instead.
+RENAMED = (("`cymatix-server` / `cymatix-launcher`", "`cymatix serve` / `cymatix launcher`"),)
+
+
+def _with_new_names(ran: Seen) -> Seen:
+    for old, new in RENAMED:
+        ran.out = ran.out.replace(old, new)
+    return ran
 
 
 def differences(case: Case, python: Seen, rust: Seen, stores: Mapping[str, Path]) -> List[str]:
@@ -501,7 +515,7 @@ def check(rust: Path, only: str = "", workers: int = 8) -> int:
 
         def one(at: int) -> List[str]:
             n, case = chosen[at]
-            python = Seen(**kept[n])
+            python = _with_new_names(Seen(**kept[n]))
             if python.store.endswith(".db"):
                 python.store = str(out / "recorded" / python.store)
             return differences(case, python, seen[at], stores)

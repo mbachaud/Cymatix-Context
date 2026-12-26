@@ -228,8 +228,9 @@ fn state(conn: &Connection, lean: bool) -> Result<State, StoreError> {
     }
     let too_old = |what: String| {
         State::Foreign(format!(
-            "it was made by a version before 0.14 and has no {what}. Open it once with Python \
-             (cymatix-server) to bring it up to date, or serve it with --read-only"
+            "it was made by a version before 0.14 and has no {what}. Open it once with version \
+             0.15.0 (pip install cymatix-context==0.15.0, then cymatix-server) to bring it up to \
+             date, or serve it with --read-only"
         ))
     };
     let is_expected = |object: &Object| {

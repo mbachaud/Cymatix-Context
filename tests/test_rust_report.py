@@ -1,6 +1,6 @@
-"""``cymatix-rs report`` on the traces the Python server writes.
+"""``cymatix report`` on the traces the Python server writes.
 
-Needs a built ``cymatix-rs``; see ``test_rust_ingest_command.py``. What the report must not hold is mostly tested in
+Needs a built ``cymatix``; see ``test_rust_ingest_command.py``. What the report must not hold is mostly tested in
 ``rust/cymatix/tests/report.rs``.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from scripts.parity.client import NO_WINDOW, clean_env
 from tests.conftest import make_client, make_cymatix_config, make_gene
 from tests.test_rust_ingest_command import BINARY, REPO
 
-pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
+pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 
 QUERY = "zebracrossing authentication flamingo"
 TEXT = "Zebracrossing authentication flamingo tokens are rotated nightly."

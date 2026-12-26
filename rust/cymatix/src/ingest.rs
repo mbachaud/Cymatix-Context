@@ -1,4 +1,4 @@
-//! `cymatix-rs ingest` (`cli/cmd_ingest.py`): the same flags, files, report
+//! `cymatix ingest` (`cli/cmd_ingest.py`): the same flags, files, report
 //! and exit codes as the Python command.
 
 use std::collections::HashSet;
@@ -109,7 +109,7 @@ pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
     let refused = |error: String| refused(&error, options.json);
     if options.okf {
         return refused(
-            "--okf is not built into cymatix-rs yet: use the Python command `cymatix ingest --okf`"
+            "--okf is not built into cymatix yet: use the Python command `cymatix ingest --okf`"
                 .into(),
         );
     }

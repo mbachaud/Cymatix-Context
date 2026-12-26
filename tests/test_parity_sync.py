@@ -1,6 +1,6 @@
 """Folder sync in both engines: the same edits, renames and deletions, the same report and store after every pass.
 
-Needs a built ``cymatix-rs``: ``CYMATIX_RS`` names it, else the newest one in ``rust/target``.
+Needs a built ``cymatix``: ``CYMATIX_RS`` names it, else the newest one in ``rust/target``.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from scripts.parity.client import start_rust_server
 from scripts.parity.write_check import compare_stores
 from tests.test_rust_ingest_command import BINARY
 
-pytestmark = pytest.mark.skipif(BINARY is None, reason="cymatix-rs is not built")
+pytestmark = pytest.mark.skipif(BINARY is None, reason="cymatix is not built")
 
 NOTE = "Ada Lovelace moved the redis cache of {0} to sqlite. The ttl = 30 seconds and port = 6379 stay as they are for {0}."
 SETTINGS = dict(enabled=True, interval_s=100_000.0, max_files_per_pass=8, max_file_bytes=60_000, exclude=["skipped", ".git"], include=[".md", ".PY", ".txt"])

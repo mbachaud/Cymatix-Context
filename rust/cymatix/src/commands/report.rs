@@ -65,7 +65,7 @@ pub struct Options {
     /// A log to look through, besides those of the launcher
     #[arg(long = "log", value_name = "FILE")]
     logs: Vec<PathBuf>,
-    /// The running server [default: the one `cymatix-rs status` shows]
+    /// The running server [default: the one `cymatix status` shows]
     #[arg(long)]
     url: Option<String>,
     /// Do not ask the server
@@ -332,7 +332,7 @@ fn summary(report: &Value) -> Vec<String> {
     let known: usize = logs.map(|log| count(&log["known"])).sum();
     vec![
         format!(
-            "cymatix-rs {} on {}",
+            "cymatix {} on {}",
             report["program"]["version"].as_str().unwrap_or("?"),
             report["system"]["os"].as_str().unwrap_or("?")
         ),
@@ -382,7 +382,7 @@ impl Traces {
         if packet_id.is_some() && listed.is_empty() {
             let why = match settings.enabled {
                 true => "it may be older than the traces, or from another server",
-                false => "the packet trace is off; `cymatix-rs trace on` turns it on",
+                false => "the packet trace is off; `cymatix trace on` turns it on",
             };
             notes.push(format!("there is no record of this packet: {why}"));
         }
@@ -441,8 +441,9 @@ fn about_server(url: &str, config: Option<&Config>, values: Option<&Value>) -> V
         "documents": health["genes"].as_i64(),
     });
     if let Some(dump) = dump(url, config) {
-        let is_rust = dump["engine"]["name"] == "cymatix-rs";
-        out["program"] = if is_rust { "cymatix-rs" } else { "python" }.into();
+        let name = dump["engine"]["name"].as_str().unwrap_or_default();
+        let is_rust = ["cymatix", "cymatix-rs"].contains(&name);
+        out["program"] = if is_rust { name } else { "python" }.into();
         out["version"] = safe::version(&dump["engine"]["version"]);
         let source = config.map(|config| Path::new(&config.source.path));
         out["has_the_same_settings_file"] = json!(source.map(|path| uses(&dump, path)));

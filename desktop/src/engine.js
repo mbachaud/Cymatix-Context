@@ -1,6 +1,6 @@
 'use strict';
 
-// Where the engine is: `cymatix-rs`, one program for the launcher, the
+// Where the engine is: `cymatix`, one program for the launcher, the
 // servers, the tools of chats and the command line.
 
 const fs = require('node:fs');
@@ -30,7 +30,7 @@ function keepCopy(engine, userData) {
 }
 
 function findEngine({ packaged, platform, resourcesPath, userData, repoRoot, env }) {
-  const name = platform === 'win32' ? 'cymatix-rs.exe' : 'cymatix-rs';
+  const name = platform === 'win32' ? 'cymatix.exe' : 'cymatix';
   if (packaged) {
     const engine = path.join(resourcesPath, 'engine', name);
     return env.APPIMAGE ? keepCopy(engine, userData) : engine;

@@ -30,7 +30,7 @@ impl fmt::Display for ConfigError {
             Self::Invalid(message) => f.write_str(message),
             Self::Unsupported(keys) => write!(
                 f,
-                "not supported by cymatix-rs yet, turn off or use the Python server: {}",
+                "this version of Cymatix does not have these, so turn them off: {}",
                 keys.join(", ")
             ),
         }

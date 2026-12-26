@@ -1,10 +1,10 @@
 """Run the launcher and compare what its dashboard shows and does with what Python's did.
 
-    python scripts/parity/launcher_check.py record --rust rust/target/debug/cymatix-rs
-    python scripts/parity/launcher_check.py check --rust rust/target/debug/cymatix-rs
+    python scripts/parity/launcher_check.py record --rust rust/target/debug/cymatix
+    python scripts/parity/launcher_check.py check --rust rust/target/debug/cymatix
 
 ``record`` runs Python's launcher and keeps its answers. Each launcher gets a project, a home folder and a server of its
-own, all alike. The servers are ``cymatix-rs`` for both, so that only the launchers differ. What this version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-
+own, all alike. The servers are ``cymatix`` for both, so that only the launchers differ. What this version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-
 machine-plan.md, decision 5) is taken out of Python's first; ``serve-python`` starts that one.
 """
 from __future__ import annotations
@@ -73,7 +73,7 @@ program = '{program}'
 
 
 def serve_python(argv: List[str]) -> int:
-    """Python's launcher without the parts this version drops, with ``cymatix-rs`` for its servers."""
+    """Python's launcher without the parts this version drops, with ``cymatix`` for its servers."""
     from cymatix_context.launcher import app, collector, genome_registry, update_check
 
     binary, port, *rest = argv

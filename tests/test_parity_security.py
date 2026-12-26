@@ -1,6 +1,6 @@
 """Sign-in, limits, hosts and origins: both servers give the same answers.
 
-Needs ``CYMATIX_RS`` or a built ``cymatix-rs``; CI runs it on all systems.
+Needs ``CYMATIX_RS`` or a built ``cymatix``; CI runs it on all systems.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from scripts.parity.client import start_python_server, start_rust_server
 from scripts.parity.write_check import _bring_up_to_date
 from tests.test_rust_ingest_command import BINARY
 
-pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
+pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 
 ADMIN = {"Authorization": "Bearer s3cret"}
 QUERY = {"query": "how does the cache eviction policy work", "session_id": "chat-1"}

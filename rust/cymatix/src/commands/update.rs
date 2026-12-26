@@ -65,11 +65,11 @@ pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
             },
         )?;
         match done {
-            Done::Updated(version) => println!("cymatix-rs {version} is installed."),
+            Done::Updated(version) => println!("cymatix {version} is installed."),
             Done::NotWanted => println!("Nothing was changed."),
             Done::Available(_) if options.dry_run => println!("Nothing was changed."),
             Done::Available(_) if how != Kind::Script => println!("{}", how.advice()),
-            Done::Available(_) => println!("Install it with: cymatix-rs update"),
+            Done::Available(_) => println!("Install it with: cymatix update"),
             Done::Current => {}
         }
         Ok(None)
@@ -77,7 +77,7 @@ pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
     match done {
         Ok(code) => code.unwrap_or(ExitCode::SUCCESS),
         Err(why) => {
-            eprintln!("cymatix-rs: {why}");
+            eprintln!("cymatix: {why}");
             ExitCode::FAILURE
         }
     }

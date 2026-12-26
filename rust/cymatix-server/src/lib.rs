@@ -57,7 +57,8 @@ pub struct Options {
     /// Else the store the config names.
     pub store: Option<PathBuf>,
     pub host: String,
-    pub port: u16,
+    /// Else the one the config names.
+    pub port: Option<u16>,
     /// Write nothing at all to the store.
     pub read_only: bool,
     /// Where plugins keep their files.
@@ -141,6 +142,12 @@ impl Server {
         access::guards(&found, &config)?;
         let protections = Protections::new(&config, host, offers(&found, Part::Authenticate))?;
 
+        let port = match options.port {
+            Some(port) => port,
+            None => u16::try_from(config.server.port).map_err(|_| {
+                ServerError(format!("[server] port = {} is no port", config.server.port))
+            })?,
+        };
         if let Some(path) = &options.store {
             config.genome.path = path.to_string_lossy().into_owned();
         }
@@ -162,7 +169,7 @@ impl Server {
         let telemetry = Telemetry::start(&config.telemetry, env);
         let engine = Engine::open(&store, config, access, clock, env).map_err(|e| failed(&e))?;
 
-        let address = SocketAddr::new(host, options.port);
+        let address = SocketAddr::new(host, port);
         let listener = TcpListener::bind(address)
             .map_err(|e| ServerError(format!("cannot listen on {address}: {e}")))?;
         listener.set_nonblocking(true).map_err(|e| failed(&e))?;

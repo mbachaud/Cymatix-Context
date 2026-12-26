@@ -1,5 +1,5 @@
 # Packaging for the Cymatix desktop app.
-# The engine, cymatix-rs, is built separately (npm run build:engine → dist-engine/)
+# The engine, cymatix, is built separately (npm run build:engine → dist-engine/)
 # and shipped under resources/engine; brand icons under resources/brand.
 appId: com.cymatixcontext.desktop
 productName: Cymatix

@@ -38,7 +38,7 @@ pub struct Options {
     /// The settings [default: CYMATIX_CONFIG, else ./cymatix.toml]
     #[arg(long, value_name = "FILE")]
     pub config: Option<PathBuf>,
-    /// The running server [default: the one `cymatix-rs status` shows]
+    /// The running server [default: the one `cymatix status` shows]
     #[arg(long)]
     pub url: Option<String>,
     /// Do not ask the server
@@ -258,7 +258,7 @@ pub fn switch(to: Switch, options: &Options, env: Env<'_>) -> ExitCode {
     if to == Switch::Full {
         eprintln!(
             "From now on questions and the texts of documents are written to a file on this \
-             computer. `cymatix-rs trace on` ends that; what was written stays."
+             computer. `cymatix trace on` ends that; what was written stays."
         );
     }
     let config = read_config(&path, env);

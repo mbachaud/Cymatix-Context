@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const desktop = path.resolve(__dirname, '..');
-const name = process.platform === 'win32' ? 'cymatix-rs.exe' : 'cymatix-rs';
+const name = process.platform === 'win32' ? 'cymatix.exe' : 'cymatix';
 const rust = path.join(desktop, '..', 'rust');
 
 let program = process.argv[2];

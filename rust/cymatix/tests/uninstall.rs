@@ -97,7 +97,7 @@ impl Home {
         for folder in ["home", "work", "own"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
-        let program = root.join("own").join(format!("cymatix-rs{EXE}"));
+        let program = root.join("own").join(format!("cymatix{EXE}"));
         std::fs::write(&program, "the program").unwrap();
         let state = home.join(".cymatix");
         let launcher = state.join("launcher");
@@ -143,7 +143,7 @@ impl Home {
     fn scripted(mut self) -> Self {
         let folder = self.places.scripted.clone();
         std::fs::create_dir_all(&folder).unwrap();
-        let program = folder.join(format!("cymatix-rs{EXE}"));
+        let program = folder.join(format!("cymatix{EXE}"));
         std::fs::rename(&self.places.roots.program, &program).unwrap();
         std::fs::remove_dir(self.root.join("own")).unwrap();
         std::fs::write(folder.join(MARKER), "{}").unwrap();
@@ -215,7 +215,7 @@ impl Home {
 
     /// Another program of Cymatix that is there.
     fn another(&self) -> PathBuf {
-        self.put(&format!("elsewhere/cymatix-rs{EXE}"), "x")
+        self.put(&format!("elsewhere/cymatix{EXE}"), "x")
     }
 
     /// Python with the package of the Python version, or without it.
@@ -743,7 +743,7 @@ fn what_leads_to_a_cymatix_that_is_gone_goes_too() {
 #[test]
 fn another_install_keeps_its_things_and_what_both_use() {
     type Setup = fn(&mut Home);
-    let cases: [(&str, Setup); 9] = [
+    let cases: [(&str, Setup); 12] = [
         ("runs from another install", |home| {
             home.runs(5, home.another(), &["launcher"]);
         }),
@@ -776,8 +776,12 @@ fn another_install_keeps_its_things_and_what_both_use() {
             home.commands
                 .insert("cymatix", home.put("env/bin/cymatix", "x"));
         }),
-        ("cymatix-rs is installed", |home| {
+        ("cymatix is installed", |home| {
             home.put(&format!("data/cymatix/bin/{MARKER}"), "{}");
+            home.put(&format!("data/cymatix/bin/cymatix{EXE}"), "x");
+        }),
+        ("cymatix-rs is installed", |home| {
+            home.put("data/cymatix/bin/.cymatix-rs-install.json", "{}");
             home.put(&format!("data/cymatix/bin/cymatix-rs{EXE}"), "x");
         }),
         ("the desktop app is installed", |home| {
@@ -785,6 +789,13 @@ fn another_install_keeps_its_things_and_what_both_use() {
                 &format!("apps/Cymatix/resources/engine/cymatix-rs{EXE}"),
                 "x",
             );
+        }),
+        ("the cymatix-rs command is installed", |home| {
+            home.commands
+                .insert("cymatix-rs", home.put("env/bin/cymatix-rs", "x"));
+        }),
+        ("the desktop app is installed", |home| {
+            home.put(&format!("apps/Cymatix/resources/engine/cymatix{EXE}"), "x");
         }),
     ];
     for (why, set_up) in cases {
@@ -847,7 +858,7 @@ fn a_program_is_ours_under_every_name_it_has() {
     link(&home.at("linked"), program.parent().unwrap());
     let linked = home.at("linked").join(program.file_name().unwrap());
     assert_eq!(whose(&linked), Whose::This);
-    let old = home.put(&format!("own/cymatix-rs.old-12{EXE}"), "x");
+    let old = home.put(&format!("own/cymatix.old-12{EXE}"), "x");
     assert_eq!(whose(&old), Whose::This);
     let beside = home.put(&format!("own/cymatix-server{EXE}"), "x");
     assert_eq!(whose(&beside), Whose::Other, "of the Python version");
@@ -855,6 +866,17 @@ fn a_program_is_ours_under_every_name_it_has() {
     assert_eq!(whose(&engine), Whose::Other);
     let engine = engine.to_string_lossy();
     assert_eq!(owners(true).of(&engine, Whose::Other), Whose::This);
+
+    // Settings of a project can name a program on another computer, which must
+    // not be asked: this one would be there.
+    #[cfg(windows)]
+    {
+        let there = home.put("other/python3.12.exe", "x");
+        let share = there.display().to_string().replacen(':', "$", 1);
+        let share = format!(r"\\localhost\{share}");
+        assert!(Path::new(&share).is_file());
+        assert_eq!(owners(false).of(&share, Whose::Nobody), Whose::Other);
+    }
 
     // A Python with packages in an unusual place.
     let odd = home.put("odd/python3.12", "x");
@@ -925,6 +947,12 @@ fn it_is_known_what_runs() {
             &["F:/bin/cymatix-rs.exe", "serve", "--port", "11442"],
             Some(Server),
         ),
+        (&["C:/x/Cymatix.exe", "serve"], Some(Server)),
+        (
+            &["/v/bin/cymatix", "launcher", "--headless"],
+            Some(Launcher),
+        ),
+        (&["/v/bin/cymatix", "mcp", "lanes"], None),
         (&["/v/bin/cymatix-rs", "launcher"], Some(Launcher)),
         (&["/v/bin/cymatix-rs", "mcp", "serve"], Some(Mcp)),
         (&["/v/bin/cymatix-rs", "mcp", "lanes"], None),
@@ -1026,9 +1054,18 @@ fn a_process_belongs_to_who_started_it() {
     assert_eq!(found.len(), 4);
 
     home.runs(10, &own, &["serve"]);
-    let found = find(&home.processes(), 99, &[(11442, 0)], &owners);
-    assert_eq!(found.last().unwrap().port, Some(11442), "the usual one");
+    let found = find(&home.processes(), 99, &[(11437, 0)], &owners);
+    assert_eq!(found.last().unwrap().port, Some(11437), "the usual one");
     assert_eq!(found.len(), 5);
+    // Or that of its settings, which its command line does not say.
+    let found = find(&home.processes(), 99, &[(11500, 0)], &owners);
+    assert_eq!(found.last().unwrap().port, Some(11500));
+    assert_eq!(found.len(), 5);
+    // With two of them it is not known which one answers.
+    home.runs(11, &theirs, &["serve"]);
+    home.runs(12, home.at("other/cymatix"), &["serve"]);
+    let found = find(&home.processes(), 99, &[(11500, 0)], &owners);
+    assert_eq!(found.last().unwrap().pid, 0);
 }
 
 #[test]
@@ -1237,7 +1274,7 @@ fn an_entry_that_cannot_be_cut_keeps_the_record() {
     let home = Home::new();
     let config = home.put(
         "project/.codex/config.toml",
-        "mcp_servers = { cymatix-context = { command = \"cymatix-rs\", args = [\"mcp\", \"serve\"] } }\n",
+        "mcp_servers = { cymatix-context = { command = \"cymatix\", args = [\"mcp\", \"serve\"] } }\n",
     );
     let wrote = entries::Wrote::Config(&config);
     entries::record(&home.places.roots, "codex", &wrote).unwrap();
@@ -1424,9 +1461,9 @@ fn the_program_goes_last_and_completely() {
     let mut home = Home::new().scripted();
     let files = furnish(&mut home);
     let folder = home.places.scripted.clone();
-    home.put(&format!("data/cymatix/bin/cymatix-rs.old-1{EXE}"), "x");
+    home.put(&format!("data/cymatix/bin/cymatix.old-1{EXE}"), "x");
     home.put("data/cymatix/bin/.install.aB3xyz/x", "x");
-    let command = home.at("home/.local/bin/cymatix-rs");
+    let command = home.at("home/.local/bin/cymatix");
     #[cfg(unix)]
     link(&command, &home.places.roots.program.clone());
     let found = home.list();
@@ -1439,11 +1476,26 @@ fn the_program_goes_last_and_completely() {
     assert!(!is_there(&command));
     assert_eq!(left(&files), ["mcp", "store", "vault"]);
 
+    // The program had another name before its first release.
+    let mut home = Home::new().scripted();
+    let files = furnish(&mut home);
+    let before = home.put(&format!("data/cymatix/bin/cymatix-rs{EXE}"), "x");
+    home.put(&format!("data/cymatix/bin/cymatix-rs.old-1{EXE}"), "x");
+    home.put("data/cymatix/bin/.cymatix-rs-install.json", "{}");
+    let command = home.at("home/.local/bin/cymatix-rs");
+    #[cfg(unix)]
+    link(&command, &before);
+    home.commands.insert("cymatix-rs", before);
+    assert_eq!(home.list().other_install, None);
+    assert!(home.uninstall().0.is_complete());
+    assert!(!home.at("data/cymatix").exists() && !is_there(&command));
+    assert_eq!(left(&files), ["mcp", "store", "vault"]);
+
     // What else is in its folder stays, and a command that is somebody else's.
     let home = Home::new().scripted();
     let mine = home.put("data/cymatix/bin/.installer/x", "x");
-    let notes = home.put("data/cymatix/bin/cymatix-rs.older-notes", "x");
-    let command = home.put("home/.local/bin/cymatix-rs", "x");
+    let notes = home.put("data/cymatix/bin/cymatix.older-notes", "x");
+    let command = home.put("home/.local/bin/cymatix", "x");
     assert!(home.uninstall().0.is_complete());
     assert!(mine.exists() && notes.exists() && command.exists());
     assert!(!home.places.roots.program.exists());
@@ -1455,7 +1507,7 @@ fn on_windows_the_user_gets_a_command_for_the_program() {
     home.places.roots.platform = "win32";
     let folder = home.places.scripted.clone();
     home.path.lock().unwrap().push(folder.clone());
-    let old = home.put(&format!("data/cymatix/bin/cymatix-rs.old-1{EXE}"), "x");
+    let old = home.put(&format!("data/cymatix/bin/cymatix.old-1{EXE}"), "x");
     let (report, _) = home.uninstall();
     assert!(report.is_complete(), "{:?}", report.failed);
     assert_eq!(home.path.lock().unwrap().len(), 0);
@@ -1467,12 +1519,12 @@ fn on_windows_the_user_gets_a_command_for_the_program() {
     let command = format!("in PowerShell: Remove-Item -Recurse -Force -LiteralPath '{shown}'");
     assert_eq!(last.label, command);
 
-    // The desktop app can be in the same folder.
-    home.put("data/cymatix/bin/Cymatix.exe", "x");
+    // Something else can be in the same folder.
+    home.put("data/cymatix/bin/Notes.exe", "x");
     let label = home.list().items.last().unwrap().label.clone();
     assert!(!label.contains("-Recurse"), "{label}");
     assert!(
-        label.contains(MARKER) && !label.contains("Cymatix.exe"),
+        label.contains(MARKER) && !label.contains("Notes.exe"),
         "{label}"
     );
 }
@@ -1718,9 +1770,7 @@ fn a_named_project_is_looked_into() {
     );
     edit.unwrap().write().unwrap();
     assert!(
-        std::fs::read_to_string(&file)
-            .unwrap()
-            .contains("cymatix-rs"),
+        std::fs::read_to_string(&file).unwrap().contains("cymatix"),
         "{program:?}"
     );
     let options = Options {

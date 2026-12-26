@@ -1,7 +1,7 @@
 """The Rust MCP server against the Python one: same tools, requests and results.
 
 Both programs talk to a recording server that plays Cymatix. Needs a built
-``cymatix-rs``: ``CYMATIX_RS`` names it, else the newest one in ``rust/target``.
+``cymatix``: ``CYMATIX_RS`` names it, else the newest one in ``rust/target``.
 """
 from __future__ import annotations
 
@@ -33,13 +33,13 @@ def _binary() -> Path | None:
     named = os.environ.get("CYMATIX_RS")
     if named:
         return Path(named)
-    name = "cymatix-rs.exe" if sys.platform == "win32" else "cymatix-rs"
+    name = "cymatix.exe" if sys.platform == "win32" else "cymatix"
     built = [p for p in (REPO / "rust" / "target" / kind / name for kind in ("debug", "release")) if p.exists()]
     return max(built, key=lambda p: p.stat().st_mtime, default=None)
 
 
 BINARY = _binary()
-pytestmark = pytest.mark.skipif(BINARY is None, reason="cymatix-rs is not built")
+pytestmark = pytest.mark.skipif(BINARY is None, reason="cymatix is not built")
 ENGINES = ("python", "rust")
 
 

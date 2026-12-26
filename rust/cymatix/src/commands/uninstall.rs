@@ -81,7 +81,7 @@ pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
     let roots = match Roots::real(env) {
         Ok(roots) => roots,
         Err(e) => {
-            eprintln!("cymatix-rs: {e}");
+            eprintln!("cymatix: {e}");
             return ExitCode::FAILURE;
         }
     };

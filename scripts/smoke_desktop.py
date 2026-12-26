@@ -185,7 +185,7 @@ def only_start(folder: Path) -> None:
         app.start(program_in(folder.resolve()))
         check("ymatix" in app.dashboard(), "the window shows the dashboard")
         health = wait("the server", app.health)
-        check(health["engine"]["name"] == "cymatix-rs", "its server is the Rust one")
+        check(health["engine"]["name"] == "cymatix", "its server is the Rust one")
         check((app.data / "cymatix.toml").is_file(), "it has settings in its data folder")
         app.picture("started")
         app.kill()
@@ -261,10 +261,10 @@ def whole_run() -> None:
 
     def engine(*args: str) -> str:
         folder = installed if WINDOWS else data
-        done = subprocess.run([str(folder / "resources/engine" / f"cymatix-rs{EXE}"), *args], cwd=data, env=app.env, capture_output=True, text=True,
+        done = subprocess.run([str(folder / "resources/engine" / f"cymatix{EXE}"), *args], cwd=data, env=app.env, capture_output=True, text=True,
                               encoding="utf-8", timeout=300, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
-        print(f"$ cymatix-rs {' '.join(args)}\n{done.stdout[-3000:]}{done.stderr[-3000:]}", flush=True)
-        check(done.returncode == 0, f"cymatix-rs {args[0]} works")
+        print(f"$ cymatix {' '.join(args)}\n{done.stdout[-3000:]}{done.stderr[-3000:]}", flush=True)
+        check(done.returncode == 0, f"cymatix {args[0]} works")
         return done.stdout
 
     try:

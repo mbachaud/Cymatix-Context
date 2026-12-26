@@ -199,10 +199,10 @@ mod tests {
             cwd: "/".into(),
             platform,
             appdata: None,
-            program: "/opt/a & b/cymatix-rs".into(),
+            program: "/opt/a & b/cymatix".into(),
         };
         let (_, unit) = file(&roots("linux"));
-        assert!(unit.contains("\nExecStart=\"/opt/a & b/cymatix-rs\" launcher --no-browser\n"));
+        assert!(unit.contains("\nExecStart=\"/opt/a & b/cymatix\" launcher --no-browser\n"));
         let (_, agent) = file(&roots("darwin"));
         for (platform, text) in [("linux", &unit), ("darwin", &agent)] {
             let name = format!("cymatix-{platform}-{}", std::process::id());
@@ -210,9 +210,9 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             let program = program_of(&path, &roots(platform));
             std::fs::remove_file(&path).unwrap();
-            assert_eq!(program.unwrap(), "/opt/a & b/cymatix-rs");
+            assert_eq!(program.unwrap(), "/opt/a & b/cymatix");
         }
-        let line = "<string>/opt/a &amp; b/cymatix-rs</string>\n    <string>launcher</string>\n";
+        let line = "<string>/opt/a &amp; b/cymatix</string>\n    <string>launcher</string>\n";
         assert!(agent.contains(line));
         assert!(agent.contains("<string>/home/me/Library/Logs/cymatix-launcher.log</string>"));
     }

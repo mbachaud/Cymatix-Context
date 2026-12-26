@@ -339,8 +339,8 @@ jobs:
         run: |
           cargo build --locked -p cymatix
           python -m pip install -e "..[mcp,otel,launcher]" ../native pytest jsonschema
-          python -c "import os; print('CYMATIX_RS=' + os.path.abspath('target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}'))" >> "$GITHUB_ENV"
-          python ../scripts/parity/goldens.py check --rust target/debug/cymatix-rs${{ runner.os == 'Windows' && '.exe' || '' }}
+          python -c "import os; print('CYMATIX_RS=' + os.path.abspath('target/debug/cymatix${{ runner.os == 'Windows' && '.exe' || '' }}'))" >> "$GITHUB_ENV"
+          python ../scripts/parity/goldens.py check --rust target/debug/cymatix${{ runner.os == 'Windows' && '.exe' || '' }}
 
       - name: Same rows in the store, same traces
         shell: bash
@@ -376,7 +376,7 @@ jobs:
         shell: bash
         working-directory: .
         run: |
-          python -m pip install cryptography
+          python -m pip install cryptography psutil
           python scripts/smoke_install.py
 
       # In a home of its own, but it ends processes and changes the PATH.

@@ -14,7 +14,7 @@ from scripts.parity.build_fixture import REPO
 from scripts.parity.write_check import StubUpstream
 from tests.test_parity_security import BINARY, QUERY, both
 
-needs_rust = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
+needs_rust = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 
 DASHBOARDS = sorted((REPO / "deploy/otel/grafana/dashboards").glob("*.json")) + [REPO / "docs/dashboards/cymatix-pipeline.json"]
 LISTED = REPO / "tests/parity/metrics.json"

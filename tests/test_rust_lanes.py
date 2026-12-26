@@ -27,6 +27,7 @@ def supervisor(tmp_path, port):
 
 @pytest.mark.parametrize("line, is_ours", [
     (["C:/x/cymatix-rs.exe", "serve", "--store", "s", "--port", "11500"], True),
+    (["C:/x/cymatix.exe", "serve", "--port", "11500"], True),
     (["/x/cymatix-rs", "serve", "--port", "11501"], False),
     (["/x/cymatix-rs", "ingest", "--port", "11500"], False),
     (["/x/other", "serve", "--port", "11500"], False),

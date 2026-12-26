@@ -297,7 +297,7 @@ fn a_missing_config_is_an_error_and_so_is_a_store_that_is_only_read() {
         config: Some(dir.join(config)),
         store: Some(dir.join(store)),
         host: "127.0.0.1".into(),
-        port: 0,
+        port: Some(0),
         read_only: true,
         plugin_data: dir.join("plugin-data"),
     };
@@ -335,7 +335,7 @@ fn health_and_config_name_this_engine() {
     assert_eq!(health["genes"], 282);
 
     let dump = server.get("/admin/config-dump", "").json();
-    assert_eq!(dump["engine"]["name"], "cymatix-rs");
+    assert_eq!(dump["engine"]["name"], "cymatix");
     assert!(dump["engine"]["version"].is_string());
     assert!(dump["engine"].get("commit").is_some());
     let store = server.store.to_str().unwrap();

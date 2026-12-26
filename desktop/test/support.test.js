@@ -46,8 +46,8 @@ test('validateInstall checks host and lane shape; the CLI owns the host list', (
 });
 
 test('buildInstallCommand: the engine connects a chat to itself', () => {
-  assert.deepEqual(buildInstallCommand({ host: 'cursor', lane: 'bench' }, 'C:/App/engine/cymatix-rs.exe'), {
-    command: 'C:/App/engine/cymatix-rs.exe',
+  assert.deepEqual(buildInstallCommand({ host: 'cursor', lane: 'bench' }, 'C:/App/engine/cymatix.exe'), {
+    command: 'C:/App/engine/cymatix.exe',
     args: ['mcp', 'install', '--host', 'cursor', '--lane', 'bench'],
   });
 });

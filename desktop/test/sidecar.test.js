@@ -28,9 +28,9 @@ test('backoff doubles and caps', () => {
 });
 
 test('engineCommand: the launcher, headless, on any free port', () => {
-  const cmd = engineCommand({ engine: '/e/cymatix-rs', cwd: '/data' });
+  const cmd = engineCommand({ engine: '/e/cymatix', cwd: '/data' });
   assert.deepEqual(cmd, {
-    command: '/e/cymatix-rs',
+    command: '/e/cymatix',
     args: ['launcher', '--headless', '--host', '127.0.0.1', '--port', '0'],
     cwd: '/data',
     env: {},

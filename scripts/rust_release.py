@@ -1,4 +1,4 @@
-"""Makes the files of a release of the Rust version (``cymatix-rs``).
+"""Makes the files of a release of the Rust version (``cymatix``).
 
     rust_release.py archive PROGRAM --version V --system linux-x64 --out DIR
     rust_release.py wheel   PROGRAM --version V --system linux-x64 --out DIR
@@ -9,7 +9,7 @@
 in ``CYMATIX_RELEASE_SIGNING_KEY`` (64 hex digits) it is signed. ``keypair``
 prints a throwaway pair for tests, never one for a real release.
 
-``cymatix-rs update`` and the install scripts read what this writes
+``cymatix update`` and the install scripts read what this writes
 (rust/cymatix/src/lifecycle/release.rs, scripts/install.*).
 """
 from __future__ import annotations
@@ -36,7 +36,7 @@ KEY = "CYMATIX_RELEASE_SIGNING_KEY"
 
 
 def _program_name(system: str) -> str:
-    return "cymatix-rs.exe" if system.startswith("windows") else "cymatix-rs"
+    return "cymatix.exe" if system.startswith("windows") else "cymatix"
 
 
 def archive(program: Path, version: str, system: str, out: Path) -> Path:

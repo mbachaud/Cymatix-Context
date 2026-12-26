@@ -40,7 +40,7 @@ impl Drop for Server {
 }
 
 fn start(dir: &Path, store: &Path, read_only: bool) -> Server {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_cymatix-rs"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cymatix"));
     command
         .args(["serve", "--port", "0", "--config"])
         .arg(dir.join("cymatix.toml"))

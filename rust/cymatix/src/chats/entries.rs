@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::hosts::{self, Format, Host, Target};
 use super::toml;
+use crate::lifecycle::python::is_command;
 use crate::output::Style;
 use crate::roots::Roots;
 
@@ -489,6 +490,8 @@ impl Starts {
         match program.as_str() {
             "cymatix-engine" => Self::Desktop,
             "cymatix-rs" => Self::Rust,
+            // Both versions have a command of this name.
+            "cymatix" if !line.first().is_some_and(|p| is_command(Path::new(p))) => Self::Rust,
             _ if runs_module || is_script => Self::Python,
             _ if leads_here(entry) => Self::Address,
             _ => Self::Other,
@@ -744,19 +747,31 @@ mod tests {
     #[test]
     fn it_is_known_what_an_entry_starts() {
         let module = json!(["-m", "cymatix_context.mcp_server"]);
+        let name = format!("cymatix-entry-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let script = folder.join("cymatix");
+        fs::write(&script, "#!/v/bin/python\n").unwrap();
         let python = [
             json!({"command": "python", "args": module}),
             json!({"command": "cmd", "args": ["/c", "C:\\x\\Python.exe", "-m", "cymatix_context"]}),
             json!({"command": ["/v/bin/cymatix-mcp"]}),
-            json!({"command": "C:/v/Scripts/Cymatix.EXE"}),
+            json!({"command": "C:/v/Scripts/Cymatix-Server.EXE"}),
+            // Only what is in it tells this one from the program here.
+            json!({"command": script, "args": ["mcp", "serve"]}),
         ];
         for entry in python {
             assert_eq!(starts(entry.clone()), Starts::Python, "{entry}");
         }
+        fs::remove_dir_all(&folder).unwrap();
         assert_eq!(
             starts(json!({"command": "C:/x/cymatix-rs.exe"})),
             Starts::Rust
         );
+        for command in ["C:/x/cymatix.exe", "cymatix"] {
+            let entry = json!({"command": command, "args": ["mcp", "serve"]});
+            assert_eq!(starts(entry), Starts::Rust);
+        }
         assert_eq!(
             starts(json!({"command": "cymatix-engine"})),
             Starts::Desktop

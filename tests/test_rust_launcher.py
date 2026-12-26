@@ -18,7 +18,7 @@ from scripts.parity import launcher_check, launcher_vectors
 from scripts.parity.client import NO_WINDOW, clean_env
 from tests.test_rust_ingest_command import BINARY
 
-needs_rust = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
+needs_rust = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
 
 
 def test_the_recorded_answers_are_up_to_date():

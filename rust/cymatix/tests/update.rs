@@ -24,7 +24,7 @@ fn signer() -> SigningKey {
 }
 
 fn program(name: &str) -> Vec<u8> {
-    let own = Path::new(env!("CARGO_BIN_EXE_cymatix-rs"));
+    let own = Path::new(env!("CARGO_BIN_EXE_cymatix"));
     let built = own.with_file_name("examples").join(format!("{name}{EXE}"));
     std::fs::read(built).expect("cargo build --examples")
 }
@@ -32,7 +32,7 @@ fn program(name: &str) -> Vec<u8> {
 /// The archive of a release for this computer, and its name.
 fn archive(version: &str, program: &[u8]) -> (String, Vec<u8>) {
     let folder = format!("cymatix-{version}-{}", system());
-    let inside = format!("{folder}/cymatix-rs{EXE}");
+    let inside = format!("{folder}/cymatix{EXE}");
     if cfg!(windows) {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (name, bytes) in [(format!("{folder}/LICENSE"), &b"x"[..]), (inside, program)] {
@@ -162,7 +162,7 @@ impl Place {
         let dir = dir.canonicalize().unwrap();
         // Not in the `\\?\` form.
         let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
-        let path = dir.join("bin").join(format!("cymatix-rs{EXE}"));
+        let path = dir.join("bin").join(format!("cymatix{EXE}"));
         std::fs::write(&path, program("release-old")).unwrap();
         #[cfg(unix)]
         {
@@ -230,6 +230,7 @@ impl Place {
     fn run(&self, args: &[&str]) -> u32 {
         let child = Command::new(&self.program)
             .args(args)
+            .current_dir(&self.dir)
             .env("RELEASE_TEST", "kept")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -244,17 +245,21 @@ impl Place {
     fn serve(&self) -> u16 {
         let port = free_port();
         self.run(&["serve", "--port", &port.to_string()]);
-        let started = Instant::now();
-        while health(port).is_null() {
-            assert!(started.elapsed() < Duration::from_secs(10));
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_for(port);
         port
     }
 
     fn unchanged(&self) {
-        assert_eq!(self.version(), "cymatix-rs 0.0.1");
-        assert_eq!(self.beside(), [format!("cymatix-rs{EXE}")]);
+        assert_eq!(self.version(), "cymatix 0.0.1");
+        assert_eq!(self.beside(), [format!("cymatix{EXE}")]);
+    }
+}
+
+fn wait_for(port: u16) {
+    let started = Instant::now();
+    while health(port).is_null() {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -314,8 +319,8 @@ fn a_newer_version_takes_the_place() {
 
     let done = place.update(&Wanted::default());
     assert_eq!(done, Ok(Done::Updated("0.0.2".into())), "{}", place.said());
-    assert_eq!(place.version(), "cymatix-rs 0.0.2");
-    assert_eq!(place.beside(), [format!("cymatix-rs{EXE}")]);
+    assert_eq!(place.version(), "cymatix 0.0.2");
+    assert_eq!(place.beside(), [format!("cymatix{EXE}")]);
 }
 
 #[test]
@@ -467,6 +472,27 @@ fn servers_go_on_with_the_new_version_and_chats_with_the_old() {
     }
 }
 
+/// `serve` without a port takes that of its settings, so the update has to
+/// know it too.
+#[test]
+fn a_server_on_the_port_of_its_settings_goes_on() {
+    let place = Place::new();
+    let port = free_port();
+    std::fs::write(
+        place.dir.join("cymatix.toml"),
+        format!("[server]\nport = {port}\n"),
+    )
+    .unwrap();
+    place.run(&["serve"]);
+    wait_for(port);
+    place
+        .releases
+        .publish("0.0.2", &program("release-new"), json!({}));
+    let done = place.update(&Wanted::default());
+    assert_eq!(done, Ok(Done::Updated("0.0.2".into())), "{}", place.said());
+    assert_eq!(health(port)["engine"]["version"], "0.0.2");
+}
+
 /// A script that reads what `update` says must not wait for as long as the
 /// servers run that it started again.
 #[test]
@@ -512,7 +538,7 @@ fn a_version_that_does_not_serve_is_taken_back() {
         .publish("0.0.2", &program("release-broken"), json!({}));
     let why = place.update(&Wanted::default()).unwrap_err();
     assert!(why.contains("0.0.1"), "{why}");
-    assert_eq!(place.version(), "cymatix-rs 0.0.1");
+    assert_eq!(place.version(), "cymatix 0.0.1");
     assert_eq!(health(port)["engine"]["version"], "0.0.1", "it runs again");
 }
 
@@ -530,7 +556,7 @@ fn two_at_once_do_not_mix() {
         results.contains(&Ok(Done::Updated("0.0.2".into()))),
         "{results:?}"
     );
-    assert_eq!(place.version(), "cymatix-rs 0.0.2");
+    assert_eq!(place.version(), "cymatix 0.0.2");
 }
 
 #[test]
@@ -548,15 +574,15 @@ fn how_it_was_installed_decides() {
         }
         kind(&file)
     };
-    assert_eq!(at("app/resources/engine/cymatix-rs", &[]), Kind::Desktop);
-    assert_eq!(at("v/bin/cymatix-rs", &["v/pyvenv.cfg"]), Kind::Pip);
+    assert_eq!(at("app/resources/engine/cymatix", &[]), Kind::Desktop);
+    assert_eq!(at("v/bin/cymatix", &["v/pyvenv.cfg"]), Kind::Pip);
     let pipx = ["p/pyvenv.cfg", "p/pipx_metadata.json"];
-    assert_eq!(at("p/bin/cymatix-rs", &pipx), Kind::Pipx);
+    assert_eq!(at("p/bin/cymatix", &pipx), Kind::Pipx);
     let uv = ["u/pyvenv.cfg", "u/uv-receipt.toml"];
-    assert_eq!(at("u/bin/cymatix-rs", &uv), Kind::Uv);
+    assert_eq!(at("u/bin/cymatix", &uv), Kind::Uv);
     let user = ["l/lib/python3.12/site-packages/cymatix_context-1.0.dist-info/METADATA"];
-    assert_eq!(at("l/bin/cymatix-rs", &user), Kind::Pip);
-    assert_eq!(at("src/target/release/cymatix-rs", &[]), Kind::Unknown);
+    assert_eq!(at("l/bin/cymatix", &user), Kind::Pip);
+    assert_eq!(at("src/target/release/cymatix", &[]), Kind::Unknown);
     for kind in [
         Kind::Desktop,
         Kind::Pip,
