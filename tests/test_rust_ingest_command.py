@@ -84,10 +84,17 @@ def test_same_files_in_the_same_order(folder, tmp_path, args):
     assert rust[1] == python[1]  # and written the same way
 
 
+#: Python builds no indexes without its extension, which is not made here any more. With it, it ended its report with
+#: this line, and this is what it said about them (recorded 2026-12-25).
+WITHOUT_EXTENSION = {"CYMATIX_NATIVE": "0"}
+INDEX_LINE = "  sidecars: tagidx, tantivy\n"
+INDEX_REPORT = {"errors": [], "skipped": None, "tagidx": {"bytes": 768, "gen": 1, "n_docs": 11, "n_postings": 32, "n_skipped": 0, "n_tags": 11},
+                "tantivy": {"gen": 1, "n_docs": 11, "schema": "v2"}}
+
+
 def test_same_text_report(folder, tmp_path):
-    python, rust = both(folder, tmp_path, "--recursive", "--workers", "1")
-    assert rust[:2] == python[:2], rust[2]
-    assert "sidecars: tagidx, tantivy" in rust[1]
+    python, rust = both(folder, tmp_path, "--recursive", "--workers", "1", env=WITHOUT_EXTENSION)
+    assert (rust[0], rust[1]) == (python[0], python[1] + INDEX_LINE), rust[2]
 
 
 def test_paths_are_written_alike(folder, tmp_path):
@@ -99,14 +106,11 @@ def test_paths_are_written_alike(folder, tmp_path):
 
 
 def test_the_index_report_has_the_same_parts(folder, tmp_path):
-    python, rust = both(folder, tmp_path, "-r", "--json")
-    reports = [json.loads(r[1])["sidecars"] for r in (python, rust)]
-    assert reports[0]["errors"] == [], "the search kernels are needed: pip install ./native"
-    for report, engine in zip(reports, ("python", "rust")):
-        for part in ("tagidx", "tantivy"):
-            assert Path(report[part].pop("path")).parent == tmp_path / engine
-            report[part].pop("seconds")
-    assert reports[0] == reports[1]
+    report = json.loads(run("rust", folder, tmp_path / "rust", "-r", "--json")[1])["sidecars"]
+    for part in ("tagidx", "tantivy"):
+        assert Path(report[part].pop("path")).parent == tmp_path / "rust"
+        report[part].pop("seconds")
+    assert report == INDEX_REPORT
 
 
 def test_errors(tmp_path):
