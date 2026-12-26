@@ -147,7 +147,9 @@ fn build(
         .and_then(|mode| decoder_prompt(mode, canonical));
     let prompt = asked.or(by_class).unwrap_or(default_prompt);
 
-    let (domains, entities) = signals::extract(query);
+    // What is searched for. The answer still goes by the question as asked.
+    let sought = config.sought(query);
+    let (domains, entities) = signals::extract(&sought);
     let entities = signals::with_session_context(entities, request.session_context);
     note("signals", json!({"domains": domains, "entities": entities}));
     ended("extract");
@@ -157,7 +159,7 @@ fn build(
     let configured = config.budget.max_genes_per_turn.max(0) as usize;
     let max_genes = request.max_genes.unwrap_or(configured);
     let retrieval = RetrieveRequest {
-        query: Some(query),
+        query: Some(&sought),
         domains: &domains,
         entities: &entities,
         max_genes,
@@ -207,7 +209,7 @@ fn build(
 
     let documents = refine(
         reader,
-        query,
+        &sought,
         found.documents,
         &mut scores,
         max_genes,

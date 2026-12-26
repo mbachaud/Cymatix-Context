@@ -32,6 +32,11 @@
   does. `docs/config-reference.md` is that output.
 - Benchmark and migration scripts that imported the Python package are in
   `archive/`.
+- `[retrieval] fiscal_year_terms = true` (off by default) also
+  searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
+  print the plain year. On FinanceBench 35 of 150 questions got a right page
+  instead of 25, and none lost one. Questions without a fiscal year are answered
+  as before. See `docs/benchmarks/2026-12-26-fiscal-year-terms.md`.
 - The optional extension `cymatix_native` for Python is no longer built from this
   repository. Its search code is part of the Rust program (`rust/cymatix-core`).
   The rerank server moved from `native/rerank-daemon` to `rust/rerank-daemon`.

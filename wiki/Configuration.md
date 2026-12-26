@@ -532,6 +532,10 @@ the repo yet.
   needles (+7/−10). It only matters on stores that have
   the sidecar. `CYMATIX_SHORTLIST_RESCUE_MIN_TERMS` and
   `CYMATIX_SHORTLIST_RESCUE_FTS5_FALLBACK` override the two keys.
+- **Fiscal years (Rust version only, off).** With `fiscal_year_terms = true` a
+  question for `FY2018`, `FY'18` or `FY18` also searches for `2018`, which is what
+  filings print. On FinanceBench 35 instead of 25 of 150 questions got a right page.
+  Only capital `FY` counts. The Python version does not know the key.
 - **A long query's title counts extra (from 0.14.2, #620).** For a multi-line
   query with at least `query_title_min_terms = 24` distinct search terms, such
   as a pasted bug report, the first line's BM25 score is added again, times
