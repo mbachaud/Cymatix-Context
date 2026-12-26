@@ -70,23 +70,19 @@ lists, AoPS goes from 27.9% to 28.8% and LeetCode from 43.7% to 40.1%.
 
 ## Time
 
-Over HTTP, rephrasings already written, fat LTO. **Noisy: other work took 59 to 100% of
-the processor.** Compare rows with each other only. "Four requests" is what a caller had
-to do before: four at once, merged by itself, without the text of an answer.
+Over HTTP, rephrasings already written, fat LTO. **Not a quiet machine: other work took 14
+to 41% of the processor.** "Four requests" is what a caller had to do before: four at
+once, merged by itself, without the text of an answer.
 
 | Store | Callers | One search | Four requests | `rephrasings` |
 |---|---:|---:|---:|---:|
-| EnterpriseRAG 947k | 1 | 308 / 773 ms | 397 / 819 ms | 435 / 1,024 ms |
-| | 8 | 436 / 1,256 ms | 1,951 / 2,822 ms | 549 / 2,028 ms |
-| FinanceBench | 1 | 37 / 81 ms | 70 / 108 ms | 98 / 160 ms |
-| | 8 | 44 / 103 ms | 250 / 318 ms | 139 / 270 ms |
-| SWE-bench | 1 | 75 / 156 ms | 77 / 124 ms | 101 / 301 ms |
-| | 8 | 136 / 308 ms | 200 / 282 ms | 119 / 183 ms |
+| EnterpriseRAG 947k | 1 | 236 / 612 ms | 358 / 785 ms | 279 / 512 ms |
+| | 8 | 279 / 676 ms | 1,179 / 1,707 ms | 414 / 906 ms |
+| FinanceBench | 1 | 30 / 62 ms | 59 / 92 ms | 52 / 77 ms |
+| | 8 | 39 / 84 ms | 191 / 261 ms | 63 / 110 ms |
 
 Median / 95th percentile; 60 questions with one caller, 160 with eight. The same 60
-questions warmed the store. With eight callers it saves most of the extra time; a single
-caller gains nothing over four requests. Filing search on FinanceBench: 103 / 275 ms and
-155 / 414 ms.
+questions warmed the store. Filing search on FinanceBench: 53 / 90 ms and 69 / 114 ms.
 
 Two things are shared. Rephrasings are searched for in the text alone, as tag lookups
 took about two thirds of a search on the large store: the tags of the rephrasings changed
@@ -112,3 +108,10 @@ for all wordings at once, beside the tags of the question.
   had not seen.
 - A list from EmbeddingGemma 2 for EnterpriseRAG: +6 of 470. The rephrasings already find
   20 of the 31 questions that only semantic search had found.
+- Semantic lists for the question and its rephrasings, EnterpriseRAG: +9/−1 on the tuning
+  half, +4/−0 held out, about 87% instead of 85%. Not built: it needs an embedding model
+  for every question and hours on a GPU for a store of this size.
+- The question alone when its first hit nearly repeats it, for AoPS and LeetCode: +11/−3 on
+  the tuning half, +7/−5 held out.
+- Lifting the next page or turn, keeping places for the question's own hits, and one piece
+  per file: at most +2/−0 on the tuning half.
