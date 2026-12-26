@@ -235,6 +235,9 @@ fn passed_on(reply: reqwest::Response, exchange: Exchange, call: Call) -> Respon
                 Err(e) => {
                     let e = e.without_url();
                     log::warn!("the model server broke off its reply: {e}");
+                    // An error ends the connection at once. Until something is
+                    // awaited, what came before it may not have been sent.
+                    tokio::task::yield_now().await;
                     return Err(e);
                 }
             }
