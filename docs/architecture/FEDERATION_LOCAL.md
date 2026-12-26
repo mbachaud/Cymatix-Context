@@ -161,66 +161,25 @@ the resolver; the rest of the pipeline (`query_genes(party_id=...)`, the
 
 ## How it resolves IDs today (4-axis + tz)
 
-`cymatix_context/server.py::_local_attribution_defaults()` returns the
-4-tuple `(user_handle, device, org, agent_handle)`:
+From the environment, in this order:
 
-```python
-org           = os.environ.get("CYMATIX_ORG")    or "local"
-device        = env_party_id() or socket.gethostname()
-                # identity/party.py: CYMATIX_PARTY_ID > CYMATIX_DEVICE (unless a
-                # hardware device name) > CYMATIX_PARTY
-user_handle   = os.environ.get("CYMATIX_USER")   or getpass.getuser()
-agent_handle  = os.environ.get("CYMATIX_AGENT")  or None   # None = manual ingest
-```
+| Axis | First that is set |
+|---|---|
+| org | `CYMATIX_ORG`, else `local` |
+| device (party) | `CYMATIX_PARTY_ID`, `CYMATIX_DEVICE` (unless it is a hardware device name), `CYMATIX_PARTY`, else the name of the computer |
+| user | `CYMATIX_USER`, else the account of the system |
+| agent | `CYMATIX_AGENT`, else none: a manual ingest |
 
-And `_local_timezone()` resolves the IANA timezone name independently:
+The time zone is `CYMATIX_TZ`, else that of the system, always by its IANA name
+(`Europe/Berlin`), else `UTC`. The code is `rust/cymatix-core/src/party.rs` and
+`provenance.rs`.
 
-```python
-1. CYMATIX_TZ env var                         # "America/Los_Angeles" — best
-2. tzlocal.get_localzone_name() if installed # IANA, cross-platform
-3. datetime.now().astimezone().tzname()     # display name on Win, abbrev on *nix
-4. time.tzname[time.daylight]               # last-ditch
-5. "UTC"                                    # always-resolves fallback
-```
+### `CYMATIX_DEVICE` names a party, not hardware
 
-Why `CYMATIX_TZ` is prioritized: on Windows, `datetime.tzname()` returns
-display names like "Pacific Standard Time" rather than IANA names. The
-explicit env var is the only way to guarantee a clean IANA value
-without adding `tzlocal` as a hard dependency.
-
-Order of precedence, each axis:
-1. **Explicit env var** (e.g., `CYMATIX_AGENT=laude`)
-2. **Legacy env var** (e.g., `CYMATIX_PARTY` for back-compat with the
-   2-layer commit)
-3. **OS-derived value** (`getpass.getuser()`, `socket.gethostname()`)
-4. **Sensible default** (`org='local'`, `agent=None`)
-
-### Party name vs hardware pin (separated 2026-12-21, #646)
-
-Each setting now has its own env var:
-
-- `CYMATIX_PARTY_ID` is the party name (and overrides `[session]
-  default_party_id`).
-- `CYMATIX_HARDWARE_DEVICE` is the hardware pin (`auto`, `cuda`, `rocm`,
-  `mps`, `cpu`).
-
-`CYMATIX_DEVICE` used to be read by both consumers (the overload in
+Up to 0.15.0 this variable could also pin a graphics card (the overload in
 [ADR 2026-05-14](adr/2026-05-14-spec-vs-code-design-decisions.md#q1-cymatix_device-overloaded-between-hardware-picker-and-federation-attribution)).
-It is still read, but by value, so it is only ever one of the two:
-
-| `CYMATIX_DEVICE=` value | Hardware picker | Party name |
-|---|---|---|
-| `cuda` / `cpu` / `mps` / `rocm` / `auto` | Device pin, unless `CYMATIX_HARDWARE_DEVICE` is set | Ignored: falls through to `CYMATIX_PARTY`, then the hostname |
-| Any other string (e.g. `my-laptop`) | Ignored quietly (no warning) | Party name, unless `CYMATIX_PARTY_ID` is set |
-| Unset | `[hardware] device`, then `"auto"` | `CYMATIX_PARTY`, then the hostname |
-
-Party name order everywhere (server, MCP ingest and presence, memory
-syncer; `identity/party.py::env_party_id`): `CYMATIX_PARTY_ID` >
-`CYMATIX_DEVICE` (not a device name) > `CYMATIX_PARTY` > hostname.
-
-Before this change, `CYMATIX_DEVICE=cpu` filed documents under a party
-called `cpu`, and the MCP install snippet's `CYMATIX_DEVICE=<party-id>`
-logged an "Invalid CYMATIX_DEVICE" warning at every start.
+Values such as `cuda`, `cpu`, `mps`, `rocm` and `auto` are therefore never taken
+for a party. Prefer `CYMATIX_PARTY_ID`.
 
 Tokens are normalized: lowercased, whitespace-stripped, length-capped at
 64 chars. Conservative because these become primary-key components.
@@ -240,6 +199,8 @@ the 4-layer find-or-create chain (org → device → user → agent) using
 `Registry.local_org()`, `local_participant(org_id=…)`, and
 `local_agent()`. Each step is **trust-on-first-use**: first call creates
 the row, subsequent calls reuse it.
+
+As it was first written, in Python:
 
 ```python
 # In /ingest endpoint

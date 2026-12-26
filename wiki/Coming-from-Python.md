@@ -56,6 +56,7 @@ start does no harm: it is one file, `genomes/main/genome.db`, plus those beside 
 | `cymatix neighbors`, `cymatix bench` and the Bench page | |
 | The window and the tray icon of the launcher (`--native`, `--tray`) | The desktop app has both |
 | `scripts/setup-grafana-telem`, traces and logs over OpenTelemetry | Metrics, with Docker: [Observability](Observability) |
+| `cymatix-status --host` | `cymatix status` asks the servers your settings name. For another computer: its `/health` |
 | Parquet files from `cymatix trace export` | The JSONL file |
 | A tool that fits `[know]` to your store | None in this version: [Agent Contract](Agent-Contract) |
 

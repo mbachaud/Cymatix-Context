@@ -1,92 +1,63 @@
 # Cymatix Context
 
-Knowledge-store-based context compression for local LLMs. Version: see `pyproject.toml` (released tags are on `master`; `beta` may be ahead). (Clean break in 0.8.5: renamed from helix-context in July 2026; the old helix CLI/env/import names, `helix.toml`, and `helix_*` MCP tools are removed — cymatix only).
+Local context retrieval and compression for LLMs and agents, over a SQLite
+knowledge store. One program, `cymatix`, written in Rust; Python is only used by
+checks, benchmarks and release scripts. Version: `rust/Cargo.toml` (released tags
+are on `master`; `beta` may be ahead). The Python engine (up to 0.15.0) was removed;
+its last tree is tagged `tombstone/python-engine`.
 
-## Quick Start
+## Quick start
 
 ```bash
-# Install
-pip install cymatix-context
+cd rust && cargo build -p cymatix -p cymatix-plugins --bins    # target/debug/cymatix
 
-# Ingest content
-cymatix ingest path/to/your/docs/ --recursive
-
-# Query the store
+cymatix ingest path/to/docs --recursive     # in the folder that shall hold the store
 cymatix query "what does the splice step do?"
-
-# Inspect corpus state
-cymatix diag corpus
 cymatix status
-
-# Start the FastAPI proxy (IDE integrations, MCP hosts)
-cymatix-server
-# or
-python -m uvicorn cymatix_context._asgi:app --host 127.0.0.1 --port 11437
+cymatix serve                               # HTTP server, 127.0.0.1:11437
+cymatix launcher                            # dashboard, 127.0.0.1:11438; runs the server
+cymatix mcp serve                           # MCP over stdio; --http for loopback port 11441
+cymatix mcp install --host claude-code      # connects a chat program
 ```
 
-Full CLI reference: `docs/clients/cli.md`.
+Every command: `wiki/CLI.md`. Every setting: `docs/config-reference.md`. MCP and the
+Agent Skill: [`docs/clients/cymatix-context.md`](docs/clients/cymatix-context.md).
 
-`cymatix uninstall [--dry-run] [--delete-data]` takes Cymatix off a machine and
-`cymatix mcp remove` disconnects chat hosts (`cymatix_context/lifecycle/`). On a
-machine with live lanes or stores, run `uninstall` only with `--dry-run`.
+On a machine with stores or servers in use, run `cymatix uninstall` only with
+`--dry-run`.
 
-Cross-host MCP and Agent Skill guidance: [`docs/clients/cymatix-context.md`](docs/clients/cymatix-context.md),
-with native guides for [Claude Code](docs/clients/claude-code.md),
-[Codex](docs/clients/codex.md), [Gemini CLI](docs/clients/gemini-cli.md),
-and [Antigravity](docs/clients/antigravity.md). Direct MCP needs neither the
-model proxy nor the tray; a healthy headless server is sufficient.
-`cymatix mcp serve --http` serves the same tools over loopback-only
-streamable HTTP (port 11441, `--profile lean|full|remote-read`; identity via
-`X-Cymatix-Agent/User/Party` headers; optional bearer token
-`CYMATIX_MCP_HTTP_TOKEN`; a caller's `session_id` is ignored and delivery
-elision is off over HTTP); stdio stays the default.
+## How an answer is made
 
-## How It Works
+No language model and no encoder runs inside Cymatix.
 
-A transparent OpenAI-compatible proxy that intercepts LLM requests and injects compressed context from a persistent SQLite knowledge store.
+1. **Classify** the question by rules: caps and decoder mode.
+2. **Retrieve**: words (FTS5 or the Tantivy sidecar), tags, file names and links,
+   fused by Reciprocal Rank Fusion.
+3. **Rerank** by coverage of the question.
+4. **Decide** how many documents, whether to abstain, and `know` or `miss`.
+5. **Splice**: cut each document to the lines that matter.
+6. **Assemble** within the token budget, with a line above each document. What a
+   session already got is only named.
+7. **Record**: the packet trace, what was delivered, and in the chat proxy the
+   exchange itself.
 
-**7-stage pipeline per turn:**
+The wiki page Pipeline has the details, and Agent-Contract what `know`, `miss`,
+`stale_risk` and `refresh_targets` mean.
 
-0. **Classify** — rule-based query classifier picks decoder mode + assembly cap (no model call)
-1. **Extract** — heuristic keyword extraction from query (no model call)
-2. **Retrieve** — FTS5 lexical + tag lookup + synonym expansion + co-activation + cymatics 256-bin spectrum scoring, all algorithmic with no model inference, fused by Reciprocal Rank Fusion (`[retrieval] fusion_mode = "rrf"`). BGE-M3 dense recall, SPLADE sparse expansion and the SEMA (MiniLM) boost and cold tier were **removed in #593** (last tree with them: tag `tombstone/encoders-v0.13.1`; receipts showed each null or negative, see `docs/benchmarks/2026-08-14-encoder-isolation-scale-curve.md` and PR #399/#400)
-3. **Re-rank** — CPU model scores candidates by relevance (optional, off by default)
-4. **Splice** — model-free query-aware trim cuts each candidate to the splice target, rescuing lines that hold query terms (`encoding/splice_trim.py`); an LLM compressor runs only when `[ribosome]` is enabled. The Headroom Kompress compressors were removed
-5. **Assemble** — join spliced parts, enforce token budget, attach per-document legibility headers (fired tiers, confidence marker, compression ratio), elide already-delivered documents via session working-set register
-6. **Persist** — pack query+response exchange into knowledge store (background)
+## Where things are
 
-Additionally, a **freshness gate** (Stage 7) runs during assembly to demote stale, cold, or superseded documents.
-
-The pipeline emits a **know/miss agent contract** on `/context/packet`: every response carries `know { found, confidence, gene_id_match }` or `miss { reason }` so downstream agents can calibrate trust without guessing.
-
-## Package Structure (post-PR #90)
-
-After the repo restructure, `cymatix_context/` is organized into 18 sub-packages plus a handful of top-level orchestration modules. (The old `helix_context` alias package was removed in 0.8.5.)
-
-| Package | Purpose |
-|---------|---------|
-| `adapters/` | Cache, DAL, retriever abstractions |
-| `backends/` | Compressor (formerly ribosome), cross-encoder rerank, DeBERTa, NLI |
-| `cli/` | `cymatix` CLI: query, packet, ingest, gene, neighbors, diag, config, status |
-| `encoding/` | Chunking, fragment encoding, legibility headers, splice trim |
-| `identity/` | CWoLa logger, session delivery, registry, provenance, claims |
-| `okf/` | Open Knowledge Format (OKF v0.1) bundle reader, canonical digest, ingest adapter (`cymatix ingest --okf`) |
-| `pipeline/` | Tier logic, pipeline-stage helpers |
-| `retrieval/` | Expand, freshness gate, RRF fusion, PLR, intent router, SR, seeded edges, query classifier, tie-break |
-| `scoring/` | Cymatics, know-calibration, know-decision, ray-trace, TCM, blending |
-| `server/` | FastAPI app factory + route modules (context, ingest, registry, admin) |
-| `storage/` | DDL, indexes, co-activation graph |
-| `sync/` | In-process delta sync of tracked folders (`[sync]`): tracker + worker, re-ingest changed files, tombstone stale and deleted ones |
-| `telemetry/` | OTel metrics, histogram instrumentation |
-| `vault/` | Obsidian vault export (read-only diagnostic traces) |
-| `launcher/` | System-tray supervisor (backend + telemetry stack) |
-| `lifecycle/` | Uninstall: machine locations, MCP entry removal, process stop, footprint, final check |
-| `mcp/` | MCP tool surface for Claude Code, Codex, Gemini CLI, and Antigravity |
-| `integrations/` | ScoreRift bridge |
-
-Top-level modules: `context_manager.py` (pipeline orchestrator), `config.py` (TOML loader), `schemas.py` (Pydantic models), `knowledge_store.py` (SQLite DDL + retrieval), `codons.py` (chunker + encoder), `tagger.py` (CPU ingest tagger).
-
-**Biology-lexicon shims:** `genome.py`, `ribosome.py`, `replication.py`, `hgt.py`, `mcp_server.py` re-export from their new locations (`server` is the `server/` package itself, whose `__init__.py` keeps the old `cymatix_context.server` import names) (the domain metaphor, not the helix brand). See the wiki Lexicon page (docs/ROSETTA.md is a stub) for the full biology-to-software lexicon. The `helix_context` alias package was removed in 0.8.5 — import `cymatix_context`.
+| Folder | What |
+|---|---|
+| `rust/cymatix-core` | The engine: store, ingest, retrieval, assembly, packet, sync, trace, settings (`src/config.rs`) |
+| `rust/cymatix-server` | HTTP routes, chat proxy, access, telemetry, MCP tools (`src/mcp`) |
+| `rust/cymatix-plugins` | Plugin protocol, signatures, catalog |
+| `rust/cymatix` | The program: commands, launcher and dashboard, chat programs, update and uninstall |
+| `rust/rerank-daemon` | A cross-encoder server of its own. Nothing here uses it now |
+| `desktop/` | The desktop app (Electron) around the launcher |
+| `tests/parity/` | Questions with the recorded answers of the Python engine: [`ANSWER_KEY.md`](tests/parity/ANSWER_KEY.md) |
+| `scripts/` | Checks (`parity/`), beds (`build_bed.py`), releases (`release.py`, `rust_release.py`), wiki |
+| `benchmarks/` | Harnesses that ask a running server |
+| `deploy/`, `skills/`, `.claude-plugin/` … | Service files, metrics stack, plugins for chat programs |
 
 ## Branches and sibling repos
 
@@ -98,128 +69,88 @@ Top-level modules: `context_manager.py` (pipeline orchestrator), `config.py` (TO
 
 ## Configuration
 
-All config lives in `cymatix.toml` (the `helix.toml` fallback was removed in 0.8.5). This table lists keys and shipped defaults only. Why each default is what it is (receipts, flip dates, PRs) is in `wiki/Configuration.md`; `tests/test_config_reference_sync.py` checks every key named here exists. Sections:
+`cymatix.toml` in the working folder, or the file `CYMATIX_CONFIG` names. An
+environment variable goes before the file. This table has the settings that matter
+most with their defaults; reasons are in `wiki/Configuration.md`.
+`tests/test_config_reference_sync.py` checks that every key named here exists.
 
 | Section | Key settings |
 |---------|-------------|
-| `[ribosome]` | model, backend (`"none"` default / `"litellm"` / `"deberta"` — only litellm and deberta are honored when enabled; any other value, including legacy `"ollama"` and `"claude"`, dispatches the no-op DisabledBackend), timeout, query_expansion_enabled |
-| `[hardware]` | device auto-detection (CUDA, MPS, ROCm, CPU) |
-| `[budget]` | expression_tokens (7000), max_genes_per_turn, splice_aggressiveness, decoder_mode, legibility_enabled, session_delivery_enabled, min_delivered_docs (**12** since 2026-08-30; 0 = legacy eviction-only trim), tier_seat_floor_enabled (**true** since 2026-12-02: the floor also lifts the TIGHT/FOCUSED tier cuts; false = legacy cut), tight_packet_enabled (**false**; `CYMATIX_TIGHT_PACKET=1` enables) |
-| `[session]` | synthetic_session_enabled, synthetic_session_window_s, default_party_id |
-| `[genome]` | path (`genomes/main/genome.db`), compact_interval, cold_start_threshold, replicas, cover_index_autobuild (**true**: background-builds the two genes cover indexes, id/chromatin and authority, on a 50k+ row store missing either, holds the write lock ~38 s + ~106 s at 947k; env `CYMATIX_COVER_INDEX_AUTOBUILD=0` disables; `scripts/migrate_genes_cover_index.py` builds them explicitly) |
-| `[server]` | host, port, upstream |
-| `[lanes]` | `[[lanes]]` array: name, port, genome_path, role, python_executable, engine_path, program (`""`; EXPERIMENTAL: another server program such as the Rust one, not with the two before it), config_path, autostart, genome_source (`"snapshot:<lane>"`). Each entry is one extra launcher-supervised server; diff lanes with `cymatix compare`; a chat selects a lane via `cymatix mcp install --lane NAME` |
-| `[telemetry]` | enabled (false), endpoint (`"localhost:4317"`), insecure, sampler_ratio, redact_query, logs_enabled, logs_level. `CYMATIX_OTEL_*` env wins over toml |
-| `[trace]` | Packet trace (experimental, #493, `docs/specs/packet-trace-v0.md`): enabled (**true** since 2026-10-18, metadata level; `enabled = false` or `CYMATIX_TRACE_ENABLED=0` writes nothing), level (`"metadata"` / `"full"` / `"off"`; metadata holds HMAC hashes and ids only), path, hash_chain, sampler_ratio, rotate_bytes. A packet id is returned on every `/context` response even when off; read with `GET /trace/{id}` |
-| `[headroom]` | route_upstream toggle for Headroom proxy integration |
-| `[encoder_daemon]` | url (`""` = off, rerank in-process; `CYMATIX_ENCODER_URL` env wins; routes the cross-encoder rerank stage only, to the Rust server under rust/rerank-daemon, port 11440; the Python daemon and its dense, SPLADE and SEMA routing were removed in #593, last tree with them: tag `tombstone/encoders-v0.13.1`) |
-| `[ingestion]` | backend (`"cpu"` / `"ollama"` / `"hybrid"`), tagger_impl (**`"rules"`** from 0.13.2; `"spacy"` = legacy NER, needs the cpu extra and the spaCy small English model; `CYMATIX_TAGGER_IMPL` wins), defer_indexes (**true**), build_sidecars_on_ingest (**true**), ingest_workers (**0** = auto; these three are read by `cymatix ingest` only), sidecar_refresh_quiet_s (**30.0**: the server rebuilds existing stale sidecars after this many quiet seconds; 0 = never; build_sidecars_on_ingest = false also disables it), splade_enabled (**REMOVED, #593**; still parsed, ignored, warns once when true; the SPLADE tuning knobs are gone), rerank_model, entity_graph, sema_embed_on_ingest (**REMOVED, #593**; still parsed, ignored, warns once when true; old stores' vectors still read back for TCM), dense_embed_on_ingest (**REMOVED, #593**; still parsed, ignored, warns once), entity_autolink_hub_cutoff (**200**; 0 = legacy linking; bench builder reads `CYMATIX_BFM_HUB_CUTOFF`) |
-| `[context]` | cold_tier_enabled (**REMOVED, #593**, with SEMA; still parsed, ignored, warns once when true; its tuning keys are gone and the per-request include_cold flag is accepted and ignored), freshness_basis (`"clock"` default, age-based decay that turns a static store all-stale ~15 days after ingest / `"source"` opt-in, verify against the file on disk, #482) |
-| `[cymatics]` | enabled, distance_metric (`"cosine"` / `"w1"`), harmonic_links |
-| `[classifier]` | Rule-based query classifier: `enabled` toggle only; per-class caps/decoder hints are code constants pending #205 |
-| `[retrieval]` | fusion_mode (`"rrf"`; `"additive"` **REMOVED, #593**: still parsed, ignored, warns once), rrf_k (**20**), rerank_combinator_by_class (all five classes → eps_band), dense_embedding_enabled (**REMOVED, #593**; still parsed, ignored, warns once), pki_enabled and cover_walk_enabled (**REMOVED, #593**; still parsed, ignored, warn once when true; pki_weight and the cover_walk tuning knobs are gone), sr_enabled, sr_gamma, ray_trace_theta, seeded_edges_enabled, fts5_candidate_depth (0 = auto), blend_mode (`"scale_relative"` / `"off"`; `"legacy"` **REMOVED, #593**: still parsed, runs scale_relative, warns once), fts5_weight (**12.0** from 0.13.2), tag_exact_weight (**1.0**), tag_prefix_weight (**0.5**), lex_anchor_weight (**0.75**), rerank_enabled (**true** from 0.13.2), rerank_model (`"coverage"` = model-free, experimental), long_query_fts5_fallback (**false** since 2026-12-06; p50 150 → 3,119 ms on lean ERB for net −3 delivered needles when on → off), long_query_fts5_min_terms (**10**), query_title_weight (**3.0**, 0 = off; a long multi-line query's first line counts extra, #620), query_title_min_terms (**24**), filing_scope_enabled (**false**), tantivy_schema (**`"v2"`**: multi-field sidecar, native ABI 10; read at sidecar build, an old v1 sidecar serves v1 until rebuilt), tantivy_exact_boost / tantivy_stem_boost / tantivy_meta_boost (**1.0 / 1.0 / 1.0**; v2 fields weighted equally) |
-| `[plr]` | Piecewise linear reranker: enabled, model_path |
-| `[system_one]` | EXPERIMENTAL external packet judge, **off**: enabled, url, model, api_key_env (`TYPESAFE_API_KEY`), timeout_s, min_interval_s, know_threshold, rerank_items, max_item_chars. On sends query and item text to the provider (`docs/benchmarks/2026-10-23-jev-system-one-packet-judge.md`) |
-| `[know]` | KnowBlock confidence logistic: emit_floor, betas, s_ref, g_ref, stale_after_days (+ calibrated_at / calibrated_on_n written by scripts/calibrate_know_confidence.py) |
-| `[sync]` | enabled (default false), roots, include, exclude, interval_s, max_delete_fraction, max_files_per_pass, max_file_bytes. In-process delta sync of tracked folders: changed files are re-ingested and their stale chunks tombstoned (soft) and so are the chunks of deleted files; a missing root or a mass delete touches nothing. Supersedes `[mem_sync]` for repo folders |
-| `[plugins]` | enabled (**true**; false = no discovery, nothing imported), disabled (`[]`), required (`[]`: the server does not start without these), dir (`""` = `<user data dir>/cymatix/plugins`), account_base (`"https://cymatix.tech"`; launcher Plugins page: optional sign-in, catalog, bundle download; https or localhost http only). Optional add-ons; core works with none. Directory plugins must be signed unless `CYMATIX_ALLOW_UNSIGNED_PLUGINS=1` (the Plugins page installer always requires a signature); `cymatix plugins list` shows status |
-| `[retrieval_profiles.<name>]` | EXPERIMENTAL per-request profiles: a caller names one (`retrieval_profile` on `/context`, `/context/packet`, MCP context tools) and that request runs with its allowlisted query-time `[retrieval]`/`[budget]` keys (`retrieval/profiles.py`); ingest/sidecar/construction keys are refused at load. Only `default` (no knobs) ships; deliveries are elided per profile |
-| `[mem_sync]` | Auto-memory-to-cymatix sync: watch_dirs, sync_interval_s |
-| `[synonyms]` | Lightweight query expansion (e.g., "cache" -> ["redis", "ttl", "invalidation"]) |
-| `[abstain]` | Abstention thresholds for low-confidence responses |
+| `[server]` | host, port (11437), upstream, admin_token, require_auth (both needed for any address but loopback), swap_db_roots |
+| `[genome]` | path (`genomes/main/genome.db`), synchronous, compact_interval, cover_index_autobuild (**true**: builds two indexes in the background on stores of 50k rows and more) |
+| `[budget]` | expression_tokens (7000), max_genes_per_turn (12), min_delivered_docs (12), tier_seat_floor_enabled (true), splice_aggressiveness (0.3), decoder_mode, legibility_enabled, session_delivery_enabled, abstain_enabled, full_text_delivery (false) |
+| `[retrieval]` | rrf_k (20), fts5_weight (12.0), tag_exact_weight (1.0), tag_prefix_weight (0.5), lex_anchor_weight (0.75), rerank_enabled (true), rerank_model (only `"coverage"`), rerank_combinator_by_class, query_title_weight (3.0), query_title_min_terms (24), long_query_fts5_fallback (false), fiscal_year_terms (false), tantivy_schema (`"v2"`) |
+| `[ingestion]` | defer_indexes, build_sidecars_on_ingest, ingest_workers (0 = by the CPU; these three for `cymatix ingest` only), sidecar_refresh_quiet_s (30: the server renews old sidecars after a quiet time), entity_autolink_hub_cutoff (200) |
+| `[sync]` | enabled (false), roots, include, exclude, interval_s, max_delete_fraction, max_files_per_pass, max_file_bytes |
+| `[context]` | freshness_basis (`"clock"`, or `"source"` to compare with the file), fingerprint_mode_profile |
+| `[session]` | default_party_id, synthetic_session_enabled, synthetic_session_window_s |
+| `[know]` | emit_floor, betas, s_ref, g_ref, stale_after_days |
+| `[abstain]` | mode, ratio_threshold, ratio_threshold_rrf_norm |
+| `[classifier]` | enabled |
+| `[cymatics]` | enabled, harmonic_links |
+| `[trace]` | enabled (true), level (`"metadata"`; `"full"` also stores texts), path, hash_chain, rotate_bytes |
+| `[telemetry]` | enabled (false), endpoint, insecure. Metrics only |
+| `[plugins]` | enabled, disabled, required, dir, account_base |
+| `[lanes]` | `[[lanes]]`: name, port, genome_path, role, program, config_path, autostart, genome_source |
+| `[retrieval_profiles.<name>]` | Settings a request can pick by name. Experimental |
+| `[synonyms]` | word = [other words to search for] |
 
-## HTTP Endpoints
+- A setting the Rust engine cannot do (marked "Not in this version" in the
+  reference) stops the start when it is on. Do not make it pass silently.
+- `[hardware]`, `[headroom]`, `[plr]`, `[vault]` and `[mem_sync]` are accepted and do nothing.
+- The doc comments in `rust/cymatix-core/src/config.rs` are the text of the reference.
+  After a change: `cymatix config reference > docs/config-reference.md`.
 
-**Core retrieval:**
-```
-POST /v1/chat/completions  — OpenAI-compatible proxy (primary integration)
-POST /context              — { query } → expressed context (Continue-compatible)
-POST /context/packet       — agent-safe bundle: verified / stale_risk / refresh_targets
-POST /context/refresh-plan — refresh_targets only (reread plan, no evidence items)
-POST /fingerprint          — navigation-first payload with tier scores, not content
-GET  /context/expand       — 1-hop neighborhood from a gene_id (forward/backward/sideways)
-```
+## HTTP
 
-**Ingestion + maintenance:**
-```
-POST /ingest               — { content, content_type, metadata? } → gene_ids
-POST /consolidate          — rewrite stale documents from their source fingerprints
-POST /admin/refresh        — force retrieval-layer refresh
-POST /admin/vacuum         — reclaim SQLite pages
-POST /admin/compact        — run compaction pass
-POST /admin/checkpoint     — WAL checkpoint
-GET  /admin/config-dump    — loaded runtime config (secrets redacted) + config source (file path, or missing = built-in defaults) + lane + engine commit + store identity
-GET  /sync/status          — delta-sync state: roots, tracked files, guard trips, last pass
-POST /sync/rescan          — run a delta-sync pass now ({"allow_mass_delete": true} to confirm a bulk delete)
-```
+`wiki/HTTP-API.md` describes them all; the routes are in
+`rust/cymatix-server/src/routes/mod.rs`.
 
-**Identity + sessions:**
-```
-POST /sessions/register    — register an agent participant for attribution
-GET  /sessions             — list registered participants
-GET  /sessions/{handle}/recent — recent documents by agent handle
-GET  /session/{id}/manifest — session delivery log (what was shipped to this session)
-POST /hitl/emit            — record a human-in-the-loop pause event
-GET  /hitl/recent          — recent HITL events
-```
+- Ask: `POST /context`, `/context/packet`, `/context/refresh-plan`, `/fingerprint`,
+  `/v1/chat/completions`; `GET /context/expand`, `/documents/{id}` (also `/genes/{id}`)
+- Store: `POST /ingest`; `GET /sync/status`, `POST /sync/rescan`
+- Sessions: `/sessions`, `/sessions/register`, `/session/{id}/manifest`, `/hitl/emit`, `/hitl/recent`
+- Look: `GET /health`, `/stats`, `/metrics/tokens`, `/trace/recent`, `/trace/{id}`, `/debug/*`
+- Admin: `/admin/config-dump`, `reload`, `refresh`, `checkpoint`, `vacuum`, `compact`,
+  `swap-db`, `documents/delete`, `shutdown`
 
-**Diagnostics:**
-```
-GET  /stats                — corpus metrics + compression ratio
-GET  /health               — model, document count, upstream URL
-GET  /genes/{gene_id}      — single document detail
-GET  /debug/resonance      — tier activation profile
-GET  /debug/neighbors      — kept for compatibility; always empty (SEMA neighbor search removed, #593)
-GET  /metrics/tokens       — token usage counters
-GET  /vault/status         — Obsidian vault export state
-```
-
-**Launcher Plugins page** (launcher port, not the server; loopback `Host` required, POSTs need `X-Cymatix-Action: 1`):
-```
-GET  /api/plugin-manager/state             — installed plugins, account state, restart_required
-GET  /api/plugin-manager/catalog           — {account_base}/api/plugins/catalog with per-plugin action
-POST /api/plugin-manager/account/signin/start|poll|cancel, /account/signout — device-flow sign-in; token in OS keyring (service cymatix, key account-token)
-POST /api/plugin-manager/plugins/{name}/{enable|disable|install|update|uninstall}
-```
-
-## Testing
+## Tests
 
 ```bash
-# ~5,900 tests (~9 min serial; count drifts, `pytest --co -q | tail -1`), no external services needed
-python -m pytest tests/ -m "not live" -v
+cd rust && cargo test                        # one crate: -p cymatix-core; one file: --test engine
+cargo fmt -p cymatix-core -p cymatix-plugins -p cymatix-server -p cymatix --check
+cargo clippy --workspace --all-targets --no-deps -- -D warnings
 
-# Live tests (requires Ollama running)
-python -m pytest tests/ -m live -v -s
+pip install -r tests/requirements.txt        # from the root of the repository
+CYMATIX_RS=$PWD/rust/target/debug/cymatix python -m pytest tests -q -rs
+python scripts/parity/goldens.py check --rust rust/target/debug/cymatix
 ```
 
-## Observability (Grafana telemetry)
-
-Cymatix ships a native OTel sidecar (collector + Prometheus + Tempo + Loki + Grafana):
-
-```powershell
-scripts\setup-grafana-telem.ps1     # Windows
-scripts/setup-grafana-telem.sh      # Linux / macOS
-```
-
-Enable telemetry on the backend:
-
-```bash
-CYMATIX_OTEL_ENABLED=1 CYMATIX_OTEL_ENDPOINT=localhost:4317 \
-  python -m uvicorn cymatix_context._asgi:app --port 11437
-```
-
-Dashboards: <http://localhost:3000/d/cymatix-overview>.
-See [`docs/architecture/OBSERVABILITY.md`](docs/architecture/OBSERVABILITY.md) for the full instrumentation surface.
+- Without `CYMATIX_RS` the tests that need the program are skipped, so look at `-rs`.
+- `test-plugin` has to lie beside the program: build with `-p cymatix-plugins --bins`.
+- The other checks of `scripts/parity/` (`write_check`, `trace_check`, `cli_check`,
+  `ingest_check`, `launcher_check`) also take `check --rust PROGRAM`.
+- **A changed answer is a bug** unless it was meant. The recorded answers cannot be
+  made again by this program; what differs on purpose is in
+  `rust/ACCEPTED_DIFFERENCES.md`, and Max approves additions.
 
 ## Gotchas
 
-- **Windows-only bench paths:** many scripts under `scripts/` and `benchmarks/` default to `F:\Projects\...` checkouts, some still at the pre-rename checkout name. On Linux or a cloud VM, pass the corpus and bed paths explicitly.
-- **Dates in `git log` lie for old files:** the July 2026 rename sweeps touched almost every file, so "last modified" often means "renamed", not "reviewed".
-- **Knowledge store path:** Default is `genomes/main/genome.db` (not project root). Delete to start fresh; auto-creates on first use.
-- **Synonym map is critical:** If queries return "no relevant context", check that query keywords map to the tags assigned at ingest. Add synonyms in `[synonyms]`.
-- **Fusion mode:** Default is `"rrf"` (Reciprocal Rank Fusion) since 2026-07-06 — SIKE Run-2 measured +12pp gold_delivered over additive on xl. The legacy additive accumulator was removed in #593 (`fusion_mode = "additive"` still parses, warns once and runs RRF; last tree with it: tag `tombstone/encoders-v0.13.1`). Under RRF the abstain gates run ratio-only (absolute floors were additive-calibrated).
-- **Session delivery:** `session_delivery_enabled = true` tracks what documents each session has already received and elides repeats. Saves ~40% tokens on multi-turn conversations (unverified design estimate — pending the `cymatix_session_tokens_saved_total` counter). Flip to false or pass `ignore_delivered: true` in /context body for benchmarks.
-- **Ingest concurrency changes the bed:** parallel LLM tagging (client pool > 1 and/or `OLLAMA_NUM_PARALLEL` > 1) produces different gene content and tags than sequential ingest of the same bytes, even at temp 0 (LLM-batching drift, byte-receipted 2026-08-08: content differed on 105/150 shared genes — cc-exchange EXP-A refutation). Cross-bed comparisons must pin ingest concurrency (`ingest_c` in `docs/benchmarks/BASELINES.md`); comparable rebuilds ingest sequentially unless the comparator was built parallel.
-- **The tagger implementation changes the bed:** from 0.13.2 ingest uses the rules tagger (`[ingestion] tagger_impl = "rules"`), which writes different tags, entities and codons than spaCy, and `TAGGER_VERSION` is the same for both (3 after 0.15.0: equally frequent topic tags keep their order in the text; before, the order and which tags were kept changed with every process, so no two builds were alike). Pin `tagger_impl` like `ingest_c` when building or comparing beds; every published bed is spaCy-built, so rebuild with `CYMATIX_TAGGER_IMPL=spacy` to compare against them. The rules default finds slightly less than spaCy tags (6,229 against 6,264 of 8,409 questions on six rebuilt beds, `BASELINES.md` row `2026-12-24-v0150-release-board`).
-- **Continue IDE:** Use Chat mode, not Agent mode. The proxy doesn't handle tool routing.
-- **Naming lexicon:** Biology terms (gene, genome, ribosome, chromatin, splice) have canonical software equivalents (document, knowledge store, compressor, etc.). See the wiki Lexicon page (docs/ROSETTA.md is a stub) for the full mapping. Both vocabularies work in code (back-compat shims); new code should use the software terms.
+- **Dates in `git log` lie for old files:** the July 2026 rename touched almost
+  every file. Dated documents and `docs/archive/python/` describe the Python
+  version; the wiki describes this one.
+- **Windows paths in benchmarks:** some scripts default to `F:\Projects\...`. Pass
+  the paths of corpus and bed elsewhere.
+- **Benchmarks:** ask with `ignore_delivered: true`, or the second question to a
+  session gets only names. Ask a copy of the bed: a server writes to its store.
+- **The tagger changes the bed.** Beds from before 0.13.2 were tagged by spaCy, and
+  this program only has the rules. Compare on the same store file, not on one built
+  again.
+- **"No relevant context":** the words of the question are probably not those of the
+  documents. Add them to `[synonyms]`.
+- **Names:** the old biology words (gene, genome, ribosome, chromatin) are still in
+  the database, in JSON fields, metrics and settings, and stay there, because
+  programs of others read them. New code and texts say document, store, compressor.
+  Wiki page Lexicon.
+- **Metrics:** `cd deploy/otel && docker compose up -d`, then
+  `CYMATIX_OTEL_ENABLED=1 cymatix serve`. See `docs/architecture/OBSERVABILITY.md`.

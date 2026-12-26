@@ -5,8 +5,7 @@ and [Claude Code MCP](https://code.claude.com/docs/en/mcp) (accessed 2026-08-27)
 For the shared contract, identity fields, status semantics, and smoke test, see
 the [`cymatix-context` overview](cymatix-context.md).
 
-Related operator references: [session registry](../architecture/SESSION_REGISTRY.md),
-[skills bundle](../ops/SKILLS_BUNDLE.md), and [vault status](../ops/OBSIDIAN_VAULT_STATUS.md).
+Related operator references: [session registry](../architecture/SESSION_REGISTRY.md).
 
 ## Quick install (plugin or CLI)
 
@@ -33,8 +32,7 @@ cp <absolute-repo-path>/skills/cymatix-context/SKILL.md ~/.claude/skills/cymatix
 ```
 
 The file is instructional only. When this canonical file is present at a
-native destination, `cymatix-status` reports `skill.installation=present` and
-`skill.activation=enabled`. That confirms installation, not that Claude Code
+native destination, the dashboard shows the skill as present and enabled. That confirms installation, not that Claude Code
 has loaded or discovered it; restart or refresh the host to establish runtime
 discovery.
 
@@ -54,10 +52,10 @@ setting and server; do not replace the root object.
 {
   "mcpServers": {
     "cymatix-context": {
-      "command": "python",
+      "command": "cymatix",
       "args": [
-        "-m",
-        "cymatix_context.mcp_server"
+        "mcp",
+        "serve"
       ],
       "env": {
         "CYMATIX_MCP_URL": "http://127.0.0.1:11437",
@@ -85,31 +83,11 @@ the optional model proxy or tray.
 Project approval and the host session determine activation; a configured file
 cannot prove that approval. Restart Claude Code after project approval or MCP
 configuration changes, then run `claude mcp get cymatix-context`,
-`claude mcp list`, or `/mcp`. Confirm the 11 lean tools are listed and call
-`cymatix_health`. For a read-only machine summary, run:
+`claude mcp list`, or `/mcp`. Confirm the 10 lean tools are listed and call
+`cymatix_health`.
 
-```bash
-cymatix-status --host claude-code --json
-```
-
-A valid loopback configured URL is probed automatically. To deliberately probe
-a remote endpoint, pass `--server-url <validated-url>`; it is a health
-diagnostic override, not a change to the selected host's MCP endpoint. JSON
-reports `server.source` and `server.configured_url_match`. Only a canonical
-match with the configured URL (case-normalized scheme/host, effective port, and
-normalized trailing slash/path; never DNS equivalence) may supply session,
-live, or readiness evidence. A mismatch can report diagnostic health, but
-returns nonzero and tells you to update the config or probe the matching URL.
-Malformed URLs, URLs containing credentials, query strings, or fragments, and
-implicit non-loopback URLs are not probed. Never put credentials in a URL.
-
-The report may show `mcp.activation` or skill activation as `unknown`, and
-`mcp.live` remains unknown until an exact active session/handle is observed.
-`configured_ready` means canonical config + known enabled activation + healthy
-server; it is not live-session evidence. Unknown activation remains
-`unknown`, and readiness is `null` whenever that missing evidence prevents a
-conclusion. Unknown live evidence remains `mcp.live=unknown`; status never fabricates
-true/false from missing evidence.
+What Cymatix sees of it is on the dashboard of `cymatix launcher`:
+[Status and readiness](cymatix-context.md#status-and-readiness).
 
 ## Disable or roll back
 
@@ -119,5 +97,5 @@ unknown. If MCP is disabled or unavailable, continue with native repository
 and file tools; the backend can still be started independently with:
 
 ```bash
-python -m uvicorn cymatix_context._asgi:app --host 127.0.0.1 --port 11437
+cymatix serve
 ```

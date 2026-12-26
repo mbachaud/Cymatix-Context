@@ -20,7 +20,7 @@ The legacy FastAPI launcher is still available as `cymatix-server` (or
 
 ### If `cymatix` says "no such command" or points at a deleted path
 
-The pip console script (`cymatix`, `cymatix-server`, `cymatix-status`,
+The pip console script (`cymatix`, `cymatix-server`, `cymatix status`,
 `cymatix-vault`, `cymatix-launcher`) is generated at install time and
 hardcodes the absolute path of the Python interpreter and the
 `cymatix_context` package. Two recovery cases:
@@ -241,7 +241,7 @@ name, and its knowledge store.
 `claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `antigravity`, `cursor`,
 `vscode`, `windsurf`, `qwen-code`, `kimi-code`, `t3-code`, `grok-build`, `pi`,
 `opencode`, `roo-code`, `cline`. The primary lane
-is written as the canonical `cymatix-context` entry that `cymatix-status`
+is written as the canonical `cymatix-context` entry that `cymatix status`
 validates; other lanes go beside it as `cymatix-context-<lane>`. An existing
 entry keeps its command, args and any env you added (identity fields such
 as `CYMATIX_USER`); only `CYMATIX_MCP_URL` and the host tags change. The

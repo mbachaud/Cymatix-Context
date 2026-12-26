@@ -32,7 +32,7 @@ Unsigned PRs stay blocked from merging. Maintainers are allowlisted.
   `hotfix/*` branches, and a `release-source` check rejects anything else.
 - A default flip needs its receipt and `docs/benchmarks/BASELINES.md` row in
   the same PR, and the knob ships default-inert in a separate PR first.
-- Pre-releases (`vX.Y.ZbN`, `pip install --pre cymatix-context`) are cut from
+- Pre-releases (`vX.Y.Z-bN`, `pip install --pre cymatix-context`) are cut from
   `beta`; final releases go through `release/vX.Y.Z` to `master`.
 
 The full runbook, including `scripts/release.py`, is
@@ -40,40 +40,34 @@ The full runbook, including `scripts/release.py`, is
 
 ## Development setup
 
-Use Python 3.11+ in a virtual environment; CI uses Python 3.12. Install the
-contributor extra for pytest, wiki rendering, and the offline BM25 baseline:
+Cymatix is written in Rust. You need the
+[Rust toolchain](https://rustup.rs) and, on Linux, `build-essential`. The checks
+that compare it with recorded answers, and the tools for benchmarks and releases,
+are Python 3.11 or newer.
 
 ```text
-python -m pip install -e ".[dev]"
-python -m pytest tests/ -m "not live" -q -rs
+cd rust
+cargo build -p cymatix -p cymatix-plugins --bins
+cargo test
+cargo fmt -p cymatix-core -p cymatix-plugins -p cymatix-server -p cymatix
+cargo clippy --workspace --all-targets --no-deps -- -D warnings
 ```
 
-The contributor extra also includes `httpx2`, the
-[HTTP client used by Starlette's TestClient](https://starlette.dev/testclient/).
-
-For the optional coverage exercised by the full Linux CI job, install its
-feature extras and the separate spaCy pipeline:
+For the rest, in a virtual environment:
 
 ```text
-python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
-python -m pip install -e ".[dev,ast,mcp,nli]" psutil platformdirs py-cpuinfo joblib scikit-learn
-python -m spacy download en_core_web_sm
-python -m pip check
-python -m pytest tests/ -m "not live" -q -rs
+python -m pip install -r tests/requirements.txt
+CYMATIX_RS=$PWD/rust/target/debug/cymatix python -m pytest tests -q -rs
+python scripts/parity/goldens.py check --rust rust/target/debug/cymatix
 ```
 
-The MCP extra requires SDK 2.x. An older environment can pass `pip check`
-while its optional MCP tests skip; reinstall the requested extras when
-updating the checkout. The `-rs` output distinguishes absent feature
-dependencies and model pipelines from hardware or platform skips. See
-[CI](.github/workflows/ci.yml) for the platform-specific jobs and
-[setup](docs/SETUP.md) for additional feature extras.
-
-Live tests require Ollama with a model:
-
-```text
-python -m pytest tests/ -m live -v -s
-```
+- Without `CYMATIX_RS`, the full path of the program, the tests that need it are
+  skipped.
+- **Answers are recorded.** `tests/parity/` holds questions and what the engine
+  has to answer. If you change answers on purpose, say so in the pull request. What is in there and where it came from:
+  [`tests/parity/ANSWER_KEY.md`](tests/parity/ANSWER_KEY.md).
+- Changed a setting? Run `cymatix config reference > docs/config-reference.md`.
+- [CI](.github/workflows/ci.yml) runs all of this on Linux, Windows and macOS.
 
 ## Ground rules
 
@@ -81,8 +75,7 @@ python -m pytest tests/ -m live -v -s
   flips on the retrieval path need benchmark receipts (see
   `docs/benchmarks/BASELINES.md`).
 - **Software lexicon.** Biology terms (gene, ribosome, splice) have canonical
-  software equivalents in `docs/ROSETTA.md` — new code uses the software terms.
+  software equivalents on the wiki page Lexicon — new code uses the software terms.
 - **Windows counts.** The primary dev bed is Windows; keep subprocess and path
   handling cross-platform.
-- **Tests ship with changes.** The suite (~4k tests) must pass without external
-  services: `python -m pytest tests/ -m "not live"`.
+- **Tests ship with changes.** They pass without external services.

@@ -17,6 +17,10 @@
     Docker in `deploy/otel` stays.
   - `import cymatix_context` no longer works: programs ask the server over HTTP
     or MCP.
+- **Setup guide, wiki, README and the guides for chat programs describe the Rust
+  program.** New wiki page: Coming from Python. The guides of the Python version
+  are in `docs/archive/python`. The shipped `cymatix.toml` is much shorter and has
+  the same effect; `docs/config-reference.md` lists every setting.
 - **`pip install cymatix-context` installs the program and nothing else.** Wheels
   are there for Windows, macOS and Linux on x64 and ARM (not Windows on ARM), and
   there is no source package. `pip install -U` over 0.15.0 keeps the store. The

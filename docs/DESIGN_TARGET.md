@@ -83,7 +83,7 @@ UI exists to support three jobs, in this order.
 
 Job 3 is a future scope with unmet prerequisites. None of its controls ship
 today, and no document should read as though they do. The shipped launcher is
-local and unauthenticated; see `docs/architecture/LAUNCHER.md` for its actual
+local and unauthenticated; see the wiki page Architecture Map for its actual
 trust boundary. When operator UI and API clarity conflict, the API still wins;
 a diagnostic view earns its place by making a failing machine explainable
 without reading source, not by becoming the way anyone queries cymatix.

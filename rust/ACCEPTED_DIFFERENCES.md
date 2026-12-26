@@ -2,7 +2,8 @@
 
 The Rust engine has to give the same documents, order and text as the Python
 engine (`docs/specs/2026-12-23-rust-rewrite-design.md`, section 6). This is the
-complete list of exceptions.
+complete list of exceptions. It compares with the last Python version (tag
+`tombstone/python-engine`) and stays as the record of the change.
 
 - An entry needs an example question, what each engine returns, why matching is
   not worth it, and how many of the 7,039 board questions it affects.
@@ -125,6 +126,7 @@ Not there:
 - `cymatix neighbors` and `bench`: they say so and end with exit code 2.
 - `cymatix config show` lacks `[plr]`, `[headroom]`, `[hardware]`, `[vault]` and the `lanes_*` keys of `[know]`, as
   nothing reads them. Broken TOML is an error there, as for the server; Python shows the built-in defaults.
+- `cymatix status` has no `--host` and `--port`: it asks the servers that the settings name.
 - `cymatix trace export` writes no Parquet file.
 - `[telemetry]` sends metrics only, those of our Grafana dashboards: no traces, no log, so the panel "Proxy call log"
   stays empty. `sampler_ratio`, `redact_query`, `logs_enabled` and `logs_level` have no effect.
