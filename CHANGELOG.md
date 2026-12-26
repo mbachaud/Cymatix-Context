@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `[budget] matching_parts = true` (Rust version only, off by default) puts each file
+  that was found together again and sends the parts of it that match the question,
+  instead of the first part of every piece. On 27 new EnterpriseRAG questions a model
+  answered 22 right instead of 15, for the same tokens, and none got worse. See
+  `docs/benchmarks/2026-12-26-matching-parts.md`.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page

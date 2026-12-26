@@ -38,7 +38,7 @@ from scripts.parity.write_check import compare_stores, settle
 #: Sections of features the Rust version does not have.
 DROPPED_SECTIONS = {"headroom", "hardware", "plr", "vault"}
 #: Settings that came after the Python version, by section, and what they have to be so that answers are Python's.
-NEW_SETTINGS = {"retrieval": {"fiscal_year_terms": False}}
+NEW_SETTINGS = {"retrieval": {"fiscal_year_terms": False}, "budget": {"matching_parts": False}}
 #: Where Claude Desktop keeps its settings, below the home folder.
 CLAUDE_DESKTOP = {"win32": "AppData/Roaming/Claude/claude_desktop_config.json", "darwin": "Library/Application Support/Claude/claude_desktop_config.json"}.get(
     sys.platform, ".config/Claude/claude_desktop_config.json")
