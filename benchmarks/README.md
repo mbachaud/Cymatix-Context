@@ -1,60 +1,26 @@
 # Benchmarks
 
-This directory holds Cymatix Context's benchmark harness — the scripts that
-measure retrieval correctness, compression ratio, cache hit-rate, latency,
-and end-to-end agent answer quality against frozen genome fixtures. It has
-~90 scripts and no single entry point; this README orients a reader and
-points at the pieces that matter. Most benches assume a running Cymatix
-server (`cymatix-server`, port 11437) and read from `genomes/`.
+What measures whether Cymatix finds the right documents, how much text it gives
+and how fast. Start with [`docs/benchmarks/INDEX.md`](../docs/benchmarks/INDEX.md):
+it lists the corpora, how to build a bed and which script answers which question.
+Everything here asks a running server (`cymatix serve`) over HTTP or reads
+receipts; nothing needs a Python package of Cymatix.
 
-## Flagship: `bench_claude_matrix.py`
-
-The matrix runner is the headline bench. It runs **50 needles** across the
-**6 frozen genome fixtures** (`small`, `medium`, `large`, `xl`, plus
-`medium-sharded` and `xl-sharded`), answering each needle with a real
-`claude -p` subprocess (Haiku by default) wired to the cymatix-context MCP.
-Per needle it also calls `/context` directly for a retrieval-only metric,
-then scores the agent answer in `{-1, 0, +1}`.
+## A retrieval run from start to end
 
 ```bash
-python benchmarks/bench_claude_matrix.py                       # full matrix
-python benchmarks/bench_claude_matrix.py --only small,medium   # subset of fixtures
-python benchmarks/bench_claude_matrix.py --skip xl-sharded     # exclude a fixture
-python benchmarks/bench_claude_matrix.py --model sonnet        # swap the answering model
-python benchmarks/bench_claude_matrix.py --max-usd 0.20        # per-question budget cap
-python benchmarks/bench_claude_matrix.py --external-server     # use a server you started
+cargo build --release --locked --manifest-path rust/Cargo.toml -p cymatix
+python scripts/build_bed.py --program rust/target/release/cymatix --corpus CORPUS --out BED/NAME.db
+CYMATIX_STAGE_DUMP=1 rust/target/release/cymatix serve --store BED/NAME.db --port 11500
+python scripts/parity/board.py run --url http://127.0.0.1:11500 --bed NAME \
+    --questions QUESTIONS.json --gold GOLD.json --out RUN/NAME.jsonl
 ```
 
-By default the harness manages the uvicorn server itself; pass
-`--external-server` to drive a server you started manually (required when
-setting `CYMATIX_USE_SHARDS=1` by hand).
-
-> **This bench spends real money.** Each needle spawns a `claude -p`
-> subprocess against the Anthropic API. A full single-model arm costs
-> roughly **$19**. Use `--only` / `--skip` and `--max-usd` to bound spend
-> while iterating.
-
-Results are written, no-overwrite, to a per-run directory:
-`benchmarks/results/claude_matrix_<UTC-timestamp>/` — one JSONL per
-fixture plus `summary.json` and `run.log`.
+`scripts/build_*_corpus.py` make the folders and questions of the public
+benchmarks, and `scripts/resolve_*_needles.py` turn right files into right
+document ids of a bed.
 
 ## Supporting pieces
-
-- **`bench_orchestrator.py`** — manages the uvicorn lifecycle and
-  fixture hot-swap across the 6-fixture matrix. Same-mode switches
-  (blob→blob, sharded→sharded) use an atomic `POST /admin/swap-db`;
-  cross-mode switches (blob↔sharded) require a full uvicorn restart with
-  `CYMATIX_USE_SHARDS` toggled, since sharding mode is fixed at
-  store-construction time. Callers just say "switch to fixture X". Also
-  usable as a standalone CLI to loop other benches over the matrix.
-- **`scripts/build_fixture_matrix.py`** — builds the genome fixtures
-  (monolithic blobs and sharded variants) per
-  `docs/benchmarks/GENOME_FIXTURE_MATRIX.md`.
-- **`scripts/freeze_matrix_manifest.py`** — writes the `frozen.json`
-  manifest the matrix runner reads to locate each fixture's `.db`.
-- **Fixtures** live under `genomes/bench/matrix/` (blobs) and
-  `genomes/bench/matrix-sharded/` (sharded). They are not checked in;
-  build them with the two scripts above.
 
 - **`scripts/parity/`** — compares the Rust program in `rust/` with what
   the Python engine did, which is recorded (`tests/parity/ANSWER_KEY.md`).

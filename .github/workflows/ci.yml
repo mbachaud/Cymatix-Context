@@ -106,7 +106,7 @@ jobs:
           python scripts/parity/ingest_check.py check --rust "$CYMATIX_RS"
 
       - name: Everything else about the program, the scripts and the documents
-        run: python -m pytest tests -q -rs -p no:cacheprovider
+        run: python -m pytest tests .claude/skills -q -rs -p no:cacheprovider
 
       # With programs built for it, so it comes last.
       - name: Install, serve, update

@@ -160,6 +160,17 @@ def test_staleness_verdicts(tmp_path, repo):
     assert bed_check.staleness(bed, r, "main")[0] == "OUTDATED"
 
 
+def test_a_bed_of_the_python_builder_is_judged_by_the_rust_tagger(tmp_path, repo):
+    r, commit = repo
+    bed = make_bed(tmp_path / "bed/x.db", sha=commit("cymatix_context/tagger.py", "TAGGER_VERSION = 3\n"))
+    write_manifest(bed, "t1", tagger=3)
+    (r / "rust/cymatix-core/src/tagger").mkdir(parents=True)
+    commit("rust/cymatix-core/src/tagger/mod.rs", "pub const TAGGER_VERSION: i64 = 3;\n")
+    assert bed_check.staleness(bed, r, "main")[0] == "REVIEW"
+    commit("rust/cymatix-core/src/tagger/mod.rs", "pub const TAGGER_VERSION: i64 = 4;\n")
+    assert bed_check.staleness(bed, r, "main")[0] == "OUTDATED"
+
+
 def test_staleness_is_unknown_without_a_usable_commit(tmp_path, repo):
     r, commit = repo
     commit("cymatix_context/tagger.py", "TAGGER_VERSION = 2\n")
