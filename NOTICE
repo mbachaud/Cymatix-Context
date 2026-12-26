@@ -12,7 +12,6 @@ Third-Party Components
 
 The cymatix program contains Rust libraries by many authors, all under
 permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and the
-like). `cargo metadata --manifest-path rust/Cargo.toml` lists each with its
-license and its source. SQLite, which is part of it too, is in the public domain.
+like). THIRD-PARTY-LICENSES.txt has them all with their texts. SQLite, which is part of it too, is in the public domain.
 
 ================================================================================
