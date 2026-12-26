@@ -101,7 +101,11 @@ fn domain_hit(prom: &str, terms: &[String]) -> Dec {
         return Some(false);
     }
     let doms = parse_str_list(g)?;
-    let top: Vec<String> = doms.iter().take(3).map(|d| d.to_ascii_lowercase()).collect();
+    let top: Vec<String> = doms
+        .iter()
+        .take(3)
+        .map(|d| d.to_ascii_lowercase())
+        .collect();
     Some(terms.iter().any(|t| top.iter().any(|d| d == t)))
 }
 
@@ -228,7 +232,10 @@ mod tests {
     fn domains() {
         let terms = t(&["fusion"]);
         assert_eq!(domain_hit("{\"domains\":[\"Fusion\"]}", &terms), Some(true));
-        assert_eq!(domain_hit("{\"domains\":[\"a\",\"b\",\"c\",\"fusion\"]}", &terms), Some(false));
+        assert_eq!(
+            domain_hit("{\"domains\":[\"a\",\"b\",\"c\",\"fusion\"]}", &terms),
+            Some(false)
+        );
         assert_eq!(domain_hit("{\"domains\":[\"rank\"]}", &terms), Some(false));
         assert_eq!(domain_hit("{\"domains\":[\"caf\u{e9}\"]}", &terms), None);
         assert_eq!(domain_hit("{ \"domains\":[]}", &terms), None);

@@ -67,7 +67,7 @@ def _clean_encoder_url_env(request, monkeypatch):
     """Autouse: strip CYMATIX_ENCODER_URL for every non-``live`` test.
 
     CYMATIX_ENCODER_URL points the cross-encoder rerank seam at a remote
-    server (e.g. native/rerank-daemon). A dev shell that exports it would send
+    server (e.g. rust/rerank-daemon). A dev shell that exports it would send
     every rerank test's scoring over HTTP, so tests run with it unset; the
     client's own tests set it explicitly.
 

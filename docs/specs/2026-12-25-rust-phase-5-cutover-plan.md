@@ -89,7 +89,8 @@ This is the step without an easy way back. It starts after the trial's evaluatio
 
 **Files:** delete `cymatix_context/`, `pyproject.toml` as a package, the tests of the package, the `.bat` files, `training/`, `deploy/{launchd,systemd,windows}` where they start Python; rewrite `.github/workflows/ci.yml`.
 
-- [ ] **Step 1:** Tag the head of `beta` as `tombstone/python-engine` and push the tag.
+- [ ] **Step 1:** Tag the last commit of `beta` before task 3 as `tombstone/python-engine` and push the tag. It still has
+  the extension Python was measured with; task 3 takes that away.
 - [ ] **Step 2:** Go through the tests that ask a running program (`test_mcp_parity.py`, `test_parity_*.py`, `test_rust_*.py`). They stay, for the one engine there is, without importing the package.
 - [ ] **Step 3:** Go through the tests that are deleted by subject. For each behaviour Rust keeps, name the Rust test that covers it, or write it first. The list goes into the PR.
 - [ ] **Step 4:** Delete. CI becomes: Rust tests on three systems, the tests against the program, install and uninstall, documents. The required checks of `beta` are changed in the same hour, by Max or with a yes.

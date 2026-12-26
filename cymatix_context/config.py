@@ -1347,7 +1347,7 @@ class EncoderDaemonConfig:
     ``url`` (env ``CYMATIX_ENCODER_URL`` wins) points the cross-encoder
     rerank seam (``[retrieval] rerank_enabled``, ``backends/rerank_backend``)
     at a server for ``POST /encode/rerank``, such as
-    ``native/rerank-daemon`` (#602). Empty (the default) scores rerank
+    ``rust/rerank-daemon`` (#602). Empty (the default) scores rerank
     in-process. The Python ``cymatix_context.encoder_daemon`` and the dense,
     SPLADE and SEMA remote paths were removed (#593; last tree with them:
     tag ``tombstone/encoders-v0.13.1``), so nothing else reads this url.
@@ -1673,7 +1673,7 @@ _RETIRED_KNOBS = (
     ("ingestion.sema_embed_on_ingest", lambda c: bool(c.ingestion.sema_embed_on_ingest)),
     ("context.cold_tier_enabled", lambda c: bool(c.context.cold_tier_enabled)),
     # [encoder_daemon] url is NOT retired: it also points the cross-encoder
-    # rerank seam at native/rerank-daemon (#602). Its dense/SPLADE/SEMA
+    # rerank seam at rust/rerank-daemon (#602). Its dense/SPLADE/SEMA
     # routing goes away with those encoders, which are retired above.
     ("retrieval.cover_walk_enabled", lambda c: bool(c.retrieval.cover_walk_enabled)),
     ("retrieval.pki_enabled", lambda c: bool(c.retrieval.pki_enabled)),

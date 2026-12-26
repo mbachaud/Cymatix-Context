@@ -96,7 +96,7 @@ def test_each_retired_knob_warns_and_is_reported(tmp_path, caplog, section, line
 
 def test_python_encoder_daemon_is_gone_but_rerank_client_stays():
     """#593 PR A: the Python daemon is removed; the rerank client it shared
-    with native/rerank-daemon (#602) stays, rerank-only."""
+    with rust/rerank-daemon (#602) stays, rerank-only."""
     import importlib.util
 
     assert importlib.util.find_spec("cymatix_context.encoder_daemon") is None
@@ -449,7 +449,7 @@ def _load_silently(path: str, caplog):
 
 def test_encoder_daemon_url_in_toml_is_supported(tmp_path, caplog):
     """[encoder_daemon] url stays: it points the cross-encoder rerank seam at
-    native/rerank-daemon (#602), so it is not a retired knob."""
+    rust/rerank-daemon (#602), so it is not a retired knob."""
     path = _write_toml(tmp_path, "encoder_daemon", 'url = "http://127.0.0.1:11438"')
     cfg = _load_silently(str(path), caplog)
     assert cfg.encoder_daemon.url == "http://127.0.0.1:11438"

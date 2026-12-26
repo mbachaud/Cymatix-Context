@@ -43,7 +43,7 @@ _MIN_FAILURE_COOLDOWN_S = 60.0
 
 
 def _tagidx_file_gen(path: str) -> int:
-    """Generation in a tag index header (``native/src/tagidx.rs``); 0 if unreadable."""
+    """Generation in a tag index header (``rust/cymatix-core/src/kernels/tagidx.rs``); 0 if unreadable."""
     try:
         with open(path, "rb") as fh:
             head = fh.read(24)

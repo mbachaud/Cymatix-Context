@@ -27,7 +27,7 @@ use std::time::Duration;
 use rusqlite::types::ValueRef;
 use rusqlite::{params_from_iter, Connection, OpenFlags};
 
-use crate::authority::{row_boost, Col};
+use crate::kernels::authority::{row_boost, Col};
 
 /// Maximum idle connections retained in the pool per store path.
 const MAX_POOL_PER_PATH: usize = 8;
@@ -421,7 +421,10 @@ pub fn scan(
             let mut out = Vec::with_capacity(shards.len());
             out.push(first);
             for h in handles {
-                out.push(h.join().unwrap_or_else(|_| Err("scan worker panicked".into())));
+                out.push(
+                    h.join()
+                        .unwrap_or_else(|_| Err("scan worker panicked".into())),
+                );
             }
             out
         });
@@ -460,7 +463,16 @@ fn scan_shard(
     include_access_rate: bool,
 ) -> Result<(Vec<Hit>, Vec<String>, usize), String> {
     let (conn, gen) = take(path, key, cache_size).map_err(|e| e.to_string())?;
-    let res = run(&conn, sql_prefix, ids, terms, now, window, batch, include_access_rate);
+    let res = run(
+        &conn,
+        sql_prefix,
+        ids,
+        terms,
+        now,
+        window,
+        batch,
+        include_access_rate,
+    );
     match res {
         Ok(val) => {
             give(key, conn, cache_size, gen);
@@ -547,7 +559,8 @@ mod tests {
         instr(epigenetics,'\"recent_accesses\":[]') FROM genes WHERE gene_id IN (";
 
     fn db(name: &str, rows: &[(&str, Option<&str>, Option<&str>, Option<&str>)]) -> String {
-        let p = std::env::temp_dir().join(format!("cymatix_scan_{}_{}.db", name, std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("cymatix_scan_{}_{}.db", name, std::process::id()));
         let _ = std::fs::remove_file(&p);
         let c = Connection::open(&p).unwrap();
         c.execute_batch(
@@ -555,8 +568,11 @@ mod tests {
         )
         .unwrap();
         for r in rows {
-            c.execute("INSERT INTO genes VALUES (?1,?2,?3,?4)", rusqlite::params![r.0, r.1, r.2, r.3])
-                .unwrap();
+            c.execute(
+                "INSERT INTO genes VALUES (?1,?2,?3,?4)",
+                rusqlite::params![r.0, r.1, r.2, r.3],
+            )
+            .unwrap();
         }
         p.to_string_lossy().into_owned()
     }
@@ -571,18 +587,59 @@ mod tests {
     #[test]
     fn positions_boosts_and_undecided() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let path = db("basic", &[
-            ("a", Some("src/fusion.py"), Some("{\"domains\":[\"x\"]}"), None),
-            ("b", Some("docs/other.md"), Some("{\"domains\":[\"Fusion\"]}"), None),
-            ("c", Some("docs/none.md"), Some("{\"domains\":[\"x\"]}"), None),
-            ("d", Some("caf\u{e9}/fusion"), None, None),
-            ("e", None, None, Some("{\"created_at\":99,\"x\":1}")),
-        ]);
+        let path = db(
+            "basic",
+            &[
+                (
+                    "a",
+                    Some("src/fusion.py"),
+                    Some("{\"domains\":[\"x\"]}"),
+                    None,
+                ),
+                (
+                    "b",
+                    Some("docs/other.md"),
+                    Some("{\"domains\":[\"Fusion\"]}"),
+                    None,
+                ),
+                (
+                    "c",
+                    Some("docs/none.md"),
+                    Some("{\"domains\":[\"x\"]}"),
+                    None,
+                ),
+                ("d", Some("caf\u{e9}/fusion"), None, None),
+                ("e", None, None, Some("{\"created_at\":99,\"x\":1}")),
+            ],
+        );
         let ids = t(&["e", "d", "c", "b", "a", "zz"]);
-        let res = scan(&path, HEADS, &ids, &t(&["fusion"]), 100.0, 10.0, -2000, 2, false, 1).unwrap();
-        let got: Vec<(usize, &str, Option<f64>)> =
-            res.hits.iter().map(|h| (h.pos, h.gene_id.as_str(), h.boost)).collect();
-        assert_eq!(got, vec![(0, "d", None), (1, "e", Some(0.5)), (2, "b", Some(1.5)), (4, "a", Some(2.0))]);
+        let res = scan(
+            &path,
+            HEADS,
+            &ids,
+            &t(&["fusion"]),
+            100.0,
+            10.0,
+            -2000,
+            2,
+            false,
+            1,
+        )
+        .unwrap();
+        let got: Vec<(usize, &str, Option<f64>)> = res
+            .hits
+            .iter()
+            .map(|h| (h.pos, h.gene_id.as_str(), h.boost))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, "d", None),
+                (1, "e", Some(0.5)),
+                (2, "b", Some(1.5)),
+                (4, "a", Some(2.0))
+            ]
+        );
         assert!(res.access_maybe.is_empty());
         clear_pool();
     }
@@ -592,7 +649,19 @@ mod tests {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let p = std::env::temp_dir().join("cymatix_scan_definitely_missing.db");
         let _ = std::fs::remove_file(&p);
-        assert!(scan(p.to_str().unwrap(), HEADS, &t(&["a"]), &t(&["x"]), 0.0, 1.0, -2000, 500, false, 1).is_err());
+        assert!(scan(
+            p.to_str().unwrap(),
+            HEADS,
+            &t(&["a"]),
+            &t(&["x"]),
+            0.0,
+            1.0,
+            -2000,
+            500,
+            false,
+            1
+        )
+        .is_err());
     }
 
     #[test]
@@ -602,18 +671,47 @@ mod tests {
         let path = db("pool", &[("a", Some("fusion.py"), None, None)]);
         let key = norm_path_key(&path);
         for _ in 0..3 {
-            let h = scan(&path, HEADS, &t(&["a"]), &t(&["fusion"]), 0.0, 1.0, -2000, 500, false, 1).unwrap();
+            let h = scan(
+                &path,
+                HEADS,
+                &t(&["a"]),
+                &t(&["fusion"]),
+                0.0,
+                1.0,
+                -2000,
+                500,
+                false,
+                1,
+            )
+            .unwrap();
             assert_eq!(h.hits.len(), 1);
         }
-        let n = POOL.lock().unwrap().as_ref().and_then(|s| s.by_key.get(&key).map(|e| e.conns.len()));
-        assert_eq!(n, Some(1));
-        // Updating cache_size reuses the connection and updates its cached pragma.
-        let _ = scan(&path, HEADS, &t(&["a"]), &t(&["fusion"]), 0.0, 1.0, -4000, 500, false, 1).unwrap();
-        let cs = POOL
+        let n = POOL
             .lock()
             .unwrap()
             .as_ref()
-            .and_then(|s| s.by_key.get(&key).and_then(|e| e.conns.first()).map(|p| p.cache_size));
+            .and_then(|s| s.by_key.get(&key).map(|e| e.conns.len()));
+        assert_eq!(n, Some(1));
+        // Updating cache_size reuses the connection and updates its cached pragma.
+        let _ = scan(
+            &path,
+            HEADS,
+            &t(&["a"]),
+            &t(&["fusion"]),
+            0.0,
+            1.0,
+            -4000,
+            500,
+            false,
+            1,
+        )
+        .unwrap();
+        let cs = POOL.lock().unwrap().as_ref().and_then(|s| {
+            s.by_key
+                .get(&key)
+                .and_then(|e| e.conns.first())
+                .map(|p| p.cache_size)
+        });
         assert_eq!(cs, Some(-4000));
 
         // Simulate in-flight take() racing with clear_pool_path(): give() must NOT re-pool.
@@ -621,7 +719,11 @@ mod tests {
         let slash_path = path.replace('\\', "/");
         clear_pool_path(&slash_path);
         give(&key, conn, -4000, gen);
-        let n_after = POOL.lock().unwrap().as_ref().and_then(|s| s.by_key.get(&key).map(|e| e.conns.len()));
+        let n_after = POOL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|s| s.by_key.get(&key).map(|e| e.conns.len()));
         assert_eq!(n_after, Some(0));
 
         std::fs::remove_file(&path).unwrap(); // no handle left open
@@ -662,8 +764,11 @@ mod tests {
                 3 => Some("{\"created_at\":50, \"recent_accesses\": []}"),
                 _ => Some("{\"created_at\":50,\"recent_accesses\":[]}"),
             };
-            c.execute("INSERT INTO genes VALUES (?1,?2,?3,?4)", rusqlite::params![&gid, src, prom, epi])
-                .unwrap();
+            c.execute(
+                "INSERT INTO genes VALUES (?1,?2,?3,?4)",
+                rusqlite::params![&gid, src, prom, epi],
+            )
+            .unwrap();
             ids.push(gid);
         }
         // Interleave a missing id and reverse order so batch boundaries matter.
@@ -672,12 +777,36 @@ mod tests {
         drop(c);
 
         let path = p.to_string_lossy().into_owned();
-        let serial = scan(&path, HEADS_FUSED, &ids, &t(&["fusion"]), 100.0, 10.0, -2000, 50, true, 1).unwrap();
+        let serial = scan(
+            &path,
+            HEADS_FUSED,
+            &ids,
+            &t(&["fusion"]),
+            100.0,
+            10.0,
+            -2000,
+            50,
+            true,
+            1,
+        )
+        .unwrap();
         assert!(!serial.hits.is_empty());
         assert!(!serial.access_maybe.is_empty());
 
         for w in [2, 4, 8] {
-            let got = scan(&path, HEADS_FUSED, &ids, &t(&["fusion"]), 100.0, 10.0, -2000, 50, true, w).unwrap();
+            let got = scan(
+                &path,
+                HEADS_FUSED,
+                &ids,
+                &t(&["fusion"]),
+                100.0,
+                10.0,
+                -2000,
+                50,
+                true,
+                w,
+            )
+            .unwrap();
             assert_eq!(got, serial, "mismatch with workers={}", w);
         }
 
@@ -694,7 +823,7 @@ mod tests {
         assert_eq!(per_worker_cache_size(-65536, 4), -16384);
         assert_eq!(per_worker_cache_size(-8192, 4), -4096); // floor at 4 MiB
         assert_eq!(per_worker_cache_size(-2000, 4), -2000); // never exceeds caller budget
-        assert_eq!(per_worker_cache_size(2000, 4), 2000);   // positive page count untouched
+        assert_eq!(per_worker_cache_size(2000, 4), 2000); // positive page count untouched
     }
 
     #[test]

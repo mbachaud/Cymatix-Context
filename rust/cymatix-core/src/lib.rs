@@ -27,6 +27,7 @@ pub mod filing;
 pub mod health;
 pub mod ingest;
 pub mod inspect;
+pub mod kernels;
 pub mod know;
 pub mod lanes;
 pub mod learning;
@@ -66,9 +67,6 @@ pub mod upsert;
 pub mod window;
 pub mod wire;
 pub mod writer;
-
-/// The search kernels, shared with the Python engine until the cutover.
-pub use cymatix_native as kernels;
 
 /// How many values one SQL statement may bind.
 ///

@@ -116,7 +116,7 @@ For how many questions does the context hold a right document? Measured on v0.15
 
 ## Good to know
 
-- **The benchmarks used the native extension; `pip install` doesn't include it.** Without it, search runs on SQLite's own full-text index: slower, and with somewhat different results. Building it needs a Rust toolchain ([native/README.md](native/README.md)).
+- **The benchmarks used the native extension; `pip install` doesn't include it.** Without it, search runs on SQLite's own full-text index: slower, and with somewhat different results. Building it needs a Rust toolchain ([native/README.md in v0.15.0](https://github.com/mbachaud/Cymatix-Context/tree/v0.15.0/native)).
 - **A store that never changes goes "stale" after about 15 days.** Freshness goes by age by default. Set `[context] freshness_basis = "source"` to compare each document with its file on disk instead.
 - **"No relevant context" often means different words.** If your question says "cache" and your code says "redis", add the pair under `[synonyms]`.
 - **Documents already sent in a session are left out of later packets.** Pass `ignore_delivered: true` to `/context` when you want everything, for example in a benchmark.
@@ -163,7 +163,7 @@ Everything here is off or not installed until you ask for it.
 | Setting | What it does | Mind this |
 |---|---|---|
 | `[sync] enabled`, `roots` | Keeps folders up to date: re-ingests changed files, retires deleted ones | |
-| `[encoder_daemon] url` | Re-ranks with a neural model on your GPU through the [Rust daemon](native/rerank-daemon/README.md) | More hits on six of ten beds, fewer on one, and slower |
+| `[encoder_daemon] url` | Re-ranks with a neural model on your GPU through the [Rust daemon](rust/rerank-daemon/README.md) | More hits on six of ten beds, fewer on one, and slower |
 | `[budget] tight_packet_enabled` | Sends only the best one or two documents when it can | Experimental |
 | `[budget] full_text_delivery` | Whole chunks instead of trimmed ones | Experimental; about twice the tokens with its companion chunks |
 | `[retrieval_profiles.<name>]` | Search settings a caller picks per request | Experimental |

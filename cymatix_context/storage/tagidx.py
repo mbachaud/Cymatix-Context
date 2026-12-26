@@ -3,7 +3,7 @@
 The tag tiers (Tier 1 tag_exact + lex_anchor, Tier 2 tag_prefix) can read their
 postings from a memory-mapped sidecar instead of ``promoter_index``: the sorted
 tag dictionary, each tag's postings as integer document numbers in ``gene_id``
-order, and the ``gene_id`` table (``native/src/tagidx.rs``). Results are
+order, and the ``gene_id`` table (``rust/cymatix-core/src/kernels/tagidx.rs``). Results are
 identical to the SQL scans.
 
 Freshness lives in ``tagidx_state(gen, dirty)`` (``storage/ddl.py``). A build:

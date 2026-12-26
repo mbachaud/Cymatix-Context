@@ -18,7 +18,7 @@ Uses `ort`'s `load-dynamic` feature so it builds cleanly on **both** `x86_64-pc-
 
 ```powershell
 # 1. Build with CUDA Execution Provider (works on default gnu OR +stable-x86_64-pc-windows-msvc)
-cd native\rerank-daemon
+cd rust\rerank-daemon
 cargo build --release --features cuda
 
 # 2. Point ORT_DYLIB_PATH at your onnxruntime.dll (CUDA build for 3080 Ti, or .venv CPU dll for smoke test)

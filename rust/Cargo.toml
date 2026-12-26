@@ -2,6 +2,8 @@
 [workspace]
 resolver = "2"
 members = ["cymatix-core", "cymatix-plugins", "cymatix-server", "cymatix"]
+# An optional server of its own, with its own locked versions.
+exclude = ["rerank-daemon"]
 
 [workspace.package]
 version = "0.0.1"
@@ -13,11 +15,7 @@ publish = false
 cymatix-core = { path = "cymatix-core" }
 cymatix-plugins = { path = "cymatix-plugins" }
 cymatix-server = { path = "cymatix-server" }
-# The search kernels, without their Python binding.
-cymatix-native = { path = "../native" }
-# Bundled everywhere: only one copy of SQLite is ever in this process. Cargo
-# merges features, so the kernels use the same copy. Their Python build shares
-# the system library on Linux and macOS and is not affected.
+# Bundled everywhere: only one copy of SQLite is ever in this process.
 rusqlite = { version = "0.37", features = ["bundled"] }
 # Without float_roundtrip the parser can be off by one bit. Key order reaches
 # the output, so objects keep theirs.

@@ -1096,7 +1096,7 @@ class CymatixContextManager:
     def __init__(self, config: CymatixConfig):
         self.config = config
 
-        # Remote rerank server ([encoder_daemon] url, e.g. native/rerank-daemon).
+        # Remote rerank server ([encoder_daemon] url, e.g. rust/rerank-daemon).
         # Backends never import config, so the manager hands the configured
         # URL to the client; env CYMATIX_ENCODER_URL still wins over it inside
         # the client. Empty (the default) scores rerank in-process. The

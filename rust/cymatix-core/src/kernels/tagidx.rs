@@ -32,7 +32,7 @@ use memmap2::Mmap;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 
-use crate::tags::{score_exact_and_lex, ExactAndLexResult};
+use crate::kernels::tags::{score_exact_and_lex, ExactAndLexResult};
 
 const MAGIC: &[u8; 8] = b"CYTAGIX1";
 const VERSION: u32 = 1;
@@ -76,18 +76,25 @@ pub fn build(db_path: &str, out_path: &str, expected_gen: i64) -> Result<BuildSt
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| e.to_string())?;
-    conn.busy_timeout(std::time::Duration::from_secs(30)).map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_secs(30))
+        .map_err(|e| e.to_string())?;
     conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
     let res = build_in_txn(&conn, out_path, expected_gen);
     let _ = conn.execute_batch("COMMIT");
     res
 }
 
-fn build_in_txn(conn: &Connection, out_path: &str, expected_gen: i64) -> Result<BuildStats, String> {
+fn build_in_txn(
+    conn: &Connection,
+    out_path: &str,
+    expected_gen: i64,
+) -> Result<BuildStats, String> {
     let (gen, dirty): (i64, i64) = conn
-        .query_row("SELECT gen, dirty FROM tagidx_state WHERE id = 0", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        .query_row(
+            "SELECT gen, dirty FROM tagidx_state WHERE id = 0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .map_err(|e| format!("tagidx_state unreadable: {e}"))?;
     if gen != expected_gen || dirty != 0 {
         return Err(format!(
@@ -116,8 +123,11 @@ fn build_in_txn(conn: &Connection, out_path: &str, expected_gen: i64) -> Result<
     if docs.len() >= u32::MAX as usize {
         return Err("too many documents for a u32 tag index".into());
     }
-    let ord: HashMap<&str, u32> =
-        docs.iter().enumerate().map(|(i, g)| (g.as_str(), i as u32)).collect();
+    let ord: HashMap<&str, u32> = docs
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.as_str(), i as u32))
+        .collect();
 
     // Postings grouped by tag, gene_id ascending within a tag.
     let mut tags: Vec<String> = Vec::new();
@@ -135,9 +145,15 @@ fn build_in_txn(conn: &Connection, out_path: &str, expected_gen: i64) -> Result<
         let mut cur: Option<String> = None;
         let mut last_ord: Option<u32> = None;
         while let Some(r) = rows.next().map_err(|e| e.to_string())? {
-            let tv = text_of(r.get_ref(0).map_err(|e| e.to_string())?, "promoter_index.tag_value")?
-                .ok_or("NULL tag_value past the IS NOT NULL filter")?;
-            let gid = text_of(r.get_ref(1).map_err(|e| e.to_string())?, "promoter_index.gene_id")?;
+            let tv = text_of(
+                r.get_ref(0).map_err(|e| e.to_string())?,
+                "promoter_index.tag_value",
+            )?
+            .ok_or("NULL tag_value past the IS NOT NULL filter")?;
+            let gid = text_of(
+                r.get_ref(1).map_err(|e| e.to_string())?,
+                "promoter_index.gene_id",
+            )?;
             if cur.as_deref() != Some(tv.as_str()) {
                 if let Some(prev) = cur.take() {
                     if postings.len() as u64 > *post_off.last().unwrap() {
@@ -178,7 +194,15 @@ fn build_in_txn(conn: &Connection, out_path: &str, expected_gen: i64) -> Result<
     }
     drop(ord);
 
-    write_file(out_path, expected_gen, &docs, &tags, &post_off, &postings, n_skipped)
+    write_file(
+        out_path,
+        expected_gen,
+        &docs,
+        &tags,
+        &post_off,
+        &postings,
+        n_skipped,
+    )
 }
 
 fn write_file(
@@ -210,8 +234,17 @@ fn write_file(
     hdr[8..12].copy_from_slice(&VERSION.to_le_bytes());
     hdr[16..24].copy_from_slice(&gen.to_le_bytes());
     let fields = [
-        docs.len() as u64, tags.len() as u64, postings.len() as u64, n_skipped,
-        doc_off_pos, doc_bytes_pos, tag_off_pos, tag_bytes_pos, post_off_pos, postings_pos, total,
+        docs.len() as u64,
+        tags.len() as u64,
+        postings.len() as u64,
+        n_skipped,
+        doc_off_pos,
+        doc_bytes_pos,
+        tag_off_pos,
+        tag_bytes_pos,
+        post_off_pos,
+        postings_pos,
+        total,
     ];
     for (i, v) in fields.iter().enumerate() {
         hdr[24 + 8 * i..32 + 8 * i].copy_from_slice(&v.to_le_bytes());
@@ -245,7 +278,10 @@ fn write_file(
         return Err(format!("internal: wrote {written} bytes, expected {total}"));
     }
     w.flush().map_err(io)?;
-    w.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(io)?;
+    w.into_inner()
+        .map_err(|e| e.to_string())?
+        .sync_all()
+        .map_err(io)?;
     Ok(BuildStats {
         n_docs: docs.len() as u64,
         n_tags: tags.len() as u64,
@@ -291,8 +327,15 @@ impl TagIdx {
         let gen = i64::from_le_bytes(b[16..24].try_into().unwrap());
         let h = |i: usize| rd_u64(b, 24 + 8 * i);
         let (n_docs, n_tags, n_postings) = (h(0), h(1), h(2));
-        let (doc_off_pos, doc_bytes_pos, tag_off_pos, tag_bytes_pos, post_off_pos, postings_pos, total) =
-            (h(4), h(5), h(6), h(7), h(8), h(9), h(10));
+        let (
+            doc_off_pos,
+            doc_bytes_pos,
+            tag_off_pos,
+            tag_bytes_pos,
+            post_off_pos,
+            postings_pos,
+            total,
+        ) = (h(4), h(5), h(6), h(7), h(8), h(9), h(10));
         let bad = || format!("{path}: corrupt tag index layout");
         if total != b.len() as u64 || n_docs >= u32::MAX as u64 {
             return Err(bad());
@@ -322,7 +365,8 @@ impl TagIdx {
             postings_pos: postings_pos as usize,
             map,
         };
-        idx.validate().map_err(|m| format!("{path}: corrupt tag index: {m}"))?;
+        idx.validate()
+            .map_err(|m| format!("{path}: corrupt tag index: {m}"))?;
         Ok(idx)
     }
 
@@ -330,38 +374,52 @@ impl TagIdx {
     /// readers can index without failing.
     fn validate(&self) -> Result<(), String> {
         let b: &[u8] = &self.map;
-        let check_strings = |off_pos: usize, bytes_pos: usize, n: usize, limit: usize| -> Result<(), String> {
-            let mut prev: Option<&[u8]> = None;
-            let mut last = 0u64;
-            if rd_u64(b, off_pos) != 0 {
-                return Err("first offset not 0".into());
-            }
-            for i in 0..n {
-                let (s, e) = (rd_u64(b, off_pos + 8 * i), rd_u64(b, off_pos + 8 * (i + 1)));
-                if e < s || s < last || bytes_pos as u64 + e > limit as u64 {
-                    return Err("string offsets out of order or bounds".into());
+        let check_strings =
+            |off_pos: usize, bytes_pos: usize, n: usize, limit: usize| -> Result<(), String> {
+                let mut prev: Option<&[u8]> = None;
+                let mut last = 0u64;
+                if rd_u64(b, off_pos) != 0 {
+                    return Err("first offset not 0".into());
                 }
-                last = e;
-                let st = &b[bytes_pos + s as usize..bytes_pos + e as usize];
-                std::str::from_utf8(st).map_err(|_| "invalid UTF-8".to_string())?;
-                if let Some(p) = prev {
-                    if p >= st {
-                        return Err("strings not strictly ascending".into());
+                for i in 0..n {
+                    let (s, e) = (rd_u64(b, off_pos + 8 * i), rd_u64(b, off_pos + 8 * (i + 1)));
+                    if e < s || s < last || bytes_pos as u64 + e > limit as u64 {
+                        return Err("string offsets out of order or bounds".into());
                     }
+                    last = e;
+                    let st = &b[bytes_pos + s as usize..bytes_pos + e as usize];
+                    std::str::from_utf8(st).map_err(|_| "invalid UTF-8".to_string())?;
+                    if let Some(p) = prev {
+                        if p >= st {
+                            return Err("strings not strictly ascending".into());
+                        }
+                    }
+                    prev = Some(st);
                 }
-                prev = Some(st);
-            }
-            Ok(())
-        };
-        check_strings(self.doc_off_pos, self.doc_bytes_pos, self.n_docs, self.tag_off_pos)?;
-        check_strings(self.tag_off_pos, self.tag_bytes_pos, self.n_tags, self.post_off_pos)?;
+                Ok(())
+            };
+        check_strings(
+            self.doc_off_pos,
+            self.doc_bytes_pos,
+            self.n_docs,
+            self.tag_off_pos,
+        )?;
+        check_strings(
+            self.tag_off_pos,
+            self.tag_bytes_pos,
+            self.n_tags,
+            self.post_off_pos,
+        )?;
         if rd_u64(b, self.post_off_pos) != 0
             || rd_u64(b, self.post_off_pos + 8 * self.n_tags) != self.n_postings as u64
         {
             return Err("posting offsets do not span the postings".into());
         }
         for t in 0..self.n_tags {
-            let (s, e) = (rd_u64(b, self.post_off_pos + 8 * t), rd_u64(b, self.post_off_pos + 8 * (t + 1)));
+            let (s, e) = (
+                rd_u64(b, self.post_off_pos + 8 * t),
+                rd_u64(b, self.post_off_pos + 8 * (t + 1)),
+            );
             if e <= s || e > self.n_postings as u64 {
                 return Err("posting offsets out of order".into());
             }
@@ -427,7 +485,10 @@ impl TagIdx {
         let (mut lo, mut hi) = (0usize, self.n_docs);
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            match self.string(self.doc_off_pos, self.doc_bytes_pos, mid).cmp(key) {
+            match self
+                .string(self.doc_off_pos, self.doc_bytes_pos, mid)
+                .cmp(key)
+            {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => return Some(mid as u32),
@@ -437,7 +498,10 @@ impl TagIdx {
     }
 
     fn named(&self, pairs: Vec<(u32, f64)>) -> Vec<(String, f64)> {
-        pairs.into_iter().map(|(o, s)| (self.doc(o as usize).to_string(), s)).collect()
+        pairs
+            .into_iter()
+            .map(|(o, s)| (self.doc(o as usize).to_string(), s))
+            .collect()
     }
 
     /// Tier 1 (tag_exact) + lex_anchor, identical to `tags::tag_exact_and_lex`
@@ -454,10 +518,18 @@ impl TagIdx {
         exclude: &[String],
     ) -> ExactAndLexResult {
         let (te, la) = self.exact_and_lex_ord(
-            query_terms, tag_exact_weight, lex_anchor_weight, total_genes_est,
-            tag_idf_enabled, tag_df_cap, exclude,
+            query_terms,
+            tag_exact_weight,
+            lex_anchor_weight,
+            total_genes_est,
+            tag_idf_enabled,
+            tag_df_cap,
+            exclude,
         );
-        ExactAndLexResult { tag_exact: self.named(te), lex_anchor: self.named(la) }
+        ExactAndLexResult {
+            tag_exact: self.named(te),
+            lex_anchor: self.named(la),
+        }
     }
 
     /// `exact_and_lex` with document numbers instead of gene_id strings (same
@@ -483,12 +555,19 @@ impl TagIdx {
         uniq_terms.sort_unstable();
         uniq_terms.dedup();
         let num_uniq_terms = uniq_terms.len();
-        let term_to_idx: HashMap<&str, usize> =
-            uniq_terms.iter().enumerate().map(|(i, &t)| (t, i)).collect();
-        let query_term_indices: Vec<usize> =
-            query_terms.iter().map(|t| term_to_idx[t.as_str()]).collect();
-        let tag_of: Vec<Option<usize>> =
-            uniq_terms.iter().map(|t| self.find_tag(t.as_bytes())).collect();
+        let term_to_idx: HashMap<&str, usize> = uniq_terms
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| (t, i))
+            .collect();
+        let query_term_indices: Vec<usize> = query_terms
+            .iter()
+            .map(|t| term_to_idx[t.as_str()])
+            .collect();
+        let tag_of: Vec<Option<usize>> = uniq_terms
+            .iter()
+            .map(|t| self.find_tag(t.as_bytes()))
+            .collect();
 
         // Union of the terms' documents -> compact ids 0..n in gene_id order
         // (slot holds compact id + 1; 0 = not matched).
@@ -525,7 +604,11 @@ impl TagIdx {
             term_df[ti] = distinct;
             postings[ti] = lst;
         }
-        let exact_n_genes = if tag_idf_enabled || tag_df_cap > 0.0 { self.n_docs } else { 0 };
+        let exact_n_genes = if tag_idf_enabled || tag_df_cap > 0.0 {
+            self.n_docs
+        } else {
+            0
+        };
         let mut valid = vec![true; n_genes];
         for g in exclude {
             if let Some(o) = self.find_doc(g) {
@@ -536,23 +619,43 @@ impl TagIdx {
             }
         }
         score_exact_and_lex(
-            &valid, &sorted_gids, &postings, &term_df, &query_term_indices,
-            num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
-            total_genes_est, tag_idf_enabled, tag_df_cap,
+            &valid,
+            &sorted_gids,
+            &postings,
+            &term_df,
+            &query_term_indices,
+            num_uniq_terms,
+            n_genes,
+            exact_n_genes,
+            tag_exact_weight,
+            lex_anchor_weight,
+            total_genes_est,
+            tag_idf_enabled,
+            tag_df_cap,
         )
     }
 
     /// Tier 2 (tag_prefix), identical to the prefix SQL's rows: per document,
     /// the number of postings whose tag lies in any `[lo, hi)` range (ranges
     /// counted separately, as UNION ALL does), gene_id ascending.
-    pub fn prefix(&self, bounds: &[(String, String)], weight: f64, exclude: &[String]) -> Vec<(String, f64)> {
+    pub fn prefix(
+        &self,
+        bounds: &[(String, String)],
+        weight: f64,
+        exclude: &[String],
+    ) -> Vec<(String, f64)> {
         self.named(self.prefix_ord(bounds, weight, exclude))
     }
 
     /// `prefix` with document numbers instead of gene_id strings. `exclude`
     /// (the snapshot's cold documents) drops those rows, as the validating
     /// join does.
-    pub fn prefix_ord(&self, bounds: &[(String, String)], weight: f64, exclude: &[String]) -> Vec<(u32, f64)> {
+    pub fn prefix_ord(
+        &self,
+        bounds: &[(String, String)],
+        weight: f64,
+        exclude: &[String],
+    ) -> Vec<(u32, f64)> {
         let mut counts: Vec<u32> = vec![0; self.n_docs];
         let mut any = false;
         for (lo, hi) in bounds {
@@ -599,7 +702,10 @@ pub fn get(path: &str, expected_gen: i64) -> Result<Arc<TagIdx>, String> {
     }
     let idx = Arc::new(TagIdx::open(path)?);
     if idx.gen != expected_gen {
-        return Err(format!("{path}: generation {} != expected {expected_gen}", idx.gen));
+        return Err(format!(
+            "{path}: generation {} != expected {expected_gen}",
+            idx.gen
+        ));
     }
     c.insert(path.to_string(), idx.clone());
     Ok(idx)
@@ -619,7 +725,7 @@ pub fn release(path: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tags::{tag_exact_and_lex, tag_prefix};
+    use crate::kernels::tags::{tag_exact_and_lex, tag_prefix};
     use rusqlite::types::Value;
 
     fn make(name: &str) -> (String, String) {
@@ -649,7 +755,7 @@ mod tests {
 
     fn cleanup(db: &str, idx: &str) {
         release(Some(idx));
-        crate::scan::clear_pool_path(db);
+        crate::kernels::scan::clear_pool_path(db);
         let _ = std::fs::remove_file(idx);
         for s in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{db}{s}"));
@@ -660,25 +766,50 @@ mod tests {
     fn build_then_readers_match_sql_scans() {
         let (db, idx) = make("match");
         let st = build(&db, &idx, 3).unwrap();
-        assert_eq!((st.n_docs, st.n_tags, st.n_postings, st.n_skipped), (4, 5, 8, 0));
+        assert_eq!(
+            (st.n_docs, st.n_tags, st.n_postings, st.n_skipped),
+            (4, 5, 8, 0)
+        );
         let ix = get(&idx, 3).unwrap();
 
-        for terms in [vec!["alpha", "alphabet"], vec!["alpha", "alpha", "zeta", "nope"], vec!["béta", "beta"]] {
+        for terms in [
+            vec!["alpha", "alphabet"],
+            vec!["alpha", "alpha", "zeta", "nope"],
+            vec!["béta", "beta"],
+        ] {
             let q: Vec<String> = terms.iter().map(|s| s.to_string()).collect();
             let mut uniq = q.clone();
             uniq.sort();
             uniq.dedup();
             let ph = vec!["?"; uniq.len()].join(",");
-            let rows_sql = format!("SELECT tag_value, gene_id FROM promoter_index WHERE tag_value IN ({ph})");
+            let rows_sql =
+                format!("SELECT tag_value, gene_id FROM promoter_index WHERE tag_value IN ({ph})");
             let rp: Vec<Value> = uniq.iter().map(|s| Value::Text(s.clone())).collect();
             for (idf, cap) in [(false, 0.0), (true, 0.0), (false, 0.4), (true, 0.4)] {
                 let want = tag_exact_and_lex(
-                    &db, &rows_sql, &rp,
+                    &db,
+                    &rows_sql,
+                    &rp,
                     "SELECT g.gene_id FROM genes g WHERE g.chromatin < ? AND g.gene_id IN (",
-                    &[Value::Integer(2)], &q, 3.0, 1.5, 100, -2000, 2, 1, idf, cap, true, &[],
+                    &[Value::Integer(2)],
+                    &q,
+                    3.0,
+                    1.5,
+                    100,
+                    -2000,
+                    2,
+                    1,
+                    idf,
+                    cap,
+                    true,
+                    &[],
                 )
                 .unwrap();
-                assert_eq!(ix.exact_and_lex(&q, 3.0, 1.5, 100, idf, cap, &[]), want, "{terms:?} {idf} {cap}");
+                assert_eq!(
+                    ix.exact_and_lex(&q, 3.0, 1.5, 100, idf, cap, &[]),
+                    want,
+                    "{terms:?} {idf} {cap}"
+                );
             }
         }
 
@@ -686,13 +817,22 @@ mod tests {
             SELECT gene_id, tag_value FROM promoter_index WHERE tag_value >= ? AND tag_value < ? \
             UNION ALL SELECT gene_id, tag_value FROM promoter_index WHERE tag_value >= ? AND tag_value < ?) \
             GROUP BY gene_id";
-        for (a, b) in [(("alph", "alpi"), ("alph", "alpi")), (("b", "c"), ("z", "{")), (("x", "y"), ("é", "ê"))] {
+        for (a, b) in [
+            (("alph", "alpi"), ("alph", "alpi")),
+            (("b", "c"), ("z", "{")),
+            (("x", "y"), ("é", "ê")),
+        ] {
             let p = vec![
-                Value::Text(a.0.into()), Value::Text(a.1.into()),
-                Value::Text(b.0.into()), Value::Text(b.1.into()),
+                Value::Text(a.0.into()),
+                Value::Text(a.1.into()),
+                Value::Text(b.0.into()),
+                Value::Text(b.1.into()),
             ];
             let want = tag_prefix(&db, prefix_sql, &p, 1.5, -2000).unwrap();
-            let bounds = vec![(a.0.to_string(), a.1.to_string()), (b.0.to_string(), b.1.to_string())];
+            let bounds = vec![
+                (a.0.to_string(), a.1.to_string()),
+                (b.0.to_string(), b.1.to_string()),
+            ];
             assert_eq!(ix.prefix(&bounds, 1.5, &[]), want, "{a:?} {b:?}");
         }
         drop(ix);
@@ -701,25 +841,44 @@ mod tests {
 
     #[test]
     fn ord_tiers_match_their_string_twins() {
-        use crate::tier::{union_len_tiers, LazyRrf, Tier};
+        use crate::kernels::tier::{union_len_tiers, LazyRrf, Tier};
 
         let (db, idx) = make("ordtier");
         build(&db, &idx, 3).unwrap();
         let ix = get(&idx, 3).unwrap();
-        let q: Vec<String> = ["alpha", "alphabet", "beta", "zeta", "alpha"].iter().map(|s| s.to_string()).collect();
+        let q: Vec<String> = ["alpha", "alphabet", "beta", "zeta", "alpha"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let (te, la) = ix.exact_and_lex_ord(&q, 3.0, 1.5, 100, false, 0.0, &[]);
-        let pre = ix.prefix_ord(&[("a".into(), "b".into()), ("b".into(), "c".into()), ("z".into(), "{".into())], 1.5, &[]);
+        let pre = ix.prefix_ord(
+            &[
+                ("a".into(), "b".into()),
+                ("b".into(), "c".into()),
+                ("z".into(), "{".into()),
+            ],
+            1.5,
+            &[],
+        );
         let ords: Vec<Tier> = [te, la, pre]
             .into_iter()
-            .map(|p| Tier::Ord { idx: ix.clone(), pairs: Arc::new(p) })
+            .map(|p| Tier::Ord {
+                idx: ix.clone(),
+                pairs: Arc::new(p),
+            })
             .collect();
         let strs: Vec<Tier> = ords.iter().map(|t| Tier::Str(t.to_pairs())).collect();
         // A string tier with ids the sidecar has and one it does not, plus ties.
         let extra = Tier::Str(Arc::new(vec![
-            ("g3".into(), 1.5), ("not_in_idx".into(), 1.5), ("g1".into(), 9.0), ("é9".into(), 1.5),
+            ("g3".into(), 1.5),
+            ("not_in_idx".into(), 1.5),
+            ("g1".into(), 9.0),
+            ("é9".into(), 1.5),
         ]));
-        let targets: Vec<String> =
-            ["g1", "g2", "g3", "é9", "not_in_idx", "missing", "g1"].iter().map(|s| s.to_string()).collect();
+        let targets: Vec<String> = ["g1", "g2", "g3", "é9", "not_in_idx", "missing", "g1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         for (k, top, min) in [(20, 0, 0.0), (60, 2, 0.0), (20, 0, 2.0)] {
             let (mut a, mut b) = (LazyRrf::new(k, top, min), LazyRrf::new(k, top, min));
             for (w, (o, s)) in [3.0, 1.0, 0.7].iter().zip(ords.iter().zip(strs.iter())) {
@@ -734,7 +893,10 @@ mod tests {
                 assert_eq!(ga, gb);
                 assert_eq!(xa.to_bits(), xb.to_bits(), "{ga}");
             }
-            assert_eq!(a.to_eager().unwrap().top_k(10), b.to_eager().unwrap().top_k(10));
+            assert_eq!(
+                a.to_eager().unwrap().top_k(10),
+                b.to_eager().unwrap().top_k(10)
+            );
         }
         for (o, s) in ords.iter().zip(strs.iter()) {
             assert_eq!(o.kind(), "ord");

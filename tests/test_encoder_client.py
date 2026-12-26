@@ -2,7 +2,7 @@
 
 URL resolution, stdlib-urllib transport, readiness probe and the
 process-lifetime circuit breaker for the remote cross-encoder rerank seam
-(native/rerank-daemon, #602). The Python daemon and its dense/SPLADE/SEMA
+(rust/rerank-daemon, #602). The Python daemon and its dense/SPLADE/SEMA
 routes were removed in #593; this client is rerank-only.
 
 Non-live: no real model, no real subprocess. Real sockets are allowed only

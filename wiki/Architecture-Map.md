@@ -6,7 +6,7 @@
   index. Back it up by copying the file; delete it to start fresh.
 - The server on `127.0.0.1:11437` and the optional supervisor on `:11438`. The
   supervisor can also run extra servers, one per `[[lanes]]` entry, each on its
-  own port and store (0.11.0). An optional rerank server (`native/rerank-daemon`)
+  own port and store (0.11.0). An optional rerank server (`rust/rerank-daemon`)
   takes `:11440` when you score the cross-encoder rerank out of process.
 - This page is the *where things live* map. What the code does per turn is
   [Pipeline](Pipeline); what each retrieval signal is, is
@@ -243,7 +243,7 @@ Lane keys: [Configuration](Configuration); `cymatix compare` and
   not been re-run. Prefer a single store when query speed matters.
 - **Ports.** `11437` server, `11438` launcher, `11440` optional rerank server
   (`[encoder_daemon] url`, empty by default = rerank scores in-process;
-  `native/rerank-daemon` binds it by default; from 0.14.0 the Python encoder
+  `rust/rerank-daemon` binds it by default; from 0.14.0 the Python encoder
   daemon that used to take this port is gone, #593).
   `11439` is the bench port and is deliberately distinct
   ([#376](https://github.com/mbachaud/Cymatix-Context/issues/376)). Extra

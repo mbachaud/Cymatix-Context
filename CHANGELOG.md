@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The optional extension `cymatix_native` for Python is no longer built from this
+  repository. Its search code is part of the Rust program (`rust/cymatix-core`).
+  The rerank server moved from `native/rerank-daemon` to `rust/rerank-daemon`.
 - **The Rust program is called `cymatix` now,** as the Python command is. `cymatix
   serve` takes the port of the settings, else 11437. `cymatix status` says when the
   Python version still comes first on the `PATH`, and which chats start it, with

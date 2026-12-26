@@ -75,11 +75,8 @@ impl RrfAccumulator {
         if limit == 0 || self.scores.is_empty() {
             return Vec::new();
         }
-        let mut items: Vec<(String, f64)> = self
-            .scores
-            .iter()
-            .map(|(g, &s)| (g.clone(), s))
-            .collect();
+        let mut items: Vec<(String, f64)> =
+            self.scores.iter().map(|(g, &s)| (g.clone(), s)).collect();
         items.sort_by(|a, b| {
             b.1.partial_cmp(&a.1)
                 .unwrap_or(Ordering::Equal)
@@ -125,19 +122,30 @@ mod tests {
         assert_eq!(f.len(), 5);
 
         let sub = f.scores_for_ids(&["g02".into(), "missing".into()]);
-        assert_eq!(sub, vec![("g02".into(), 3.0 / 61.0), ("missing".into(), 0.0)]);
+        assert_eq!(
+            sub,
+            vec![("g02".into(), 3.0 / 61.0), ("missing".into(), 0.0)]
+        );
     }
 
     #[test]
     fn rrf_gates_stop_at_prefix() {
         let mut f = RrfAccumulator::new(60, 2, 1.5);
         f.add_tier(
-            vec![("a".into(), 5.0), ("b".into(), 2.0), ("c".into(), 2.0), ("d".into(), 1.0)],
+            vec![
+                ("a".into(), 5.0),
+                ("b".into(), 2.0),
+                ("c".into(), 2.0),
+                ("d".into(), 1.0),
+            ],
             1.0,
         )
         .unwrap();
         assert_eq!(f.len(), 2);
         let top = f.top_k(5);
-        assert_eq!(top, vec![("a".into(), 1.0 / 61.0), ("b".into(), 1.0 / 62.0)]);
+        assert_eq!(
+            top,
+            vec![("a".into(), 1.0 / 61.0), ("b".into(), 1.0 / 62.0)]
+        );
     }
 }

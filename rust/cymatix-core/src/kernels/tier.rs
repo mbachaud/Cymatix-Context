@@ -18,8 +18,8 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::Arc;
 
-use crate::rrf::RrfAccumulator;
-use crate::tagidx::TagIdx;
+use crate::kernels::rrf::RrfAccumulator;
+use crate::kernels::tagidx::TagIdx;
 
 pub type Pairs = Arc<Vec<(String, f64)>>;
 
@@ -32,13 +32,21 @@ pub type Pairs = Arc<Vec<(String, f64)>>;
 #[derive(Clone)]
 pub enum Tier {
     Str(Pairs),
-    Ord { idx: Arc<TagIdx>, pairs: Arc<Vec<(u32, f64)>> },
+    Ord {
+        idx: Arc<TagIdx>,
+        pairs: Arc<Vec<(u32, f64)>>,
+    },
     /// Positions in `ids`, which are sorted and distinct (one SQL scan).
-    Pos { ids: Arc<Vec<String>>, pairs: Arc<Vec<(u32, f64)>> },
+    Pos {
+        ids: Arc<Vec<String>>,
+        pairs: Arc<Vec<(u32, f64)>>,
+    },
 }
 
 fn position(ids: &[String], id: &str) -> Option<u32> {
-    ids.binary_search_by(|x| x.as_str().cmp(id)).ok().map(|i| i as u32)
+    ids.binary_search_by(|x| x.as_str().cmp(id))
+        .ok()
+        .map(|i| i as u32)
 }
 
 impl std::fmt::Debug for Tier {
@@ -70,7 +78,9 @@ impl Tier {
     fn has_nan(&self) -> bool {
         match self {
             Tier::Str(p) => p.iter().any(|(_, s)| s.is_nan()),
-            Tier::Ord { pairs, .. } | Tier::Pos { pairs, .. } => pairs.iter().any(|(_, s)| s.is_nan()),
+            Tier::Ord { pairs, .. } | Tier::Pos { pairs, .. } => {
+                pairs.iter().any(|(_, s)| s.is_nan())
+            }
         }
     }
 
@@ -79,11 +89,17 @@ impl Tier {
         match self {
             Tier::Str(p) => p.clone(),
             Tier::Ord { idx, pairs } => Arc::new(
-                pairs.iter().map(|&(o, s)| (idx.doc(o as usize).to_string(), s)).collect(),
+                pairs
+                    .iter()
+                    .map(|&(o, s)| (idx.doc(o as usize).to_string(), s))
+                    .collect(),
             ),
-            Tier::Pos { ids, pairs } => {
-                Arc::new(pairs.iter().map(|&(o, s)| (ids[o as usize].clone(), s)).collect())
-            }
+            Tier::Pos { ids, pairs } => Arc::new(
+                pairs
+                    .iter()
+                    .map(|&(o, s)| (ids[o as usize].clone(), s))
+                    .collect(),
+            ),
         }
     }
 
@@ -168,7 +184,11 @@ fn lookup_by<K: Copy + Eq + Hash>(
 
 fn norm_bits(x: f64) -> u64 {
     // -0.0 and +0.0 compare Equal under partial_cmp: one bucket.
-    if x == 0.0 { 0u64 } else { x.to_bits() }
+    if x == 0.0 {
+        0u64
+    } else {
+        x.to_bits()
+    }
 }
 
 /// 1-based stable-sort rank of every occurrence of every target id.
@@ -251,7 +271,12 @@ pub struct LazyRrf {
 
 impl LazyRrf {
     pub fn new(k: usize, gate_top_m: usize, gate_min_score: f64) -> Self {
-        Self { k: k as f64, gate_top_m, gate_min_score, tiers: Vec::new() }
+        Self {
+            k: k as f64,
+            gate_top_m,
+            gate_min_score,
+            tiers: Vec::new(),
+        }
     }
 
     pub fn add_tier(&mut self, pairs: Pairs, weight: f64) -> Result<(), String> {
@@ -323,18 +348,19 @@ pub fn union_len_tiers(tiers: &[Tier]) -> usize {
     let mut bits: Vec<bool> = vec![false; base.as_ref().map_or(0, |b| b.n_docs)];
     let mut n_bits = 0usize;
     let mut strings: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut add_str = |g: &str, bits: &mut Vec<bool>, n_bits: &mut usize| {
-        match base.as_ref().and_then(|b| b.find_doc(g)) {
-            Some(o) => {
-                if !bits[o as usize] {
-                    bits[o as usize] = true;
-                    *n_bits += 1;
-                }
+    let mut add_str = |g: &str, bits: &mut Vec<bool>, n_bits: &mut usize| match base
+        .as_ref()
+        .and_then(|b| b.find_doc(g))
+    {
+        Some(o) => {
+            if !bits[o as usize] {
+                bits[o as usize] = true;
+                *n_bits += 1;
             }
-            None => {
-                if !strings.contains(g) {
-                    strings.insert(g.to_string());
-                }
+        }
+        None => {
+            if !strings.contains(g) {
+                strings.insert(g.to_string());
             }
         }
     };
@@ -375,13 +401,22 @@ mod tests {
     #[test]
     fn positions_answer_as_strings_do() {
         let names: Vec<String> = (0..40).map(|i| format!("g{i:02}")).collect();
-        let pairs: Vec<(u32, f64)> = (0..40).filter(|i| i % 3 != 0).map(|i| (i, f64::from(i * 7 % 5))).collect();
-        let pos = Tier::Pos { ids: Arc::new(names), pairs: Arc::new(pairs) };
+        let pairs: Vec<(u32, f64)> = (0..40)
+            .filter(|i| i % 3 != 0)
+            .map(|i| (i, f64::from(i * 7 % 5)))
+            .collect();
+        let pos = Tier::Pos {
+            ids: Arc::new(names),
+            pairs: Arc::new(pairs),
+        };
         let text = Tier::Str(pos.to_pairs());
         let ask = ids(&["g01", "g03", "g38", "nope", "g01", "g20"]);
         assert_eq!(pos.lookup(&ask), text.lookup(&ask));
         assert_eq!(pos.target_ranks(&ask), text.target_ranks(&ask));
-        assert_eq!((pos.len(), pos.is_empty(), pos.has_nan()), (text.len(), false, false));
+        assert_eq!(
+            (pos.len(), pos.is_empty(), pos.has_nan()),
+            (text.len(), false, false)
+        );
         assert_eq!(union_len_tiers(&[pos.clone(), text.clone()]), text.len());
     }
 
@@ -411,7 +446,14 @@ mod tests {
 
     #[test]
     fn lazy_matches_eager_with_ties_zero_signs_and_gates() {
-        let t1 = p(&[("g03", 3.0), ("g01", 3.0), ("g02", 6.0), ("g05", -0.0), ("g04", 0.0), ("g06", 3.0)]);
+        let t1 = p(&[
+            ("g03", 3.0),
+            ("g01", 3.0),
+            ("g02", 6.0),
+            ("g05", -0.0),
+            ("g04", 0.0),
+            ("g06", 3.0),
+        ]);
         let t2 = p(&[("g01", 1.0), ("g04", 2.0), ("g07", 2.0), ("g03", 0.5)]);
         let t3 = p(&[("g06", 9.0), ("g05", 9.0)]);
         let tiers = vec![(t1, 3.0), (t2, 0.7), (t3, 1.0)];
@@ -434,7 +476,9 @@ mod tests {
         // Deterministic LCG; integer-ish scores force many ties.
         let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut next = || {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             s >> 33
         };
         for round in 0..30 {
@@ -451,7 +495,9 @@ mod tests {
                 }
                 tiers.push((Arc::new(v), 1.0 + (next() % 3) as f64));
             }
-            let q: Vec<String> = (0..60).map(|_| format!("g{:04}", next() as usize % (n * 2))).collect();
+            let q: Vec<String> = (0..60)
+                .map(|_| format!("g{:04}", next() as usize % (n * 2)))
+                .collect();
             let qr: Vec<&str> = q.iter().map(|x| x.as_str()).collect();
             check(20, 0, 0.0, &tiers, &qr);
             check(20, 25, 0.0, &tiers, &qr);
@@ -462,7 +508,10 @@ mod tests {
     #[test]
     fn lookup_first_occurrence_and_union() {
         let t = p(&[("a", 1.0), ("b", 2.0), ("a", 3.0)]);
-        assert_eq!(lookup(&t, &ids(&["a", "z", "b", "a"])), vec![Some((0, 1.0)), None, Some((1, 2.0)), Some((0, 1.0))]);
+        assert_eq!(
+            lookup(&t, &ids(&["a", "z", "b", "a"])),
+            vec![Some((0, 1.0)), None, Some((1, 2.0)), Some((0, 1.0))]
+        );
         let u = p(&[("b", 1.0), ("c", 1.0)]);
         assert_eq!(union_len(&[t, u]), 3);
     }
