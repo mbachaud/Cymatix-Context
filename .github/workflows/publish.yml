@@ -1,46 +1,61 @@
 name: Publish to PyPI
 
+# Sends the wheels of a published release to PyPI, as they were signed. It
+# builds nothing: rust-release.yml did. There is no source package, for PyPI
+# would build it on systems without a wheel, and that needs Rust.
+#
+# PyPI trusts this file by its name and its environment, so both stay.
+
 on:
   release:
     types: [published]
+  # Again, for a release that is already there.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag of the release, such as v0.16.0"
+        required: true
 
 permissions:
   contents: read
 
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
 jobs:
-  build:
+  wheels:
     # Releases of the desktop app have nothing for PyPI.
-    if: ${{ !startsWith(github.event.release.tag_name || '', 'desktop-') }}
+    if: ${{ startsWith(github.event.release.tag_name || inputs.tag, 'v') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          ref: refs/tags/${{ env.TAG }}
 
-      - name: Install build tools
-        run: pip install build
+      - name: Get them, and look whether they are the signed ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ vars.CYMATIX_RELEASE_PUBLIC_KEY }}
+        run: |
+          sudo apt-get install -y python3-cryptography
+          gh release download "$TAG" --dir release --pattern '*.whl' --pattern 'manifest.*'
+          /usr/bin/python3 scripts/rust_release.py check release --version "${TAG#v}" --key "$KEY"
+          mkdir dist && mv release/*.whl dist/
 
-      - name: Build package
-        run: python -m build
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
 
   publish:
-    needs: build
+    needs: wheels
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write
     steps:
-      - name: Download artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/

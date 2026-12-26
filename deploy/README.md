@@ -1,21 +1,15 @@
-# Deploy templates for `cymatix-launcher`
+# Deploy templates for `cymatix launcher`
 
-Service / daemon templates for running the cymatix launcher in the
-background as a system-managed process. The launcher itself works
-fine as a foreground app — these templates are for "set it and forget
-it" deployments.
+`cymatix launcher install-service` sets the launcher up to start when you log
+in, on Windows, macOS and Linux, and `cymatix launcher uninstall-service` undoes
+it. Add `--dry-run` to see first what it would do. The templates here are for
+those who would rather write the service themselves.
 
 | Platform | File | Notes |
 |---|---|---|
 | Linux | [`systemd/cymatix-launcher.service`](systemd/cymatix-launcher.service) | User-level systemd unit. Edit `ExecStart` and copy to `~/.config/systemd/user/`. |
 | macOS | [`launchd/io.cymatix.launcher.plist`](launchd/io.cymatix.launcher.plist) | Per-user LaunchAgent. Edit `ProgramArguments` and copy to `~/Library/LaunchAgents/`. |
-| Windows | [`windows/README.md`](windows/README.md) | NSSM-based service install recipe. Manual setup via NSSM GUI. |
-
-These templates are deliberately **not auto-installed**. Each platform
-has its own conventions for paths, permissions, and user vs system
-scope; a one-size-fits-all installer would inevitably guess wrong.
-A future `cymatix-launcher install-service` CLI may automate the most
-common cases, but template-first is the right starting point.
+| Windows | none | Use `cymatix launcher install-service`. |
 
 ## What the launcher does once it's running
 

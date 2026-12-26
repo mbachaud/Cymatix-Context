@@ -1,21 +1,35 @@
 name: rust-release
 
-# Builds cymatix for all five systems and keeps the archives as artifacts.
-# It publishes nothing. A manual run, and one for each change to what is here.
+# Builds cymatix for all five systems: archives for the install scripts and
+# `cymatix update`, wheels for pip, and bundles for Claude Desktop.
+#
+# A pushed tag v* also signs the list of them and makes a draft release with
+# everything. A person looks at the draft and publishes it, and publish.yml then
+# sends the wheels to PyPI. A manual run on master or a release/** branch does
+# the same, for a trial: delete its draft afterwards. A pull request that changes
+# what is here only builds. docs/RELEASING.md has the steps.
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
   pull_request:
     paths:
       - ".github/workflows/rust-release.yml"
+      - ".github/workflows/publish.yml"
       - "scripts/rust_release.py"
+      - "scripts/build_mcpb.py"
+      - "scripts/smoke_pip_upgrade.py"
 
 permissions:
   contents: read
 
 env:
-  # The public half of the release key. Without it the programs cannot update.
+  # The public half of the release key. Without it the programs cannot update,
+  # so with RELEASE_BUILD the build stops.
   CYMATIX_RELEASE_KEY: ${{ vars.CYMATIX_RELEASE_PUBLIC_KEY }}
+  CYMATIX_RELEASE_BUILD: ${{ github.event_name != 'pull_request' && '1' || '' }}
+  CYMATIX_BUILD_COMMIT: ${{ github.sha }}
 
 jobs:
   build:
@@ -36,7 +50,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Version
-        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)" >> "$GITHUB_ENV"
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          case "$GITHUB_REF" in
+            "refs/tags/v$version") ;;
+            refs/tags/*) echo "this tag is $GITHUB_REF_NAME, and the program is $version"; exit 1 ;;
+          esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Build
         if: ${{ !matrix.image }}
@@ -53,7 +73,7 @@ jobs:
       - name: Build for Linux
         if: ${{ matrix.image }}
         run: |
-          docker run --rm -v "$PWD:/src" -w /src/rust -e CYMATIX_RELEASE_KEY ${{ matrix.image }} sh -ec '
+          docker run --rm -v "$PWD:/src" -w /src/rust -e CYMATIX_RELEASE_KEY -e CYMATIX_RELEASE_BUILD -e CYMATIX_BUILD_COMMIT ${{ matrix.image }} sh -ec '
             curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
             git config --global --add safe.directory /src
             . "$HOME/.cargo/env"
@@ -80,7 +100,15 @@ jobs:
       - name: Pack
         run: |
           python3 scripts/rust_release.py archive "$PROGRAM" --version "$VERSION" --system ${{ matrix.system }} --out out
-          python3 scripts/rust_release.py wheel "$PROGRAM" --version "$VERSION" --system ${{ matrix.system }} --out out/wheels
+          python3 scripts/rust_release.py wheel "$PROGRAM" --version "$VERSION" --system ${{ matrix.system }} --out out
+          python3 scripts/build_mcpb.py "$PROGRAM" --system ${{ matrix.system }} --out out --validate
+
+      # On a Mac with an ARM processor the program for Intel ones runs too, but
+      # pip does not take its wheel.
+      - name: pip puts it over the last Python version
+        if: ${{ matrix.system != 'macos-x64' }}
+        timeout-minutes: 15
+        run: python3 scripts/smoke_pip_upgrade.py out/*.whl
 
       - uses: actions/upload-artifact@v4
         with:
@@ -103,6 +131,7 @@ jobs:
           python3 scripts/rust_release.py manifest out --version "$version"
           cat out/manifest.json
           test "$(grep -c '"file"' out/manifest.json)" = 5
+          test "$(grep -c '\.whl"' out/manifest.json)" = 5
       - uses: actions/upload-artifact@v4
         with:
           name: cymatix-manifest
@@ -111,13 +140,15 @@ jobs:
   # Apart from all that builds, and only from where releases are made. The key
   # belongs into the environment `release`, which only lets these branches and
   # tags in and asks a person first; not into the secrets of the repository.
-  sign:
+  draft:
     if: >-
-      github.event_name == 'workflow_dispatch' &&
+      github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))
     needs: manifest
     runs-on: ubuntu-latest
     environment: release
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -126,15 +157,25 @@ jobs:
           merge-multiple: true
       # A package of the system, and before the key is there.
       - name: What signing needs
-        run: sudo apt-get install -y python3-cryptography
+        run: |
+          sudo apt-get install -y python3-cryptography
+          echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)" >> "$GITHUB_ENV"
       - name: Sign the list
         env:
           CYMATIX_RELEASE_SIGNING_KEY: ${{ secrets.CYMATIX_RELEASE_SIGNING_KEY }}
+        run: /usr/bin/python3 scripts/rust_release.py manifest out --version "$VERSION"
+      # With the key that the programs know: the two halves belong together.
+      - name: The signature fits
+        run: /usr/bin/python3 scripts/rust_release.py check out --version "$VERSION" --key "$CYMATIX_RELEASE_KEY"
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
-          /usr/bin/python3 scripts/rust_release.py manifest out --version "$version"
-          test -s out/manifest.sig
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cymatix-signed-manifest
-          path: out/manifest.*
+          case "$GITHUB_REF" in
+            refs/tags/*) title="v$VERSION" from="--verify-tag"; python3 scripts/release.py tag-message --version "$VERSION" --body-only > notes.md ;;
+            *) title="Trial of v$VERSION, to be deleted" from="--target $GITHUB_SHA"; echo "Do not publish this." > notes.md ;;
+          esac
+          case "$VERSION" in *-b*) kind="--prerelease" ;; *) kind="" ;; esac
+          # shellcheck disable=SC2086  # the options are words of their own
+          gh release create "v$VERSION" out/* --draft $kind $from --title "$title" --notes-file notes.md

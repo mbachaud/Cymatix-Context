@@ -21,10 +21,10 @@
   "skills": "./skills/",
   "mcpServers": {
     "cymatix-context": {
-      "command": "python",
+      "command": "cymatix",
       "args": [
-        "-m",
-        "cymatix_context.mcp_server"
+        "mcp",
+        "serve"
       ],
       "env": {
         "CYMATIX_MCP_URL": "http://127.0.0.1:11437",

@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "cymatix"
-version = "0.0.1"
+version = "0.15.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "cymatix-core"
-version = "0.0.1"
+version = "0.15.0"
 dependencies = [
  "fancy-regex",
  "flate2",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "cymatix-plugins"
-version = "0.0.1"
+version = "0.15.0"
 dependencies = [
  "base64 0.22.1",
  "cymatix-core",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "cymatix-server"
-version = "0.0.1"
+version = "0.15.0"
 dependencies = [
  "axum",
  "cymatix-core",

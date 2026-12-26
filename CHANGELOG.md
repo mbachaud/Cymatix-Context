@@ -17,6 +17,17 @@
     Docker in `deploy/otel` stays.
   - `import cymatix_context` no longer works: programs ask the server over HTTP
     or MCP.
+- **`pip install cymatix-context` installs the program and nothing else.** Wheels
+  are there for Windows, macOS and Linux on x64 and ARM (not Windows on ARM), and
+  there is no source package. `pip install -U` over 0.15.0 keeps the store. The
+  commands `cymatix-server`, `cymatix-launcher`, `cymatix-status` and
+  `cymatix-vault` are gone: they are `cymatix serve`, `cymatix launcher` and
+  `cymatix status` now. Extras such as `[all]` do nothing.
+- **The plugins for Claude Code, Codex, Gemini CLI, Antigravity and Perplexity
+  start `cymatix mcp serve`,** not Python, so `cymatix` has to be on the `PATH`.
+  The bundle for Claude Desktop (`.mcpb`) holds the program itself, one for each
+  system, and needs no Python. Settings left blank there no longer reach
+  Cymatix as `${user_config...}`.
 - `cymatix config reference` prints every setting with its default and what it
   does. `docs/config-reference.md` is that output.
 - Benchmark and migration scripts that imported the Python package are in
