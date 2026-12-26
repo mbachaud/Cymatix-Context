@@ -214,8 +214,10 @@ Go on with [Sign and publish](#sign-and-publish).
 
 **The first release without Python (v0.16.0).** On the day the removal merges into
 `beta`, the last Python tree gets the tag `tombstone/python-engine`:
-`git tag -a tombstone/python-engine 49b6ef7c -m "Last tree with the Python engine"`
+`git tag -a tombstone/python-engine 84668113 -m "Last tree with the Python engine"`
 and `git push origin tombstone/python-engine`. Links in the documents point at it.
+That commit is the merge of #713: the next one took away the Python extension, and
+the one the answers were recorded from (`49b6ef7c`) lacks the recording commands.
 The pull request for the website goes in with the release, not before: its install
 commands need the published files.
 
