@@ -59,6 +59,16 @@ lists, AoPS goes from 27.9% to 28.8% and LeetCode from 43.7% to 40.1%.
   these same questions, so the held-out half is not unseen. Half of each benchmark
   (seed `delivery-rd-2026-12-26`) chose the weight of a rank (5), the weight of the
   filing list (2) and the rule for folders. The other half was looked at once for each.
+- **The held-out half is now partly spent.** After these numbers were final, the misses
+  of both halves were read to see what each benchmark still needs. The held-out figures
+  here stand, but a later change must not call that half unseen. For the next round
+  1,000 questions are set aside that were **not used for ranking or rephrasing**. They
+  are not unseen: the know/miss work ran all of them, read totals only and changed no
+  ranking. EnterpriseRAG, FinanceBench and BRIGHT have no such questions left.
+- **The know/miss verdict does not hold on a merged list.** Neither today's verdict nor
+  the one that calibrates itself (draft #724) was made for scores merged from several
+  searches. Whichever of the two changes merges second must judge by the question's own
+  search.
 - The folder rule was written after reading FinanceBench questions. It changed 118
   of its 150 answers, and 2 answers of all other benchmarks.
 - **A model may remember public benchmarks.** Of 83 SWE-bench rephrasings 26 name a right
