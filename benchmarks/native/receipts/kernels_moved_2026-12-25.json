@@ -1,0 +1,89 @@
+{
+ "what": "Phase 5, task 3: the search kernels moved into cymatix-core. Program before and after.",
+ "before_commit": "feafa1cf",
+ "after_commit": "d4113cfd",
+ "build": "cargo build --release --locked -p cymatix (fat LTO)",
+ "board": {
+  "compared_with": "recorded Python answers, KEY.json sha256 867a132e68e0915e3a3e53907432a86331170c009ebdaee43f57a139b9d9b532",
+  "questions": 13095,
+  "beds": 24,
+  "verdict": "EXACT"
+ },
+ "speed": {
+  "store": "erb947k_lean, 947,532 documents",
+  "questions": 470,
+  "cores": 16,
+  "order": "one question at a time, real clock, programs in turns after a warm-up pass",
+  "passes": [
+   {
+    "program": "before",
+    "n": 470,
+    "p50_ms": 138.31,
+    "p95_ms": 328.66,
+    "mean_ms": 159.49
+   },
+   {
+    "program": "after",
+    "n": 470,
+    "p50_ms": 139.58,
+    "p95_ms": 326.13,
+    "mean_ms": 162.81
+   },
+   {
+    "program": "after",
+    "n": 470,
+    "p50_ms": 139.18,
+    "p95_ms": 335.26,
+    "mean_ms": 161.01
+   },
+   {
+    "program": "before",
+    "n": 470,
+    "p50_ms": 139.78,
+    "p95_ms": 340.33,
+    "mean_ms": 163.02
+   },
+   {
+    "program": "after",
+    "n": 470,
+    "p50_ms": 141.21,
+    "p95_ms": 334.16,
+    "mean_ms": 163.64
+   },
+   {
+    "program": "before",
+    "n": 470,
+    "p50_ms": 137.42,
+    "p95_ms": 331.18,
+    "mean_ms": 159.86
+   },
+   {
+    "program": "before",
+    "n": 470,
+    "p50_ms": 141.38,
+    "p95_ms": 340.11,
+    "mean_ms": 162.73
+   },
+   {
+    "program": "after",
+    "n": 470,
+    "p50_ms": 142.1,
+    "p95_ms": 354.9,
+    "mean_ms": 164.12
+   }
+  ],
+  "paired_median_ratio_of_best_times": {
+   "after/before": 1.0062,
+   "before/before": 1.0185,
+   "after/after": 0.9859,
+   "p50_best": {
+    "before": 133.57,
+    "after": 135.63
+   },
+   "p95_best": {
+    "before": 326.09,
+    "after": 325.07
+   }
+  }
+ }
+}

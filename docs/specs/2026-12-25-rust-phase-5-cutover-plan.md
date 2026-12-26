@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** approved by Max on 2026-12-25, with the recommended decisions. Tasks 1 to 3 are under way. Task 4 waits for the end of the trial, and the release needs a yes of its own.
+**Status:** approved by Max on 2026-12-25, with the recommended decisions. Tasks 1 to 3 are done. Task 4 waits for the end of the trial, and the release needs a yes of its own.
 
 **Goal:** Cymatix is one Rust program called `cymatix`, released as v0.16.0. The Python package is gone from the repository.
 
@@ -79,9 +79,9 @@
 
 **Files:** move `native/src/*` to `rust/cymatix-core/src/kernels/`; delete the Python binding and `native/pyproject.toml`; `native/rerank-daemon` moves to `rust/rerank-daemon`.
 
-- [ ] **Step 1:** Move the kernels with their tests, without changing a line of what they compute. The Python package keeps working until task 4 without its extension, slower.
-- [ ] **Step 2:** Compare the board against the recorded answers, and the time per question on the 947k store with that before the move.
-- [ ] **Done when** the answers are the same and the median and 95th percentile are within what two runs of the same program differ by.
+- [x] **Step 1:** Move the kernels with their tests, without changing a line of what they compute. The Python package keeps working until task 4 without its extension, slower.
+- [x] **Step 2:** Compare the board against the recorded answers, and the time per question on the 947k store with that before the move.
+- [x] **Done when** the answers are the same and the median and 95th percentile are within what two runs of the same program differ by.
 
 ### Task 4: Delete Python
 
