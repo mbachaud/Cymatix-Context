@@ -53,10 +53,11 @@ pub fn search(
         false => request.limit,
     };
     let thorough = request.profile == "quality";
-    let (domains, entities) = signals::extract(request.query);
+    let sought = config.sought(request.query);
+    let (domains, entities) = signals::extract(&sought);
     let entities = signals::with_session_context(entities, request.session_context);
     let wanted = RetrieveRequest {
-        query: Some(request.query),
+        query: Some(&sought),
         domains: &domains,
         entities: &entities,
         max_genes: depth,
@@ -71,7 +72,7 @@ pub fn search(
     if thorough {
         documents = refine_with_notes(
             reader,
-            request.query,
+            &sought,
             documents,
             &mut scores,
             &mut contrib,

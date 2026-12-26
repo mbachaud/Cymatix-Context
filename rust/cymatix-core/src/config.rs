@@ -4,6 +4,7 @@
 //! two can be compared field by field. Sections that only later phases read
 //! (`[telemetry]`, `[vault]` and so on) are recognised but not kept.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use toml::{Table, Value};
 
-use crate::{pytext, schema};
+use crate::{pytext, schema, signals};
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -427,6 +428,7 @@ section!(Retrieval {
     long_query_fts5_fallback: bool = false,
     query_title_weight: f64 = 3.0,
     query_title_min_terms: i64 = 24,
+    fiscal_year_terms: bool = false,
     tantivy_schema: String = "v2".into(),
     tantivy_exact_boost: f64 = 1.0,
     tantivy_stem_boost: f64 = 1.0,
@@ -1082,6 +1084,14 @@ impl Know {
 // -- Loading ----------------------------------------------------------------
 
 impl Config {
+    /// The question as it is searched for.
+    pub(crate) fn sought<'a>(&self, query: &'a str) -> Cow<'a, str> {
+        match self.retrieval.fiscal_year_terms {
+            true => signals::with_fiscal_years(query),
+            false => Cow::Borrowed(query),
+        }
+    }
+
     /// Finds and loads the config, and refuses switches this version lacks.
     /// Also returns warnings to log.
     ///
