@@ -1,9 +1,11 @@
 """What Python did is kept for the checks of the Rust program, and they need nothing else of Python's engine."""
 from __future__ import annotations
 
+import io
 import socket
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -39,6 +41,22 @@ def test_files_and_folders_come_back_as_they_were(folder, tmp_path):
     before = (folder / "x.tar.xz").read_bytes()
     recorded.save_files("x", {"two/b": tmp_path / "b", "one": tmp_path / "in"})
     assert (folder / "x.tar.xz").read_bytes() == before
+
+
+@pytest.mark.parametrize("name", ["../out.txt", "/out.txt", "a/../../out.txt", "C:/out.txt", "link"])
+def test_an_archive_cannot_write_outside_its_folder(folder, tmp_path, name):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        info = tarfile.TarInfo(name)
+        if name == "link":
+            info.type, info.linkname = tarfile.SYMTYPE, "../out.txt"
+        tar.addfile(info, io.BytesIO())
+    recorded.save("bad.tar", raw.getvalue())
+    (tmp_path / "in").mkdir()
+    if name == "C:/out.txt" and sys.platform != "win32":
+        pytest.skip("an ordinary name here")
+    with pytest.raises(RuntimeError, match="outside"):
+        recorded.load_files("bad", tmp_path / "in")
 
 
 def test_what_was_never_recorded_is_an_error(folder):

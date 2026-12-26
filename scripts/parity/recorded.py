@@ -74,7 +74,9 @@ def load_files(name: str, folder: Path) -> Path:
     """Unpacks what ``save_files`` wrote into ``folder``."""
     with tarfile.open(fileobj=io.BytesIO(load(f"{name}.tar")), mode="r") as tar:
         for member in tar.getmembers():
-            path = folder / member.name
+            path = (folder / member.name).resolve()
+            if not member.isfile() or not path.is_relative_to(folder.resolve()):
+                raise RuntimeError(f"{name}: {member.name} is no file, or outside the folder")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(tar.extractfile(member).read())  # type: ignore[union-attr]
     return folder
