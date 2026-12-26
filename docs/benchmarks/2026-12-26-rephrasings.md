@@ -1,0 +1,114 @@
+# Rephrasings merged by rank, and looking inside a named filing (2026-12-26)
+
+Written by Claude from runs it launched. Summary receipt:
+`benchmarks/native/receipts/rephrasings_2026-12-26.json`.
+
+## Change
+
+Two things, Rust version only. Without them every answer stays as it was.
+
+- **`rephrasings` in a request.** The caller sends other wordings of its question
+  along. Each is searched for, and the results are merged by rank. No model runs in
+  Cymatix.
+- **`[retrieval] filing_search_enabled`** (off). When a question gives the owner and the
+  year of a folder, such as `BESTBUY_2024Q2_10Q`, the pieces of that folder are ranked
+  among themselves and join the merge.
+
+## Result
+
+A question counts when a piece of a right file is among the first 12 pieces of the
+answer to `/context`. **Any piece of the file counts, also one without the answer.**
+"Every file" asks for a piece of each right file.
+
+| Questions | Today | 3 rephrasings | and filing search |
+|---|---:|---:|---:|
+| 10 release benchmarks, 1,420 | 65.1% | 83.5% (+272/−12) | 84.5% (+287/−12) |
+| the held-out half of them, 710 | 63.4% | 83.5% (+147/−4) | 84.4% (+153/−4) |
+| the same without CoSQA and CodeRAG docs, 1,220 | 69.4% | 86.5% | 87.7% |
+| all 24 benchmarks, 3,004 | 52.1% | 71.7% (+656/−69) | 72.2% (+671/−69) |
+| the held-out half of them, 1,505 | 52.0% | 72.2% (+337/−33) | 72.6% (+343/−33) |
+| 24, with BRIGHT's own rule | 52.8% | 73.4% | |
+| Every file, 10 release benchmarks | 58.4% | 74.5% | 75.9% |
+| Every file, 24 | 35.0% | 50.0% | 50.7% |
+
+`/context/packet` with `max_genes = 12`, all of its up to 24 pieces: 64.2% to 87.9% on
+the ten (+345/−8), 54.6% to 77.7% on the 24 (+759/−64). Filing search was not measured
+there.
+
+| Benchmark | n | Today | Rephrased | and filing |
+|---|---:|---:|---:|---:|
+| EnterpriseRAG 947k | 470 | 77.0% | 84.7% | 84.7% |
+| FinanceBench | 150 | 16.0% | 79.3% | 89.3% |
+| SWE-bench | 100 | 70.0% | 96.0% | 96.0% |
+| MULoc | 100 | 53.0% | 81.0% | 81.0% |
+| LoCoMo | 100 | 56.0% | 77.0% | 77.0% |
+| EnronQA v2 | 100 | 95.0% | 95.0% | 95.0% |
+| EnronQA padded | 100 | 87.0% | 89.0% | 89.0% |
+| CodeRAG solutions | 100 | 100.0% | 100.0% | 100.0% |
+| CoSQA | 100 | 55.0% | 69.0% | 69.0% |
+| CodeRAG docs | 100 | 23.0% | 61.0% | 61.0% |
+
+**Worse:** BRIGHT AoPS 20.7% to 14.4% and LeetCode 38.0% to 35.2%. Their questions ask
+for problems solved the same way, and a rephrasing finds the question itself. BRIGHT's
+scorer takes such documents out; we do not. With its rule, computed from the saved
+lists, AoPS goes from 27.9% to 28.8% and LeetCode from 43.7% to 40.1%.
+
+## How far these numbers carry
+
+- **The recipe was tuned.** That question plus three rephrasings works was found on
+  these same questions, so the held-out half is not unseen. Half of each benchmark
+  (seed `delivery-rd-2026-12-26`) chose the weight of a rank (5), the weight of the
+  filing list (2) and the rule for folders. The other half was looked at once for each.
+- The folder rule was written after reading FinanceBench questions. It changed 118
+  of its 150 answers, and 2 answers of all other benchmarks.
+- **A model may remember public benchmarks.** Of 83 SWE-bench rephrasings 26 name a right
+  file the question does not. EnterpriseRAG is synthetic, with none in 470: quote it first.
+- 100 questions per benchmark is a sample. One question is one point.
+- CoSQA and CodeRAG docs are limited by their labels: in 16 of 18 misses read by eye,
+  what came first was as good as what is marked right.
+- Whether a model answers better was not measured here.
+
+## Time
+
+Over HTTP, rephrasings already written, fat LTO. **Noisy: other work took 59 to 100% of
+the processor.** Compare rows with each other only. "Four requests" is what a caller had
+to do before: four at once, merged by itself, without the text of an answer.
+
+| Store | Callers | One search | Four requests | `rephrasings` |
+|---|---:|---:|---:|---:|
+| EnterpriseRAG 947k | 1 | 308 / 773 ms | 397 / 819 ms | 435 / 1,024 ms |
+| | 8 | 436 / 1,256 ms | 1,951 / 2,822 ms | 549 / 2,028 ms |
+| FinanceBench | 1 | 37 / 81 ms | 70 / 108 ms | 98 / 160 ms |
+| | 8 | 44 / 103 ms | 250 / 318 ms | 139 / 270 ms |
+| SWE-bench | 1 | 75 / 156 ms | 77 / 124 ms | 101 / 301 ms |
+| | 8 | 136 / 308 ms | 200 / 282 ms | 119 / 183 ms |
+
+Median / 95th percentile; 60 questions with one caller, 160 with eight. The same 60
+questions warmed the store. With eight callers it saves most of the extra time; a single
+caller gains nothing over four requests. Filing search on FinanceBench: 103 / 275 ms and
+155 / 414 ms.
+
+Two things are shared. Rephrasings are searched for in the text alone, as tag lookups
+took about two thirds of a search on the large store: the tags of the rephrasings changed
+no result (+11/−11 on the tuning half, +10/−5 held out). And the text index is searched
+for all wordings at once, beside the tags of the question.
+
+## How
+
+- The 24 stores and question sets of the bench24 run of 2026-12-24, opened read-only. FinanceBench and EnterpriseRAG with every question, BRIGHT too, the others
+  with the 100 drawn for `bge24`.
+- Three rephrasings per question by `claude-sonnet-5-6`, which saw the question and one line
+  about the store: the question in the document's words, keywords, and a sentence as it
+  could stand there. Written once and saved; their hashes are in the receipt.
+- Shipped `cymatix.toml`; `filing_search_enabled` read back from the running server.
+- The first version of the merge gave the same first 100 documents as the script it
+  replaces on all 3,004 questions.
+
+## Tried and dropped
+
+- Ranking the merged pieces again by how well text and path match all wordings: +20/−5
+  on the tuning half of the ten, +13/−8 held out.
+- A linear model over the same scores: +11/−9 on the tuning half, judged on a benchmark it
+  had not seen.
+- A list from EmbeddingGemma 2 for EnterpriseRAG: +6 of 470. The rephrasings already find
+  20 of the 31 questions that only semantic search had found.
