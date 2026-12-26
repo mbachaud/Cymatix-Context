@@ -7,7 +7,9 @@ use std::collections::HashMap;
 
 use cymatix_core::config::Config;
 use cymatix_core::dump::StageDump;
+use cymatix_core::know::MtimeCache;
 use cymatix_core::merge::by_rank;
+use cymatix_core::packet::{build_packet, PacketRequest};
 use cymatix_core::retrieve::{retrieve, RetrieveRequest};
 use cymatix_core::signals;
 use cymatix_core::store::{Reader, Store};
@@ -205,6 +207,31 @@ fn folders_are_read_again_when_the_store_changes() {
         )
         .unwrap();
     assert!(ids().contains(&"late".to_string()));
+}
+
+/// A packet otherwise searches for a few keywords only, which is not what a
+/// rephrasing was written for.
+#[test]
+fn a_packet_searches_rephrasings_as_an_answer_does() {
+    let config = config();
+    let stores = Stores::for_variant("fts", &config);
+    let reader = stores.get("store").reader().unwrap();
+    let rephrasings = texts(&OTHERS);
+    let (_, stages) = ask(&reader, QUERY, &rephrasings, None, &config);
+    let request = PacketRequest {
+        query: QUERY,
+        rephrasings: &rephrasings,
+        party: None,
+        task: "explain",
+        max_genes: 12,
+        raw: false,
+        max_item_chars: None,
+    };
+    let mut dump = StageDump::new(None);
+    let cache = MtimeCache::default();
+    build_packet(&reader, &request, &config, NOW, &cache, Some(&mut dump)).unwrap();
+    let difference = common::first_difference(&stages["merged"], &stages_of(&dump)["merged"], "");
+    assert!(difference.is_none(), "{difference:?}");
 }
 
 #[test]

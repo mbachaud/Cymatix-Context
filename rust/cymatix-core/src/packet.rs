@@ -21,7 +21,7 @@ use crate::know::{
 };
 use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, char_prefix, estimate_tokens, fmt_fixed};
-use crate::retrieve::{retrieve_merged, RetrieveRequest};
+use crate::retrieve::{retrieve_merged, RetrieveRequest, Wording};
 use crate::signals;
 use crate::store::Reader;
 use crate::tiers::Links;
@@ -407,30 +407,32 @@ pub fn build_packet(
         let value = json!({"domains": domains, "entities": entities});
         dump.put("signals", value);
     }
-    let search = |domains, entities| RetrieveRequest {
-        // No query text here, so there is no rerank and no title weight.
-        query: None,
-        domains,
-        entities,
-        max_genes: request.max_genes,
-        party: request.party,
-        combinator: None,
-        rerank: None,
-        links: Links::Direct,
-    };
-    let asked = search(&domains, &entities);
     let mut texts = vec![request.query];
     texts.extend(new_wordings(request.query, request.rephrasings));
-    let others: Vec<_> = texts[1..]
+    // The few keywords a packet searches for are not what a rephrasing was
+    // written for: with one, all are searched for as for an answer.
+    let as_answer: Vec<Wording<'_>> = texts
         .iter()
-        .map(|text| signals::extract_for_packet(&config.sought(text)))
+        .filter(|_| texts.len() > 1)
+        .map(|text| Wording::new(text, None, config))
         .collect();
-    let mut wordings = vec![asked];
-    wordings.extend(
-        others
-            .iter()
-            .map(|(domains, entities)| search(domains, entities)),
-    );
+    let mut wordings: Vec<_> = as_answer
+        .iter()
+        .map(|wording| wording.request(request.max_genes, request.party, config))
+        .collect();
+    if wordings.is_empty() {
+        wordings.push(RetrieveRequest {
+            // No query text here, so there is no rerank and no title weight.
+            query: None,
+            domains: &domains,
+            entities: &entities,
+            max_genes: request.max_genes,
+            party: request.party,
+            combinator: None,
+            rerank: None,
+            links: Links::Direct,
+        });
+    }
     let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
     let (documents, scores) = (found.documents, found.scores);
 

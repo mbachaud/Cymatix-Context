@@ -1,6 +1,7 @@
 //! Retrieval as a whole: search, boost, rank, and return the documents
 //! (`KnowledgeStore.query_docs`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
@@ -17,6 +18,7 @@ use crate::merge;
 use crate::metrics::{self, timed};
 use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
+use crate::signals;
 use crate::store::{placeholders, Reader, StoreError};
 use crate::symbols;
 use crate::tiers::{
@@ -82,6 +84,57 @@ pub fn retrieve(
     deliver(
         reader, searches, ranked, scores, limit, &party, config, now, dump,
     )
+}
+
+/// One wording of a question and what is searched for in it.
+pub(crate) struct Wording<'a> {
+    sought: Cow<'a, str>,
+    pub domains: Vec<String>,
+    pub entities: Vec<String>,
+    class: Option<&'static str>,
+}
+
+impl<'a> Wording<'a> {
+    pub fn new(
+        text: &'a str,
+        session_context: Option<&serde_json::Value>,
+        config: &Config,
+    ) -> Self {
+        let is_told = config.classifier.enabled;
+        let sought = config.sought(text);
+        let (domains, entities) = signals::extract(&sought);
+        Self {
+            domains,
+            entities: signals::with_session_context(entities, session_context),
+            class: is_told.then(|| signals::classify(text).cls),
+            sought,
+        }
+    }
+
+    pub fn request<'r>(
+        &'r self,
+        max_genes: usize,
+        party: Option<&'r str>,
+        config: &'r Config,
+    ) -> RetrieveRequest<'r> {
+        let r = &config.retrieval;
+        RetrieveRequest {
+            query: Some(&self.sought),
+            domains: &self.domains,
+            entities: &self.entities,
+            max_genes,
+            party,
+            combinator: self
+                .class
+                .and_then(|c| r.rerank_combinator_by_class.get(c))
+                .map(String::as_str),
+            rerank: self.class.and_then(|c| {
+                let switches = &r.rerank_enabled_by_class;
+                switches.get(c).or_else(|| switches.get("default")).copied()
+            }),
+            links: Links::Direct,
+        }
+    }
 }
 
 /// Searches for each of several wordings of one question, the question itself

@@ -62,6 +62,14 @@
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.
+- `rephrasings` (Rust version only, on `/context`, its packet shortcut,
+  `/context/packet` and `/context/refresh-plan`): a list of up to eight other wordings
+  of the question, written by the caller. Each is searched for as well, and the results
+  are merged by rank; the answer is still about `query`. It helps when documents use
+  other words than people do. Useful are: the question in the terms such a document
+  would use, a line of keywords and names, and a sentence as it could stand in the
+  document. Blank ones and repeats are skipped. Anything but a list of texts, or more
+  than eight, returns **400**. The Python version ignores the field.
 - `retrieval_profile` (experimental, on `/context`, its packet shortcut and
   `/context/packet`) runs this one request with a named
   `[retrieval_profiles.<name>]` bundle of query-time knobs (see
