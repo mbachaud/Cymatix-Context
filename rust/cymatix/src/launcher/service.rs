@@ -79,11 +79,8 @@ fn file(roots: &Roots) -> (PathBuf, String) {
             let text = text.replace('&', "&amp;");
             text.replace('<', "&lt;").replace('>', "&gt;")
         };
-        let line = "    <string>/usr/local/bin/cymatix-launcher</string>\n";
-        let ours = format!(
-            "    <string>{}</string>\n    <string>launcher</string>\n",
-            xml(&program)
-        );
+        let line = "    <string>/Users/USERNAME/.local/share/cymatix/bin/cymatix</string>\n";
+        let ours = format!("    <string>{}</string>\n", xml(&program));
         let text = AGENT.replace("\r\n", "\n").replace(line, &ours);
         let text = text.replace("/Users/USERNAME", &xml(&roots.home.to_string_lossy()));
         return (under(&roots.home, AGENT_PATH), text);
@@ -94,7 +91,7 @@ fn file(roots: &Roots) -> (PathBuf, String) {
         true => format!("\"{program}\""),
         false => program,
     };
-    let usual = "\nExecStart=%h/.local/share/cymatix/.venv/bin/cymatix-launcher --no-browser";
+    let usual = "\nExecStart=%h/.local/share/cymatix/bin/cymatix launcher --no-browser";
     let ours = format!("\nExecStart={program} launcher --no-browser");
     let text = UNIT.replace("\r\n", "\n").replace(usual, &ours);
     (under(&roots.home, UNIT_PATH), text)

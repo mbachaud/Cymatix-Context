@@ -1,15 +1,15 @@
 # Deploy templates for `cymatix launcher`
 
-`cymatix launcher install-service` sets the launcher up to start when you log
-in, on Windows, macOS and Linux, and `cymatix launcher uninstall-service` undoes
-it. Add `--dry-run` to see first what it would do. The templates here are for
-those who would rather write the service themselves.
+`cymatix launcher install-service` writes these files on Linux and macOS with the
+right paths in them, and says how to switch the service on;
+`uninstall-service` undoes it. Add `--dry-run` to see first what it would do. Use
+the templates by hand if you want something else.
 
 | Platform | File | Notes |
 |---|---|---|
 | Linux | [`systemd/cymatix-launcher.service`](systemd/cymatix-launcher.service) | User-level systemd unit. Edit `ExecStart` and copy to `~/.config/systemd/user/`. |
 | macOS | [`launchd/io.cymatix.launcher.plist`](launchd/io.cymatix.launcher.plist) | Per-user LaunchAgent. Edit `ProgramArguments` and copy to `~/Library/LaunchAgents/`. |
-| Windows | none | Use `cymatix launcher install-service`. |
+| Windows | none | The desktop app can start at login. `cymatix launcher install-service` prints how to make a service with NSSM. |
 
 ## What the launcher does once it's running
 
