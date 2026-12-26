@@ -172,3 +172,69 @@ fn a_packet_with_rephrasings_is_judged_as_an_answer() {
         assert_eq!(merged["know"].is_object(), context.is_some());
     }
 }
+
+/// From the delivery thread, whose own version of this change searched again
+/// with the question alone: for an answer the verdict has to come out the
+/// same.
+#[test]
+fn unrelated_rephrasings_do_not_change_what_is_known() {
+    let dir = TempDir::new("know-merged-unrelated");
+    let path = prepared(&dir);
+    let config = settings();
+    let others = ["deploy rollback alert", "invoice budget"];
+    let rate = {
+        let store = Store::open(&path, &config).unwrap();
+        let reader = store.reader().unwrap();
+        let look = look_at(&reader, &config, Way::Context, QUESTION, NOW).unwrap();
+        rule(None).rate(&look.unwrap().target)
+    };
+    for (cut, is_known) in [(rate - 1e-9, true), (rate + 1e-9, false)] {
+        calibrate(&path, &config, rule(Some(cut)), rule(None));
+        for rephrasings in [&[][..], &others] {
+            let (_, verdict) = window(&path, &config, QUESTION, rephrasings);
+            assert_eq!(matches!(verdict, Verdict::Know(_)), is_known);
+        }
+    }
+}
+
+/// The search inside a filing that a question names joins the others, so what
+/// a store learns from has to leave it out as well.
+#[test]
+fn a_store_learns_from_single_searches_only() {
+    let dir = TempDir::new("know-merged-filing");
+    let path = dir.copy_fixture("store");
+    let mut sql = String::new();
+    for year in 2010..2024 {
+        for (page, text) in [
+            "zzgizmo sales outlook",
+            "zzgizmo sales by region",
+            "zzgizmo board",
+        ]
+        .iter()
+        .enumerate()
+        {
+            sql += &format!(
+                "INSERT INTO genes (gene_id, source_id, content, chromatin)
+                   VALUES ('g{year}{page}', '/f/ZZGIZMO_{year}_10K/page_{page}.txt', '{text}', 0);"
+            );
+        }
+    }
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(&sql)
+        .unwrap();
+    build_sidecars(&path);
+    let usual = settings();
+    let mut looks = settings();
+    looks.retrieval.filing_search_enabled = true;
+    let query = "zzgizmo sales outlook for FY2012";
+    let (without, _) = window(&path, &usual, query, &[]);
+    let (with, _) = window(&path, &looks, query, &[]);
+    assert_ne!(without.gene_ids, with.gene_ids, "no filing was looked at");
+    let store = Store::open(&path, &usual).unwrap();
+    let reader = store.reader().unwrap();
+    for way in [Way::Context, Way::Packet] {
+        let look = |config: &Config| look_at(&reader, config, way, query, NOW).unwrap();
+        assert_eq!(look(&looks), look(&usual), "{way:?}");
+    }
+}

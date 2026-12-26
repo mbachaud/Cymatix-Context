@@ -765,6 +765,10 @@ pub fn look_at(
     question: &str,
     now: f64,
 ) -> Result<Option<Look>, StoreError> {
+    // Only single searches teach something: this one would be merged in.
+    let mut config = config.clone();
+    config.retrieval.filing_search_enabled = false;
+    let config = &config;
     let stages = ["refined", "retrieved"].map(String::from);
     let mut dump = StageDump::new(Some(stages.to_vec()));
     let (matched, delivered) = match way {
