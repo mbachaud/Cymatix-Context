@@ -68,6 +68,8 @@ python scripts/parity/goldens.py check --rust rust/target/debug/cymatix
   [`tests/parity/ANSWER_KEY.md`](tests/parity/ANSWER_KEY.md).
 - Changed a setting? Run `cymatix config reference > docs/config-reference.md`.
 - [CI](.github/workflows/ci.yml) runs all of this on Linux, Windows and macOS.
+  A draft runs on Linux and Windows only; macOS joins when you mark it ready.
+  The label `full-ci`, set before a push, runs everything on a draft too.
 
 ## Ground rules
 

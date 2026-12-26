@@ -39,7 +39,9 @@ Rules that fall out of the table:
 systems (`test (ubuntu-latest)`, `test (windows-latest)`, `test (macos-15)`) on:
 
 - every push to `master`, `beta` and `release/**`;
-- every pull request whose base is `master` or `beta`.
+- every pull request. A draft leaves macOS out until it is marked ready, or gets
+  the label `full-ci` before a push. In a stack of drafts, give the label to the
+  top one. `test (macos-15)` is required, so nothing merges without it.
 
 The same file carries the job `release-source`, which enforces the
 source-branch rule from section 1: it has a job-level
@@ -60,7 +62,8 @@ the program for five systems, packs archives, wheels and bundles for Claude
 Desktop, waits for your approval, signs the list of them and makes a draft
 release. A tag that does not fit the version in `rust/Cargo.toml` stops it. A
 manual run on `master` or `release/**` does the same for a trial (delete its draft
-afterwards), and a pull request that touches the release files only builds.
+afterwards), and a pull request that touches the release files only builds. A draft of one
+does not, without the label `full-ci`.
 
 `.github/workflows/publish.yml` runs when a release is published. It checks the
 signature and sends the wheels to PyPI as they are. It builds nothing. It fires
