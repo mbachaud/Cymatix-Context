@@ -36,8 +36,35 @@ struct Described {
     profiles: Vec<String>,
 }
 
-static ALL: LazyLock<Vec<Described>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("tools.json")).expect("valid tools.json"));
+static ALL: LazyLock<Vec<Described>> = LazyLock::new(|| {
+    let mut tools: Vec<Described> =
+        serde_json::from_str(include_str!("tools.json")).expect("valid tools.json");
+    for tool in &mut tools {
+        if TAKE_REPHRASINGS.contains(&tool.name.as_str()) {
+            add_rephrasings(tool);
+        }
+    }
+    tools
+});
+
+/// The tools that take other wordings of the question, which Python's do not.
+const TAKE_REPHRASINGS: [&str; 2] = ["cymatix_context", "cymatix_context_packet"];
+
+/// Every agent reads this in every session, so it is short.
+const ABOUT_REPHRASINGS: &str = "\
+rephrasings: other wordings of `query`, searched too. Best: 3, in the words the
+    documents would use: a formal restatement, keywords and names, a likely sentence.
+";
+
+fn add_rephrasings(tool: &mut Described) {
+    tool.description.push_str(ABOUT_REPHRASINGS);
+    let schema = Arc::make_mut(&mut tool.input_schema);
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        let texts = json!({"type": "array", "items": {"type": "string"}});
+        let field = json!({"anyOf": [texts, {"type": "null"}], "default": null});
+        properties.insert("rephrasings".into(), field);
+    }
+}
 
 pub fn tools(profile: Profile) -> Vec<Tool> {
     let is_offered = |tool: &&Described| match profile {
@@ -230,6 +257,7 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
                 body.insert("session_id".into(), session.into());
             }
             copy(args, &mut body, &["decoder_mode", "retrieval_profile"]);
+            copy_rephrasings(args, &mut body);
             if let Some(model) = args.text("model") {
                 body.insert("model".into(), model.into());
             }
@@ -245,6 +273,7 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
                 "max_genes": args.whole("max_genes"),
             }));
             copy(args, &mut body, &["retrieval_profile"]);
+            copy_rephrasings(args, &mut body);
             let path = match tool {
                 "cymatix_context_packet" => "/context/packet",
                 _ => "/context/refresh-plan",
@@ -364,6 +393,13 @@ fn copy(args: &Args, body: &mut Object, names: &[&str]) {
         if let Some(text) = args.words(name) {
             body.insert(name.to_string(), text.into());
         }
+    }
+}
+
+fn copy_rephrasings(args: &Args, body: &mut Object) {
+    let texts = args.value("rephrasings");
+    if let Some(texts) = texts.filter(|t| t.as_array().is_some_and(|t| !t.is_empty())) {
+        body.insert("rephrasings".into(), texts.clone());
     }
 }
 

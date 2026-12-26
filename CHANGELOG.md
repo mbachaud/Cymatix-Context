@@ -8,7 +8,8 @@
   rank. With three per question, answers on the ten release benchmarks held a right
   file for 83.5% of questions instead of 65.1%, and packets 87.9% instead of 64.2%.
   BRIGHT AoPS and LeetCode got worse. A request
-  without the field is answered as before. See
+  without the field is answered as before. The MCP tools `cymatix_context` and
+  `cymatix_context_packet` take it too. See
   `docs/benchmarks/2026-12-26-rephrasings.md`.
 - `[retrieval] filing_search_enabled = true` (Rust version only, off by default) looks
   inside the report a question names: when the owner and the year of a folder such as
