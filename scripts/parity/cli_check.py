@@ -1,5 +1,6 @@
-"""Run the same command lines with ``cymatix`` and ``cymatix-rs``: same output, exit code and store afterwards.
+"""Run command lines that Python once ran: same output, exit code and store afterwards.
 
+    python scripts/parity/cli_check.py record
     python scripts/parity/cli_check.py check --rust rust/target/debug/cymatix-rs [--only TEXT]
 
 Each command gets its own copy of a fixture store in a folder of its own, and an empty home folder. The clock stands
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import math
 import re
 import shutil
 import sqlite3
@@ -18,7 +19,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -27,13 +28,17 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from cymatix_context.integrations.host_profiles import _claude_desktop_relative_path
+from scripts.parity import recorded
 from scripts.parity.build_fixture import ENV, OUT, REPO
 from scripts.parity.client import NO_WINDOW, clean_env
-from scripts.parity.write_check import _bring_up_to_date, compare_stores
+from scripts.parity.goldens import REL_TOL
+from scripts.parity.write_check import compare_stores, settle
 
 #: Sections of features the Rust version does not have.
 DROPPED_SECTIONS = {"headroom", "hardware", "plr", "vault"}
+#: Where Claude Desktop keeps its settings, below the home folder.
+CLAUDE_DESKTOP = {"win32": "AppData/Roaming/Claude/claude_desktop_config.json", "darwin": "Library/Application Support/Claude/claude_desktop_config.json"}.get(
+    sys.platform, ".config/Claude/claude_desktop_config.json")
 #: How the two loggers begin a line. Warnings are not compared.
 WARNING = re.compile(r"^\[(WARN|ERROR|INFO)")
 
@@ -63,6 +68,21 @@ class Ran:
     out: str
     err: str
     folder: Path
+
+
+@dataclass
+class Seen:
+    """What is left of a run once its folder and its ports have names."""
+
+    code: int
+    out: str
+    err: str
+    #: What ``compare`` and ``trace export`` have written.
+    files: Dict[str, Any]
+    #: Every file and folder there is afterwards.
+    left: List[str]
+    #: "none", "start" if the command changed nothing, "junk", or the file it is kept in.
+    store: str
 
 
 # ── what is asked ─────────────────────────────────────────────────────
@@ -248,7 +268,7 @@ def _furnish(folder: Path, stores: Mapping[str, Path], case: Case, ports: Mappin
     (folder / "home").mkdir()
     for name, url in case.chats.items():
         if name == "CLAUDE_DESKTOP":
-            name = "home/" + _claude_desktop_relative_path()
+            name = "home/" + CLAUDE_DESKTOP
         path, url = folder / name, url.replace("PORT", str(ports["two"]))
         path.parent.mkdir(parents=True, exist_ok=True)
         entry = {"command": "x", "env": {"CYMATIX_MCP_URL": url}}
@@ -325,47 +345,72 @@ def _shown_config(text: str, as_text: bool) -> Any:
     if as_text:
         return sorted(line for line in text.splitlines()
                       if line.split(".")[0] not in DROPPED_SECTIONS and not line.startswith("know.lanes_"))
+    text = re.sub(r"(?<=: )(PORT_\w+)(?=,?$)", r'"\1"', text, flags=re.M)  # a number until it got a name
     shown = {k: v for k, v in json.loads(text).items() if k not in DROPPED_SECTIONS}
     # The model these belong to is refused by the Rust version.
     shown["know"] = {k: v for k, v in shown["know"].items() if not k.startswith("lanes_")}
     return shown
 
 
-def differences(case: Case, python: Ran, rust: Ran) -> List[str]:
+def _see(case: Case, ran: Ran, names: recorded.Names) -> Seen:
+    left = {NAMED.sub("TIME", p.relative_to(ran.folder).as_posix()) for p in ran.folder.rglob("*") if p.suffix != ".parquet"}
+    # Its folders too have other names on each system.
+    parts = [f"home/{CLAUDE_DESKTOP}".rsplit("/", n)[0] for n in range(CLAUDE_DESKTOP.count("/") + 1)]
+    if "CLAUDE_DESKTOP" in case.chats:
+        left = (left - set(parts)) | {"CLAUDE_DESKTOP"}
+    store = ran.folder / "store.db"
+    kind = "none" if not store.exists() else "junk" if case.store == "junk" else str(store)
+    if kind == str(store):
+        with closing(sqlite3.connect(store)) as conn:
+            conn.execute("UPDATE session_delivery_log SET session_id = 'sess' WHERE session_id LIKE 'sess-%'")
+            conn.commit()
+    return Seen(ran.code, names(ran.out), names(ran.err), {k: names(v) for k, v in _files(ran).items()}, sorted(left), kind)
+
+
+def differences(case: Case, python: Seen, rust: Seen, stores: Mapping[str, Path]) -> List[str]:
+    """``stores`` has the start of each store; the names in ``python.store`` and ``rust.store`` are files otherwise."""
     if python.code != rust.code:
         return [f"exit code {python.code} against {rust.code}: {rust.err[-300:]}"]
     if case.only_code:
         said = [bool((ran.out + ran.err).strip()) for ran in (python, rust)]
         return [] if all(said) else [f"says something: {said}"]
     found = []
-    a, b = ([NAMED.sub("TIME", re.sub(r"parquet [^)]*\)", "parquet ?)", ran.out))] for ran in (python, rust))
+    a, b = (NAMED.sub("TIME", re.sub(r"parquet [^)]*\)", "parquet ?)", ran.out)) for ran in (python, rust))
     if case.args[:2] == ("config", "show") and python.code == 0:
         a, b = (_shown_config(ran.out, "--text" in case.args) for ran in (python, rust))
-    if a != b:
+    if not is_same_text(a, b):
         found.append(f"output\n--- python\n{_part(a, b)}\n--- rust\n{_part(b, a)}")
     errors = [[line for line in ran.err.splitlines() if not WARNING.match(line)] for ran in (python, rust)]
     # Python's warnings look like any other line; what a command says itself comes last, or with --json in the output.
     if python.code and "--json" not in case.args and errors[0][-1:] != errors[1][-1:]:
         found.append(f"error {errors[0][-1:]} against {errors[1][-1:]}")
-    files = [_files(ran) for ran in (python, rust)]
-    if files[0] != files[1]:
-        for name in sorted(set(files[0]) | set(files[1])):
-            a, b = files[0].get(name), files[1].get(name)
-            if a != b:
-                found.append(f"{name}\n--- python\n{_part(a, b)}\n--- rust\n{_part(b, a)}")
-    left = [{NAMED.sub("TIME", p.relative_to(ran.folder).as_posix()) for p in ran.folder.rglob("*") if p.suffix != ".parquet"} for ran in (python, rust)]
+    for name in sorted(set(python.files) | set(rust.files)):
+        a, b = python.files.get(name), rust.files.get(name)
+        if not is_same_text(a, b):
+            found.append(f"{name}\n--- python\n{_part(a, b)}\n--- rust\n{_part(b, a)}")
+    left = [set(ran.left) for ran in (python, rust)]
     if left[0] != left[1]:
         found.append(f"files of one only: {sorted(left[0] - left[1])} against {sorted(left[1] - left[0])}")
-    stores = [ran.folder / "store.db" for ran in (python, rust)]
-    if stores[0].exists() != stores[1].exists():
-        found.append(f"a store is there: {[s.exists() for s in stores]}")
-    elif stores[0].exists() and case.store != "junk":
-        for store in stores:
-            with closing(sqlite3.connect(store)) as conn:
-                conn.execute("UPDATE session_delivery_log SET session_id = 'sess' WHERE session_id LIKE 'sess-%'")
-                conn.commit()
-        found += [f"store: {d}" for d in compare_stores(*stores)]
+    kinds = [ran.store if ran.store in ("none", "junk") else "store" for ran in (python, rust)]
+    if kinds[0] != kinds[1]:
+        found.append(f"a store is there: {kinds}")
+    elif kinds[0] == "store":
+        files = [stores[str(case.store)] if ran.store == "start" else Path(ran.store) for ran in (python, rust)]
+        found += [f"store: {d}" for d in compare_stores(*files)]
     return found
+
+
+#: A number with a fraction, but no version or address.
+FRACTION = re.compile(r"(?<![\w.])-?\d+\.\d+(?:e[+-]?\d+)?(?![\w.]*\w)")
+
+
+def is_same_text(a: Any, b: Any) -> bool:
+    """Equal but for the last digits of a fraction, which systems round differently."""
+    if a == b or not (isinstance(a, str) and isinstance(b, str)):
+        return bool(a == b)
+    if FRACTION.split(a) != FRACTION.split(b):
+        return False
+    return all(math.isclose(float(x), float(y), rel_tol=REL_TOL, abs_tol=1e-15) for x, y in zip(FRACTION.findall(a), FRACTION.findall(b)))
 
 
 def _part(text: Any, other: Any, around: int = 200) -> str:
@@ -378,52 +423,93 @@ def _part(text: Any, other: Any, around: int = 200) -> str:
 # ── the check ─────────────────────────────────────────────────────────
 
 
-def _prepare(out: Path) -> Dict[str, Path]:
-    """The fixture stores as this version of Python leaves them, and one that knows how it was built."""
+START = ("store.db", "store-parties.db", "stamped.db")
+
+
+def _record_stamped(out: Path) -> None:
+    """A store that knows how it was built."""
     from cymatix_context.config import CymatixConfig
     from cymatix_context.storage import provenance
 
-    stores = {}
-    for name in ("store.db", "store-parties.db"):
-        stores[name] = out / name
-        shutil.copy2(OUT / name, stores[name])
-        _bring_up_to_date(stores[name])
-    stores["stamped.db"] = out / "stamped.db"
-    shutil.copy2(stores["store.db"], stores["stamped.db"])
+    store = recorded.start_store("store.db", out / "stamped.db")
     config = CymatixConfig()
-    with closing(sqlite3.connect(stores["stamped.db"])) as conn:
+    with closing(sqlite3.connect(store)) as conn:
         provenance.record_event(conn, "build", config=config, ingest_c=1, with_identity=True, corpus_id="fixture")
         config.ingestion.entity_graph = not config.ingestion.entity_graph
         provenance.record_event(conn, "ingest", config=config, notes="a note: Straße")
         provenance.record_event(conn, "compact")
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    return stores
+    recorded.save("start/stamped.db", settle(store).read_bytes())
+
+
+def _run_all(program: Sequence[str], chosen: Sequence[Tuple[int, Case]], out: Path, workers: int) -> Tuple[List[Seen], Dict[str, Path]]:
+    with lanes() as ports:
+        stores, configs = {name: recorded.start_store(name, out / name) for name in START}, _configs(out, ports)
+
+        def one(numbered: Tuple[int, Case]) -> Seen:
+            n, case = numbered
+            folder = out / str(n)
+            _furnish(folder, stores, case, ports)
+            ran = _run(program, case, folder, configs[case.config], ports)
+            places = [(folder, "FOLDER"), (folder.resolve(), "FOLDER"), (out, "CONFIGS"), (out.resolve(), "CONFIGS"), (REPO, "PROJECT")]
+            return _see(case, ran, recorded.Names(places, {port: f"PORT_{name.upper()}" for name, port in ports.items()}))
+
+        with ThreadPoolExecutor(workers) as pool:
+            return list(pool.map(one, chosen)), stores
+
+
+def record(workers: int = 8) -> None:
+    """Runs every command line with Python. A store it did not change is not kept again."""
+    all_cases = cases()
+    with tempfile.TemporaryDirectory(prefix="cymatix-cli-", ignore_cleanup_errors=True) as temp:
+        out = Path(temp)
+        if not (recorded.FOLDER / "start/stamped.db.xz").exists():
+            _record_stamped(out)  # once, for every system: it holds random ids
+        seen, stores = _run_all([sys.executable, "-m", "cymatix_context.cli"], list(enumerate(all_cases)), out / "runs", workers)
+
+        def settled(one: Tuple[Case, Seen]) -> bool:
+            case, ran = one
+            if ran.store in ("none", "junk"):
+                return True
+            settle(Path(ran.store))
+            return bool(case.store) and not compare_stores(stores[str(case.store)], Path(ran.store))
+
+        with ThreadPoolExecutor(workers) as pool:
+            unchanged = list(pool.map(settled, zip(all_cases, seen)))
+        changed = {}
+        for n, (ran, same) in enumerate(zip(seen, unchanged)):
+            if not same:
+                changed[f"{n}.db"], ran.store = Path(ran.store), f"{n}.db"
+            elif ran.store not in ("none", "junk"):
+                ran.store = "start"
+        recorded.save_json(f"commands-{recorded.SYSTEM}", [{"name": case.name, **asdict(ran)} for case, ran in zip(all_cases, seen)])
+        recorded.save_files(f"commands-stores-{recorded.SYSTEM}", changed)
 
 
 def check(rust: Path, only: str = "", workers: int = 8) -> int:
-    """How many command lines differ."""
-    chosen = [case for case in cases() if only in case.name]
+    """How many command lines differ from what Python did."""
+    numbered = list(enumerate(cases()))
+    kept = recorded.load_json(f"commands-{recorded.SYSTEM}")
+    if [case.name for _, case in numbered] != [one.pop("name") for one in kept]:
+        raise SystemExit("the command lines are not those that were recorded")
+    chosen = [(n, case) for n, case in numbered if only in case.name]
     if not chosen:
         raise SystemExit(f"no case holds {only!r}")
-    rust = rust.resolve()
-    programs = {"python": [sys.executable, "-m", "cymatix_context.cli"], "rust": [str(rust)]}
-    with tempfile.TemporaryDirectory(prefix="cymatix-cli-", ignore_cleanup_errors=True) as temp, lanes() as ports:
+    with tempfile.TemporaryDirectory(prefix="cymatix-cli-", ignore_cleanup_errors=True) as temp:
         out = Path(temp)
-        stores, configs = _prepare(out), _configs(out, ports)
+        recorded.load_files(f"commands-stores-{recorded.SYSTEM}", out / "recorded")
+        seen, stores = _run_all([str(rust.resolve())], chosen, out / "runs", workers)
 
-        def one(numbered: Tuple[int, Case]) -> List[str]:
-            n, case = numbered
-            ran = {}
-            for engine, program in programs.items():
-                folder = out / str(n) / engine
-                _furnish(folder, stores, case, ports)
-                ran[engine] = _run(program, case, folder, configs[case.config], ports)
-            return differences(case, ran["python"], ran["rust"])
+        def one(at: int) -> List[str]:
+            n, case = chosen[at]
+            python = Seen(**kept[n])
+            if python.store.endswith(".db"):
+                python.store = str(out / "recorded" / python.store)
+            return differences(case, python, seen[at], stores)
 
         with ThreadPoolExecutor(workers) as pool:
-            results = list(pool.map(one, enumerate(chosen)))
+            results = list(pool.map(one, range(len(chosen))))
     wrong = 0
-    for case, found in zip(chosen, results):
+    for (_, case), found in zip(chosen, results):
         if found:
             wrong += 1
             print(f"DIFFERS: {case.name}")
@@ -439,9 +525,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     checker = actions.add_parser("check")
     checker.add_argument("--rust", type=Path, required=True)
     checker.add_argument("--only", default="", help="only command lines that hold this")
+    actions.add_parser("record", help="run Python and keep what it does")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
+    if args.action == "record":
+        record()
+        return 0
     return 1 if check(args.rust, args.only) else 0
 
 

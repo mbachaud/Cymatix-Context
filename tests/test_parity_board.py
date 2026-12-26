@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from scripts.parity import board
+from scripts.parity import board, record_board
 
 QUESTIONS = [{"name": f"n{i}", "query": f"question {i}"} for i in range(4)]
 GOLD = {"n0": ["g1"], "n1": ["g2"], "n2": ["zz"], "n3": ["g1"]}
@@ -25,6 +25,7 @@ class Stub(ThreadingHTTPServer):
         self.fail_on: set[str] = set()
         self.commit = "aaaa"
         self.text = "delivered text"
+        self.store = "stub.db"
         self.settings = {"test_now": 1798000000.0, "math": "loops", "hash_seed": "0"}
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -47,7 +48,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.reply(200, {"engine": {"version": "1", "commit": self.server.commit}, "config": {},
                          "test_settings": self.server.settings,
-                         "genome": {"path": "stub.db", "total_genes": 2}})
+                         "genome": {"path": self.server.store, "total_genes": 2}})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -292,3 +293,116 @@ def test_resume_refuses_another_clock(stub, inputs):
     stub.settings = {**stub.settings, "test_now": None}
     with pytest.raises(SystemExit, match="test_settings"):
         run(stub, inputs)
+
+
+# -- against recorded answers ------------------------------------------
+
+
+@pytest.fixture
+def key(stub, inputs):
+    """Answers of "a" as an answer key, and a second run of the same program on the same store."""
+    store = inputs / "beds" / "locomo.db"
+    (store.parent / "locomo.db.tantivy").mkdir(parents=True)
+    (store.parent / "locomo.db.tantivy" / "meta.json").write_text("{}", encoding="utf-8")
+    store.write_bytes(b"a store" * 100)
+    stub.store = str(store)
+    run(stub, inputs)
+    assert record_board.main(["--runs", str(inputs / "a"), "--out", str(inputs / "key")]) == 0
+    run(stub, inputs, out="b/locomo.jsonl")
+    return store
+
+
+def compare_recorded(inputs, *more):
+    return board.main(["compare", "--recorded", str(inputs / "key"), "--b", str(inputs / "b"),
+                       "--out", str(inputs / "report.json"), *more])
+
+
+def test_recorded_answers_match_the_same_program(key, inputs, capsys):
+    assert compare_recorded(inputs) == 0
+    assert "EXACT on 4 questions" in capsys.readouterr().out
+
+
+def test_a_changed_answer_differs_from_the_recorded_one(key, stub, inputs):
+    edit_rows(inputs / "b" / "locomo.jsonl", lambda i, row: row.update(text_sha256="x") if i == 2 else None)
+    assert compare_recorded(inputs) == 1
+
+
+def test_a_question_missing_from_the_run_is_an_error(key, inputs):
+    out = inputs / "b" / "locomo.jsonl"
+    out.write_text("".join(out.read_text(encoding="utf-8").splitlines(keepends=True)[:3]), encoding="utf-8")
+    assert compare_recorded(inputs) == 1
+
+
+def test_every_recorded_store_has_to_be_asked(key, inputs):
+    for path in (inputs / "b").iterdir():
+        path.unlink()
+    assert compare_recorded(inputs) == 1
+
+
+@pytest.mark.parametrize("change", ["byte in the middle", "index", "gone"])
+def test_a_changed_store_is_an_error(key, inputs, change):
+    if change == "gone":
+        key.unlink()
+    elif change == "index":
+        (key.parent / "locomo.db.tantivy" / "meta.json").write_text("{ }", encoding="utf-8")
+    else:
+        data = bytearray(key.read_bytes())
+        data[350] ^= 1
+        key.write_bytes(data)
+    assert compare_recorded(inputs) == 1
+    report = json.loads((inputs / "report.json").read_text(encoding="utf-8"))
+    assert report["beds"]["locomo"]["different_inputs"] == ["store"]
+
+
+def test_recorded_answers_that_were_edited_are_refused(key, inputs):
+    edit_rows(inputs / "key" / "locomo.jsonl", lambda i, row: row.update(delivered_chars=1))
+    edit_rows(inputs / "b" / "locomo.jsonl", lambda i, row: row.update(delivered_chars=1))
+    with pytest.raises(SystemExit, match="locomo.jsonl"):
+        compare_recorded(inputs)
+
+
+def test_part_of_the_stores_can_be_compared_by_name(key, inputs):
+    assert compare_recorded(inputs, "--beds", "locomo") == 0
+    with pytest.raises(SystemExit, match="cosqa"):
+        compare_recorded(inputs, "--beds", "cosqa")
+
+
+def test_only_a_complete_run_without_failures_is_recorded(stub, inputs):
+    store = inputs / "s.db"
+    store.write_bytes(b"x")
+    stub.store, stub.fail_on = str(store), {"question 1"}
+    run(stub, inputs)
+    with pytest.raises(SystemExit, match="failed"):
+        record_board.main(["--runs", str(inputs / "a"), "--out", str(inputs / "key")])
+    assert not (inputs / "key").exists()
+
+
+def test_a_store_that_changed_since_the_run_is_not_recorded(stub, inputs):
+    store = inputs / "s.db"
+    store.write_bytes(b"x")
+    stub.store = str(store)
+    run(stub, inputs)
+    store.write_bytes(b"y")
+    with pytest.raises(SystemExit, match="changed"):
+        record_board.main(["--runs", str(inputs / "a"), "--out", str(inputs / "key")])
+
+
+@pytest.mark.parametrize("later, recorded", [("the same", True), ("another answer", False), ("another store", False)])
+def test_a_store_python_wrote_to_needs_a_later_run_that_agrees(stub, inputs, later, recorded):
+    """Python tidies its store while it answers, so the file is not the one it began with."""
+    store = inputs / "s.db"
+    store.write_bytes(b"before")
+    stub.store = str(store)
+    run(stub, inputs)
+    store.write_bytes(b"after")
+    _, out = run(stub, inputs, out="b/locomo.jsonl")
+    if later == "another answer":
+        edit_rows(out, lambda i, row: row.update(text_sha256="x"))
+    elif later == "another store":
+        store.write_bytes(b"even later")
+    argv = ["--runs", str(inputs / "a"), "--confirmed-by", str(inputs / "b"), "--out", str(inputs / "key")]
+    if recorded:
+        assert record_board.main(argv) == 0
+    else:
+        with pytest.raises(SystemExit, match="changed"):
+            record_board.main(argv)

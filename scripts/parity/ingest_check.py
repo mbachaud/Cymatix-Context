@@ -4,37 +4,46 @@
     python scripts/parity/ingest_check.py build --engine python --folder DIR --out STORE
     python scripts/parity/ingest_check.py build --engine rust --rust BINARY --folder DIR --out STORE
     python scripts/parity/ingest_check.py compare STORE STORE
-    python scripts/parity/ingest_check.py check [--rust BINARY] [--folder DIR]
+    python scripts/parity/ingest_check.py record [--place macos]
+    python scripts/parity/ingest_check.py check --rust BINARY
 
 ``folder`` writes the awkward files: they are made here and not kept in git,
-which would change line ends and bytes that are no text. ``check`` does it all
-in a temporary folder. It compares Python with itself under another hash seed
-and, given a binary, Rust with Python.
+which would change line ends and bytes that are no text. ``record`` keeps the
+store Python makes of them, if Python under another hash seed makes the same
+one. ``check`` compares Rust with it and needs no Python engine.
 
-Both engines have to read the same folder, because its path is in the store.
+Both engines have to read the same folder: its path is in the store, and the
+ids of some documents are made from it. So there is one fixed ``PLACES`` for
+each system. On macOS the path differs from the one it is recorded on:
+``record --place macos`` runs on Linux where ``/private/tmp`` can be written.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, Iterator, List, Optional, Union
 
 if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.parity.build_fixture import ENV, REPO, TOPICS
+from scripts.parity import recorded
+from scripts.parity.build_fixture import ENV, NOW, REPO, TOPICS
 from scripts.parity.client import NO_WINDOW, clean_env
-from scripts.parity.write_check import MISSING, compare_stores
+from scripts.parity.write_check import MISSING, compare_stores, settle
 
 __all__ = ["MISSING", "build", "write_folder"]
 
+PLACES = {"windows": Path("C:/Users/Public/cymatix-parity"), "linux": Path("/tmp/cymatix-parity"), "macos": Path("/private/tmp/cymatix-parity")}
+PLACE = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 #: Every kind of file in the folder; the command leaves some out by default.
 EXTENSIONS = (".md", ".txt", ".json", ".toml", ".yaml", ".py", ".rs", ".js", ".ts", ".tsx", ".go", ".sql")
 
@@ -200,6 +209,7 @@ def write_folder(folder: Path) -> Path:
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+        os.utime(path, (NOW - 86400, NOW - 86400))
     return folder
 
 
@@ -241,15 +251,33 @@ def show(name: str, a: Path, b: Path) -> int:
     return len(found)
 
 
-def check(rust: Optional[Path], folder: Optional[Path]) -> int:
-    with tempfile.TemporaryDirectory(prefix="cymatix-ingest-") as tmp:
-        root = Path(tmp)
-        folder = folder or write_folder(root / "files")
-        python = build("python", folder, root / "python.db")
-        failed = show("Python under another hash seed", python, build("python", folder, root / "control.db", hash_seed="7"))
-        if rust:
-            failed += show("Rust against Python", python, build("rust", folder, root / "rust.db", rust=rust))
-    return 1 if failed else 0
+@contextmanager
+def _place(name: str) -> Iterator[Path]:
+    """The fixed folder with the files in it, for as long as this takes."""
+    base = PLACES[name]
+    try:
+        base.mkdir()
+    except FileExistsError:
+        raise SystemExit(f"{base} exists: another check runs, or one was stopped. Remove it if none runs") from None
+    try:
+        yield write_folder(base / "files")
+    finally:
+        shutil.rmtree(base)
+
+
+def record(place: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="cymatix-ingest-") as tmp, _place(place) as folder:
+        python = build("python", folder, Path(tmp) / "python.db")
+        if show("Python under another hash seed", python, build("python", folder, Path(tmp) / "control.db", hash_seed="7")):
+            raise RuntimeError("Python differs from itself; nothing recorded")
+        recorded.save(f"ingest-{place}.db", settle(python).read_bytes())
+
+
+def check(rust: Path) -> int:
+    with tempfile.TemporaryDirectory(prefix="cymatix-ingest-") as tmp, _place(PLACE) as folder:
+        python = Path(tmp) / "python.db"
+        python.write_bytes(recorded.load(f"ingest-{PLACE}.db"))
+        return 1 if show("Rust against recorded Python", python, build("rust", folder, Path(tmp) / "rust.db", rust=rust)) else 0
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -265,8 +293,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     two = sub.add_parser("compare")
     two.add_argument("stores", type=Path, nargs=2)
     both = sub.add_parser("check")
-    both.add_argument("--rust", type=Path)
-    both.add_argument("--folder", type=Path)
+    both.add_argument("--rust", type=Path, required=True)
+    keeper = sub.add_parser("record")
+    keeper.add_argument("--place", choices=tuple(PLACES), default=PLACE)
     args = parser.parse_args(argv)
     if args.command == "folder":
         print(write_folder(args.folder))
@@ -278,7 +307,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if args.command == "compare":
         return 1 if show(f"{args.stores[1]} against {args.stores[0]}", *args.stores) else 0
-    return check(args.rust, args.folder)
+    if args.command == "record":
+        record(args.place)
+        return 0
+    return check(args.rust)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,10 @@
-"""Run the dashboards of both launchers and compare what they show and do.
+"""Run the launcher and compare what its dashboard shows and does with what Python's did.
 
+    python scripts/parity/launcher_check.py record --rust rust/target/debug/cymatix-rs
     python scripts/parity/launcher_check.py check --rust rust/target/debug/cymatix-rs
 
-Each launcher gets a project, a home folder and a server of its own, all alike. The servers are ``cymatix-rs`` for both,
-so that only the launchers differ. What this version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-
+``record`` runs Python's launcher and keeps its answers. Each launcher gets a project, a home folder and a server of its
+own, all alike. The servers are ``cymatix-rs`` for both, so that only the launchers differ. What this version of the dashboard leaves out (docs/specs/2026-12-24-rust-phase-4-
 machine-plan.md, decision 5) is taken out of Python's first; ``serve-python`` starts that one.
 """
 from __future__ import annotations
@@ -21,7 +22,6 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,9 +31,10 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.parity import recorded
 from scripts.parity.build_fixture import OUT, REPO
 from scripts.parity.client import NO_WINDOW, clean_env, free_port, request
-from scripts.parity.launcher_vectors import CODEX_SKILL, codex, server
+from scripts.parity.stub_server import CODEX_SKILL, codex, server
 
 TOKEN = "parity-token"
 READY = "CYMATIX_LAUNCHER_READY "
@@ -333,7 +334,7 @@ DROPPED = {"observability", "bench"}
 PASSING_HTML = (
     (r"\d{4}-\d\d-\d\dT[\d:.]+Z", "TIME"), (r"[\d.]+s ago", "AGO"), (r"[\d.]+ ms", "MS"), (r"(?<=last / )[\d.]+ avg / [\d.]+ p95", "MS"),
     (r"pid \d+", "pid N"), (r"(?<=<dt>PID</dt>\n      <dd>)\d+", "N"), (r'data-(fresh-for|age)-s="[\d.]+"', "AGE"), (r"[\d.]+ [KMGT]?B used · [\d.]+ [KMGT]?B free", "SPACE"),
-    (r'aria-valuenow="[\d.]+"', "SPACE"), (r'style="width: [\d.]+%"', "SPACE"), (r"PID \d+", "PID N"), (r"<code>[0-9a-f-]{8,}</code>", "ID"),
+    (r"(?<=SPACE of )[\d.]+ [KMGT]?B", "SPACE"), (r'aria-valuenow="[\d.]+"', "SPACE"), (r'style="width: [\d.]+%"', "SPACE"), (r"PID \d+", "PID N"), (r"<code>[0-9a-f-]{8,}</code>", "ID"),
     (r"(agent-id\">|full id )[0-9a-f-]+", "ID"),
     # Questions add some, and the count is kept for 30 seconds.
     (r"\d+</strong> harmonic links", "N harmonic links"), (r'data-refresh-state="\w+"', ""), (r"<dt>Refresh</dt><dd>\w+</dd>", ""),
@@ -344,6 +345,8 @@ def plain(value: Any, world: World, name: str = "") -> Any:
     if value is not None and (name in PASSING or world.is_changing and name.startswith(("sidecar_", "total_disk_"))):
         return "number" if isinstance(value, (int, float)) and not isinstance(value, bool) else type(value).__name__
     if isinstance(value, dict):
+        if name == "volume":  # the disk of this computer
+            return {k: "number" if isinstance(v, (int, float)) else type(v).__name__ for k, v in value.items()}
         if name in ("stages", "latency_ms") or name == "host_status" and world.is_changing:
             return sorted(value)
         return {k: plain(v, world, k) for k, v in value.items() if k not in DROPPED}
@@ -394,6 +397,8 @@ def run(world: World) -> List[Tuple[str, Any]]:
         name = f"{method} {path} {json.dumps(body) if body is not None else ''} {json.dumps(headers) if headers else ''}".rstrip()
         # Python asks the system for the type of a script and of an icon.
         kind = "a file" if path.endswith((".js", ".ico")) and status == 200 else kind
+        if path.startswith("/static/") and isinstance(shown, str):
+            shown = shown.replace("\r\n", "\n")  # as git checked the file out
         out.append((name, {"status": status, "type": kind, "body": shown}))
 
     world.fill()
@@ -422,25 +427,36 @@ def run(world: World) -> List[Tuple[str, Any]]:
     return out
 
 
-def check(binary: Path) -> int:
+def _run_one(engine: str, binary: Path) -> List[List[Any]]:
     base = Path(tempfile.mkdtemp(prefix="cymatix-launchers-")).resolve()
     try:
-        with server(OLLAMA) as ollama, ThreadPoolExecutor(2) as pool:
-            worlds = [World(engine, binary.resolve(), base / engine, ollama) for engine in ("python", "rust")]
-            for world in worlds:
-                world.project.mkdir(parents=True)
-                world.home.mkdir()
-            python, rust = pool.map(run, worlds)
-        wrong = [line for (name, a), (_, b) in zip(python, rust) for line in differences(name, a, b)]
-        if [name for name, _ in python] != [name for name, _ in rust]:
-            wrong.append("they did not write the same files")
-        wrong += [problem for name, problem in (*python, *rust) if name.startswith("failed: ")]
-        print("\n".join(wrong))
-        print(f"{len(python)} answers and files compared, {len(wrong)} differences")
-        return 1 if wrong else 0
+        with server(OLLAMA) as ollama:
+            world = World(engine, binary.resolve(), base / engine, ollama)
+            world.project.mkdir(parents=True)
+            world.home.mkdir()
+            return recorded.plain(run(world))
     finally:
         end_servers(binary.resolve(), base)
         shutil.rmtree(base, ignore_errors=True)
+
+
+def record(binary: Path) -> int:
+    kept = _run_one("python", binary)
+    if failed := [problem for name, problem in kept if name.startswith("failed: ")]:
+        raise RuntimeError(f"nothing recorded: {failed}")
+    recorded.save_json(f"launcher-{recorded.SYSTEM}", kept)
+    return 0
+
+
+def check(binary: Path) -> int:
+    python, rust = recorded.load_json(f"launcher-{recorded.SYSTEM}"), _run_one("rust", binary)
+    wrong = [line for (name, a), (_, b) in zip(python, rust) for line in differences(name, a, b)]
+    if [name for name, _ in python] != [name for name, _ in rust]:
+        wrong.append("they did not write the same files")
+    wrong += [problem for name, problem in rust if name.startswith("failed: ")]
+    print("\n".join(wrong))
+    print(f"{len(python)} answers and files compared, {len(wrong)} differences")
+    return 1 if wrong else 0
 
 
 def end_servers(binary: Path, base: Path) -> None:
@@ -461,9 +477,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if argv[:1] == ["serve-python"]:
         return serve_python(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("check",))
+    parser.add_argument("command", choices=("record", "check"))
     parser.add_argument("--rust", type=Path, required=True)
-    return check(parser.parse_args(argv).rust)
+    args = parser.parse_args(argv)
+    return record(args.rust) if args.command == "record" else check(args.rust)
 
 
 if __name__ == "__main__":
