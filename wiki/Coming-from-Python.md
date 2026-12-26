@@ -73,6 +73,15 @@ pip install "cymatix-context[mcp]==0.15.0"
 
 You can go back to it with the same store.
 
+**Known issue in 0.14.1 to 0.15.0, which will not be fixed:** a question can find
+documents of another party. Before a search, Python looks whether another party
+owns documents. If SQLite reports an error at that moment, such as "database is
+locked", it takes that for "nobody owns any" and searches without the filter. This
+should be rare, because a running server's store can normally be read while it is
+written to. It only matters if one store holds documents of several parties. If
+those must not see each other's documents, use 0.16.0 or one store for each party.
+From 0.16.0 the question fails with an error instead.
+
 ## The code of the Python version
 
 It is in the tag [`v0.15.0`](https://github.com/mbachaud/Cymatix-Context/tree/v0.15.0).
