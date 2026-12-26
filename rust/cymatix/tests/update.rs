@@ -141,9 +141,10 @@ struct Place {
     children: Mutex<Vec<Child>>,
 }
 
+/// Below those the system gives to connections, which another test could get.
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let first = 33_000 + (std::process::id() * 20 % 12_000) as u16;
+    let first = 20_000 + (std::process::id() * 20 % 12_000) as u16;
     loop {
         let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
