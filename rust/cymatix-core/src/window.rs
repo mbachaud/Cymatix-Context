@@ -12,10 +12,11 @@ use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::Health;
 use crate::learning::{harmonic_weights, Weight};
+use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, estimate_tokens};
 use crate::recent::Stages;
 use crate::refine::{follow_topic, peak_width, refine};
-use crate::retrieve::{retrieve, RetrieveRequest};
+use crate::retrieve::{retrieve_merged, RetrieveRequest};
 use crate::signals;
 use crate::store::{Reader, StoreError};
 use crate::tcm::{topic_of, Snapshot, Topic};
@@ -24,6 +25,8 @@ use crate::tiers::{Contributions, Links};
 #[derive(Default)]
 pub struct WindowRequest<'a> {
     pub query: &'a str,
+    /// Other wordings of it, searched for as well.
+    pub rephrasings: &'a [String],
     /// The caller's open project and files.
     pub session_context: Option<&'a Value>,
     pub party: Option<&'a str>,
@@ -158,10 +161,10 @@ fn build(
     let name = class.as_ref().map(|c| c.cls);
     let configured = config.budget.max_genes_per_turn.max(0) as usize;
     let max_genes = request.max_genes.unwrap_or(configured);
-    let retrieval = RetrieveRequest {
-        query: Some(&sought),
-        domains: &domains,
-        entities: &entities,
+    let retrieval = |sought, domains, entities, name: Option<&str>| RetrieveRequest {
+        query: Some(sought),
+        domains,
+        entities,
         max_genes,
         party: request.party,
         combinator: name
@@ -173,7 +176,27 @@ fn build(
         }),
         links: Links::Direct,
     };
-    let found = retrieve(reader, &retrieval, config, now, dump.as_deref_mut())?;
+    let asked = retrieval(&sought, &domains, &entities, name);
+    let mut texts = vec![query];
+    texts.extend(new_wordings(query, request.rephrasings));
+    let others: Vec<_> = texts[1..]
+        .iter()
+        .map(|text| {
+            let class = config
+                .classifier
+                .enabled
+                .then(|| signals::classify(text).cls);
+            let sought = config.sought(text);
+            let (domains, entities) = signals::extract(&sought);
+            let entities = signals::with_session_context(entities, request.session_context);
+            (sought, domains, entities, class)
+        })
+        .collect();
+    let mut wordings = vec![asked];
+    for (sought, domains, entities, class) in &others {
+        wordings.push(retrieval(sought, domains, entities, *class));
+    }
+    let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
     ended("express");
     let (mut scores, contrib) = (found.scores, found.contrib);
     let pool_total = Some(found.pool_total).filter(|n| *n > 0);

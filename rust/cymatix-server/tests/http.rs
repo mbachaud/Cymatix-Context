@@ -26,6 +26,47 @@ fn questions_are_answered() {
 }
 
 #[test]
+fn rephrasings_are_searched_for_too() {
+    let server = start();
+    let ask = |path: &str, more: Value| {
+        let mut body =
+            json!({"query": "zebra", "clean": true, "read_only": true, "stage_dump": true});
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let (status, mut reply) = server.tell(path, body);
+        if let Some(first) = reply.get_mut(0) {
+            reply = first.take();
+        }
+        (status, reply)
+    };
+    for path in ["/context", "/context/packet"] {
+        let (status, reply) = ask(path, json!({"rephrasings": ["cache eviction policy"]}));
+        assert_eq!(status, 200);
+        let merged = &reply["stage_dump"]["stages"]["merged"];
+        assert!(!merged.as_array().unwrap().is_empty(), "{path}");
+        for nothing in [
+            json!({}),
+            json!({"rephrasings": null}),
+            json!({"rephrasings": []}),
+        ] {
+            let (status, reply) = ask(path, nothing);
+            assert_eq!(status, 200);
+            assert!(
+                reply["stage_dump"]["stages"].get("merged").is_none(),
+                "{path}"
+            );
+        }
+        let many = vec!["x"; 9];
+        for bad in [json!("cache"), json!([1]), json!(many)] {
+            let (status, reply) = ask(path, json!({"rephrasings": bad}));
+            assert_eq!(status, 400, "{path} {bad}");
+            assert!(reply["error"].as_str().unwrap().contains("rephrasings"));
+        }
+    }
+}
+
+#[test]
 fn refused_requests_say_why() {
     let server = start();
     for path in ["/context", "/context/packet"] {

@@ -19,8 +19,9 @@ use crate::know::{
     coordinate_confidence, coordinate_signals, decide, revalidate_source, Freshness, KnowBlock,
     KnowInput, MissBlock, MtimeCache, ScoreGap, Verdict,
 };
+use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, char_prefix, estimate_tokens, fmt_fixed};
-use crate::retrieve::{retrieve, RetrieveRequest};
+use crate::retrieve::{retrieve_merged, RetrieveRequest};
 use crate::signals;
 use crate::store::Reader;
 use crate::tiers::Links;
@@ -39,6 +40,8 @@ const MEDIA_KINDS: [&str; 3] = ["image", "audio", "video"];
 
 pub struct PacketRequest<'a> {
     pub query: &'a str,
+    /// Other wordings of it, searched for as well.
+    pub rephrasings: &'a [String],
     pub party: Option<&'a str>,
     /// What the caller will do with the answer: `explain`, `edit`, ...
     pub task: &'a str,
@@ -404,18 +407,31 @@ pub fn build_packet(
         let value = json!({"domains": domains, "entities": entities});
         dump.put("signals", value);
     }
-    let search = RetrieveRequest {
+    let search = |domains, entities| RetrieveRequest {
         // No query text here, so there is no rerank and no title weight.
         query: None,
-        domains: &domains,
-        entities: &entities,
+        domains,
+        entities,
         max_genes: request.max_genes,
         party: request.party,
         combinator: None,
         rerank: None,
         links: Links::Direct,
     };
-    let found = retrieve(reader, &search, config, now, dump.as_deref_mut())?;
+    let asked = search(&domains, &entities);
+    let mut texts = vec![request.query];
+    texts.extend(new_wordings(request.query, request.rephrasings));
+    let others: Vec<_> = texts[1..]
+        .iter()
+        .map(|text| signals::extract_for_packet(&config.sought(text)))
+        .collect();
+    let mut wordings = vec![asked];
+    wordings.extend(
+        others
+            .iter()
+            .map(|(domains, entities)| search(domains, entities)),
+    );
+    let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
     let (documents, scores) = (found.documents, found.scores);
 
     let seeds: Vec<&Document> = documents.iter().collect();

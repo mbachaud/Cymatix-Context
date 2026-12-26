@@ -29,6 +29,7 @@ use crate::know::{
     MissBlock, MtimeCache, Verdict,
 };
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
+use crate::merge;
 use crate::metrics::{self, Agents};
 use crate::packet::{build_packet, PacketRequest};
 use crate::party;
@@ -953,6 +954,7 @@ impl Engine {
             let party = self.party(fields);
             let request = PacketRequest {
                 query: &query,
+                rephrasings: &rephrasings(fields)?,
                 party: party.as_deref(),
                 task: &task_type(fields),
                 max_genes: max_genes.clamp(1, 32) as usize,
@@ -988,6 +990,7 @@ impl Engine {
             let party = self.party(fields);
             let request = PacketRequest {
                 query: &query,
+                rephrasings: &rephrasings(fields)?,
                 party: party.as_deref(),
                 task: &task,
                 max_genes: max_genes.clamp(1, 32) as usize,
@@ -1247,6 +1250,7 @@ impl Engine {
     ) -> Result<Value, EngineError> {
         let request = PacketRequest {
             query,
+            rephrasings: &[],
             party: None,
             task,
             max_genes: usize::try_from(max_genes).unwrap_or(0),
@@ -1659,6 +1663,7 @@ impl Engine {
             let party = self.party(fields);
             let request = PacketRequest {
                 query,
+                rephrasings: &rephrasings(fields)?,
                 party: party.as_deref(),
                 task: &task_type(fields),
                 max_genes: max_genes.clamp(1, 32) as usize,
@@ -1697,8 +1702,10 @@ impl Engine {
         });
         let party = self.party(fields);
         let stages = Stages::default();
+        let rephrasings = rephrasings(fields)?;
         let request = WindowRequest {
             query,
+            rephrasings: &rephrasings,
             session_context: fields.get("session_context"),
             party: party.as_deref(),
             caller_class,
@@ -1960,6 +1967,21 @@ fn asked_query(fields: &Fields) -> Result<String, Refusal> {
         "" => Err(Refusal::new(400, "No query provided")),
         _ => Ok(query),
     }
+}
+
+/// Other wordings of the question, which the caller wrote.
+fn rephrasings(fields: &Fields) -> Result<Vec<String>, Refusal> {
+    let texts = match fields.get("rephrasings") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(texts)) if texts.len() <= merge::MOST => texts,
+        Some(Value::Array(_)) => {
+            let most = format!("at most {} rephrasings are searched for", merge::MOST);
+            return Err(Refusal::new(400, &most));
+        }
+        Some(_) => return Err(Refusal::new(400, "rephrasings must be a list of texts")),
+    };
+    let texts: Option<Vec<String>> = texts.iter().map(|t| t.as_str().map(String::from)).collect();
+    texts.ok_or_else(|| Refusal::new(400, "rephrasings must be a list of texts"))
 }
 
 fn task_type(fields: &Fields) -> String {
