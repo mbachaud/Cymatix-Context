@@ -38,6 +38,12 @@ def _test() -> tuple[str, str]:
 #: What is of this computer, and its name in a recording.
 _HERE = {str(recorded.OUT.parents[1]): "<PROJECT>", str(Path.home()): "<HOME>", socket.gethostname(): "<COMPUTER>", getpass.getuser(): "<USER>"}
 
+#: As Cymatix writes the computer's name when it stands for a party: that is shortened, if it is long.
+_PARTY = socket.gethostname().strip().lower()[:64]
+if _PARTY != socket.gethostname():
+    _HERE[_PARTY] = "<PARTY>"
+_THERE = {name: here for here, name in _HERE.items()} | {"<PARTY>": _PARTY}
+
 
 def _named(value: Any, names: Dict[str, str]) -> Any:
     if isinstance(value, dict):
@@ -70,13 +76,13 @@ def answer(key: Any, live: Optional[Callable[[], Any]] = None) -> Any:
     answers, at = kept.get(test, []), _at.get(f"{file}::{test}", 0)
     # Python may have been asked more or less often until it was ready.
     if at and answers[at - 1][0] == key and (at == len(answers) or answers[at][0] != key):
-        return _named(answers[at - 1][1], {name: here for here, name in _HERE.items()})
+        return _named(answers[at - 1][1], _THERE)
     while at < len(answers) and answers[at][0] != key and at and answers[at][0] == answers[at - 1][0]:
         at += 1
     if at >= len(answers) or answers[at][0] != key:
         raise AssertionError(f"Python was never asked {key} here, but {answers[at][0] if at < len(answers) else 'nothing more'}")
     _at[f"{file}::{test}"] = at + 1
-    return _named(answers[at][1], {name: here for here, name in _HERE.items()})
+    return _named(answers[at][1], _THERE)
 
 
 def file(key: Any, to: Path, live: Optional[Callable[[], bytes]] = None) -> Path:
