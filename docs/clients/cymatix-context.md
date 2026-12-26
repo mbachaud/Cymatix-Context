@@ -25,9 +25,8 @@ unavailable, and a running tray does not make an unhealthy server healthy.
 | --- | --- |
 | Product, Agent Skill, MCP entry | `cymatix-context` |
 | MCP protocol server/namespace | `cymatix` |
-| Python package and modules | `cymatix_context` |
 | MCP tool prefix | `cymatix_` |
-| CLI prefix | `cymatix-` |
+| Program | `cymatix` |
 | Environment prefix | `CYMATIX_` |
 
 The one authored skill is [`skills/cymatix-context/SKILL.md`](../../skills/cymatix-context/SKILL.md).
@@ -42,7 +41,7 @@ The adapter carries these eight independent identity variables:
 | --- | --- |
 | `CYMATIX_ORG` | Tenant or team |
 | `CYMATIX_PARTY_ID` | Device/party identity used for presence, context calls and ingest |
-| `CYMATIX_DEVICE` | Legacy name for the party, read when `CYMATIX_PARTY_ID` is unset; a hardware device name here (`cpu`, `cuda`) pins the device instead |
+| `CYMATIX_DEVICE` | Legacy name for the party, read when `CYMATIX_PARTY_ID` is unset; a hardware device name here (`cpu`, `cuda`) is not used |
 | `CYMATIX_USER` | Human participant |
 | `CYMATIX_AGENT` | AI persona or author handle |
 | `CYMATIX_AGENT_KIND` | Model/tool family |
@@ -64,7 +63,7 @@ The five supported profile identity rows are:
 | Vendor / App | Native bundle / manifest | One-command CLI setup |
 | --- | --- | --- |
 | Anthropic — Claude Code | `.claude-plugin/plugin.json` + `marketplace.json` | `cymatix mcp install --host claude-code --with-skill` |
-| Anthropic — Claude Desktop | `.mcpb` (`python scripts/build_mcpb.py`) | `cymatix mcp install --host claude-desktop --with-skill` |
+| Anthropic — Claude Desktop | `.mcpb` from the [releases](https://github.com/mbachaud/Cymatix-Context/releases) | `cymatix mcp install --host claude-desktop --with-skill` |
 | OpenAI — Codex / ChatGPT Desktop | `.codex-plugin/plugin.json` + `deploy/codex/mcp.json` | `cymatix mcp install --host codex --with-skill` |
 | Google — Antigravity | `deploy/antigravity-plugin/plugin.json` | `cymatix mcp install-plugin --host antigravity` |
 | Google — Gemini CLI | `gemini-extension.json` (`gemini extensions link .`) | `cymatix mcp install --host gemini-cli --with-skill` |
@@ -92,13 +91,13 @@ wins when both are supplied.
 
 ## Lean MCP surface
 
-The default profile exposes exactly these 11 tools:
+The default profile exposes exactly these 10 tools:
 
 `cymatix_context`, `cymatix_context_packet`, `cymatix_ingest`,
-`cymatix_health`, `cymatix_sessions_list`, `cymatix_announce`, and the five
+`cymatix_health`, `cymatix_sessions_list`, `cymatix_announce`, and the four
 canonical document aliases `cymatix_document_get`, `cymatix_document_query`,
-`cymatix_document_preview`, `cymatix_document_fingerprint`, and
-`cymatix_document_neighbors` (full list: [MCP tools](../api/mcp-tools.md)).
+`cymatix_document_preview` and `cymatix_document_fingerprint` (full list:
+[MCP and IDE integration](../../wiki/MCP-and-IDE-Integration.md)).
 
 Administrative and debug tools are available only with `CYMATIX_MCP_FULL=1`.
 If a host cached an older list, refresh or restart that host before diagnosing
@@ -106,38 +105,24 @@ a missing tool.
 
 ## Status and readiness
 
-Run `cymatix-status --host <profile-id> --json` for a read-only report. It
-keeps these dimensions separate:
+`cymatix status` tells whether the store, the settings and the server are fine.
+The dashboard of `cymatix launcher` (<http://127.0.0.1:11438>) shows for each chat
+program, without changing anything:
 
 | Dimension | Values |
 | --- | --- |
-| Host selection | profile id, `unknown`, or `ambiguous` |
-| Server transport / health | `reachable`/`unreachable`; `healthy`/`unhealthy`/`unknown` |
-| Launcher state | `running`, `stopped`, `unreachable`, `not_configured` (informational) |
-| MCP configuration | `canonical`, `noncanonical`, `missing`, `invalid` |
-| MCP activation | `enabled`, `disabled`, `unknown` |
-| MCP live | `connected`, `disconnected`, `unknown` |
-| Skill installation / activation | `present`/`missing`; `enabled`/`disabled`/`unknown` |
-| Readiness | `configured_ready` and `guided_ready`, each `true`, `false`, or `null` |
+| MCP configuration | canonical, noncanonical, missing, invalid |
+| MCP activation | enabled, disabled, unknown |
+| MCP live | connected, disconnected, unknown |
+| Skill installation / activation | present or missing; enabled, disabled, unknown |
+| Readiness | configured and guided, each yes, no or unknown |
 
-A valid loopback configured URL is probed automatically. To deliberately probe
-a remote endpoint, pass `--server-url <validated-url>`; it is a health
-diagnostic override, not a change to the selected host's MCP endpoint. JSON
-reports `server.source` and `server.configured_url_match`. Only a canonical
-match with the configured URL (case-normalized scheme/host, effective port, and
-normalized trailing slash/path; never DNS equivalence) may supply session,
-live, or readiness evidence. A mismatch can report diagnostic health, but
-returns nonzero and tells you to update the config or probe the matching URL.
-Malformed URLs, URLs containing credentials, query strings, or fragments, and
-implicit non-loopback URLs are not probed. Never put credentials in a URL.
-
-`configured_ready=true` means canonical configuration, known enabled
-activation, and a healthy backend. It does not mean that the proprietary host
-has launched the adapter. `guided_ready` additionally requires the shared
-skill. `mcp.live=connected` requires positive evidence from an exact current
-session/handle match in the active registry; configuration plus `/health`
-cannot prove a live host connection. Unknown approval or activation remains
-unknown rather than being guessed as enabled.
+"Configured" means a canonical entry that is known to be on, and a healthy
+server. "Guided" needs the shared skill too. Neither says that the program has
+started the adapter: only "live" does, and it needs an active session with
+exactly this handle and host. What cannot be known, such as an approval inside
+the program, stays unknown and is not guessed. Never put credentials in the
+address of the server.
 
 If a Cymatix call fails, use health if it is callable, then continue with
 native repository tools. Cymatix improves a task but never blocks it.
@@ -145,18 +130,15 @@ native repository tools. Cymatix improves a task but never blocks it.
 ## Manual smoke test
 
 1. Start a healthy backend without a tray or proxy:
-   `python -m uvicorn cymatix_context._asgi:app --host 127.0.0.1 --port 11437`
-2. Launch `python -m cymatix_context.mcp_server` through the host's native
+   `cymatix serve`
+2. Launch `cymatix mcp serve` through the host's native
    stdio configuration.
-3. Confirm the 11 lean tools are listed and call `cymatix_health`.
+3. Confirm the 10 lean tools are listed and call `cymatix_health`.
 4. Call `cymatix_announce` with a descriptive `model_id`.
 5. Call `cymatix_context` with an explicit `caller_model_class` (and `model`
    when known), then inspect its response metadata.
 6. Verify `/sessions?status=active` contains the exact configured
    `CYMATIX_MCP_HANDLE` and `CYMATIX_MCP_HOST`.
-
-The compatibility import target `cymatix_context.server:app` remains available
-where an existing runtime script requires it; new setup uses `_asgi:app`.
 
 ## Rollback
 

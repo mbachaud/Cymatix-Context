@@ -4,22 +4,24 @@
 [![Discord](https://img.shields.io/badge/discord-join-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/pX7x7pA3Da)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![PyPI version](https://img.shields.io/pypi/v/cymatix-context.svg)](https://pypi.org/project/cymatix-context/)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Release: v0.15](https://img.shields.io/badge/release-v0.15-ff9f43.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/pypi/v/cymatix-context?label=release&color=ff9f43)](CHANGELOG.md)
 
 > **Same query, same answer: deterministic RAG for agents.**
 
 Cymatix keeps your code and documents in one SQLite file on your own machine. Ask it a question and it finds the relevant pieces, trims them to a token budget and hands them to your agent, with a note on how far to trust them. At the default settings no model runs: no LLM, no embeddings, no GPU.
 
-> **The Python engine is pending deprecation.** A Rust program is to replace it. Nothing changes for now: the Python package stays supported and gets fixes, no removal date is set, and your stores stay usable. [What this means](https://github.com/mbachaud/Cymatix-Context/wiki/Home#the-move-to-rust)
+> **Cymatix is one program now, without Python.** Your stores, settings and answers stay as they were. If you used a version up to 0.15.0, read [Coming from Python](https://github.com/mbachaud/Cymatix-Context/wiki/Coming-from-Python).
 
 ## Get started
 
-You need Python 3.11 or later.
+```bash
+curl -fsSL https://raw.githubusercontent.com/mbachaud/Cymatix-Context/master/scripts/install.sh | sh     # Linux, macOS
+irm https://raw.githubusercontent.com/mbachaud/Cymatix-Context/master/scripts/install.ps1 | iex          # Windows, in PowerShell
+```
+
+Or `pip install cymatix-context`, or a file from the [releases](https://github.com/mbachaud/Cymatix-Context/releases). It is one file and needs nothing else.
 
 ```bash
-pip install "cymatix-context[mcp]"
-
 cymatix ingest path/to/your/project/ --recursive     # build the store
 cymatix query "how does the splice step work?"       # ask it
 ```
@@ -29,7 +31,7 @@ The store is `genomes/main/genome.db` under the folder you run this in. Ingest s
 **Connect your agent.** Keep the server running, then add Cymatix to your chat host:
 
 ```bash
-cymatix-server                                          # http://127.0.0.1:11437
+cymatix serve                                           # http://127.0.0.1:11437
 cymatix mcp install --host claude-code --with-skill     # add --dry-run to look first
 ```
 
@@ -59,7 +61,7 @@ Both carry one verdict:
 - **`know { found, confidence }`**: the store holds an answer.
 - **`miss { reason, escalate_to }`**: don't answer from the store alone. Read the files it names, or search elsewhere.
 
-**The verdict isn't reliable until you calibrate it on your own store.** With the repository's `cymatix.toml` it says `miss` nearly every time, even when the right document is there. Without a config file the built-in values apply; they can say `know`, but were never fitted to your documents. Until you calibrate, go by the documents and the `reason`. [How to calibrate](docs/SETUP.md#confidence-calibration-optional-recommended-after-stage-1-bench-output-exists) · [full contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract)
+**Don't rely on the verdict yet.** With the repository's `cymatix.toml` it says `miss` nearly every time, even when the right document is there. Without a config file the built-in values apply; they can say `know`, but were never fitted to your documents. This version has no tool to fit them, so go by the documents and the `reason`. [More](docs/SETUP.md#the-verdict-know-and-miss) · [full contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract)
 
 ## How it works
 
@@ -82,7 +84,7 @@ Stage by stage: [Pipeline](https://github.com/mbachaud/Cymatix-Context/wiki/Pipe
 
 ## Benchmarks
 
-For how many questions does the context hold a right document? Measured on v0.15.0 with the shipped `cymatix.toml` and the native extension, on 24 test stores and 13,095 questions. No model, no GPU.
+For how many questions does the context hold a right document? Measured on v0.15.0 with the shipped `cymatix.toml`, on 24 test stores and 13,095 questions. No model, no GPU.
 
 | Benchmark | Material | Questions | Right document found | Python p50 / p95 | Rust p50 / p95 |
 |---|---|---:|---:|---:|---:|
@@ -100,7 +102,7 @@ For how many questions does the context hold a right document? Measured on v0.15
 | FinanceBench | financial filings | 150 | **16.0%** | 58 / 120 ms | 24 / 49 ms |
 | BRIGHT, 12 subjects | questions that need reasoning | 1,384 | **30.8%** (12% to 45%) | 23 to 74 ms p50 | 7 to 38 ms p50 |
 
-- **Rust gave the same answer as Python to every question**, 1.4 to 5.7 times as fast at the median.
+- **The Rust program gave the same answer as the Python version it replaced to every question**, 1.4 to 5.7 times as fast at the median.
 - **This measures search, not answers.** Finding the right document doesn't mean a model will answer correctly, and where an answer needs several documents, one of them counts. The public leaderboards for these datasets score something else, so don't compare the numbers.
 - **The settings were tuned on some of these questions**, SWE-bench and MULoc most directly. Expect less on your own data. The weight that helps those two costs a little on BRIGHT.
 - **The stores were built with the older spaCy tagger**, so that releases stay comparable. Six of them rebuilt with today's default ingest found a right document for 6,229 of 8,409 questions instead of 6,264: slightly fewer.
@@ -116,76 +118,39 @@ For how many questions does the context hold a right document? Measured on v0.15
 
 ## Good to know
 
-- **The benchmarks used the native extension; `pip install` doesn't include it.** Without it, search runs on SQLite's own full-text index: slower, and with somewhat different results. Building it needs a Rust toolchain ([native/README.md in v0.15.0](https://github.com/mbachaud/Cymatix-Context/tree/v0.15.0/native)).
 - **A store that never changes goes "stale" after about 15 days.** Freshness goes by age by default. Set `[context] freshness_basis = "source"` to compare each document with its file on disk instead.
 - **"No relevant context" often means different words.** If your question says "cache" and your code says "redis", add the pair under `[synonyms]`.
 - **Documents already sent in a session are left out of later packets.** Pass `ignore_delivered: true` to `/context` when you want everything, for example in a benchmark.
-- **Don't mix taggers.** The default `rules` tagger and the older `spacy` one write different tags. Re-ingest after switching.
 - **The first start on a large store is busy.** From 50,000 chunks up, the server builds two indexes in the background and blocks writes meanwhile: about 2.5 minutes at 947k chunks.
-- **Tell your agent what a `miss` means.** Without instructions, models tend to answer anyway. `cymatix_context.agent_prompt.full_fragment()` returns a text for your system prompt. The skill from `--with-skill` doesn't explain `miss`; it tells the agent to check what it gets against your files.
+- **Tell your agent what a `miss` means.** Without instructions, models tend to answer anyway. Put [this text](docs/agent-sdk-fragment.md) into its system prompt. The skill from `--with-skill` doesn't explain `miss`; it tells the agent to check what it gets against your files.
 - **Continue IDE:** use Chat mode. The proxy does not route tool calls.
 
 Problems? [Troubleshooting](https://github.com/mbachaud/Cymatix-Context/wiki/Troubleshooting).
 
-## Optional parts
+## Settings worth knowing
 
-Everything here is off or not installed until you ask for it.
-
-<details>
-<summary><strong>Extras</strong>: <code>pip install "cymatix-context[NAME]"</code></summary>
-
-<br>
-
-| Extra | What it adds |
-|---|---|
-| `mcp` | The MCP server |
-| `ast` | Splits Python, Rust, JavaScript and TypeScript along their syntax |
-| `launcher`, `launcher-native`, `launcher-tray` | A supervisor page, its own window, a system tray icon |
-| `otel` | Traces, metrics and logs through OpenTelemetry |
-| `plugins` | Signature checks for plugins, and account sign-in |
-| `plr` | A learned confidence score on packets |
-| `rerank` | A neural re-ranker inside the server (PyTorch) |
-| `cpu` | The older spaCy tagger |
-| `nli` | The DeBERTa trimmer (PyTorch) |
-| `codec` | Lets the launcher run the Headroom proxy |
-| `accel` | Faster JSON |
-| `trace-export` | Exports packet traces to Parquet |
-| `scorerift` | The ScoreRift bridge |
-| `all` | Most of these. Not included: `launcher-native`, `launcher-tray`, `plugins`, `trace-export` and `scorerift` |
-
-</details>
-
-<details>
-<summary><strong>Settings worth knowing</strong> in <code>cymatix.toml</code></summary>
-
-<br>
+All in `cymatix.toml`, all off until you ask for them.
 
 | Setting | What it does | Mind this |
 |---|---|---|
 | `[sync] enabled`, `roots` | Keeps folders up to date: re-ingests changed files, retires deleted ones | |
-| `[encoder_daemon] url` | Re-ranks with a neural model on your GPU through the [Rust daemon](rust/rerank-daemon/README.md) | More hits on six of ten beds, fewer on one, and slower |
-| `[budget] tight_packet_enabled` | Sends only the best one or two documents when it can | Experimental |
+| `[context] freshness_basis = "source"` | Compares documents with their files instead of going by age | |
+| `[retrieval] fiscal_year_terms` | A question for `FY2018` also searches for `2018` | For financial filings |
 | `[budget] full_text_delivery` | Whole chunks instead of trimmed ones | Experimental; about twice the tokens with its companion chunks |
 | `[retrieval_profiles.<name>]` | Search settings a caller picks per request | Experimental |
-| `[ribosome] enabled` | Lets an LLM do the trimming | A model call per question |
-| `[system_one] enabled` | Asks an outside service to judge packets | Experimental; **sends your question and document text to that service** |
 
-Every key and its default: [Configuration](https://github.com/mbachaud/Cymatix-Context/wiki/Configuration).
-
-</details>
+Every key and its default: [settings reference](docs/config-reference.md). Why they are as they are: [Configuration](https://github.com/mbachaud/Cymatix-Context/wiki/Configuration). Add-ons: [plugins](docs/plugins.md).
 
 ## Observability
 
-A local Grafana stack with dashboards at `localhost:3000`: run `scripts\setup-grafana-telem.ps1` on Windows or `scripts/setup-grafana-telem.sh` on Linux and macOS. Details: [docs/architecture/OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md).
+Metrics for a local Grafana with dashboards: `docker compose up -d` in [deploy/otel](deploy/otel/README.md), then start the server with `CYMATIX_OTEL_ENABLED=1`. Details: [docs/architecture/OBSERVABILITY.md](docs/architecture/OBSERVABILITY.md).
 
 ## What isn't ready
 
 Cymatix is **beta** software. The open problems:
 
 - **Finding the right document is still hard on some material.** Financial filings, library documentation and questions that need reasoning are the weakest; see the table above.
-- **`know` / `miss` needs calibration** on each store.
-- **The Rust engine is experimental.** It serves questions but cannot ingest yet, and there are no ready-made builds.
-- **Split ("sharded") stores** deliver about as much as a single store but answer several times slower.
+- **`know` / `miss` is not calibrated**, and there is no tool for it yet.
 - **The cymatics stage is unproven.** The 256-bin word spectrum that gave the project its name is a cheap re-ordering signal. It has not been tested on its own against simple controls.
 
 ## Learn more
@@ -194,6 +159,6 @@ The **[wiki](https://github.com/mbachaud/Cymatix-Context/wiki)** is the main doc
 
 ## License and built on
 
-[Apache-2.0](LICENSE); third-party notices are in [NOTICE](NOTICE). The core install and the native extension use only permissively licensed parts. The one copyleft extra we know of is `launcher-tray` (pystray, LGPL-3), which is why `all` leaves it out. `scorerift` and any model you load have licenses of their own.
+[Apache-2.0](LICENSE); third-party notices are in [NOTICE](NOTICE). The program uses only permissively licensed parts.
 
-Built on [SQLite](https://sqlite.org/), [Tantivy](https://github.com/quickwit-oss/tantivy) and [PyO3](https://pyo3.rs/). Optional: [spaCy](https://spacy.io/), [Headroom](https://github.com/chopratejas/headroom), [bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) and [ONNX Runtime](https://onnxruntime.ai/). Ideas from Howard's temporal context model (2005) and Stachenfeld's successor representation (2017).
+Built on [SQLite](https://sqlite.org/), [Tantivy](https://github.com/quickwit-oss/tantivy), [tree-sitter](https://tree-sitter.github.io/) and [axum](https://github.com/tokio-rs/axum). Ideas from Howard's temporal context model (2005) and Stachenfeld's successor representation (2017).

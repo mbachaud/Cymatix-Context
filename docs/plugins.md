@@ -1,7 +1,7 @@
-# Plugins for the Rust version
+# Plugins
 
-**Protocol 1.** The launcher and the server of the Rust version run plugins this way. The Python version still loads
-Python plugins.
+**Protocol 1.** The launcher and the server run plugins this way, from 0.16.0. Python plugins of older
+versions do not run.
 
 A plugin is a program of its own, in any language. Cymatix starts it, asks it questions over HTTP on this computer, and
 ends it. A plugin that crashes or hangs cannot take Cymatix with it. A working one is in
@@ -50,11 +50,11 @@ ends it. A plugin that crashes or hangs cannot take Cymatix with it. A working o
 | `CYMATIX_PLUGIN_ROLE` | `launcher`, `server` or `command` |
 | `CYMATIX_PLUGIN_DATA` | a folder for its own files. It survives updates |
 | `CYMATIX_URL` | the Cymatix server it belongs to |
-| `CYMATIX_PROGRAM` | the full path of `cymatix-rs` |
+| `CYMATIX_PROGRAM` | the full path of `cymatix` |
 | `CYMATIX_PLUGIN_SETTINGS` | the full path of the settings file, if there is one |
 | `CYMATIX_LANE` | for role `server`: the lane, `stable` if it has no name |
 
-A plugin that starts `cymatix-rs mcp serve` hands the settings on to it as `CYMATIX_CONFIG`, and to nothing else: a full
+A plugin that starts `cymatix mcp serve` hands the settings on to it as `CYMATIX_CONFIG`, and to nothing else: a full
 path there also allows unsigned plugins. With `--http --until-stdin-closes` that server ends together with the plugin.
 
 1. The plugin listens on a free port of `127.0.0.1` and prints `CYMATIX_PLUGIN_READY {"port": 12345}` within 10 seconds.
@@ -149,7 +149,7 @@ where. Who must not learn even that needs a store of their own.
 
 **Ingest policy.** It is asked for everything that is stored: ingests, saved chats (`"content_type": "chat"`, question and
 answer apart), notes about who does what, and files of synced folders, with `"principal": null`. A synced file that is not
-allowed is not stored, and what it held before is hidden. `cymatix-rs ingest` writes to the store itself, without a server,
+allowed is not stored, and what it held before is hidden. `cymatix ingest` writes to the store itself, without a server,
 and asks nobody.
 
 **Audit.** An event has `event_id`, `ts`, `action`, `outcome` (`allow`, `deny`, `error`), `method`, `path`, `status_code`,

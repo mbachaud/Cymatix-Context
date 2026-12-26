@@ -10,9 +10,9 @@ into the **Lexicon** page on the project wiki:
 **Canonical lexicon.** The canonical vocabulary is standard software
 terminology (`Document`, `KnowledgeStore`, `Compressor`, `tags`,
 `signals`, `fragments`, ...). Legacy biology terms (`Gene`, `Genome`,
-`Ribosome`, `chromatin`, `codon`, `splice`, ...) remain valid Python
-aliases — both names resolve to the same objects — so older handoffs,
-papers, and commit messages stay readable without modification.
+`Ribosome`, `chromatin`, `codon`, `splice`, ...) remain in
+stored data, settings and answers, so older handoffs, papers, and commit
+messages stay readable without modification.
 
 **Why biology in the first place?** The original vocabulary borrowed
 from molecular biology as a generative metaphor for the architecture.
@@ -26,13 +26,12 @@ vocabulary was current when they were written.
 
 **Wire vocabulary.** The default `[budget] wire_format = "legacy"`
 preserves existing responses. The opt-in `"canonical"` format uses
-`<DOCUMENT>` blocks, `[document=...]` headers, software terminology in
-decoder prompts, and canonical response keys across HTTP, CLI and MCP.
+`<DOCUMENT>` blocks, `[document=...]` headers and canonical response keys across HTTP, CLI and MCP.
 For example, `gene_id` becomes `document_id`, `gene_id_match` becomes
 `document_id_match`, and `do_not_answer_from_genome` becomes
 `do_not_answer_from_knowledge_store`. Stats retain `open` and use `warm`
 and `cold`. See the complete explicit mapping in
-[`cymatix_context/wire.py`](../cymatix_context/wire.py).
+[`rust/cymatix-core/src/wire.rs`](../rust/cymatix-core/src/wire.rs).
 Packet evidence items distinguish the local `document_id` (legacy
 `gene_id`) from `source_document_id` (the existing portable, source-derived
 `document_id`). Both identities are preserved; item kind `gene` becomes
@@ -44,16 +43,12 @@ Default promotion requires paired full-scale wire and delivery receipts.
 Client applications select the server's format through its configuration;
 MCP forwards that server's format. Both route and command aliases remain
 available. Configuration inspection retains its existing config vocabulary.
-Restart the server after changing `[budget] wire_format` or
-`[retrieval] harmonic_batching_enabled`. `/admin/reload` retains the active
-values for these startup settings and lists pending changes in
-`restart_required`; other configuration settings continue to reload.
+Restart the server after changing `[budget] wire_format`. `/admin/reload` keeps
+the active value and lists the change in `restart_required`.
 Opaque user metadata, document text, identifiers, and upstream OpenAI
 responses are not rewritten by the response serializer. Canonical assembly
 escapes reserved control syntax in document text before adding its own tags.
 
-**Storage is frozen.** SQL names such as the `genes` table and the Python
-model fields used to persist records remain unchanged in both formats.
-`Document.model_dump()` and store `stats()` keep their internal contracts;
-the wire projection applies only at delivery boundaries. No data migration
+**Storage is frozen.** SQL names such as the `genes` table remain
+unchanged in both formats. No data migration
 is needed to enable or disable the experimental format.

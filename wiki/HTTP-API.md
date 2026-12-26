@@ -1,8 +1,7 @@
 # HTTP API
 
-- One FastAPI app, bound to **`127.0.0.1:11437`** by default. Start it with
-  `cymatix-server`, or directly with
-  `python -m uvicorn cymatix_context._asgi:app --host 127.0.0.1 --port 11437`.
+- One server, bound to **`127.0.0.1:11437`** by default. Start it with
+  `cymatix serve`, or with `cymatix launcher`, which also shows the dashboard.
 - Route groups: **retrieval**, **ingestion and maintenance** (including delta
   sync), **identity and sessions**, **diagnostics**, and the opt-in **packet
   trace**. Everything speaks JSON.
@@ -12,8 +11,6 @@
 - **A loopback bind is not authentication.** Any process on the host can reach
   the port. `[server] admin_token` gates the mutating surface — see
   [Security knobs](#security-knobs).
-- Schema-level reference with route-handler line numbers:
-  [`docs/api/context-endpoint.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/api/context-endpoint.md).
 
 ## Retrieval
 
@@ -41,9 +38,8 @@
 - `POST /context` with `response_mode: "packet"` is a **subset shortcut**, not
   an alias for `/context/packet`. It honors `query`, `task_type`, `max_genes`,
   `party_id`, `clean`, and `read_only`, and returns the raw packet dump (a single object,
-  not an array) plus `response_mode` and `packet_id`. It does **not** read `include_raw` or `max_item_chars`, does
-  **not** attach `plr_confidence`, and leaves the unused verdict key present as
-  an explicit `null` rather than omitting it. Reach for the dedicated route
+  not an array) plus `response_mode` and `packet_id`. It does **not** read `include_raw` or `max_item_chars`, has
+  the unused verdict key as an explicit `null` instead of leaving it out. Reach for the dedicated route
   when you want any of those. Any other `response_mode` value returns 400.
 - **The `max_genes` default differs by route.** On the dedicated
   `POST /context/packet` and `POST /context/refresh-plan` it is **8**; on the
@@ -77,32 +73,30 @@
 | Endpoint | What it does |
 |---|---|
 | `POST /ingest` | Add content. Body: `content` (required, non-empty string), `content_type` (default `"text"`; `"code"` for source), `metadata` (its `path` or `source_id` sets the provenance the freshness gate checks), plus optional attribution fields (`party_id`, `participant_id`, `participant_handle`, `agent_handle`, `agent_kind`, …). Returns `{ gene_ids, count }`, plus `attributed` when attribution ran; **400** if the identity you name leads to no party, for example an unknown `participant_id` without a `party_id` or `org_id`; **422** if the ingest itself fails. Each party has its own copy of a text, under its own id. A text that is already stored without an owner stays unowned, and is not counted in `attributed` |
-| `POST /consolidate` | Distills the active session buffer into consolidated documents, each party's exchanges separately and filed under that party. **No request body** — any body is ignored by design; it is an aggregate-over-the-buffer operation, not a per-document rewrite. Returns `{ facts_extracted, gene_ids }` |
 | `POST /admin/refresh` | Reopen the store connection so external changes become visible, and invalidate the retrieval-layer caches. Returns `{"refreshed": true, "genes": <count>}` |
 | `POST /admin/vacuum` | SQLite `VACUUM`. Blocks all writers — maintenance windows only |
-| `POST /admin/compact` | Run the density gate over OPEN documents and demote low-signal ones; `?dry_run=true` only counts. In 0.15.0 and some earlier versions every call answers 500 |
+| `POST /admin/compact` | Run the density gate over OPEN documents and demote low-signal ones; `?dry_run=true` only counts |
 | `POST /admin/checkpoint` | WAL checkpoint |
 | `POST /admin/swap-db` | Hot-swap the `.db` file without a restart. Constrained by `[server] swap_db_roots` when that list is non-empty |
 | `POST /admin/reload` / `POST /admin/shutdown` | Reload config / stop the process |
-| `GET /admin/components` | Per-component load state — `idle (not loaded)` vs loaded, which is how you confirm `[hardware] lazy_encoders` is doing its job |
+| `GET /admin/components` | The parts of the engine that load on first use, each `running`, `idle` or `idle (not loaded)` |
 | `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`), `genome` (`path`, `total_genes`) and `config_source` (`path`, `via`, `status`: `file`, or `missing` / `malformed` when the built-in defaults are in use). From 0.15.0: `test_settings` (`test_now`, `math`, `hash_seed`) shows whether the test-only clock and arithmetic are on. What a benchmark or `cymatix compare` receipt cites (0.11.0) |
 | `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, demoted out of default retrieval) |
-| `POST /admin/documents/delete` | Erases documents for good (Rust server, not released yet). Body: one or more of `gene_ids`, `org_id`, `participant_id`, `source_id`, `before` (seconds since 1970); all must match. `"dry_run": true` only counts. Unknown fields are refused |
+| `POST /admin/documents/delete` | Erases documents for good (from 0.16.0). Body: one or more of `gene_ids`, `org_id`, `participant_id`, `source_id`, `before` (seconds since 1970); all must match. `"dry_run": true` only counts. Unknown fields are refused |
 | `POST /sync/rescan` | Run one delta-sync pass now and return its report. Body `{"allow_mass_delete": true}` confirms a bulk delete the mass-delete guard held back. `{"enabled": false}` when `[sync]` is off (0.11.0) |
 
 - Every route in this group is behind the admin dependency: with
   `[server] admin_token` set they demand `Authorization: Bearer <token>` and
-  return **401** otherwise. `/ingest` and `/consolidate` are included.
+  return **401** otherwise. `/ingest` is included.
 - `GET /sync/status` is the open read-side companion: `enabled`, `roots`,
   `missing_roots`, `tracked`, `guard_trips`, `interval_s`, `holder`,
   `last_pass` (or just `{"enabled": false}`).
-- On a **frozen** store (per-store Freeze, 0.11.2) `/ingest` and
-  `/consolidate` return **409** instead of reporting a write that would never
-  land. See [Configuration](Configuration).
-- To re-consolidate a *single* document, the supported path is:
+- On a **frozen** store (per-store Freeze, 0.11.2) `/ingest`
+  returns **409** instead of reporting a write that would never land. See [Configuration](Configuration).
+- To refresh a *single* document:
   `POST /context/refresh-plan` → reread those sources in your agent →
-  `POST /ingest` the refreshed content. A per-document server-side endpoint is
-  deliberately not implemented.
+  `POST /ingest` the refreshed content. `POST /consolidate` of the
+  Python version is gone; it needed a language model.
 
 ## Identity and sessions
 
@@ -120,17 +114,16 @@
 
 | Endpoint | What it does |
 |---|---|
-| `GET /health` | Readiness and provenance: `status` (`ok` / `degraded`), package `version`, `pid`, compressor model and backend, cost class, document count, upstream URL with `upstream_reachable` and `upstream_state` (`ok` / `unreachable` / `inactive` — not probed while the compressor is off), a `hardware` block, a `calibration` block (`ann_threshold_mode` — always `"absolute"` from 0.14.0, deprecated, #593 — `abstain_mode`, `abstain_classes`), and a `know_calibration` block (`calibrated_at`, `calibrated_on_n`, `stale`) |
+| `GET /health` | Readiness: `status` (`ok` / `degraded`), a `message`, `ribosome` (always `disabled`), the document count as `genes`, and `engine` with `name`, `version` and `commit`. With sign-in on, a caller who is not signed in learns only that the server is there |
 | `GET /stats` | Corpus metrics — see the key list below. Cheap synchronous read; safe to poll |
 | `GET /genes/{gene_id}` | Single document detail. Query param: `party_id`. **404** if the document is missing or belongs to another party |
-| `GET /documents/{gene_id}` | **Canonical alias of the route above.** Same handler, same response, its own OpenAPI operation id. Added by [#419](https://github.com/mbachaud/Cymatix-Context/pull/419) after the 0.9.1 tag — not on a 0.9.1 wheel |
+| `GET /documents/{gene_id}` | **Canonical alias of the route above.** Same handler, same response, its own OpenAPI operation id |
 | `GET /debug/neighbors` | Kept for compatibility: always `{neighbors: [], count: 0}` from 0.14.0 (it was a SEMA vector search; SEMA was removed, [#593](https://github.com/mbachaud/Cymatix-Context/issues/593)) |
 | `GET /debug/preview` | Which documents *would* be selected — retrieval through candidate selection, no compression. Query parameters: `query` (required), `max_genes`, `profile`, `score_floor`, `party_id` |
 | `GET /debug/resonance` | Tier activation profile |
 | `GET /debug/pipeline/recent` | Recent pipeline traces |
 | `GET /metrics/tokens` | Session and lifetime token counters |
-| `GET /vault/status` | Obsidian vault export state |
-| `GET /bridge/status` · `GET /replicas` · `GET /health/history` | Bridge, replica, and health-history introspection |
+| `GET /health/history` | The health verdict of recent questions |
 
 `GET /stats` returns `total_genes`, `open`, `euchromatin`, `heterochromatin`,
 `total_chars_raw`, `total_chars_compressed`, `compression_ratio`, a
@@ -286,10 +279,6 @@ How to read it:
   `[budget] min_delivered_docs` lifts; on the packet routes the cap is
   `max_genes`, and `token_budget` appears only under `full_text_delivery`. See
   [Configuration](Configuration).
-- **`plr_confidence`** is attached when `[plr] enabled` is true (it is by
-  default): `prob_B`, `logit`, `score_A`, `high_risk`, `artifact_label_set`.
-  It is a **query-quality** signal, not a per-document ranking input — every
-  candidate in a retrieval shares its feature vector.
 
 The `know` branch replaces the `miss` object with:
 
@@ -358,7 +347,7 @@ branch, not a different retrieval:
 
 ```toml
 [server]
-admin_token = "your-secret"              # 401s /admin/*, /ingest, /consolidate, /sync/rescan, /trace/* without the bearer
+admin_token = "your-secret"              # 401s /admin/*, /ingest, /sync/rescan, /trace/* without the bearer
 swap_db_roots = ["F:/cymatix/genomes"]   # 403s /admin/swap-db targets outside these roots
 
 [budget]
@@ -366,7 +355,7 @@ neutralize_control_tags = true           # default on since 2026-08-19 (#351)
 ```
 
 - **`admin_token`** (default `""` = no auth) gates every `/admin/*` route plus
-  `/ingest`, `/consolidate`, `POST /sync/rescan`, and the three `/trace/*`
+  `/ingest`, `POST /sync/rescan`, and the three `/trace/*`
   routes. Read-only routes, `/sync/status` included, stay open.
 - **`swap_db_roots`** (default `[]` = unrestricted) rejects a `/admin/swap-db`
   target that resolves outside the listed roots with **403**, before a store is
@@ -375,9 +364,9 @@ neutralize_control_tags = true           # default on since 2026-08-19 (#351)
   assembly time so an ingested document cannot forge the genuine control tags
   a downstream agent trusts. It closes tag forgery only — general indirect
   prompt injection through document text is inherent to context injection.
-- A non-loopback `[server] host` with an empty `admin_token` logs a
-  `NETWORK-EXPOSED ADMIN SURFACE` warning at startup. Warning only; the bind is
-  honored.
+- **Other computers** can reach the server only with `[server] require_auth =
+  true` and an `admin_token`. Without both, `cymatix serve` does not start on
+  such an address.
 
 Full rationale and receipts: [Configuration](Configuration).
 
@@ -398,8 +387,7 @@ OPENAI_BASE_URL=http://localhost:11437/v1 your-app
 
 ## Go deeper
 
-- [`docs/api/context-endpoint.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/api/context-endpoint.md) — the canonical schema reference: every request field, both response branches, the reason vocabulary, the rendering matrix, and worked client examples
-- [`docs/api/endpoints.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/api/endpoints.md) — the shorter route round-up
-- [`cymatix_context/schemas.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/schemas.py) — the Pydantic models the wire shapes are generated from
+- [`rust/cymatix-server/src/routes`](https://github.com/mbachaud/Cymatix-Context/tree/master/rust/cymatix-server/src/routes) — the routes themselves
+- [`docs/archive/python/api/`](https://github.com/mbachaud/Cymatix-Context/tree/master/docs/archive/python/api) — the field-by-field reference written for the Python version. Requests and answers of `/context` and `/context/packet` are the same, apart from what this page leaves out
 - [`docs/agent-sdk-fragment.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/agent-sdk-fragment.md) — the prompt fragment a consuming agent must carry
 - Next: [Agent Contract](Agent-Contract) · [Configuration](Configuration) · [CLI](CLI) · [MCP and IDE Integration](MCP-and-IDE-Integration)

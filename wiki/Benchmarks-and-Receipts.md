@@ -226,7 +226,7 @@ artifacts. Fresh receipt on a 2,000-file deterministic EnronQA sample, seed
 
 - **This is a comparability break by design.** Tags are part of the bed-content
   digest, so `TAGGER_VERSION = 2` is declared in the tagger module, recorded in
-  every bed manifest by `scripts/build_fixture_matrix.py`, and added to the
+  every bed manifest by `scripts/build_bed.py`, and added to the
   BASELINES rules. **Every bed built before 2026-08-30 is `tagger_version = 1`**
   and stays internally valid but is not cross-comparable with a v2 bed.
 - There is **no backfill script on purpose** — stripping entities in place would

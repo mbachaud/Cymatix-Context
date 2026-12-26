@@ -75,8 +75,8 @@ rather than a flat user JSON file:
 
    ```json
    {
-     "command": "python",
-     "args": ["-m", "cymatix_context.mcp_server"],
+     "command": "cymatix",
+     "args": ["mcp", "serve"],
      "env": {
        "CYMATIX_MCP_URL": "http://127.0.0.1:11437",
        "CYMATIX_AGENT_KIND": "perplexity",

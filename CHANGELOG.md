@@ -17,6 +17,15 @@
     Docker in `deploy/otel` stays.
   - `import cymatix_context` no longer works: programs ask the server over HTTP
     or MCP.
+  - **Known issue that stays in the Python version (0.14.1 to 0.15.0):** in a store
+    with documents of several parties, a question can find another party's
+    documents if SQLite reports an error such as "database is locked" while the
+    owners are looked up. This version answers with an error there. See the wiki
+    page Coming from Python.
+- **Setup guide, wiki, README and the guides for chat programs describe the Rust
+  program.** New wiki page: Coming from Python. The guides of the Python version
+  are in `docs/archive/python`. The shipped `cymatix.toml` is much shorter and has
+  the same effect; `docs/config-reference.md` lists every setting.
 - **`pip install cymatix-context` installs the program and nothing else.** Wheels
   are there for Windows, macOS and Linux on x64 and ARM (not Windows on ARM), and
   there is no source package. `pip install -U` over 0.15.0 keeps the store. The

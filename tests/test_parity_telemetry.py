@@ -108,17 +108,17 @@ def exercise(ask) -> None:
 
 #: As ``tests/parity/config-tight.toml``: some answers are sure, and some questions refused.
 SETTINGS = {
-    "[abstain]\n": "[abstain]\nratio_threshold_rrf_norm = 1.95\n",
-    "[context]\n": '[context]\nfreshness_basis = "source"\n',
-    "emit_floor      = 0.45": "emit_floor = 0.01",
+    'freshness_basis = "clock"': 'freshness_basis = "source"',
+    "emit_floor = 0.45": "emit_floor = 0.01",
 }
+MORE = "[abstain]\nratio_threshold_rrf_norm = 1.95"
 
 
 def sent_by(tmp_path):
     with StubUpstream() as upstream:
         with receiver() as (address, received):
             env = dict(CYMATIX_OTEL_ENABLED="1", CYMATIX_OTEL_LOGS_ENABLED="0", CYMATIX_SERVER_UPSTREAM=upstream.url, CYMATIX_OTEL_ENDPOINT=address)
-            with both(tmp_path, "", SETTINGS, store="store.db", **env) as servers:
+            with both(tmp_path, "", SETTINGS, store="store.db", more=MORE, **env) as servers:
                 for ask in servers:
                     exercise(ask)
     return received

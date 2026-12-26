@@ -4,6 +4,7 @@
 
 - [Home](Home)
 - [Getting Started](Getting-Started)
+- [Coming from Python](Coming-from-Python)
 - [Troubleshooting](Troubleshooting)
 
 **Concepts**

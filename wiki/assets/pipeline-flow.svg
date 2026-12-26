@@ -16,7 +16,7 @@
 
     <!-- header -->
     <text x="40" y="34" font-size="16.5" font-weight="600" fill="#6e7681">Cymatix Context &#8212; retrieval pipeline</text>
-    <text x="40" y="56" font-size="12" fill="#8b949e">Seven stages per turn &#8212; the default path makes zero model calls.</text>
+    <text x="40" y="56" font-size="12" fill="#8b949e">Seven stages per turn &#8212; zero model calls.</text>
 
     <!-- stage boxes + connectors -->
     <g fill="#888888" fill-opacity="0.27" stroke="#7d8590" stroke-width="1.5">
@@ -79,13 +79,13 @@
 
       <text x="310" y="236">FTS5 BM25 + tag lookup &#183; synonym expansion &#183; co-activation</text>
       <text x="310" y="251">cymatics 256-bin spectrum &#183; ranked by RRF fusion (rrf_k 20)</text>
-      <text x="310" y="266">opt-in, off by default: BGE-M3 dense &#183; SPLADE sparse &#183; PKI &#183; SR</text>
+      <text x="310" y="266">no embeddings, no vector search</text>
 
-      <text x="310" y="311">CPU cross-encoder scores the candidate list</text>
-      <text x="310" y="326">optional &#8212; off at shipped defaults</text>
+      <text x="310" y="311">rescored by how much of the query each candidate covers</text>
+      <text x="310" y="326">no model call</text>
 
-      <text x="310" y="379">Query-aware trim, or an opt-in LLM compressor</text>
-      <text x="310" y="394">model-free at shipped defaults</text>
+      <text x="310" y="379">query-aware trim keeps the lines that hold query terms</text>
+      <text x="310" y="394">no model call</text>
 
       <text x="310" y="440">token budget + per-document legibility headers</text>
       <text x="310" y="455">+ freshness gate (Stage 7): stale / cold / superseded</text>
@@ -116,7 +116,7 @@
     <g font-size="11" fill="#8b949e">
       <text x="40" y="678">Terminal fork &#8212; know: the delivered context is grounded, the agent may answer from it.</text>
       <text x="40" y="696">miss: do not answer from the store &#8212; escalate via escalate_to, or refetch from refresh_targets.</text>
-      <text x="40" y="720">Stages 0&#8211;2 and 5&#8211;6 are algorithmic. Stages 3 and 4 are the only model-capable steps, and both ship off.</text>
+      <text x="40" y="720">All seven stages are algorithmic. The one model is the one that reads the answer.</text>
     </g>
 
   </g>

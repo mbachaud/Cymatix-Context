@@ -10,8 +10,9 @@ commit-level trail. Remaining work is post-landing refinement, not
 core implementation.
 **Target version:** `cymatix-context v0.4.0b1`.
 **Depends on:** nothing — purely additive to v0.3.0b5.
-**Related:** [`RESTART_PROTOCOL.md`](../ops/RESTART_PROTOCOL.md) (complementary — restart
-protocol announces outages, session registry announces presence).
+**The code** is in `rust/cymatix-core/src/registry.rs`, `party.rs` and `ownership.rs`,
+and `rust/cymatix-server/src/routes/`. Dates and module names below are from the
+Python version, in which this was first built.
 
 ## Status — what shipped
 
@@ -28,9 +29,7 @@ protocol announces outages, session registry announces presence).
 Known gaps (tracked as follow-up work, not blockers):
 
 - **MCP host participant registration — CLOSED 2026-04-14.**
-  `cymatix_context/mcp_server.py` now calls
-  `AgentBridge.register_participant(..., start_auto_heartbeat=True)` on
-  startup. Handle reads from `CYMATIX_MCP_HANDLE` (default `mcp-<pid>`),
+  The MCP server registers itself when it starts, and sends heartbeats. Handle reads from `CYMATIX_MCP_HANDLE` (default `mcp-<pid>`),
   party_id derived from (in order): `CYMATIX_PARTY_ID` env var →
   `CYMATIX_DEVICE` env var (unless it holds a hardware device name such as
   `cpu`) → `CYMATIX_PARTY` env var → `socket.gethostname()`, lowercased
@@ -223,7 +222,7 @@ Semantics:
 
 ## API endpoints
 
-All endpoints live alongside existing ones at the root of the FastAPI app
+All endpoints live alongside existing ones at the root of the server
 (same server, same port `:11437`).
 
 ### `POST /sessions/register`
@@ -257,7 +256,7 @@ Request body:
 | `metadata` | object | no | Arbitrary JSON for future extension. |
 | `agent_kind` | string | no | Vendor family — `"claude-code"`, `"codex"`, `"gemini"`. Sourced from `CYMATIX_AGENT_KIND`. Added 2026-05-05. |
 | `mcp_host` | string | no | Host capability tag — `"antigravity"`, `"vscode"`, `"cursor"`. Sourced from `CYMATIX_MCP_HOST`. The literal `"unknown"` is normalized to NULL at the wire. Added 2026-05-05. |
-| `ide_detected` | string | no | Adapter env-var fingerprint result. Sourced from `cymatix_context.launcher.ide_fingerprint.detect_ide()`. Added 2026-05-06. |
+| `ide_detected` | string | no | Adapter env-var fingerprint result. Added 2026-05-06. |
 | `ide_detection_via` | string | no | The evidence behind `ide_detected`. Added 2026-05-06. |
 | `model_id` | string | no | Optional at register time — typically supplied later via the announce endpoint. Added 2026-05-06. |
 
@@ -491,7 +490,7 @@ registry.
 - Multi-tenant SaaS Cymatix
 - Federated Cymatix (cross-instance party identities)
 - Any SSS threshold work that relies on party identity being non-forgeable
-- Exposing the FastAPI server beyond `localhost`
+- Exposing the server beyond `localhost`
 
 Candidate directions when it's time:
 
@@ -536,43 +535,6 @@ policies) live on the collective where the trust decision is actually made.
 **The one constraint this spec imposes for collectives to slot in cleanly:**
 `parties` must stay atomic (no `parent_party_id` column, ever).
 
-## Python client
-
-A thin helper lives on the existing `AgentBridge` class:
-
-```python
-from cymatix_context.bridge import AgentBridge
-
-bridge = AgentBridge()
-
-# Register once at session start
-me = bridge.register_participant(
-    party_id="max@local",
-    handle="taude",
-    workspace="/f/Projects/Education",
-    capabilities=["ingest", "query"],
-)
-# me.participant_id is now available
-
-# Heartbeat periodically (or let AgentBridge do it on a timer)
-bridge.heartbeat()
-
-# List siblings
-siblings = bridge.list_sessions(party_id="max@local")
-# -> [ParticipantInfo(handle="laude", ...), ParticipantInfo(handle="raude", ...)]
-
-# See what laude has been doing recently
-recent = bridge.recent_by_handle("laude", limit=5)
-# -> [GenePreview(gene_id=..., content_preview=..., created_at=...), ...]
-
-# Ingest with attribution (auto-uses registered participant)
-bridge.ingest("VS Code 1.115 shipped today", content_type="text")
-```
-
-The existing `drop_to_inbox(source="...")` path is preserved and maps to
-`participant_id=None` ingests for backwards compatibility. New code should
-prefer `bridge.ingest()`.
-
 ## TTL and sweep
 
 Participants transition through states based on `last_heartbeat`:
@@ -607,7 +569,7 @@ identity, the participant is the ephemeral actor.
 | Sweep task dies | No correctness impact — `GET /sessions` computes status on the fly from `last_heartbeat`. The persisted `status` column is a cache, not the source of truth. |
 | Party row deleted while participants reference it | FK constraint blocks the delete. To remove a party, participants must be removed first, or the delete must cascade explicitly. |
 | Document deleted (vacuum/consolidate) | `ON DELETE CASCADE` on `gene_attribution.gene_id` cleans up automatically. No orphaned attribution rows. |
-| Text already stored is ingested again | By the party that owns it: `participant_id` / `authored_at` move to the newer ingest. By another party: it gets its own copy, under an id made from the party and the text; the first party's document does not change. A text nobody owns stays unowned. See `cymatix_context/identity/ownership.py`. |
+| Text already stored is ingested again | By the party that owns it: `participant_id` / `authored_at` move to the newer ingest. By another party: it gets its own copy, under an id made from the party and the text; the first party's document does not change. A text nobody owns stays unowned. See `rust/cymatix-core/src/ownership.rs`. |
 
 ## What this spec does NOT do
 
@@ -622,41 +584,11 @@ Explicitly out of scope, to keep the first slice shippable:
   when they query. No pub/sub, no peer-triggered execution. This is
   deliberate — autonomous peer-triggered execution crosses the Usage Policy
   line for agent orchestration.
-- **Cryptographic operations.** Shamir split/combine is orthogonal and lives
-  in a future `cymatix_context/sss.py`.
 - **Harness integration.** Each client decides when to register and
   heartbeat. A future doc can describe `SessionStart` hook patterns for
   Claude Code, Gemini CLI, etc.
 
-## Implementation checklist
-
-Rough ordering for the first PR. Each item is a small, independently
-testable unit.
-
-1. **Schema migration.** `_ensure_registry_schema()` in `genome.py`, idempotent,
-   runs on server startup.
-2. **Dataclasses.** `Party`, `Participant`, `ParticipantInfo` in `schemas.py`.
-3. **Registry DAL.** `registry.py` (new module) — `register_participant`,
-   `heartbeat`, `list_participants`, `get_recent_by_handle`, `sweep`.
-4. **FastAPI endpoints.** Wire into `server.py` alongside existing endpoints.
-5. **Ingest extension.** `ingest_endpoint` accepts `participant_id`, resolves
-   `party_id` via registry, writes both columns on the document row.
-6. **Context enrichment.** `context_endpoint` citation objects gain
-   `authored_by_party` / `authored_by_handle` when present.
-7. **Sweep task.** Add to the lifespan startup block, respecting
-   `cymatix.toml [registry]` config (interval, ttl_s).
-8. **Python client.** Methods on `AgentBridge`.
-9. **Tests.** Unit tests for DAL + schema migration; integration tests for
-   the four endpoints + ingest tagging + context citation enrichment.
-10. **Docs.** Update `README.md` Quick Start with a "Multi-session"
-    subsection pointing at this doc.
-
 ## Related
 
-- [`RESTART_PROTOCOL.md`](../ops/RESTART_PROTOCOL.md) — how multiple sessions handle
-  server restarts. Complementary: restart protocol is about absence, session
-  registry is about presence.
 - [Discussion #5 — Shamir Secret Sharing exploration](https://github.com/SwiftWing21/cymatix-context/discussions/5)
   — where the party layering decision comes from.
-- `cymatix_context/bridge.py` — the existing `AgentBridge` abstraction that this
-  spec extends.

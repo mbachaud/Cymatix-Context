@@ -16,8 +16,8 @@
   **not** — see [The confidence honesty block](#the-confidence-honesty-block)
   below. Rely on `found` and `reason`.
 - Honoring the contract is the agent's job, and a capable model will not do it
-  by accident. The prompt fragment that makes it stick ships in the package:
-  `cymatix_context.agent_prompt.full_fragment()`.
+  by accident. The prompt fragment that makes it stick is
+  [below](#the-prompt-fragment).
 
 ## The two blocks
 
@@ -137,19 +137,11 @@ The full tuple, in wire order (clients that index into it depend on the order):
 - **What to do about it today:** branch on `found` (presence of the `know` key)
   and on `miss.reason`. Do not gate behavior on `confidence > X`. Treat the
   scalar as provisional until the recalibration lands.
-- **The opt-in replacement, `[know] model = "lanes"` (0.11.2, tooling from
-  0.11.1).** A dense-free logistic over inputs every query has: score shape,
-  `coordinate_confidence`, lane agreement, each with a missing indicator. On
-  the first fit (27 corpora, 32,299 queries) its leave-one-corpus-out pooled
-  AUC is **0.751 against 0.413** for the shipped betas; on 30-bed replays the
-  opt-in cross-encoder inputs (`lanes_ce_model`) lift it 0.743 → **0.823**.
-  Calibration does
-  not transfer across corpora, so `scripts/calibrate_know_store.py` fits a
-  per-store Platt rescale and `emit_floor` from that store's own labelled
-  queries, and writes no floor when held-out precision misses the target.
-  Measured: coderag_solutions reaches 0.80 held-out precision at 37% coverage;
-  ERB 947k and most text corpora cannot support a confident `know`, and the
-  script refuses there. It stays opt-in pending a receipt-gated A/B.
+- **An experiment that is not in this version.** Up to 0.15.0 `[know] model =
+  "lanes"` could be fitted to a store of your own. On 27 corpora it told right
+  from wrong with an AUC of **0.751 against 0.413** for the shipped numbers, but
+  a fit did not carry over from one corpus to another, and on the 947k ERB store
+  none was good enough to use. From 0.16.0 it is refused.
 - The `agent` block on every `/context` response (not the packet routes)
   carries `ann_threshold_mode` and `abstain_mode`, so you can see *which*
   calibration set produced a response without a second `/health` round trip.
@@ -166,24 +158,12 @@ The full tuple, in wire order (clients that index into it depend on the order):
   `do_not_answer_from_genome: true` and answers from its training prior anyway.
   The fragment's highest-leverage sentence is the one telling the model that doing
   so is **scored as a hard failure**.
-- Two fragments ship, and they concatenate cleanly — nothing in the Stage-6 text
-  contradicts the Stage-7 addendum:
-
-```python
-from cymatix_context.agent_prompt import full_fragment
-
-SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
-```
-
-| Export | Teaches |
-|---|---|
-| `CYMATIX_NO_MATCH_FRAGMENT` | The know/miss split, the four Stage-6 reasons, and the escalate-tool discipline |
-| `CYMATIX_REFRESH_FRAGMENT` | The Stage-7 addendum: refresh-versus-escalate, and the re-read-then-retry loop |
-| `full_fragment()` | Both, in order — the one call to make. Pass `full_fragment("canonical")` when the server runs `[budget] wire_format = "canonical"`, so the text names the canonical fields (`CANONICAL_NO_MATCH_FRAGMENT` / `CANONICAL_REFRESH_FRAGMENT`) |
-
-- The same text is published as prose in
-  [`docs/agent-sdk-fragment.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/agent-sdk-fragment.md)
-  if you would rather paste it than import it.
+- The text to put in the system prompt is in
+  [`docs/agent-sdk-fragment.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/agent-sdk-fragment.md).
+  It has two parts that belong together: the know/miss split with the
+  escalate-tool discipline, and when to re-read a source and ask again. Copy it
+  as it is. Servers with `[budget] wire_format = "canonical"` need the canonical
+  field names in it, which the page lists.
 - **Assembly-time forgery is closed separately.** `[budget]
   neutralize_control_tags` (default on since 2026-08-19) escapes a literal
   `<cymatix:` found in *retrieved content* so an ingested document cannot forge
@@ -228,9 +208,7 @@ SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
   (`target_kind`, `source_id`, `reason`, `priority`) for callers that want the
   richer shape. `POST /context/refresh-plan` returns just that plan when you
   already hold the content and only need to know what to re-read.
-- Targeted per-document server-side re-consolidation is deliberately **not**
-  implemented — `POST /consolidate` is session-scoped and ignores a request body
-  by design. The supported per-document path is the four-step loop above.
+- To refresh one document, use the four-step loop above. There is no route for it.
 
 ## The inline tag is legacy, the envelope is canonical
 
@@ -308,11 +286,7 @@ and semantics are unchanged. See [Lexicon](Lexicon).*
 
 ## Go deeper
 
-- [`docs/api/context-endpoint.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/api/context-endpoint.md) — the canonical schema reference: both branches field-by-field, the reason vocabulary, the escalation rules, and worked frontier / small-MoE / MCP client examples
 - [`docs/agent-sdk-fragment.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/agent-sdk-fragment.md) — the prompt fragment in prose form
-- [`cymatix_context/agent_prompt.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/agent_prompt.py) — `full_fragment()` and the two exported fragments
-- [`cymatix_context/schemas.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/schemas.py) — `KnowBlock`, `MissBlock`, `ContextPacket`, and the mutual-exclusivity validator
-- [`cymatix_context/scoring/know_decision.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/scoring/know_decision.py) — the discriminator, the beacon rules, and `_pick_escalation`
+- [`rust/cymatix-core/src/know.rs`](https://github.com/mbachaud/Cymatix-Context/blob/master/rust/cymatix-core/src/know.rs) — how `know` and `miss` are decided
 - [`docs/benchmarks/2026-07-06-know-logistic-calibration.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-07-06-know-logistic-calibration.md) — how the shipped `[know]` betas and the 0.45 floor were fitted
-- [`docs/operator-runbooks.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/operator-runbooks.md) — the recalibration runbook
 - Next: [HTTP API](HTTP-API) · [Pipeline](Pipeline) · [Configuration](Configuration) · [Benchmarks and Receipts](Benchmarks-and-Receipts)

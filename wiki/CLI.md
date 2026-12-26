@@ -1,8 +1,10 @@
 # CLI
 
-- `cymatix` is the **cold-start** surface. Every invocation is a fresh Python
-  process: it opens the SQLite knowledge store (read-only by default), runs one
-  operation, and exits. No daemon, no long-lived state, no server required.
+- `cymatix` is the whole of Cymatix: the commands on this page, the server
+  (`cymatix serve`), the dashboard (`cymatix launcher`) and the tools for chat
+  programs (`cymatix mcp serve`).
+- The commands that ask or ingest open the store themselves, do one thing and
+  end. They need no server.
 - That makes it the natural surface for **scripts, CI, and subprocess-driving
   agents**. An agent can run a full retrieve → verify → drill → reread loop
   without an MCP host or an HTTP port.
@@ -13,8 +15,7 @@
 - **Canonical spellings come first.** `cymatix document get` and `--max-docs`
   are the software-lexicon forms; `cymatix gene get` and `--max-genes` are
   legacy aliases and remain fully supported, not deprecated.
-- The long-lived HTTP surface is a separate entry point: `cymatix-server`. See
-  [HTTP API](HTTP-API).
+- `cymatix COMMAND --help` lists the options of each.
 
 ## Commands
 
@@ -25,26 +26,28 @@
 | `cymatix refresh-targets "<text>"` | The reread plan only, no evidence items |
 | `cymatix document get <id>` *(legacy: `cymatix gene get`)* | Full document model — content, tags, signals, fragments, lifecycle tier, embedding |
 | `cymatix document preview <id>` *(legacy: `cymatix gene preview`)* | Content-only char-capped snippet for a cheap relevance check |
-| `cymatix neighbors "<text>"` | Kept for compatibility; always empty from 0.14.0 (it was a SEMA vector search, removed in #593) |
 | `cymatix ingest <path>` | Add a file or directory to the knowledge store |
 | `cymatix status` | Store reachable, config valid, optional server probe |
 | `cymatix diag corpus` | Corpus shape: documents, fragments, tier mix, compression ratio, staleness |
 | `cymatix diag bed [--db PATH] [--identity]` | Bed provenance: what built this store, on what code, and how it has aged. `--identity` adds the live document-id digest (a full scan) |
 | `cymatix config show [--text] [--config PATH]` | The effective configuration — TOML merged with env overrides. JSON by default; `--text` prints flat `key=value` lines |
+| `cymatix config reference` | Every setting there is, with its default and what it does |
 | `cymatix mcp lanes` | List the configured lanes: name, role, URL, MCP entry name, store path (0.11.0) |
 | `cymatix mcp install --host H [--lane L] [--with-skill]` | Point a chat host's MCP config at a lane (0.11.0), optionally with the shared skill |
 | `cymatix mcp install-skill --host H` | Install only the shared `SKILL.md` for a host |
 | `cymatix mcp install-plugin --host antigravity` | Install a self-contained Antigravity plugin (MCP entry and skill) |
 | `cymatix mcp remove (--host H \| --all) [--lane L]` | Take Cymatix entries out of a chat host's MCP config (0.15.0) |
-| `cymatix uninstall [--dry-run] [--delete-data]` | Remove Cymatix from this machine; stores are kept unless you ask (0.15.0) |
+| `cymatix update [--check] [--version X.Y.Z]` | Put a newer version in the place of this one, for a program the install script put there |
+| `cymatix uninstall [--dry-run] [--delete-data]` | Remove Cymatix from this machine, also what a Python version left behind; stores are kept unless you ask |
 | `cymatix compare --lanes A,B --queries FILE` | Run the same queries against two lanes and write a diff receipt (0.11.0) |
-| `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
+| `cymatix mcp serve` | The MCP tools, for a chat program that starts them |
+| `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | The same tools over loopback streamable HTTP, for clients that cannot spawn a process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
-| `cymatix uninstall [--dry-run] [--delete-data]` | The same for the Rust program, and for what a Python version that is gone left behind (not released yet) |
-| `cymatix trace on\|off\|full\|status` | Turn the packet trace on or off (Rust program, not released yet) |
-| `cymatix report [PACKET_ID] [--full]` | Write one file to attach to a bug report; nothing is sent (Rust program, not released yet) |
+| `cymatix trace on\|off\|full\|status` | Turn the packet trace on or off |
+| `cymatix report [PACKET_ID] [--full]` | Write one file to attach to a bug report; nothing is sent |
 | `cymatix plugins list` | The add-ons found, with source, signature check and status (0.12.0) |
-| `cymatix serve` | Deferred. Prints a pointer at `cymatix-server` and exits **4** |
+| `cymatix serve [--port N] [--store FILE] [--read-only]` | The server: [HTTP API](HTTP-API) |
+| `cymatix launcher` | The dashboard at port 11438; it starts and looks after the servers. `install-service` starts it at login |
 
 `cymatix document` and `cymatix gene` resolve to the same module, so
 `cymatix document get abc123 --json` and `cymatix gene get abc123 --json` are
@@ -70,8 +73,7 @@ byte-identical in behavior.
   `[budget] max_docs_per_turn` (legacy `max_genes_per_turn`, default 12).
 - `--tier focused` — walk-tier hint, mapping to the internal
   `decoder_mode = "condensed"`. **`focused` is the only accepted value today**;
-  the full `broad` / `focused` / `tight` vocabulary lands in v1.1, and anything
-  else is rejected by argparse with exit 2.
+  anything else ends with exit code 2.
 - `--learn` — replicate the query back into the store. **Off by default**, so
   repeated CLI calls never silently mutate state.
 
@@ -82,9 +84,6 @@ byte-identical in behavior.
   coordinate-confidence gates — the same query can come back `verified` under
   `explain` and `needs_refresh` under `edit`.
 - `--max-docs N` *(legacy `--max-genes`)* — retrieval top-K, default **8**.
-  Both spellings share one argparse destination, so passing both is plain
-  last-wins; the config-surface "legacy wins" collision rule does not apply
-  here.
 - `--include-raw` — full document content per item instead of the compressed
   thumbnail. Use it when the packet is the only context source and the
   downstream model needs real bytes.
@@ -95,12 +94,6 @@ same flags, but `--task-type` defaults to `edit` (the usual caller).
 **`cymatix document preview <id> [--chars N] [--json]`** — `--chars` sets the
 preview budget, default 240.
 
-**`cymatix neighbors "<text>" [--k N] [--json]`** — `--k` defaults to 10.
-From 0.14.0 it always returns `count: 0` with **no error**: it was a SEMA
-vector search, and SEMA was removed
-([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)). The
-command and its `--json` shape stay so scripts keep working.
-
 **`cymatix ingest <path>`**
 
 | Flag | Effect |
@@ -109,12 +102,9 @@ command and its `--json` shape stay so scripts keep working.
 | `--ext .EXT` | Add an extension. Repeatable. Default set: `.txt .md .rst .py .ts .js .json .toml .yml .yaml` |
 | `--exclude-dir NAME` | Skip a directory name during a recursive walk. Repeatable; adds to the default set |
 | `--no-default-excludes` | Walk vendored and generated trees too (`.venv`, `node_modules`, `.git`, `__pycache__`, `dist`, `build`, …). Off by default — ingesting a virtualenv poisons the store with third-party source |
-| `--okf` | Treat the path as an OKF v0.1 knowledge bundle directory. Walks every non-reserved `.md` file itself; `--recursive` / `--ext` do not apply |
-| `--bundle-id ID` | Override the OKF bundle id (default: the directory name). `--okf` only |
-| `--deterministic` | Accepted and ignored from 0.14.0: ingest writes no float embeddings at all since SEMA was removed (#593). On 0.13.3 and earlier it skipped SEMA encodes. `--okf` only |
-| `--workers N` | Tag N files at once in worker processes; writes stay in one process in file order, so the store is the same as a serial ingest. Without the flag: `[ingestion] ingest_workers`, `0` (size to the machine) from 0.13.2. `1` = serial. Single files stay in-process |
+| `--workers N` | Read N files at once; writes stay in file order, so the store is the same as a serial ingest. Without the flag: `[ingestion] ingest_workers`, `0` (size to the machine) from 0.13.2. `1` = serial |
 | `--no-defer-indexes` | Keep secondary indexes live. By default (0.13.2) a parallel run of 50 or more files drops them and rebuilds them once at the end |
-| `--no-sidecars` | Skip building `<db>.tagidx` + `<db>.tantivy` after ingest. Built by default from 0.13.2 when `cymatix_native` is installed; a fresh `.tantivy` moves query-time BM25 from FTS5 to Tantivy |
+| `--no-sidecars` | Skip building `<db>.tagidx` + `<db>.tantivy` after ingest. With a fresh `.tantivy`, search uses Tantivy instead of SQLite's own index |
 
 Single-file inputs are extension-filtered too — `cymatix ingest binary.exe`
 errors rather than silently ingesting garbage. `--json` prints a
@@ -129,15 +119,15 @@ machine-readable summary.
   opencode, roo-code, cline}`. The primary
   lane is written as the canonical `cymatix-context` entry; any other lane as
   `cymatix-context-<lane>` beside it, so one host can reach several lanes.
-- Only the entry's `CYMATIX_MCP_URL` and host tags are rewritten; its command,
-  args and any env keys you added are kept. The file is backed up and
+- `CYMATIX_MCP_URL`, the host tags and a command that starts the Python version
+  or another `cymatix` are rewritten; env keys you added are kept. The file is backed up and
   replaced atomically. Codex and Grok Build get TOML, the rest JSON.
   `--dry-run` prints the entry without writing.
 - `--with-skill` also installs the shared `SKILL.md`. It is refused, with
   nothing written, for `vscode`, `windsurf`, `qwen-code` and `kimi-code`,
   which have no skill path here.
 - `--server-command` / `--server-arg` (repeatable) override the launch
-  command; the desktop app passes its bundled engine here.
+  command. By default that is the full path of this program.
 
 **`cymatix mcp remove (--host H | --all) [--lane L] [--scope workspace|user] [--workspace PATH] [--dry-run]`** (0.15.0)
 
@@ -161,7 +151,8 @@ machine-readable summary.
   launcher name, their traces and the default vault exports, and asks you to
   type `delete`. It is refused when `cymatix.toml` can't be read.
 - What another install on the machine also uses is kept, and the output says why.
-- It prints the command that removes the package; it does not run it.
+- A program the install script put there goes too, last. For one from pip it
+  prints the command that removes the package.
 - Exit **0** done, **1** something is left or you declined, **2** no terminal
   to ask on and no `--yes`. Details:
   [`docs/SETUP.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/SETUP.md#uninstall--cleanup).
@@ -174,13 +165,12 @@ machine-readable summary.
 - **Loopback only.** Any `--host` other than `127.0.0.1` exits **2**, and a
   request whose `Host` or `Origin` is not loopback is rejected.
 - `remote-read` exposes only `cymatix_context`, `cymatix_context_packet`,
-  `cymatix_health` and the five `cymatix_document_*` read tools, and refuses
+  `cymatix_health` and the four `cymatix_document_*` read tools, and refuses
   to start if the surface cannot be pruned to exactly that set.
 - Identity, the optional `CYMATIX_MCP_HTTP_TOKEN` bearer, and the session
   rules for this transport: "Streamable HTTP transport" on
   [MCP and IDE Integration](MCP-and-IDE-Integration).
-- Exit **0** clean stop, **2** unknown lane, non-loopback host or missing
-  `--http`.
+- Exit **0** clean stop, **2** unknown lane or non-loopback host.
 
 **`cymatix compare --lanes A,B --queries FILE [--max-docs N] [--out PATH] [--token T]`**
 
@@ -192,9 +182,7 @@ machine-readable summary.
 - `--queries` reads `.txt` (one per line, `#` comments), `.jsonl` or `.json`
   (strings, or objects with `question` / `query`). `--max-docs` defaults to
   8. `--token` defaults to `$CYMATIX_ADMIN_TOKEN`.
-- Tie-breaks can depend on Python's hash seed: start both lanes with the same
-  `PYTHONHASHSEED` before reading a small diff as a change. Lane setup:
-  [Configuration](Configuration).
+- Lane setup: [Configuration](Configuration).
 
 **`cymatix trace export --in SRC --out DIR`**
 
@@ -203,12 +191,10 @@ machine-readable summary.
   id under a fresh per-export key (document ids are content hashes, so they
   are never exported in the clear), drops raw text and the chain hash, aborts
   on a secret-scan hit, and writes a per-field keep / rekey / drop manifest.
-- The output is JSONL; a Parquet copy is written beside it only when
-  `pyarrow` is installed (the `trace-export` extra,
-  `pip install "cymatix-context[trace-export]"`). Exit **1** when the export
-  is refused or the input is missing.
+- The output is JSONL. Exit **1** when the export is refused or the input is
+  missing.
 
-**`cymatix trace on|off|full|status`** (Rust program, not released yet)
+**`cymatix trace on|off|full|status`**
 
 - `on` records ids, keyed hashes, ranks and times, never a question or a text.
   That is the default. `full` records questions and texts of documents as well,
@@ -216,14 +202,13 @@ machine-readable summary.
 - It changes `[trace]` in `cymatix.toml` and leaves the rest of the file as it
   is, comments included. The file from before stays beside it as
   `cymatix.toml.bak-<time>`. A file that cannot be read is not changed.
-- A running Rust server with the same settings file follows at once. A Python
-  server has to be restarted, and the command says so. A `CYMATIX_TRACE_*`
-  variable goes before the file; that is said too.
+- A running server with the same settings file follows at once. A
+  `CYMATIX_TRACE_*` variable goes before the file; that is said too.
 - Flags: `--config FILE`, `--url URL` of the server, `--no-network`; `status`
   also takes `--json`. A server on another computer is asked only when `--url`
   names it. That goes for `report` too.
 
-**`cymatix report [PACKET_ID] [--full] [--out FILE]`** (Rust program, not released yet)
+**`cymatix report [PACKET_ID] [--full] [--out FILE]`**
 
 - Writes one JSON file for a GitHub issue and says what is in it and where it
   is. Nothing is sent anywhere, and no file is written over.
@@ -245,19 +230,15 @@ machine-readable summary.
   answer, `--answer FILE` adds the answer the model gave, and `--question TEXT`
   gives the question, which a trace has only at level `full`. The question is
   asked again without writing anything to the store.
-- It reads the traces of the Python server as well. Other flags: `--config FILE`,
+- Other flags: `--config FILE`,
   `--log FILE` for a log the launcher did not write, `--url URL`,
   `--no-network`.
 
 **`cymatix plugins list`** (0.12.0)
 
-- One row per add-on found in the `cymatix.plugins` entry-point group and the
-  plugin directory: name, version, source (`entry_point` or `directory`),
-  whether its signature verified, and status (`loaded`, `skipped` or
-  `disabled`, with the reason). Exit **0**.
-- A plugin can add its own subcommands. They run as `cymatix <command> ...`
-  but are not listed in `cymatix --help`. Configuration: `[plugins]` on
-  [Configuration](Configuration).
+- One row per plugin in the plugin directory: name, version, whether its
+  signature verified, and status (`loaded`, `skipped` or `disabled`, with the
+  reason). Exit **0**. Configuration: `[plugins]` on [Configuration](Configuration).
 
 ## The `--json` agent workflow
 
@@ -283,11 +264,10 @@ The shapes:
 | Command | `--json` shape |
 |---|---|
 | `query` | `verdict` (`know` / `miss` / `unknown`), `expressed_context`, `evidence` (document ids), `estimated_tokens`, `decision_reason`, `next_action`, plus the `know` **or** `miss` block |
-| `packet` | The full `ContextPacket` — `task_type`, `query`, `verified[]`, `stale_risk[]`, `companions[]`, `contradictions[]`, `refresh_targets[]`, `coordinate_confidence`, `file_coverage`, `know` / `miss`, `delivery`, `notes`. Same model as `POST /context/packet`, but printed as-is: the unused one of `know` / `miss` is present as `null`, and there is no `packet_id`, `response_mode` or `plr_confidence` |
+| `packet` | The full `ContextPacket` — `task_type`, `query`, `verified[]`, `stale_risk[]`, `companions[]`, `contradictions[]`, `refresh_targets[]`, `coordinate_confidence`, `file_coverage`, `know` / `miss`, `delivery`, `notes`. Same model as `POST /context/packet`, but printed as-is: the unused one of `know` / `miss` is present as `null`, and there is no `packet_id` or `response_mode` |
 | `refresh-targets` | `{ refresh_targets: [...], count: int }`. The rows are the same `RefreshTarget` objects `POST /context/refresh-plan` returns; the HTTP envelope is `{ query, task_type, refresh_targets, response_mode }` |
 | `document get` | The full document model |
 | `document preview` | `{ gene_id, preview, truncated, total_chars, path }` |
-| `neighbors` | `{ query, k, neighbors: [], count: 0 }` from 0.14.0 (SEMA removed, #593). Same shape as `GET /debug/neighbors` |
 
 Two things to branch on, in order:
 
@@ -300,7 +280,7 @@ Two things to branch on, in order:
    it did, so a failing run is diagnosable without re-reading the bytes.
 
 *The JSON keeps legacy field names on the wire by default — `gene_id` in the
-preview and neighbor shapes above is verbatim, not a typo. Since 0.10.0 the
+preview shape above is verbatim, not a typo. Since 0.10.0 the
 opt-in, experimental `[budget] wire_format = "canonical"` renames those fields
 (`gene_id` → `document_id`, …) in every `--json` output; the legacy names stay
 the default. See [Configuration](Configuration) and [Lexicon](Lexicon).*
@@ -359,28 +339,13 @@ staleness:
 - `staleness` — best-effort, from the store's health summary. Prints
   `(unavailable)` when the summary cannot be computed rather than failing.
 
-**Fixed after the 0.9.1 tag ([#419](https://github.com/mbachaud/Cymatix-Context/pull/419)):** the tier counts were previously reported as zero. The CLI's
-stats projection read `chromatin_open` / `chromatin_euchromatin` /
-`chromatin_heterochromatin`, but `/stats` emits `open` / `euchromatin` /
-`heterochromatin`. The projection now accepts both, so `cymatix diag corpus`
-and `cymatix status` show the real distribution. If you have an old script
-asserting zeros here, it will start seeing real numbers.
-
 Exit **0** success, **1** if the stats call failed.
 
-## No daemon — what that costs
+## Commands or the server
 
-- Each invocation pays its own process start-up and store open. For a handful
-  of calls that is the right trade; for a tight query loop, run
-  `cymatix-server` and hit [HTTP API](HTTP-API) instead.
-- `[hardware] lazy_encoders = true` (the default) keeps the cost down by
-  deferring heavy encoder construction to first use. The SEMA, SPLADE and
-  dense encoders were removed in 0.14.0, so the default retrieval path
-  constructs no encoder at all.
-- `cymatix --help` deliberately does not import the retrieval stack:
-  subcommand modules import their dependencies lazily inside `run()`.
-- Daemon mode (`cymatix serve`) is deferred with no design doc. It exits **4**
-  and points at `cymatix-server`.
+- Each command starts a process and opens the store. For a handful of calls that is
+  the right trade; for many questions in a row run `cymatix serve` and use
+  [HTTP API](HTTP-API) instead.
 
 ## Exit codes
 
@@ -388,9 +353,8 @@ Exit **0** success, **1** if the stats call failed.
 |---|---|
 | 0 | Success |
 | 1 | Operation failed |
-| 2 | Bad CLI arguments (argparse default) |
+| 2 | Bad arguments, or a command that is gone (`neighbors`, `bench`) |
 | 3 | Status check failed (`cymatix status` only) |
-| 4 | Subcommand deferred / not implemented |
 
 ## Environment
 
@@ -407,21 +371,14 @@ Full env table: [Configuration](Configuration).
 
 ## When `cymatix` is not on PATH
 
-The console scripts (`cymatix`, `cymatix-server`, `cymatix-status`,
-`cymatix-vault`, `cymatix-launcher`) are generated at install time and hardcode
-the absolute interpreter path. Two recoveries:
-
-```bash
-# The script resolves to a deleted editable-install path (you moved the source tree)
-pip install --force-reinstall --no-deps cymatix-context
-
-# Or bypass the console script entirely — this always works
-python -m cymatix_context.cli --help
-```
+The install script puts the program into `~/.local/share/cymatix/bin` with a link
+in `~/.local/bin`, on Windows into `%LOCALAPPDATA%\Programs\cymatix-cli`. Open a
+new terminal after installing. If `~/.local/bin` is not on your `PATH`, the script
+says which line to add. After `pip install` it is where that Python keeps its
+commands, such as `Scripts` or `bin` of the environment. The full path always
+works.
 
 ## Go deeper
 
-- [`docs/clients/cli.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/clients/cli.md) — the operator reference: per-command detail, install recovery, the full exit-code contract
 - [`docs/config-reference.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/config-reference.md) — every setting the CLI reads
-- [`docs/operator-runbooks.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/operator-runbooks.md) — backfill and calibration procedures with timings
 - Next: [Getting Started](Getting-Started) · [HTTP API](HTTP-API) · [MCP and IDE Integration](MCP-and-IDE-Integration) · [Troubleshooting](Troubleshooting)

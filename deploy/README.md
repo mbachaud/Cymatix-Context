@@ -15,9 +15,8 @@ the templates by hand if you want something else.
 
 - Spawns and supervises one `cymatix-context` server child process
 - Serves the dashboard at `http://127.0.0.1:11438/`
-- Restarts the cymatix child via the announce-then-kill protocol when
-  asked
+- Restarts it when asked
 - Adopts an already-running cymatix from the state file at
   `~/.cymatix/launcher/state.json` if the launcher itself is restarted
 
-See [`docs/LAUNCHER.md`](../docs/architecture/LAUNCHER.md) for the full architecture.
+More: [the launcher](../wiki/Architecture-Map.md#launcher).
