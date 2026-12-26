@@ -573,7 +573,10 @@ impl Own {
     /// Remembers a question to calibrate with.
     pub fn note(&self, question: &str) {
         let asked = &mut self.state().asked;
-        if asked.len() >= MOST_QUESTIONS {
+        // Asked again, it only becomes the newest.
+        if let Some(at) = asked.iter().position(|known| known == question) {
+            asked.remove(at);
+        } else if asked.len() >= MOST_QUESTIONS {
             asked.pop_front();
         }
         asked.push_back(question.to_string());
@@ -620,6 +623,8 @@ fn questions(reader: &Reader<'_>, own: &Own) -> Result<Vec<String>, StoreError> 
     let mut seen = HashSet::new();
     found.retain(|question| seen.insert(question.clone()));
     found.truncate(MOST_QUESTIONS);
+    // In which order they came must make no difference to the fit.
+    found.sort_unstable();
     Ok(found)
 }
 

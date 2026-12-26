@@ -371,6 +371,39 @@ fn a_server_calibrates_itself_once_there_are_enough_questions() {
     assert!(engine.calibrate_know(&go_on).unwrap());
 }
 
+/// The same questions give the same calibration, in any order and however
+/// often some were asked.
+#[test]
+fn only_which_questions_there_were_counts() {
+    let dir = TempDir::new("know-own-order");
+    let path = prepared(&dir);
+    let mut config = config();
+    config.know.self_calibrate = true;
+    let words = [
+        "cache policy",
+        "login token",
+        "sqlite index",
+        "retention logs",
+    ];
+    let asked: Vec<String> = (0..120)
+        .map(|i| format!("{} {} {i}", words[i % 4], words[i / 7 % 4]))
+        .collect();
+    let calibrated = |questions: Vec<&String>| {
+        let engine = open(&path, &config, Access::ReadOnly);
+        questions
+            .iter()
+            .for_each(|q| engine.config().know.own.note(q));
+        assert!(engine.calibrate_know(&|_| true).unwrap());
+        let made = engine.config().know.own.get().unwrap();
+        (made.questions, made.rule(Way::Context).clone())
+    };
+    let once = calibrated(asked.iter().collect());
+    assert_eq!(once.0, 120);
+    // One question a thousand times must not push the others out.
+    let again = asked.iter().rev().chain((0..1000).map(|_| &asked[3]));
+    assert_eq!(calibrated(again.collect()), once);
+}
+
 #[test]
 fn a_calibration_that_is_stopped_leaves_nothing() {
     let dir = TempDir::new("know-own-stopped");
