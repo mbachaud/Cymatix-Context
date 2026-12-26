@@ -9,7 +9,7 @@ Bench runs copy whole beds into `F:/tmp/<run>/` and leave them there. This skill
 
 **A main copy** holds the same documents, from the same build, with the same content tables, and lives outside the folder being cleaned. A matching file name, size or document count does not prove one.
 
-Tool (read-only, deletes nothing): `.claude/skills/bed-cleanup/bed_check.py`. Run it with `.venv/Scripts/python.exe`.
+Tool (read-only, deletes nothing): `.claude/skills/bed-cleanup/bed_check.py`. Run it with any Python 3.11 or newer; it needs no packages.
 
 ## Clean up after a release
 
@@ -18,14 +18,14 @@ Tool (read-only, deletes nothing): `.claude/skills/bed-cleanup/bed_check.py`. Ru
 3. **Inventory.** Beds with the same build id come from one build:
 
    ```powershell
-   .venv/Scripts/python.exe .claude/skills/bed-cleanup/bed_check.py inventory F:/tmp
+   python .claude/skills/bed-cleanup/bed_check.py inventory F:/tmp
    ```
 
 4. **Name the main copy** for each group: the path in `docs/benchmarks/BASELINES.md` or a skill, otherwise the original build, otherwise the copy under `H:/archives/`.
 5. **Compare each duplicate with its main copy.** `SAFE` (exit 0) may go. `KEEP` (exit 1) stays, whatever the reason:
 
    ```powershell
-   .venv/Scripts/python.exe .claude/skills/bed-cleanup/bed_check.py compare <duplicate.db> <main.db>
+   python .claude/skills/bed-cleanup/bed_check.py compare <duplicate.db> <main.db>
    ```
 
    Beds with no recorded build need `--hash`, which passes only byte-identical files. Run pairs in parallel. A multi-million-document bed on H: takes about 10 minutes.
@@ -51,8 +51,8 @@ Use this for a bed that is the only copy but is no longer needed on F:. Copy the
 Do this when asked, or when a release touched ingest code. If this prints nothing, skip it:
 
 ```powershell
-git diff --stat <previous-tag> <new-tag> -- cymatix_context/tagger.py cymatix_context/tagger_rules.py cymatix_context/codons.py cymatix_context/encoding cymatix_context/storage/ddl.py scripts/build_fixture_matrix.py
-.venv/Scripts/python.exe .claude/skills/bed-cleanup/bed_check.py stale --ref <new-tag> <bed.db> [<bed.db> ...]
+git diff --stat <previous-tag> <new-tag> -- rust/cymatix-core/src/tagger rust/cymatix-core/src/chunk.rs rust/cymatix-core/src/chunk_code.rs rust/cymatix-core/src/ingest.rs rust/cymatix-core/src/upsert.rs rust/cymatix-core/src/schema.json
+python .claude/skills/bed-cleanup/bed_check.py stale --ref <new-tag> <bed.db> [<bed.db> ...]
 ```
 
 | Verdict | Meaning | Next step |
