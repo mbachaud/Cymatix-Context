@@ -399,7 +399,7 @@ pub fn build_packet(
         (false, false) => 280,
     });
 
-    let (domains, entities) = signals::extract_for_packet(request.query);
+    let (domains, entities) = signals::extract_for_packet(&config.sought(request.query));
     if let Some(dump) = dump.as_deref_mut() {
         let value = json!({"domains": domains, "entities": entities});
         dump.put("signals", value);

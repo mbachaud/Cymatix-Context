@@ -1,6 +1,7 @@
 //! What a query asks for: its class, its keywords and its search terms.
 //! No model is involved.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
@@ -178,6 +179,41 @@ const STOP_WORDS: &[&str] = &[
     "so", "just", "also", "very", "too", "more", "most",
     "some", "any", "other", "up", "out", "over", "only",
 ];
+
+/// Adds the plain year after a fiscal year: filings print `2018` where people
+/// ask for `FY2018`, `FY'18` or `FY18`. What was asked stays, as other
+/// documents print that. Only in capitals: `fy2018` may be a name in code.
+pub fn with_fiscal_years(query: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut copied = 0;
+    for (at, _) in query.match_indices("FY") {
+        if query[..at].chars().next_back().is_some_and(pytext::is_word) {
+            continue;
+        }
+        let rest = &query[at + 2..];
+        let year = rest.strip_prefix(char::is_whitespace).unwrap_or(rest);
+        let spaced = year.len() < rest.len();
+        let year = year.strip_prefix(['\'', '\u{2019}']).unwrap_or(year);
+        let digits = year.bytes().take_while(u8::is_ascii_digit).count();
+        let century = match digits {
+            // `FY 2018` has the plain year already.
+            4 if !spaced => "",
+            2 => "20",
+            _ => continue,
+        };
+        let end = query.len() - year.len() + digits;
+        out.push_str(&query[copied..end]);
+        out.push(' ');
+        out.push_str(century);
+        out.push_str(&year[..digits]);
+        copied = end;
+    }
+    if copied == 0 {
+        return Cow::Borrowed(query);
+    }
+    out.push_str(&query[copied..]);
+    Cow::Owned(out)
+}
 
 /// `accel.extract_query_signals`: the first five keywords as domains, and
 /// every longer keyword, with its parts and singular or plural, as entities.

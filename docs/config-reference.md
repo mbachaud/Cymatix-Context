@@ -138,6 +138,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `long_query_fts5_fallback` | on or off | `false` | Ask SQLite instead of the search index for long questions. Slower. |
 | `query_title_weight` | number | `3.0` | How much the first line of a long text counts on top. 0 is off. |
 | `query_title_min_terms` | whole number | `24` | From how many different words a text is long for `query_title_weight`. |
+| `fiscal_year_terms` | on or off | `false` | Also search for `2018` when a question says `FY2018`, `FY'18` or `FY18`. |
 | `tantivy_schema` | text | `"v2"` | Form of the search index: `v2`, or `v1` for that of older versions. Counts when it is built. |
 | `tantivy_exact_boost` | number | `1.0` | How much a word counts as it is written. |
 | `tantivy_stem_boost` | number | `1.0` | How much another form of the word counts. |

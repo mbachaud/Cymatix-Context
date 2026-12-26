@@ -4,6 +4,7 @@
 //! two can be compared field by field. Sections that only later phases read
 //! (`[telemetry]`, `[vault]` and so on) are recognised but not kept.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use toml::{Table, Value};
 
-use crate::{pytext, schema};
+use crate::{pytext, schema, signals};
 
 pub mod reference;
 
@@ -610,6 +611,8 @@ section!(Retrieval {
     query_title_weight: f64 = 3.0,
     /// From how many different words a text is long for `query_title_weight`.
     query_title_min_terms: i64 = 24,
+    /// Also search for `2018` when a question says `FY2018`, `FY'18` or `FY18`.
+    fiscal_year_terms: bool = false,
     /// Form of the search index: `v2`, or `v1` for that of older versions. Counts when it is built.
     tantivy_schema: String = "v2".into(),
     /// How much a word counts as it is written.
@@ -1382,6 +1385,14 @@ impl Know {
 // -- Loading ----------------------------------------------------------------
 
 impl Config {
+    /// The question as it is searched for.
+    pub(crate) fn sought<'a>(&self, query: &'a str) -> Cow<'a, str> {
+        match self.retrieval.fiscal_year_terms {
+            true => signals::with_fiscal_years(query),
+            false => Cow::Borrowed(query),
+        }
+    }
+
     /// Finds and loads the config, and refuses switches this version lacks.
     /// Also returns warnings to log.
     ///
