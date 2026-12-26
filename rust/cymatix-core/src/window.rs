@@ -11,6 +11,7 @@ use crate::delivery;
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::Health;
+use crate::know_own::Matched;
 use crate::learning::{harmonic_weights, Weight};
 use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, estimate_tokens};
@@ -82,6 +83,7 @@ pub struct Window {
     pub topics: Vec<Topic>,
     /// The documents this answer sends to its session for the first time.
     pub new_deliveries: Vec<delivery::Delivery>,
+    pub matched: Matched,
 }
 
 /// Every candidate for the answer, delivered or not, best first.
@@ -190,6 +192,7 @@ fn build(
         lesson: None,
         topics: Vec::new(),
         new_deliveries: Vec::new(),
+        matched: Matched::default(),
     };
     if found.documents.is_empty() {
         let total = reader.corpus_size()?;
@@ -270,6 +273,10 @@ fn build(
         "frontier" => false,
         _ => server_wants_slate(config) || request.model.is_some_and(wants_slate),
     };
+    let matched = Matched {
+        chosen: kept.documents.iter().map(|d| d.gene_id.clone()).collect(),
+        ..found.matched
+    };
     let input = AssembleInput {
         documents: kept.documents,
         query,
@@ -322,6 +329,7 @@ fn build(
         lesson,
         topics,
         new_deliveries: done.new_deliveries,
+        matched,
     })
 }
 

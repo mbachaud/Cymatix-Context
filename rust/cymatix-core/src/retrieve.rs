@@ -14,6 +14,7 @@ use crate::config::Config;
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::filing_search;
+use crate::know_own::Matched;
 use crate::merge;
 use crate::metrics::{self, timed};
 use crate::pytext;
@@ -59,6 +60,7 @@ pub struct Retrieved {
     pub pool_total: usize,
     /// The final order, before linked documents are added.
     pub ranked: Vec<String>,
+    pub matched: Matched,
 }
 
 pub fn retrieve(
@@ -80,10 +82,19 @@ pub fn retrieve(
         std::mem::take(&mut found.scores),
     );
     let limit = request.max_genes * 2;
+    let matched = Matched {
+        words: found.terms.text.clone(),
+        scores: std::mem::take(&mut found.pool.text_scores),
+        ..Matched::default()
+    };
     let searches = vec![found];
-    deliver(
+    let retrieved = deliver(
         reader, searches, ranked, scores, limit, &party, config, now, dump,
-    )
+    )?;
+    Ok(Retrieved {
+        matched,
+        ..retrieved
+    })
 }
 
 /// One wording of a question and what is searched for in it.
@@ -424,6 +435,8 @@ fn deliver(
         contrib,
         pool_total,
         ranked,
+        // Whoever knows whether this is one search or several fills it in.
+        matched: Matched::default(),
     })
 }
 

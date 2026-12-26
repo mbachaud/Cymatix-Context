@@ -110,7 +110,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
 | `[retrieval]` | The big one: every recall tier, the fuser, the rerank layer. | `fusion_mode = "rrf"` *(the only mode; `"additive"` removed in 0.14.0, #593: still parses, ignored, warns once)*, `rrf_k = 20` *(0.9.1; was 60)*, `rerank_combinator_by_class` = all five classes → `eps_band` *(0.9.1; was `{multi_hop, default}`)*, `cover_walk_enabled = false` *(0.9.1, W2.1 — shipped inert, killed by its receipt, [#408](https://github.com/mbachaud/Cymatix-Context/pull/408); removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `dense_embedding_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once)*, `pki_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `rerank_enabled = true`, `rerank_model = "coverage"` *(0.13.2, model-free, experimental; the stage was off before)*, `fts5_weight = 12.0`, `tag_exact_weight = 1.0`, `tag_prefix_weight = 0.5`, `lex_anchor_weight = 0.75` *(0.13.2, BM25-dominant fusion; were 3.0 / 3.0 / 1.5 / 1.5)*, `long_query_fts5_fallback = false` *(0.13.2 it was briefly true; off since 2026-12-06)*, `long_query_fts5_min_terms = 10`, `filing_scope_enabled = false` *(these two from 0.13.2)*, `query_title_weight = 3.0`, `query_title_min_terms = 24` *(from 0.14.2, #620: extra weight for the first line of a long, multi-line query)*, `tantivy_schema = "v2"`, `tantivy_exact_boost = 1.0`, `tantivy_stem_boost = 1.0`, `tantivy_meta_boost = 1.0` *(0.13.2, multi-field Tantivy sidecar, native ABI 10)*, `filename_anchor_enabled = true`, `bm25_shortlist_enabled = true`, `sr_enabled = false`, `seeded_edges_enabled = false`, `harmonic_batching_enabled = false` *(0.10.0, opt-in)*, `blend_mode = "scale_relative"` *(or `"off"`; `"legacy"` removed in 0.14.0, #593: still parses, runs `scale_relative`, warns once)* |
 | `[plr]` | The PLR query-confidence head that decorates `/context/packet`. | `enabled = true`, `model_path = "training/models/stacked_plr.joblib"`, `expected_sha256 = ""` (empty trusts the trainer's `.sha256` sidecar), `high_risk_threshold = 0.5` |
-| `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `calibrated_at` / `calibrated_on_n` written by `scripts/calibrate_know_confidence.py`, `stale_after_days = 30`. Opt-in since 0.11.1/0.11.2: `model = "legacy"` (or `"lanes"`), `lanes_intercept`, `lanes_betas`, `lanes_platt_a = 1.0`, `lanes_platt_b = 0.0`, `lanes_ce_model = ""`, `neutral` / `fitted_inputs` (unset) |
+| `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `calibrated_at` / `calibrated_on_n` written by `scripts/calibrate_know_confidence.py`, `stale_after_days = 30`. Opt-in since 0.11.1/0.11.2: `model = "legacy"` (or `"lanes"`), `lanes_intercept`, `lanes_betas`, `lanes_platt_a = 1.0`, `lanes_platt_b = 0.0`, `lanes_ce_model = ""`, `neutral` / `fitted_inputs` (unset). The Rust version can also calibrate each store by itself, see below |
 | `[sync]` | In-process delta sync of tracked folders (0.11.0). | `enabled = false`, `roots = []`, `include` (same extension set as `cymatix ingest`), `exclude` (`.git`, `node_modules`, `.venv`, …), `interval_s = 30`, `max_delete_fraction = 0.2`, `max_files_per_pass = 200`, `max_file_bytes = 2000000` |
 | `[plugins]` | Optional add-ons found through the `cymatix.plugins` entry-point group or the plugin directory (0.12.0). Core works the same with none installed. | `enabled = true` (`false` = no discovery, nothing imported), `disabled = []` (names to skip), `required = []` (after 0.15.0: names the server does not start without), `dir = ""` (= `<user data dir>/cymatix/plugins`), `account_base = "https://cymatix.tech"` (from 0.14.1: account service for the launcher's Plugins page) |
 | `[mem_sync]` | Auto-sync of a watched notes directory into the store. Consumed by `scripts/run_mem_sync.py`, not by the server. | `enabled = false`, `watch_dirs = []`, `sync_interval_s = 60`, `agent_kind = "claude-code"` |
@@ -590,6 +590,35 @@ the repo yet.
   needs refresh, not on this disk = unknown (`stale_risk` for ordinary
   tasks), not stale. Any other value logs a warning and falls back to
   `"clock"`. See [Agent Contract](Agent-Contract).
+
+### `[know] self_calibrate`: a store finds out by itself (Rust version only, off)
+
+- With `self_calibrate = true` a store works out when its best match can be
+  trusted. It needs no right answers and no language model, only 100 questions it
+  was asked. It takes the newest 500 from its question log and, for
+  `/context/packet`, from memory.
+- It looks at every question again without the best match and its copies. If such
+  answers look as good as the real ones, it never says `know`. Otherwise it says
+  `know` where about 85% should be right, and at most 15% of the answers without
+  their best match would get there.
+- Many stores cannot tell. Of 24 benchmark stores, 5 said `know` for 10% or more of
+  their `/context` questions; 84% to 100% of those were right. One missed the
+  target: SWE-bench, 72% right on 6% of its questions. A store that is mostly asked
+  about things it does not have reaches 70% to 80%.
+- Each store, so each lane, has its own: `<store>.know.json` holds numbers only, no
+  question and no text. A `--read-only` server keeps it in memory. It is made again
+  when the settings of the search or the program change, when the store has 10% more
+  or fewer documents, and when there are twice as many questions.
+- A background thread does it and rests twice as long as it works.
+- `GET /admin/config-dump` shows it under `know_calibration`: `cut` is `null` for a
+  store that cannot tell.
+- It needs the full-text index beside the store. A request with a
+  `retrieval_profile`, or from somebody who may see only a part of the store, is
+  judged as before.
+- Only a `miss` with the reason `sparse` can become a `know`. A changed, replaced or
+  missing source still wins, so a store without its source files needs
+  `[context] freshness_basis = "source"`. Documents, order and text never change.
+- Numbers: `docs/benchmarks/2026-12-26-know-self-calibration.md`.
 
 ### `[know] model = "lanes"`: a dense-free know confidence (0.11.1-0.11.2)
 
