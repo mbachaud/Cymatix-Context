@@ -34,6 +34,8 @@ SYSTEMS = ("windows-x64", "macos-arm64", "macos-x64", "linux-x64", "linux-arm64"
 #: What pip calls them. Linux is built against glibc 2.28.
 WHEEL_TAGS = {"windows-x64": "win_amd64", "macos-arm64": "macosx_11_0_arm64", "macos-x64": "macosx_10_12_x86_64",
               "linux-x64": "manylinux_2_28_x86_64", "linux-arm64": "manylinux_2_28_aarch64"}
+#: Ours, and those of the libraries in the program (scripts/third_party_licenses.py).
+LICENSES = ("LICENSE", "THIRD-PARTY-LICENSES.txt")
 KEY = "CYMATIX_RELEASE_SIGNING_KEY"
 
 
@@ -43,7 +45,7 @@ def _program_name(system: str) -> str:
 
 def archive(program: Path, version: str, system: str, out: Path) -> Path:
     folder = f"cymatix-{version}-{system}"
-    files = [(_program_name(system), program.read_bytes(), 0o755), ("LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644)]
+    files = [(_program_name(system), program.read_bytes(), 0o755), *((name, (ROOT / name).read_bytes(), 0o644) for name in LICENSES)]
     out.mkdir(parents=True, exist_ok=True)
     if system.startswith("windows"):
         path = out / f"{folder}.zip"
@@ -113,7 +115,7 @@ def _about_wheel(version: str) -> bytes:
              "Repository": "https://github.com/mbachaud/Cymatix-Context", "Issues": "https://github.com/mbachaud/Cymatix-Context/issues"}
     lines = ["Metadata-Version: 2.4", "Name: cymatix-context", f"Version: {version}",
              "Summary: Same query, same answer: deterministic RAG for agents", "Author: Michael Bachaud",
-             "License-Expression: Apache-2.0", "License-File: LICENSE", "Keywords: llm,context,compression,retrieval,cymatics,rag,mcp",
+             "License-Expression: Apache-2.0", *(f"License-File: {name}" for name in LICENSES), "Keywords: llm,context,compression,retrieval,cymatics,rag,mcp",
              "Classifier: Development Status :: 4 - Beta", "Classifier: Intended Audience :: Developers",
              "Classifier: Programming Language :: Rust", "Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence",
              *(f"Project-URL: {name}, {url}" for name, url in links.items()), "Description-Content-Type: text/markdown"]
@@ -129,7 +131,7 @@ def wheel(program: Path, version: str, system: str, out: Path) -> Path:
         (f"{name}-{version}.data/scripts/{_program_name(system)}", program.read_bytes(), 0o755),
         (f"{about}/METADATA", _about_wheel(version), 0o644),
         (f"{about}/WHEEL", f"Wheel-Version: 1.0\nGenerator: rust_release.py\nRoot-Is-Purelib: false\nTag: {tag}\n".encode(), 0o644),
-        (f"{about}/licenses/LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644),
+        *((f"{about}/licenses/{name}", (ROOT / name).read_bytes(), 0o644) for name in LICENSES),
     ]
     record = [f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}" for path, data, _ in files]
     files.append((f"{about}/RECORD", ("\n".join([*record, f"{about}/RECORD,,"]) + "\n").encode(), 0o644))

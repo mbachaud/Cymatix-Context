@@ -407,6 +407,8 @@ def check(binary: Path) -> int:
         # The scripts and styles may change: what counts is what the pages hold and do.
         if name.startswith("GET /static/") and answer["status"] == 200:
             del answer["body"]
+        if name == "GET /api/state" and answer["status"] == 200:  # recorded with 0.0.1
+            assert answer["body"]["update"].pop("current_version")
     wrong = [line for (name, a), (_, b) in zip(python, rust) for line in differences(name, a, b)]
     if [name for name, _ in python] != [name for name, _ in rust]:
         wrong.append("they did not write the same files")
