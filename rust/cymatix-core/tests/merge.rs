@@ -102,9 +102,17 @@ fn the_merge_is_that_of_separate_searches() {
         let reader = stores.get("store").reader().unwrap();
         let mut deep = shipped.clone();
         deep.retrieval.bm25_shortlist_size = 200;
+        // Rephrasings are searched for in the text alone.
+        let mut text_only = deep.clone();
+        text_only.retrieval.filename_anchor_enabled = false;
+        text_only.retrieval.tag_exact_weight = 0.0;
+        text_only.retrieval.tag_prefix_weight = 0.0;
+        text_only.retrieval.lex_anchor_weight = 0.0;
+        text_only.retrieval.fts5_candidate_depth = 200;
         let mut score: HashMap<String, f64> = HashMap::new();
         for text in [QUERY].iter().chain(&OTHERS) {
-            for (at, id) in order_of(&reader, text, &deep).iter().take(100).enumerate() {
+            let config = if *text == QUERY { &deep } else { &text_only };
+            for (at, id) in order_of(&reader, text, config).iter().take(100).enumerate() {
                 *score.entry(id.clone()).or_insert(0.0) += 1.0 / (5 + at) as f64;
             }
         }
@@ -112,7 +120,8 @@ fn the_merge_is_that_of_separate_searches() {
         want.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         let (window, stages) = ask(&reader, QUERY, &texts(&OTHERS), None, &shipped);
-        assert_eq!(stages["merged"], json!(want), "{variant}");
+        let difference = common::first_difference(&json!(want), &stages["merged"], "");
+        assert!(difference.is_none(), "{variant}: {difference:?}");
         assert!(!window.gene_ids.is_empty());
         let first: Vec<&String> = want.iter().take(24).map(|(id, _)| id).collect();
         let late = window.gene_ids.iter().filter(|id| !first.contains(id));

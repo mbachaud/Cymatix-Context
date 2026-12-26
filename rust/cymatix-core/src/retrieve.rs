@@ -19,7 +19,10 @@ use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
 use crate::store::{placeholders, Reader, StoreError};
 use crate::symbols;
-use crate::tiers::{party_scope, run_tiers, Contributions, Links, PartyScope, Pool, QueryTerms};
+use crate::tiers::{
+    hits_for, index_for, party_scope, run_tiers_with, Contributions, Links, PartyScope, Pending,
+    Pool, QueryTerms,
+};
 
 /// `eps_band_coverage` reads this many documents.
 const COVERAGE_DEPTH: usize = 60;
@@ -64,7 +67,9 @@ pub fn retrieve(
     mut dump: Option<&mut StageDump>,
 ) -> Result<Retrieved, StoreError> {
     let party = party_scope(reader, request.party)?;
-    let found = search(reader, request, &party, config, now, dump.as_deref_mut())?;
+    let terms = terms_of(request, config);
+    let dumped = dump.as_deref_mut();
+    let found = search(reader, request, terms, None, &party, config, now, dumped)?;
     let Some(mut found) = found else {
         return Ok(Retrieved::default());
     };
@@ -105,12 +110,44 @@ pub fn retrieve_merged(
         return retrieve(reader, first, config, now, dump);
     }
     let deep = merge::settings(config);
-    let mut searches = Vec::new();
-    for (at, wording) in wordings.iter().enumerate() {
-        // The stages of a dump are those of the question.
-        let dump = dump.as_deref_mut().filter(|_| at == 0);
-        searches.extend(search(reader, wording, &party, &deep, now, dump)?);
-    }
+    let all_terms: Vec<QueryTerms> = wordings
+        .iter()
+        .enumerate()
+        .map(|(at, wording)| QueryTerms {
+            // Tags take most of the time of a search, and the question's own
+            // are enough: a rephrasing is there for the words of the text.
+            text_only: at > 0,
+            ..terms_of(wording, &deep)
+        })
+        .collect();
+    let indexes = all_terms
+        .iter()
+        .map(|terms| index_for(reader, terms, &deep));
+    let indexes = indexes.collect::<Result<Vec<_>, _>>()?;
+    let searches = std::thread::scope(|scope| {
+        // The index is searched for all of them at once, while this thread
+        // reads the database.
+        let mut pending: Vec<Option<Pending<'_>>> = Vec::new();
+        for (index, terms) in indexes.iter().zip(&all_terms) {
+            let deep = &deep;
+            pending.push(index.as_ref().map(|index| {
+                let looking = scope.spawn(move || hits_for(index, terms, deep));
+                let crashed = |_| Err("the search crashed".to_string());
+                Box::new(move || looking.join().unwrap_or_else(crashed)) as Pending<'_>
+            }));
+        }
+        let mut searches = Vec::new();
+        let asked = wordings.iter().zip(&all_terms).zip(pending);
+        for (at, ((wording, terms), pending)) in asked.enumerate() {
+            // The stages of a dump are those of the question.
+            let dump = dump.as_deref_mut().filter(|_| at == 0);
+            let terms = terms.clone();
+            searches.extend(search(
+                reader, wording, terms, pending, &party, &deep, now, dump,
+            )?);
+        }
+        Ok::<_, StoreError>(searches)
+    })?;
     if searches.is_empty() && filing.is_empty() {
         return Ok(Retrieved::default());
     }
@@ -150,15 +187,7 @@ impl Search {
     }
 }
 
-fn search(
-    reader: &Reader<'_>,
-    request: &RetrieveRequest<'_>,
-    party: &PartyScope,
-    config: &Config,
-    now: f64,
-    mut dump: Option<&mut StageDump>,
-) -> Result<Option<Search>, StoreError> {
-    let r = &config.retrieval;
+fn terms_of(request: &RetrieveRequest<'_>, config: &Config) -> QueryTerms {
     let mut terms = QueryTerms::new(
         request.query,
         request.domains,
@@ -167,6 +196,21 @@ fn search(
         config,
     );
     terms.links = request.links;
+    terms
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search(
+    reader: &Reader<'_>,
+    request: &RetrieveRequest<'_>,
+    terms: QueryTerms,
+    pending: Option<Pending<'_>>,
+    party: &PartyScope,
+    config: &Config,
+    now: f64,
+    mut dump: Option<&mut StageDump>,
+) -> Result<Option<Search>, StoreError> {
+    let r = &config.retrieval;
     let mut note = |stage: &str, value: serde_json::Value| {
         if let Some(dump) = dump.as_deref_mut() {
             dump.put(stage, value);
@@ -179,7 +223,9 @@ fn search(
     note("fts_terms", json!(terms.text));
     note("title_terms", json!(terms.title));
 
-    let Some(mut pool) = run_tiers(reader, &terms, config, party, dump.as_deref_mut())? else {
+    let Some(mut pool) =
+        run_tiers_with(reader, &terms, config, party, pending, dump.as_deref_mut())?
+    else {
         return Ok(None);
     };
     let mut pool_total = pool.size();
