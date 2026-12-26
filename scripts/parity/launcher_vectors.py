@@ -13,12 +13,9 @@ import copy
 import json
 import sys
 import tempfile
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
 from types import SimpleNamespace
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, List
 from unittest import mock
 
 if __package__ in (None, ""):
@@ -30,38 +27,10 @@ from cymatix_context.integrations.host_profiles import _claude_desktop_relative_
 from cymatix_context.launcher import collector
 from cymatix_context.launcher.app import _get_templates
 from cymatix_context.launcher.status_cache import unavailable_snapshot
+from scripts.parity.stub_server import CODEX, CODEX_SKILL, Answers, codex, server  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / "rust" / "cymatix" / "tests" / "data" / "launcher_vectors.json"
-
-Answers = Dict[str, List[Any]]
-
-
-@contextmanager
-def server(answers: Answers) -> Iterator[str]:
-    """Answers each path with a status and JSON, or with a text as it is."""
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            status, body = answers.get(self.path, [404, {"detail": "Not Found"}])
-            data = (body if isinstance(body, str) else json.dumps(body)).replace("LONG", "x" * 70_000).encode()
-            self.send_response(status)
-            if 300 <= status < 400:
-                self.send_header("Location", "/health2")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def log_message(self, *args: Any) -> None:
-            pass
-
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    Thread(target=httpd.serve_forever, args=(0.01,), daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{httpd.server_address[1]}"
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
 
 
 # ── chat programs ─────────────────────────────────────────────────────
@@ -79,13 +48,6 @@ def as_json(one: Any, name: str = "cymatix-context") -> str:
     return json.dumps({"mcpServers": {name: one}})
 
 
-def codex(more: str = "", skills: str = "", url: str = "SERVER") -> str:
-    return (f"{skills if skills.startswith('skills') else ''}\n[mcp_servers.cymatix-context]\ncommand = 'python'\n"
-            f"args = ['-m', 'cymatix_context.mcp_server']\n{more}\n[mcp_servers.cymatix-context.env]\n"
-            f"CYMATIX_MCP_URL = '{url}'\nCYMATIX_MCP_HANDLE = 'me'\nCYMATIX_MCP_HOST = 'codex'\n"
-            f"{'' if skills.startswith('skills') else skills}")
-
-
 def sessions(*people: Any) -> Answers:
     return {**WELL, "/sessions?status=active": [200, {"participants": list(people)}]}
 
@@ -94,7 +56,6 @@ def person(handle: str = "me", host: str = "codex", status: str = "active") -> D
     return {"handle": handle, "mcp_host": host, "status": status}
 
 
-CODEX, CODEX_SKILL = "HOME/.codex/config.toml", "HOME/.agents/skills/cymatix-context/SKILL.md"
 CLAUDE, CLAUDE_SKILL = "HOME/.claude.json", "HOME/.claude/skills/cymatix-context/SKILL.md"
 GEMINI, GEMINI_LIST = "HOME/.gemini/settings.json", "HOME/.gemini/mcp-server-enablement.json"
 ANTI = "HOME/.gemini/config/mcp_config.json"

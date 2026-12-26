@@ -346,7 +346,7 @@ jobs:
         shell: bash
         run: |
           python ../scripts/parity/write_check.py check --rust "$CYMATIX_RS"
-          python ../scripts/parity/trace_check.py --rust "$CYMATIX_RS"
+          python ../scripts/parity/trace_check.py check --rust "$CYMATIX_RS"
 
       - name: Same MCP tools, same protections, same metrics
         shell: bash

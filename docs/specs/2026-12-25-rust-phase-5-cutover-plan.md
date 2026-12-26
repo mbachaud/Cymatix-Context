@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** a proposal. Nothing of it is carried out before Max approves it.
+**Status:** approved by Max on 2026-12-25, with the recommended decisions. Tasks 1 to 3 are under way. Task 4 waits for the end of the trial, and the release needs a yes of its own.
 
 **Goal:** Cymatix is one Rust program called `cymatix`, released as v0.16.0. The Python package is gone from the repository.
 
@@ -58,13 +58,13 @@
 
 ### Task 1: Record the answer key
 
-**Files:** create `scripts/parity/record_board.py`, `tests/parity/ANSWER_KEY.md`; change `scripts/parity/board.py`.
+**Files:** create `scripts/parity/record_board.py`, `scripts/parity/recorded.py`, `tests/parity/ANSWER_KEY.md`; change `scripts/parity/board.py` and the checks.
 
-- [ ] **Step 1:** Fix the last Python tree: the head of `beta` when this task starts. Note its commit in `ANSWER_KEY.md`.
-- [ ] **Step 2:** Store Python's answers to the 13,095 questions (first right document, ids in order, delivered characters, hash of the text), the hashes of the stores and the settings, in the private receipts archive. The hashes of those files go into `ANSWER_KEY.md`.
-- [ ] **Step 3: Failing test**, then `board.py compare --recorded FOLDER`: it compares a running program with recorded answers and needs no Python engine. A changed store or a missing question is an error, not a pass.
-- [ ] **Step 4:** Do the same for what `write_check`, `trace_check`, `cli_check`, `launcher_check` and `ingest_check` compare today: Python's side becomes a recorded file under `tests/parity/`.
-- [ ] **Done when** every check passes against recorded answers, on a computer where `import cymatix_context` fails.
+- [x] **Step 1:** Fix the last Python tree: the head of `beta` when this task starts. Note its commit in `ANSWER_KEY.md`.
+- [x] **Step 2:** Store Python's answers to the 13,095 questions (first right document, ids in order, delivered characters, hash of the text), the hashes of the stores and the settings, in the private receipts archive. The hashes of those files go into `ANSWER_KEY.md`.
+- [x] **Step 3: Failing test**, then `board.py compare --recorded FOLDER`: it compares a running program with recorded answers and needs no Python engine. A changed store or a missing question is an error, not a pass.
+- [x] **Step 4:** Do the same for what `write_check`, `trace_check`, `cli_check`, `launcher_check` and `ingest_check` compare today: Python's side becomes a recorded file under `tests/parity/`.
+- [x] **Done when** every check passes against recorded answers, on a computer where `import cymatix_context` fails.
 
 ### Task 2: The final name and port
 

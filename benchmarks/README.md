@@ -56,11 +56,12 @@ fixture plus `summary.json` and `run.log`.
   `genomes/bench/matrix-sharded/` (sharded). They are not checked in;
   build them with the two scripts above.
 
-- **`scripts/parity/`** — compares two engines (Python and the Rust one
-  in `rust/`). `goldens.py` checks an engine against recorded answers for
-  the small stores in `tests/parity/`; `board.py` asks a running server
-  the release questions and compares two such runs, delivered text
-  included. See `docs/specs/2026-12-23-rust-phase-0-answer-key-plan.md`.
+- **`scripts/parity/`** — compares the Rust program in `rust/` with what
+  the Python engine did, which is recorded (`tests/parity/ANSWER_KEY.md`).
+  `goldens.py` and the `*_check.py` scripts use the small stores in
+  `tests/parity/`; `board.py` asks a running server the release questions
+  and compares two such runs, or one with the recorded answers, delivered
+  text included.
 
 ## The "needle" concept
 
