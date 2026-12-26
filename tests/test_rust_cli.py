@@ -11,6 +11,7 @@ import sys
 
 import pytest
 
+from scripts.parity import tape
 from scripts.parity.build_fixture import REPO
 from scripts.parity.client import NO_WINDOW, clean_env
 from tests.test_rust_ingest_command import BINARY
@@ -35,11 +36,14 @@ def flags(text: str) -> set:
 
 @pytest.mark.parametrize("command", READING, ids=" ".join)
 def test_same_flags(command):
-    python, rust = (ran(program, *command, "--help") for program in (PYTHON, RUST))
-    assert python.returncode == rust.returncode == 0, rust.stderr
-    # In the lines of the flags only: descriptions name flags of other commands.
-    known = {flag for line in python.stdout.splitlines() if re.match(r"\s+-", line) for flag in flags(line)}
-    assert flags(rust.stdout) == known
+    def known():
+        python = ran(PYTHON, *command, "--help")
+        assert python.returncode == 0
+        # In the lines of the flags only: descriptions name flags of other commands.
+        return sorted({flag for line in python.stdout.splitlines() if re.match(r"\s+-", line) for flag in flags(line)})
+    rust = ran(RUST, *command, "--help")
+    assert rust.returncode == 0, rust.stderr
+    assert sorted(flags(rust.stdout)) == tape.answer(command, known)
 
 
 @pytest.mark.parametrize("command", ["neighbors", "bench"])

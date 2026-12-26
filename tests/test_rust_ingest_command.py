@@ -15,11 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from cymatix_context.cli.cmd_ingest import _DEFAULT_EXCLUDE_DIRS
+from scripts.parity import recorded, tape
 
 REPO = Path(__file__).resolve().parents[1]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NAME = "cymatix.exe" if sys.platform == "win32" else "cymatix"
+
+#: The folders that are left out unless asked for.
+LEFT_OUT = (".cache", ".coverage", ".git", ".gradle", ".hg", ".idea", ".mypy_cache", ".next", ".nuxt", ".parcel-cache", ".pytest_cache", ".ruff_cache", ".svn", ".terraform", ".tox", ".turbo", ".venv", ".vscode", "__pycache__", "bower_components", "build", "dist", "env", "htmlcov", "node_modules", "out", "site-packages", "target", "vendor", "venv", "virtualenv")
 
 
 def _binary() -> Path | None:
@@ -39,7 +42,7 @@ def folder(tmp_path):
     root = tmp_path / "files"
     names = ["b.md", "A.md", "a/z.md", "a-b/z.md", "a.b/z.md", "B/one.MD", "B/two.txt", "deep/er/x.py", "deep/er/no.exe", "pkg.egg-info/x.md", ".hidden/x.md",
              ".md", "noext", "\u00fcber/stra\u00dfe.md"]
-    names += [f"{d}/in.md" for d in sorted(_DEFAULT_EXCLUDE_DIRS)] + ["sub/Node_Modules/in.md", "mine/in.md"]
+    names += [f"{d}/in.md" for d in LEFT_OUT] + ["sub/Node_Modules/in.md", "mine/in.md"]
     for n, name in enumerate(names):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +66,13 @@ def run(engine, folder, out, *args, cwd=None, env=None):
 
 
 def both(folder, tmp_path, *args, **kwargs):
-    return [run(engine, folder, tmp_path / engine, *args, **kwargs) for engine in ("python", "rust")]
+    """What Python did when this was recorded, and what Rust does, with FOLDER for the place of the files."""
+    names = recorded.Names([(Path(folder), "FOLDER")] if Path(folder).is_absolute() else [], {})
+
+    def named(engine):
+        code, out, err, sources = run(engine, folder, tmp_path / engine, *args, **kwargs)
+        return [code, names(out), names(err), [names(source) for source in sources]]
+    return [tape.answer([str(names(str(folder))), *args], lambda: named("python")), named("rust")]
 
 
 CASES = {
@@ -100,9 +109,11 @@ def test_same_text_report(folder, tmp_path):
 def test_paths_are_written_alike(folder, tmp_path):
     for n, path in enumerate(["files", "./files/", "files/deep/..", ".", "files/A.md", "files//a"]):
         (tmp_path / str(n)).mkdir()
-        found = [run(e, path, tmp_path / str(n) / e, "-r", "--no-sidecars", "--json", cwd=tmp_path, env={"CYMATIX_GENOME_PATH": str(tmp_path / str(n) / e / "store.db")})
-                 for e in ("python", "rust")]
-        assert found[1][3] == found[0][3] and found[0][3], path
+        def sources(engine):
+            place = tmp_path / str(n) / engine
+            return run(engine, path, place, "-r", "--no-sidecars", "--json", cwd=tmp_path, env={"CYMATIX_GENOME_PATH": str(place / "store.db")})[3]
+        found = [tape.answer(path, lambda: sources("python")), sources("rust")]
+        assert found[1] == found[0] and found[0], path
 
 
 def test_the_index_report_has_the_same_parts(folder, tmp_path):

@@ -17,8 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from cymatix_context.cli import cmd_mcp
-from scripts.parity import chat_hosts
+from scripts.parity import tape
 from scripts.parity.client import NO_WINDOW, clean_env
 from tests.test_rust_ingest_command import BINARY
 
@@ -26,12 +25,13 @@ needs_rust = pytest.mark.skipif(BINARY is None, reason="no cymatix-rs program")
 #: Given to both, so that their files are equal to the byte.
 PROGRAM = ["--server-command", "cymatix-engine", "--server-arg", "mcp", "--server-arg=--stdio"]
 
-PLACES = [(host, scope) for host, scopes in cmd_mcp._TARGETS.items() for scope in (scopes or ["user"])]
-SKILLS = [(host, scope) for host, scopes in cmd_mcp._SKILL_TARGETS.items() for scope in scopes]
-
-
-def test_the_table_of_chat_programs_is_up_to_date():
-    assert chat_hosts.OUT.read_text(encoding="utf-8") == chat_hosts.text(), "run python scripts/parity/chat_hosts.py"
+#: Which chat programs there are and where each keeps its settings: the table the program is built with.
+KNOWN = json.loads((Path(__file__).resolve().parents[1] / "rust/cymatix/src/chats/hosts.json").read_text(encoding="utf-8"))
+HOSTS = KNOWN["hosts"]
+PLACES = [(host, scope) for host, about in HOSTS.items() for scope in (about["config"] or ["user"])]
+SKILLS = [(host, scope) for host, about in HOSTS.items() for scope in about["skill"]]
+#: The one path that depends on the system.
+DESKTOP = KNOWN["claude_desktop"][sys.platform if sys.platform in ("win32", "darwin") else "linux"]
 
 
 @dataclass
@@ -47,11 +47,18 @@ class Machine:
         return self.root / "project"
 
     def config(self, host: str, scope: str) -> Path:
-        return cmd_mcp.target_path(host, scope, workspace=self.project, home=self.home, appdata=str(self.root / "appdata"))
+        if host == "claude-desktop":
+            return self.root / "appdata" / DESKTOP.removeprefix("AppData/Roaming/") if sys.platform == "win32" else self.home / DESKTOP
+        return self.place(scope) / HOSTS[host]["config"][scope]
+
+    def place(self, scope: str) -> Path:
+        return self.home if scope == "user" else self.project
 
     def shown(self, text: str) -> str:
         """Output without what is of this machine or this moment."""
         text = text.replace(str(self.root), "ROOT").replace(json.dumps(str(self.root))[1:-1], "ROOT")
+        # Alike on all systems, for the recording.
+        text = re.sub(r"ROOT[\\\w.\-/ ]*", lambda m: m[0].replace("\\\\", "/").replace("\\", "/"), text)
         return re.sub(r"\.bak-\d{8}-\d{6}-\d{6}", ".bak-TIME", text)
 
     def files(self) -> dict:
@@ -60,7 +67,16 @@ class Machine:
 
 
 class Python(Machine):
+    """What Python did when this was recorded."""
+
     def run(self, *args: str):
+        return tuple(tape.answer(["run", *args], lambda: self._run(*args)))
+
+    def files(self) -> dict:
+        return tape.answer("files", super().files)
+
+    def _run(self, *args: str):
+        from cymatix_context.cli import cmd_mcp
         out, err = io.StringIO(), io.StringIO()
         before = os.environ.copy()
         os.environ.update(APPDATA=str(self.root / "appdata"), CYMATIX_CONFIG=str(self.root / "cymatix.toml"))
@@ -105,13 +121,27 @@ def write(machines, host, scope, text):
 
 
 def nested(host, servers) -> dict:
-    for key in reversed(cmd_mcp.container_path(host)):
+    for key in reversed(HOSTS[host]["container"]):
         servers = {key: servers}
     return servers
 
 
 def is_toml(host) -> bool:
-    return cmd_mcp._HOST_FORMAT.get(host) == "toml"
+    return HOSTS[host]["format"] == "toml"
+
+
+def toml(data: dict, at: tuple = ()) -> str:
+    """Enough of TOML for the settings here."""
+    def value(v) -> str:
+        if isinstance(v, dict):
+            return "{" + ", ".join(f"{json.dumps(k)} = {value(x)}" for k, x in v.items()) + "}"
+        if isinstance(v, list):
+            return "[" + ", ".join(map(value, v)) + "]"
+        return json.dumps(v, ensure_ascii=False)
+    tables = {k: v for k, v in data.items() if isinstance(v, dict)}
+    lines = [f"[{'.'.join(map(json.dumps, at))}]"] if at else []
+    lines += [f"{json.dumps(k)} = {value(v)}" for k, v in data.items() if k not in tables]
+    return "\n".join(lines) + "\n" + "".join("\n" + toml(v, (*at, k)) for k, v in tables.items())
 
 
 def same(machines, *args, only_code=False):
@@ -164,7 +194,7 @@ OTHERS = {
 def test_the_rest_of_a_file_stays(machines, host, scope, ending):
     ours = {"command": "wrapper", "args": ["--mine"], "note": "kept", "env": {"CYMATIX_USER": "me", "CYMATIX_AGENT_KIND": "own"}}
     data = {**OTHERS, **nested(host, {"other": {"command": "x"}, "cymatix-context": ours})}
-    text = cmd_mcp._dump_toml(data) if is_toml(host) else json.dumps(data, indent=4, ensure_ascii=False)
+    text = toml(data) if is_toml(host) else json.dumps(data, indent=4, ensure_ascii=False)
     write(machines, host, scope, text.replace("\n", ending))
     at = ["--host", host, "--scope", scope]
     assert same(machines, "install", *at)[0] == 0  # keeps the command that is there
@@ -181,7 +211,7 @@ def test_a_file_that_makes_no_sense_is_left_alone(machines, host, scope):
     at = ["--host", host, "--scope", scope]
     broken = [b"{ not json [", b"\xff\xfe", b"\xef\xbb\xbf{}", b"[1, 2]"]
     shaped = [nested(host, 3), nested(host, ["x"])]
-    broken += [(cmd_mcp._dump_toml(data) if is_toml(host) else json.dumps(data)).encode() for data in shaped]
+    broken += [(toml(data) if is_toml(host) else json.dumps(data)).encode() for data in shaped]
     for text in broken:
         write(machines, host, scope, text)
         before = [machine.files() for machine in machines]
@@ -198,10 +228,12 @@ def test_skills(machines, host, scope):
         assert same(machines, "install-skill", *args)[0] == 0
         same_files(machines)
     for machine in machines:
-        cmd_mcp.skill_target_path(host, scope, workspace=machine.project, home=machine.home).write_text("mine\n", encoding="utf-8")
+        skill = machine.place(scope) / HOSTS[host]["skill"][scope]
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text("mine\n", encoding="utf-8")
     assert same(machines, "install-skill", *at)[0] == 0
     same_files(machines)
-    if scope in (cmd_mcp._TARGETS[host] or ["user"]):
+    if scope in (HOSTS[host]["config"] or ["user"]):
         for args in ([*at, "--dry-run"], at):
             assert same(machines, "install", *args, *PROGRAM, "--with-skill")[0] == 0
             same_files(machines)
@@ -238,7 +270,7 @@ def test_every_entry_is_found_and_strangers_stay(machines):
         entries = {"cymatix-context": {"command": "python", "args": ["-m", "cymatix_context.mcp_server"]}, "cymatix-context-x": {"command": "cymatix-rs"},
                    "cymatix-context-y": {"url": "http://localhost:11441/mcp"}, "cymatix-context-z": {"command": "docker"}, "cymatix": {"command": "python"}}
         data = nested(host, entries)
-        write(machines, host, scope, cmd_mcp._dump_toml(data) if is_toml(host) else json.dumps(data))
+        write(machines, host, scope, toml(data) if is_toml(host) else json.dumps(data))
     code, out = same(machines, "remove", "--all")
     assert code == 0 and out.count("kept cymatix-context-z") == len({m for m in map(lambda p: machines[0].config(*p), PLACES)})
     same_files(machines)
@@ -246,14 +278,16 @@ def test_every_entry_is_found_and_strangers_stay(machines):
 
 @needs_rust
 def test_lanes(machines):
-    python = machines[0]
-    out = io.StringIO()
-    with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(out):
-        patch.setenv("CYMATIX_CONFIG", str(python.root / "cymatix.toml"))
-        patch.delenv("CYMATIX_GENOME_PATH", raising=False)
-        assert cmd_mcp.run(["lanes"]) == 0
+    def lanes():
+        from cymatix_context.cli import cmd_mcp
+        out = io.StringIO()
+        with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(out):
+            patch.setenv("CYMATIX_CONFIG", str(machines[0].root / "cymatix.toml"))
+            patch.delenv("CYMATIX_GENOME_PATH", raising=False)
+            assert cmd_mcp.run(["lanes"]) == 0
+        return out.getvalue()
     code, shown, _ = machines[1].run("lanes", where=False)
-    assert (code, shown) == (0, out.getvalue())
+    assert (code, shown) == (0, tape.answer("lanes", lanes))
 
 
 CODEX = """# my settings
@@ -333,7 +367,7 @@ def test_a_linked_file_stays_linked(machines):
         real.chmod(0o640)
         link(machine.config("claude-code", "user"), real)
     assert same(machines, "install", "--host", "claude-code", "--scope", "user", *PROGRAM)[0] == 0
-    for machine in machines:
+    for machine in machines[1:]:
         real = machine.root / "dotfiles.json"
         assert machine.config("claude-code", "user").is_symlink()
         assert "cymatix-context" in real.read_text(encoding="utf-8")

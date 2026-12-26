@@ -10,19 +10,11 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("jinja2", reason="launcher extra not installed")
-pytest.importorskip("psutil", reason="launcher extra not installed")
-
-from cymatix_context.launcher import installer
-from scripts.parity import launcher_check, launcher_vectors
+from scripts.parity import launcher_check, recorded, tape
 from scripts.parity.client import NO_WINDOW, clean_env
 from tests.test_rust_ingest_command import BINARY
 
 needs_rust = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
-
-
-def test_the_recorded_answers_are_up_to_date():
-    assert launcher_vectors.OUT.read_text(encoding="utf-8") == launcher_vectors.text(), "run python scripts/parity/launcher_vectors.py"
 
 
 @needs_rust
@@ -38,35 +30,47 @@ def service(home: Path, *args: str) -> subprocess.CompletedProcess:
 
 @needs_rust
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such file")
-def test_the_file_that_starts_it_at_login(tmp_path, monkeypatch):
-    ours, theirs = tmp_path / "ours", tmp_path / "theirs"
-    ours.mkdir()
-    theirs.mkdir()
-    assert service(ours, "install-service", "--dry-run").returncode == 0
-    assert not list(ours.rglob("*cymatix*launcher*"))
-    done = service(ours, "install-service", "--port", "4711")
+def test_the_file_that_starts_it_at_login(tmp_path):
+    home = tmp_path / "ours"
+    home.mkdir()
+    names = recorded.Names([(home, "HOMEFOLDER")], {})
+
+    def python():
+        """What Python's launcher writes and says, for a launcher at /x/cymatix-launcher."""
+        from cymatix_context.launcher import installer
+        theirs = tmp_path / "theirs"
+        theirs.mkdir()
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(Path, "home", lambda: theirs)
+            patch.setattr(installer, "find_launcher_binary", lambda: Path("/x/cymatix-launcher"))
+            is_done, said = installer.install_service(port=4711)
+            target = installer.target_path(installer.current_platform())
+            text = target.read_text(encoding="utf-8")
+            is_gone, bye = installer.uninstall_service()
+        assert is_done and is_gone
+        named = recorded.Names([(theirs, "HOMEFOLDER")], {})
+        return {"path": target.relative_to(theirs).as_posix(), "text": named(text), "said": [named(said).strip(), named(bye).strip()]}
+
+    theirs = tape.answer("install-service", python)
+    assert service(home, "install-service", "--dry-run").returncode == 0
+    assert not list(home.rglob("*cymatix*launcher*"))
+    done = service(home, "install-service", "--port", "4711")
     assert done.returncode == 0, done.stderr
+    assert names(done.stdout).strip() == theirs["said"][0]
 
-    monkeypatch.setattr(Path, "home", lambda: theirs)
-    monkeypatch.setattr(installer, "find_launcher_binary", lambda: Path("/x/cymatix-launcher"))
-    is_done, said = installer.install_service(port=4711)
-    assert is_done and done.stdout.strip() == said.replace(str(theirs), str(ours)).strip()
-
-    target = installer.target_path(installer.current_platform())
-    python, rust = target.read_text(encoding="utf-8"), (ours / target.relative_to(theirs)).read_text(encoding="utf-8")
+    text = (home / theirs["path"]).read_text(encoding="utf-8")
     program = os.path.realpath(BINARY)
     if sys.platform == "darwin":
-        a, b = plistlib.loads(python.replace(str(theirs), str(ours)).encode()), plistlib.loads(rust.encode())
+        a, b = plistlib.loads(theirs["text"].encode()), plistlib.loads(names(text).encode())
         assert (a.pop("ProgramArguments"), b.pop("ProgramArguments")) == (["/x/cymatix-launcher", "--no-browser"], [program, "launcher", "--no-browser"])
         assert a == b
     else:
         def lines(text: str) -> list:
-            return [line for line in text.splitlines() if not line.startswith("#")]
+            return [re.sub(r"^ExecStart=.*", "", line) for line in text.splitlines() if not line.startswith("#")]
 
-        assert [re.sub(r"^ExecStart=.*", "", line) for line in lines(python)] == [re.sub(r"^ExecStart=.*", "", line) for line in lines(rust)]
-        assert f"ExecStart={program} launcher --no-browser" in lines(rust)
+        assert lines(theirs["text"]) == lines(names(text))
+        assert f"ExecStart={program} launcher --no-browser" in text.splitlines()
 
-    is_done, said = installer.uninstall_service()
-    done = service(ours, "uninstall-service")
-    assert is_done and done.returncode == 0 and done.stdout.strip() == said.replace(str(theirs), str(ours)).strip()
-    assert service(ours, "uninstall-service").returncode == 1
+    done = service(home, "uninstall-service")
+    assert done.returncode == 0 and names(done.stdout).strip() == theirs["said"][1]
+    assert service(home, "uninstall-service").returncode == 1

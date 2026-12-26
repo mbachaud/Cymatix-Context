@@ -151,7 +151,8 @@ impl Serving {
     /// Asks it to end, so that it writes what is waiting.
     pub fn stop(mut self, token: &str) {
         self.ask("/admin/shutdown", token, Some(serde_json::json!({})));
-        for _ in 0..200 {
+        // A busy computer with Windows needs more than ten seconds for this.
+        for _ in 0..1200 {
             if self.child.try_wait().unwrap().is_some() {
                 return;
             }
