@@ -1,6 +1,6 @@
-"""Folder sync in both engines: the same edits, renames and deletions, the same report and store after every pass.
+"""Folder sync: after the same edits, renames and deletions as in Python, the same report and store after every pass.
 
-Needs a built ``cymatix``: ``CYMATIX_RS`` names it, else the newest one in ``rust/target``.
+The path of a folder is in the store and in some ids, so it is always the same one. Needs a built ``cymatix``: ``CYMATIX_RS`` names it, else the newest one in ``rust/target``.
 """
 from __future__ import annotations
 
@@ -15,12 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from cymatix_context.config import SyncConfig, load_config
-from cymatix_context.context_manager import CymatixContextManager
-from cymatix_context.identity.ownership import Owner
-from cymatix_context.sync import SyncWorker
+from scripts.parity import tape
 from scripts.parity.build_fixture import NOW, REPO
 from scripts.parity.client import start_rust_server
+from scripts.parity.ingest_check import PLACE, PLACES
 from scripts.parity.write_check import compare_stores
 from tests.test_rust_ingest_command import BINARY
 
@@ -86,8 +84,55 @@ class Rust:
             time.sleep(0.05)
 
 
+def without_lease(store: Path, to: Path) -> Path:
+    """A copy of ``store`` that does not name the process that syncs it."""
+    to.unlink(missing_ok=True)
+    with closing(sqlite3.connect(store)) as source, closing(sqlite3.connect(to)) as target:
+        source.backup(target)
+        target.execute("DELETE FROM sync_lock")
+        target.commit()
+        target.execute("VACUUM")
+    return to
+
+
 class Python:
+    """What Python did when this was recorded."""
+
     def __init__(self, tmp: Path, roots, **settings) -> None:
+        self.tmp, self.live = tmp, LivePython(tmp, roots, **settings) if tape.IS_RECORDING else None
+
+    def run_pass(self, **how):
+        return tape.answer(["pass", how], lambda: self.live.worker.run_pass(**how).to_dict())
+
+    def status(self):
+        return tape.answer("status", lambda: self.live.worker.status())
+
+    def ingest(self, body):
+        if self.live:
+            from cymatix_context.identity.ownership import Owner
+            self.live.manager.ingest(body["content"], "text", body["metadata"], owner=Owner(body["party_id"]))
+
+    def store(self) -> Path:
+        """Its store at this moment."""
+        return tape.file("store", self.tmp / "python-copy.db", lambda: without_lease(self.live.store, self.tmp / "live-copy.db").read_bytes())
+
+    def lease(self) -> list:
+        """The row that says who syncs, as another computer would have left it."""
+        with closing(sqlite3.connect(self.live.store)) as conn:
+            row, = conn.execute("SELECT * FROM sync_lock").fetchall()
+        return ["elsewhere:1:python" if value == self.live.worker.holder else value for value in row]
+
+    def close(self):
+        if self.live:
+            self.live.manager.close()
+            self.live.worker.close()
+
+
+class LivePython:
+    def __init__(self, tmp: Path, roots, **settings) -> None:
+        from cymatix_context.config import SyncConfig, load_config
+        from cymatix_context.context_manager import CymatixContextManager
+        from cymatix_context.sync import SyncWorker
         self.store = tmp / "python.db"
         config = load_config(str(REPO / "cymatix.toml"))
         config.genome.path = str(self.store)
@@ -100,16 +145,7 @@ def plain(report):
 
 
 def stores_differ(tmp: Path, python: Python, rust: Rust):
-    copies = []
-    for engine, store in (("python", python.store), ("rust", rust.store)):
-        copy = tmp / f"{engine}-copy.db"
-        copy.unlink(missing_ok=True)
-        with closing(sqlite3.connect(store)) as source, closing(sqlite3.connect(copy)) as target:
-            source.backup(target)
-            target.execute("DELETE FROM sync_lock")  # names the process
-            target.commit()
-        copies.append(copy)
-    return compare_stores(*copies)
+    return compare_stores(python.store(), without_lease(rust.store, tmp / "rust-copy.db"))
 
 
 @pytest.fixture
@@ -118,8 +154,22 @@ def pinned(monkeypatch):
     monkeypatch.setenv("CYMATIX_COVER_INDEX_AUTOBUILD", "0")
 
 
-def test_the_same_edits_give_the_same_store(tmp_path, pinned):
-    folder = Folder(tmp_path / "roots")
+@pytest.fixture
+def place():
+    """The folder that is synced. Its path is in the recorded stores."""
+    base = PLACES[PLACE].with_name("cymatix-parity-sync")
+    try:
+        base.mkdir()
+    except FileExistsError:
+        pytest.fail(f"{base} exists: another run uses it, or one was stopped. Remove it if none runs")
+    try:
+        yield base
+    finally:
+        shutil.rmtree(base)
+
+
+def test_the_same_edits_give_the_same_store(tmp_path, pinned, place):
+    folder = Folder(place)
     roots = [folder.base / "one", folder.base / "two", folder.base / "absent"]
     shared = long("shared", 3)
     folder.write("one/a.md", NOTE.format("a"))
@@ -133,13 +183,13 @@ def test_the_same_edits_give_the_same_store(tmp_path, pinned):
     python, rust = Python(tmp_path, roots), Rust(tmp_path, roots)
     try:
         rust.wait_for_the_first_pass()
-        reports = [plain(python.worker.run_pass().to_dict()), plain(rust.ask("/sync/status")["last_pass"])]
+        reports = [plain(python.run_pass()), plain(rust.ask("/sync/status")["last_pass"])]
         assert reports[1] == reports[0] and reports[0]["ingested"] == 6
         assert stores_differ(tmp_path, python, rust) == []
 
         def step(what, allow=False, **expected):
             """Both run a pass; ``expected`` makes sure that the step tests what it says."""
-            theirs = plain(python.worker.run_pass(allow_mass_delete=allow).to_dict())
+            theirs = plain(python.run_pass(allow_mass_delete=allow))
             ours = plain(rust.ask("/sync/rescan", {"allow_mass_delete": allow}))
             assert ours == theirs, what
             assert {k: theirs[k] for k in expected} == expected, what
@@ -179,7 +229,7 @@ def test_the_same_edits_give_the_same_store(tmp_path, pinned):
         step("the missing folder is there", ingested=1)
         shutil.rmtree(folder.base / "absent")
         step("and gone again: nothing is hidden", deleted=0)
-        status, theirs = rust.ask("/sync/status"), python.worker.status()
+        status, theirs = rust.ask("/sync/status"), python.status()
         for found in (status, theirs):
             found["last_pass"] = plain(found["last_pass"])
             assert found.pop("holder").split(":")[1].isdigit()
@@ -189,16 +239,16 @@ def test_the_same_edits_give_the_same_store(tmp_path, pinned):
         # A party has its own copy of a text that is synced later. An edit drops a block of both.
         body = {"content": long("long"), "party_id": "ann", "metadata": {"path": str(roots[0] / "b" / "long.md")}}
         rust.ask("/ingest", body)
-        python.manager.ingest(body["content"], "text", body["metadata"], owner=Owner("ann"))
-        with closing(sqlite3.connect(python.store)) as conn:
+        python.ingest(body)
+        with closing(sqlite3.connect(python.store())) as conn:
             assert conn.execute("SELECT COUNT(*) FROM gene_attribution").fetchone()[0] == 5
         folder.write("one/b/long.md", long("long"))
-        assert plain(rust.ask("/sync/rescan", {})) == plain(python.worker.run_pass().to_dict())
+        assert plain(rust.ask("/sync/rescan", {})) == plain(python.run_pass())
         folder.write("one/b/long.md", long("long", 3))
-        theirs, ours = plain(python.worker.run_pass().to_dict()), plain(rust.ask("/sync/rescan", {}))
+        theirs, ours = plain(python.run_pass()), plain(rust.ask("/sync/rescan", {}))
         assert ours == theirs and ours["tombstoned"] > 1
         copies = [tmp_path / f"{n}.db" for n in ("p", "r")]
-        for store, copy in zip((python.store, rust.store), copies):
+        for store, copy in zip((python.store(), rust.store), copies):
             with closing(sqlite3.connect(store)) as source, closing(sqlite3.connect(copy)) as target:
                 source.backup(target)
                 # The endpoint also records who ingested.
@@ -208,29 +258,31 @@ def test_the_same_edits_give_the_same_store(tmp_path, pinned):
         assert compare_stores(*copies) == []
     finally:
         rust.server.stop()
-        python.manager.close()
+        python.close()
 
 
-def test_one_engine_takes_over_from_the_other(tmp_path, pinned):
-    folder = Folder(tmp_path / "roots")
+def test_it_goes_on_with_a_store_of_the_python_version(tmp_path, pinned, place):
+    folder = Folder(place)
     root = folder.base / "one"
     for n in range(4):
         folder.write(f"one/{n}.md", NOTE.format(n))
     python = Python(tmp_path, [root])
     try:
-        assert python.worker.run_pass().ingested == 4
-        with closing(sqlite3.connect(python.store)) as source, closing(sqlite3.connect(tmp_path / "rust.db")) as target:
-            source.backup(target)
+        assert python.run_pass()["ingested"] == 4
+        shutil.copyfile(python.store(), tmp_path / "rust.db")
+        lease = tape.answer("lease", python.lease)
     finally:
-        python.manager.close()
+        python.close()
+    with closing(sqlite3.connect(tmp_path / "rust.db")) as conn:
+        conn.execute(f"INSERT INTO sync_lock VALUES ({', '.join('?' * len(lease))})", lease)
+        conn.commit()
     rust = Rust(tmp_path, [root])
     try:
         rust.wait_for_the_first_pass()
         # Python's lease is a moment old, and the clock stands still.
-        assert rust.ask("/sync/status")["last_pass"]["lock_held_by"] == python.worker.holder
+        assert rust.ask("/sync/status")["last_pass"]["lock_held_by"] in lease
     finally:
         rust.server.stop()
-    python.worker.close()
     with closing(sqlite3.connect(tmp_path / "rust.db")) as conn:
         conn.execute("DELETE FROM sync_lock")
         conn.commit()

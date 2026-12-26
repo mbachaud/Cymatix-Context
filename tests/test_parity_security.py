@@ -7,11 +7,13 @@ from __future__ import annotations
 import http.client
 import json
 import shutil
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from email.message import Message
 from pathlib import Path
 
 import pytest
 
+from scripts.parity import tape
 from scripts.parity.build_fixture import ENV, REPO
 from scripts.parity.client import start_python_server, start_rust_server
 from scripts.parity.write_check import _bring_up_to_date
@@ -55,6 +57,24 @@ class Asked:
         return reply.status, shown, text
 
 
+class Python:
+    """What the Python server answered to the same requests in the same test."""
+
+    def __init__(self, live=None) -> None:
+        self.live, self.server = live, live and live.server
+
+    def __call__(self, method, path, body=None, headers=None):
+        def live():
+            reply = self.live(method, path, body, headers)
+            return [*reply, sorted((k.lower(), v.replace(str(self.live.port), "PORT")) for k, v in self.live.last.items())]
+        # A header may hold what this run made up.
+        status, shown, text, headers = tape.answer([method, path, repr(body) if isinstance(body, bytes) else body, headers], live)
+        self.last = Message()
+        for name, value in headers:
+            self.last[name] = value
+        return status, shown, text
+
+
 @contextmanager
 def both(tmp_path: Path, settings: str, engines=({}, {}), instead=None, store="store-parties.db", more=None, **env):
     """The two servers with these additions to the shipped ``[server]``, these
@@ -81,9 +101,9 @@ def both(tmp_path: Path, settings: str, engines=({}, {}), instead=None, store="s
         _bring_up_to_date(copy)
         stores.append(copy)
     env = {**ENV, **env}
-    with start_python_server(stores[0], configs[0], {**env, **engines[0]}, log=tmp_path / "python.log") as a, \
-            start_rust_server(BINARY, stores[1], configs[1], {**env, **engines[1]}, log=tmp_path / "rust.log", read_only=False) as b:
-        yield Asked(a), Asked(b)
+    python = start_python_server(stores[0], configs[0], {**env, **engines[0]}, log=tmp_path / "python.log") if tape.IS_RECORDING else nullcontext()
+    with python as a, start_rust_server(BINARY, stores[1], configs[1], {**env, **engines[1]}, log=tmp_path / "rust.log", read_only=False) as b:
+        yield Python(a and Asked(a)), Asked(b)
 
 
 def same(servers, *request, only_status=False, **kw):

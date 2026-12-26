@@ -23,6 +23,7 @@ import pytest
 
 pytest.importorskip("mcp.server.mcpserver", reason="mcp SDK extra not installed")
 
+from scripts.parity import tape  # noqa: E402
 from scripts.parity.mcp_tools import GONE, plain_result, plain_tool  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
@@ -40,7 +41,7 @@ def _binary() -> Path | None:
 
 BINARY = _binary()
 pytestmark = pytest.mark.skipif(BINARY is None, reason="cymatix is not built")
-ENGINES = ("python", "rust")
+ENGINES = ("python", "rust") if tape.IS_RECORDING else ("rust",)
 
 
 # ── the server both programs talk to ──────────────────────────────────
@@ -170,8 +171,8 @@ class Stdio:
 
 
 def both(work) -> tuple:
-    with ThreadPoolExecutor(2) as pool:
-        return tuple(pool.map(work, ENGINES))
+    """What Python gave when this was recorded, and what Rust gives, as it comes back from JSON."""
+    return tape.answer("result", lambda: work("python")), json.loads(json.dumps(work("rust")))
 
 
 # ── stdio ─────────────────────────────────────────────────────────────
