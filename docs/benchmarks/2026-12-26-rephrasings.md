@@ -80,19 +80,22 @@ lists, AoPS goes from 27.9% to 28.8% and LeetCode from 43.7% to 40.1%.
 
 ## Time
 
-Over HTTP, rephrasings already written, fat LTO. **Not a quiet machine: other work took 14
-to 41% of the processor.** "Four requests" is what a caller had to do before: four at
-once, merged by itself, without the text of an answer.
+Over HTTP, rephrasings already written, fat LTO, on a quiet machine: other programs
+took 10% of the processor at most, and the GPU, which Cymatix does not use here, was
+at 42% at most, from the desktop. "Four requests" is what a caller had to do before: four
+at once, merged by itself, without the text of an answer.
 
 | Store | Callers | One search | Four requests | `rephrasings` |
 |---|---:|---:|---:|---:|
-| EnterpriseRAG 947k | 1 | 236 / 612 ms | 358 / 785 ms | 279 / 512 ms |
-| | 8 | 279 / 676 ms | 1,179 / 1,707 ms | 414 / 906 ms |
-| FinanceBench | 1 | 30 / 62 ms | 59 / 92 ms | 52 / 77 ms |
-| | 8 | 39 / 84 ms | 191 / 261 ms | 63 / 110 ms |
+| EnterpriseRAG 947k | 1 | 159 / 435 ms | 304 / 623 ms | 216 / 414 ms |
+| | 8 | 260 / 654 ms | 1,103 / 1,555 ms | 358 / 761 ms |
+| FinanceBench | 1 | 32 / 64 ms | 55 / 79 ms | 36 / 62 ms |
+| | 8 | 35 / 74 ms | 182 / 237 ms | 59 / 104 ms |
 
-Median / 95th percentile; 60 questions with one caller, 160 with eight. The same 60
-questions warmed the store. Filing search on FinanceBench: 53 / 90 ms and 69 / 114 ms.
+Median / 95th percentile, each the middle one of three runs; 60 questions with one
+caller, 160 with eight. The same 60 questions warmed the store. A run only counted when
+other programs stayed under 12%; none was left out for its times. Filing search was
+timed earlier, on a busier machine: it added 2 to 5 ms on FinanceBench.
 
 Two things are shared. Rephrasings are searched for in the text alone, as tag lookups
 took about two thirds of a search on the large store: the tags of the rephrasings changed
@@ -103,7 +106,7 @@ for all wordings at once, beside the tags of the question.
 
 - The 24 stores and question sets of the bench24 run of 2026-12-24, opened read-only. FinanceBench and EnterpriseRAG with every question, BRIGHT too, the others
   with the 100 drawn for `bge24`.
-- Three rephrasings per question by `claude-sonnet-5-6`, which saw the question and one line
+- Three rephrasings per question by Claude Sonnet, which saw the question and one line
   about the store: the question in the document's words, keywords, and a sentence as it
   could stand there. Written once and saved; their hashes are in the receipt.
 - Shipped `cymatix.toml`; `filing_search_enabled` read back from the running server.
