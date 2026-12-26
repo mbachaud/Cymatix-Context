@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use indexmap::IndexMap;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,6 +28,7 @@ use crate::dump::StageDump;
 use crate::kernels::bm25;
 use crate::know::MtimeCache;
 use crate::packet::{build_packet, PacketRequest};
+use crate::refine::refine;
 use crate::sidecars;
 use crate::store::{Reader, Store, StoreError};
 use crate::window::{build_window, WindowRequest};
@@ -60,6 +62,45 @@ pub struct Matched {
     /// The documents chosen for the answer. It may bring others along, which
     /// say nothing about the match. Empty when it brings none.
     pub chosen: HashSet<String>,
+    /// Several searches were merged. A store is calibrated with single ones, so
+    /// only what the question found by itself can be judged.
+    pub is_merged: bool,
+    /// That, best first, with the score of each. Empty when it found nothing.
+    pub found: IndexMap<String, f64>,
+    /// The documents of `found` that an answer to the question alone would
+    /// have brought. `None` until [`Matched::read_own`], and when nothing asks
+    /// for them.
+    pub own: Option<Vec<Document>>,
+}
+
+impl Matched {
+    /// Reads what the question found by itself, if a verdict will need it.
+    pub fn read_own(
+        &mut self,
+        reader: &Reader<'_>,
+        query: &str,
+        config: &Config,
+        way: Way,
+        now: f64,
+    ) -> Result<(), StoreError> {
+        let is_asked = || {
+            let made = config.know.own.get();
+            made.is_some_and(|made| made.rule(way).cut.is_some())
+        };
+        if !self.is_merged || !config.know.self_calibrate || !is_asked() {
+            return Ok(());
+        }
+        let ids: Vec<String> = self.found.keys().take(2 * way.seats()).cloned().collect();
+        let documents = reader.documents(&ids, now)?.into_values().collect();
+        self.own = Some(match way {
+            Way::Context => {
+                let scores = &mut self.found.clone();
+                refine(reader, query, documents, scores, way.seats(), config)?
+            }
+            Way::Packet => documents,
+        });
+        Ok(())
+    }
 }
 
 /// One document of an answer, as far as the signals look at it.
@@ -604,13 +645,37 @@ pub fn known(
     let calibration = config.know.own.get()?;
     let rule = calibration.rule(way);
     rule.cut?;
-    let is_chosen =
-        |d: &&Document| matched.chosen.is_empty() || matched.chosen.contains(&d.gene_id);
+    rule.known(&judged(reader, config, way, matched, documents)?)
+}
+
+/// The signals of an answer. `None` when there is nothing to judge.
+pub fn judged(
+    reader: &Reader<'_>,
+    config: &Config,
+    way: Way,
+    matched: &Matched,
+    documents: &[&Document],
+) -> Option<[f64; SIGNALS]> {
+    let own: Vec<&Document>;
+    let documents = match (matched.is_merged, &matched.own) {
+        (false, _) => documents,
+        (true, None) => return None,
+        (true, Some(found)) => {
+            // What was rated has to be in the answer.
+            let best = &found.first()?.gene_id;
+            documents.iter().find(|d| d.gene_id == *best)?;
+            own = found.iter().collect();
+            &own
+        }
+    };
+    let is_chosen = |d: &&Document| {
+        matched.is_merged || matched.chosen.is_empty() || matched.chosen.contains(&d.gene_id)
+    };
     let documents = documents.iter().copied().filter(is_chosen);
     let seen = see(reader, config, matched, documents.take(way.seats()))
         .inspect_err(|e| log::warn!("could not rate a match: {e}"))
         .ok()??;
-    rule.known(&signals(&seen.counts, seen.total, &seen.found)?)
+    signals(&seen.counts, seen.total, &seen.found)
 }
 
 // -- Calibrating ----------------------------------------------------------------------
