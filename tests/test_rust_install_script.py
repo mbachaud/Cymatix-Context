@@ -137,12 +137,12 @@ def test_a_link_of_pipx_stays_and_our_own_is_renewed(world):
     link.parent.mkdir(parents=True)
     link.symlink_to(python)
     code, said = install()
-    assert code == 0 and "stays" in said and str(target / NAME) in said
+    assert code == 0 and "is another program and stays" in said and str(target / NAME) in said
     assert link.resolve() == python.resolve()
     link.unlink()
     link.symlink_to(target / NAME)
     code, said = install()
-    assert code == 0 and "stays" not in said
+    assert code == 0 and "is another program" not in said
     assert link.resolve() == (target / NAME).resolve()
 
 
