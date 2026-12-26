@@ -1,0 +1,1748 @@
+{
+ "date": "2026-12-26",
+ "base": "0b2dbb70b6e3e74095c8bb9eb5bcabf1c454a0cf",
+ "measured_at": "464160429114473cd8811d54427aca4ff1ebde02",
+ "behind_beta": "0",
+ "settings_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "split": "delivery-rd-2026-12-26",
+ "rephrasings": "3 per question, blind, claude-sonnet, saved 2026-12-26; sha256 of each file below",
+ "rephrasings_sha256": {
+  "locomo": "b6d4cbb9adf7a7599582b0ebc62d69329d66b1335a1429c4f7745fd791ba4d96",
+  "coderag_solutions": "d114da6575b1535529b580623fe82287f4c46085848772a144f2692bfb8c4522",
+  "cosqa": "cef5422bbb9644961587a41a8aa557bb7c61e167d2958aa6e9a1945f8edc6fb5",
+  "coderag_docs": "b60c51ce551bcd036251ada5bb5db687082f271c05dd8d31b6f37bbdb528d139",
+  "financebench": "7aba95d847f92b152016f5f4f30a2a712226e907855fab216ed100c922c53cd5",
+  "enronqa_v2": "cfa34ac09d1ede95175add99ec6c9d957e44dab85af881ac8de31cf3b77a404e",
+  "swebench": "9d12de933ac1d095417fed0f674cfbaf407ae961ff489b4150a72d972e1fc1f1",
+  "muloc": "69fdb7ecab7ce3fda751ca96b7d2820ea96a47d58441e432cab1d03b51596502",
+  "enronqa_padded": "b16ae7f1bc5bc9ea7385741cae7831b3ff00f106ff9c381851c2ecdbc0ac8a5d",
+  "erb947k_lean": "bb9db8fad40e2e7c50723c5863eba56b818644e99decef858cbefcaa6801d5a4",
+  "bright_pony": "14c87ca6b46b1f1db4e8b2a6c869870114429b1571e4a90edc6e9c483f4dd6f7",
+  "bright_theoremqa_theorems": "b532b067212dbca2652e2c5f8c96248df41aa336d356ca7380be3fc3320cd8a3",
+  "bright_robotics": "f174c48f60efbddd4cea30eae4e0bfade670a140a9eebb31d646d651046783e4",
+  "bright_economics": "8962c874500e3ddaf63fe3edfdc8255c321bc2b0e18cbc9a14fe8a0d75421150",
+  "bright_psychology": "a76a72f5fe4a6e148596739e9ac9fdf5d9b726f7346245faea3eb0a8cd69922f",
+  "bright_biology": "7607e5658d2199f0c71a39caac8d26186aef5100346c8857f84d636a5c25e4d8",
+  "bright_sustainable_living": "a572ef2c09817dbbebd81d81d7b1ebbfad483e96a7d07af9f01a82f09c849943",
+  "bright_stackoverflow": "b404e928e2f36a77e952ec38d90c8352dff0c8727c95d8b0c5cbd1eb9e5ccebd",
+  "bright_earth_science": "0f1f95c37e9bd27b72a8e13d8f5073e01f5c38f0ee75e23c4caf54c40e2bcbc6",
+  "bright_aops": "baa5ea15367cec2ac8c438c50fee73d8ee640ec23219d6861b697972183c17bd",
+  "bright_theoremqa_questions": "a6e8b4c72400d023c35e16955c4bb0d1604069c6a33ef9e14d0904e36f235ca4",
+  "bright_leetcode": "ad9b8ce5759e070e7e758e022ceb62dddd414c04be88c263ce9adf23e799bbc8",
+  "multihoprag": "1e8528ba240198616ae1ae1e56cfbf31974f23763f12b269e286b31204c700dc",
+  "musique": "e9d692a1d9a741075a0e682ee2d535c8ff97b5a2f614bb633388a51c6ae5883a"
+ },
+ "questions_sha256": {
+  "locomo": "008aa5d1365d2bb7d1c9aff36bf7b5d014b9f6c7d905fef7940565c1da9aab23",
+  "coderag_solutions": "201ca21879d073a8ae60cfeb9b7c4b849276e4e848967a5d468e04d60d751bef",
+  "cosqa": "9d5e595fdcb35f7f9ef10436c7b27ddff274edac283c5ae50664b14de8e7afe5",
+  "coderag_docs": "d9392bc04cd96e8e663614e775dd465a4349ef3c24a14d092b4205b581420ffa",
+  "financebench": "458abcff6efe2448798a1bd50c49357d8ffb36b6b0985baa0e7c5a4a4760d138",
+  "enronqa_v2": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+  "swebench": "b964ddf4d48eb490e9dc54dc2e6faf765de69d30a2f45174bfc63264faf001fb",
+  "muloc": "f3459e28eb1b30d0aca4d5584ba611629d86576df376898a36d37956497ed26c",
+  "enronqa_padded": "519d8b286d327f1a3db9d83104e6a61400f3e709cf011f2ce40fb3bf950d038d",
+  "erb947k_lean": "c09b630613cb18d317195148254f3e3cd68980add29e3d79dc09c88a2e850cae",
+  "bright_pony": "12d99d81b91a3a826bcc9daf74e3630df68b1f336384a245909e284f5313588e",
+  "bright_theoremqa_theorems": "3cf6d132966217a14d2be0a56d2c7fa00683873673ed34b02ff427a8f3cbf576",
+  "bright_robotics": "ca83f93216e82fed463bbe008165e2b3b6a5ddefb3847fab7b2533e1658acb66",
+  "bright_economics": "e30f34afa04af8ce725e7754370db4a5c5417686bc124acbbc79082493cc7a1f",
+  "bright_psychology": "3f2e2cd4b30b906bc9d50463a51daa9f877eff7a61b9a23d3d06ec6f11a9a8cd",
+  "bright_biology": "9f25f130c488097df3abf75e483d29248116c7ae2c7d9c6e6ac2c83bedf9cb71",
+  "bright_sustainable_living": "b4fbf764ef6c74a3e8b6e891f45af3672a66e2d857e31873c577977fda26e18b",
+  "bright_stackoverflow": "252808cb3bbac122c944c6b3072862228b61af18f711e8f38d24596ebba0559f",
+  "bright_earth_science": "b240a12af592323f882a964bd9fb036b8332cc161fe9f760f97f76d147869b81",
+  "bright_aops": "c59a5ef7a3dcdf401f4d994ada4e310e8588f4911ead17ebdd8ee0b2ffcdd138",
+  "bright_theoremqa_questions": "857070cb4510cef42b81b046e4561ed4d1f272eef12788d245e6651b00081961",
+  "bright_leetcode": "230fb8449bf2f51afa32ca53fab6bf9a1665825e16cdb1ff50867808f25e3611",
+  "multihoprag": "45e62c9ecea5009a14263d076c834f8992dc7b4100b4c4c245d06db7e5f67424",
+  "musique": "bfd9b80ab212da2ad8aa4857ae7aebd4ff564b9da0beea2ec6139fc806ca5604"
+ },
+ "beds": {
+  "locomo": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/locomo/locomo.db",
+   "store_bytes": 43405312,
+   "today": {
+    "hit": 56,
+    "every_file": 48,
+    "held": 29
+   },
+   "shared": {
+    "hit": 77,
+    "every_file": 72,
+    "held": 39
+   },
+   "filing": {
+    "hit": 56,
+    "every_file": 48,
+    "held": 29
+   },
+   "shared-filing": {
+    "hit": 77,
+    "every_file": 72,
+    "held": 39
+   },
+   "packet": {
+    "hit": 60,
+    "every_file": 53,
+    "held": 31
+   },
+   "packet-rephrased": {
+    "hit": 81,
+    "every_file": 76,
+    "held": 42
+   },
+   "held_questions": 50
+  },
+  "coderag_solutions": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/coderag_solutions/coderag_solutions.db",
+   "store_bytes": 27033600,
+   "today": {
+    "hit": 100,
+    "every_file": 100,
+    "held": 50
+   },
+   "shared": {
+    "hit": 100,
+    "every_file": 100,
+    "held": 50
+   },
+   "filing": {
+    "hit": 100,
+    "every_file": 100,
+    "held": 50
+   },
+   "shared-filing": {
+    "hit": 100,
+    "every_file": 100,
+    "held": 50
+   },
+   "packet": {
+    "hit": 100,
+    "every_file": 100,
+    "held": 50
+   },
+   "packet-rephrased": {
+    "hit": 100,
+    "every_file": 100,
+    "held": 50
+   },
+   "held_questions": 50
+  },
+  "cosqa": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/cosqa/cosqa.db",
+   "store_bytes": 112611328,
+   "today": {
+    "hit": 55,
+    "every_file": 55,
+    "held": 28
+   },
+   "shared": {
+    "hit": 69,
+    "every_file": 69,
+    "held": 34
+   },
+   "filing": {
+    "hit": 55,
+    "every_file": 55,
+    "held": 28
+   },
+   "shared-filing": {
+    "hit": 69,
+    "every_file": 69,
+    "held": 34
+   },
+   "packet": {
+    "hit": 53,
+    "every_file": 53,
+    "held": 29
+   },
+   "packet-rephrased": {
+    "hit": 79,
+    "every_file": 79,
+    "held": 37
+   },
+   "held_questions": 50
+  },
+  "coderag_docs": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/coderag_docs/coderag_docs.db",
+   "store_bytes": 748204032,
+   "today": {
+    "hit": 23,
+    "every_file": 19,
+    "held": 13
+   },
+   "shared": {
+    "hit": 61,
+    "every_file": 44,
+    "held": 32
+   },
+   "filing": {
+    "hit": 23,
+    "every_file": 19,
+    "held": 13
+   },
+   "shared-filing": {
+    "hit": 61,
+    "every_file": 44,
+    "held": 32
+   },
+   "packet": {
+    "hit": 39,
+    "every_file": 30,
+    "held": 23
+   },
+   "packet-rephrased": {
+    "hit": 74,
+    "every_file": 56,
+    "held": 38
+   },
+   "held_questions": 50
+  },
+  "financebench": {
+   "questions": 150,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/financebench/financebench.db",
+   "store_bytes": 939814912,
+   "today": {
+    "hit": 24,
+    "every_file": 22,
+    "held": 6
+   },
+   "shared": {
+    "hit": 119,
+    "every_file": 99,
+    "held": 60
+   },
+   "filing": {
+    "hit": 53,
+    "every_file": 47,
+    "held": 24
+   },
+   "shared-filing": {
+    "hit": 134,
+    "every_file": 119,
+    "held": 66
+   },
+   "packet": {
+    "hit": 30,
+    "every_file": 27,
+    "held": 9
+   },
+   "packet-rephrased": {
+    "hit": 127,
+    "every_file": 108,
+    "held": 62
+   },
+   "held_questions": 75
+  },
+  "enronqa_v2": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/enronqa_v2/enronqa.db",
+   "store_bytes": 1218965504,
+   "today": {
+    "hit": 95,
+    "every_file": 95,
+    "held": 48
+   },
+   "shared": {
+    "hit": 95,
+    "every_file": 95,
+    "held": 47
+   },
+   "filing": {
+    "hit": 95,
+    "every_file": 95,
+    "held": 48
+   },
+   "shared-filing": {
+    "hit": 95,
+    "every_file": 95,
+    "held": 47
+   },
+   "packet": {
+    "hit": 92,
+    "every_file": 92,
+    "held": 47
+   },
+   "packet-rephrased": {
+    "hit": 97,
+    "every_file": 97,
+    "held": 49
+   },
+   "held_questions": 50
+  },
+  "swebench": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/swebench/swebench.db",
+   "store_bytes": 1089056768,
+   "today": {
+    "hit": 70,
+    "every_file": 65,
+    "held": 32
+   },
+   "shared": {
+    "hit": 96,
+    "every_file": 91,
+    "held": 47
+   },
+   "filing": {
+    "hit": 70,
+    "every_file": 65,
+    "held": 32
+   },
+   "shared-filing": {
+    "hit": 96,
+    "every_file": 91,
+    "held": 47
+   },
+   "packet": {
+    "hit": 70,
+    "every_file": 67,
+    "held": 35
+   },
+   "packet-rephrased": {
+    "hit": 97,
+    "every_file": 94,
+    "held": 48
+   },
+   "held_questions": 50
+  },
+  "muloc": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/muloc/muloc.db",
+   "store_bytes": 1842950144,
+   "today": {
+    "hit": 53,
+    "every_file": 25,
+    "held": 23
+   },
+   "shared": {
+    "hit": 81,
+    "every_file": 51,
+    "held": 41
+   },
+   "filing": {
+    "hit": 53,
+    "every_file": 25,
+    "held": 23
+   },
+   "shared-filing": {
+    "hit": 81,
+    "every_file": 51,
+    "held": 41
+   },
+   "packet": {
+    "hit": 52,
+    "every_file": 30,
+    "held": 23
+   },
+   "packet-rephrased": {
+    "hit": 88,
+    "every_file": 59,
+    "held": 44
+   },
+   "held_questions": 50
+  },
+  "enronqa_padded": {
+   "questions": 100,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/enronqa_padded/enronqa_padded.db",
+   "store_bytes": 9731231744,
+   "today": {
+    "hit": 87,
+    "every_file": 87,
+    "held": 45
+   },
+   "shared": {
+    "hit": 89,
+    "every_file": 89,
+    "held": 46
+   },
+   "filing": {
+    "hit": 87,
+    "every_file": 87,
+    "held": 45
+   },
+   "shared-filing": {
+    "hit": 89,
+    "every_file": 89,
+    "held": 46
+   },
+   "packet": {
+    "hit": 84,
+    "every_file": 84,
+    "held": 44
+   },
+   "packet-rephrased": {
+    "hit": 94,
+    "every_file": 94,
+    "held": 49
+   },
+   "held_questions": 50
+  },
+  "erb947k_lean": {
+   "questions": 470,
+   "store": "F:/tmp/rust-parity-2026-12-23/beds/erb947k_lean/erb_947k_lean_spacy_oct.db",
+   "store_bytes": 13573877760,
+   "today": {
+    "hit": 362,
+    "every_file": 313,
+    "held": 176
+   },
+   "shared": {
+    "hit": 398,
+    "every_file": 348,
+    "held": 197
+   },
+   "filing": {
+    "hit": 362,
+    "every_file": 313,
+    "held": 176
+   },
+   "shared-filing": {
+    "hit": 398,
+    "every_file": 348,
+    "held": 197
+   },
+   "packet": {
+    "hit": 331,
+    "every_file": 285,
+    "held": 163
+   },
+   "packet-rephrased": {
+    "hit": 411,
+    "every_file": 375,
+    "held": 203
+   },
+   "held_questions": 235
+  },
+  "bright_pony": {
+   "questions": 112,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_pony/bright_pony.db",
+   "store_bytes": 30629888,
+   "today": {
+    "hit": 40,
+    "every_file": 0,
+    "held": 20
+   },
+   "shared": {
+    "hit": 52,
+    "every_file": 0,
+    "held": 28
+   },
+   "filing": {
+    "hit": 40,
+    "every_file": 0,
+    "held": 20
+   },
+   "shared-filing": {
+    "hit": 52,
+    "every_file": 0,
+    "held": 28
+   },
+   "packet": {
+    "hit": 66,
+    "every_file": 0,
+    "held": 32
+   },
+   "packet-rephrased": {
+    "hit": 70,
+    "every_file": 0,
+    "held": 33
+   },
+   "held_questions": 56
+  },
+  "bright_theoremqa_theorems": {
+   "questions": 76,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_theoremqa_theorems/bright_theoremqa_theorems.db",
+   "store_bytes": 145358848,
+   "today": {
+    "hit": 9,
+    "every_file": 3,
+    "held": 6
+   },
+   "shared": {
+    "hit": 47,
+    "every_file": 33,
+    "held": 22
+   },
+   "filing": {
+    "hit": 9,
+    "every_file": 3,
+    "held": 6
+   },
+   "shared-filing": {
+    "hit": 47,
+    "every_file": 33,
+    "held": 22
+   },
+   "packet": {
+    "hit": 12,
+    "every_file": 4,
+    "held": 9
+   },
+   "packet-rephrased": {
+    "hit": 53,
+    "every_file": 42,
+    "held": 26
+   },
+   "held_questions": 38
+  },
+  "bright_robotics": {
+   "questions": 101,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_robotics/bright_robotics.db",
+   "store_bytes": 210362368,
+   "today": {
+    "hit": 41,
+    "every_file": 15,
+    "held": 22
+   },
+   "shared": {
+    "hit": 57,
+    "every_file": 24,
+    "held": 30
+   },
+   "filing": {
+    "hit": 41,
+    "every_file": 15,
+    "held": 22
+   },
+   "shared-filing": {
+    "hit": 57,
+    "every_file": 24,
+    "held": 30
+   },
+   "packet": {
+    "hit": 44,
+    "every_file": 18,
+    "held": 23
+   },
+   "packet-rephrased": {
+    "hit": 66,
+    "every_file": 31,
+    "held": 36
+   },
+   "held_questions": 51
+  },
+  "bright_economics": {
+   "questions": 103,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_economics/bright_economics.db",
+   "store_bytes": 209149952,
+   "today": {
+    "hit": 36,
+    "every_file": 12,
+    "held": 16
+   },
+   "shared": {
+    "hit": 64,
+    "every_file": 25,
+    "held": 31
+   },
+   "filing": {
+    "hit": 36,
+    "every_file": 12,
+    "held": 16
+   },
+   "shared-filing": {
+    "hit": 64,
+    "every_file": 25,
+    "held": 31
+   },
+   "packet": {
+    "hit": 39,
+    "every_file": 12,
+    "held": 21
+   },
+   "packet-rephrased": {
+    "hit": 75,
+    "every_file": 31,
+    "held": 37
+   },
+   "held_questions": 52
+  },
+  "bright_psychology": {
+   "questions": 101,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_psychology/bright_psychology.db",
+   "store_bytes": 222621696,
+   "today": {
+    "hit": 36,
+    "every_file": 10,
+    "held": 20
+   },
+   "shared": {
+    "hit": 72,
+    "every_file": 30,
+    "held": 37
+   },
+   "filing": {
+    "hit": 36,
+    "every_file": 10,
+    "held": 20
+   },
+   "shared-filing": {
+    "hit": 72,
+    "every_file": 30,
+    "held": 37
+   },
+   "packet": {
+    "hit": 42,
+    "every_file": 14,
+    "held": 22
+   },
+   "packet-rephrased": {
+    "hit": 76,
+    "every_file": 38,
+    "held": 38
+   },
+   "held_questions": 51
+  },
+  "bright_biology": {
+   "questions": 103,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_biology/bright_biology.db",
+   "store_bytes": 248434688,
+   "today": {
+    "hit": 37,
+    "every_file": 6,
+    "held": 24
+   },
+   "shared": {
+    "hit": 80,
+    "every_file": 33,
+    "held": 40
+   },
+   "filing": {
+    "hit": 37,
+    "every_file": 6,
+    "held": 24
+   },
+   "shared-filing": {
+    "hit": 80,
+    "every_file": 33,
+    "held": 40
+   },
+   "packet": {
+    "hit": 41,
+    "every_file": 10,
+    "held": 24
+   },
+   "packet-rephrased": {
+    "hit": 87,
+    "every_file": 43,
+    "held": 43
+   },
+   "held_questions": 52
+  },
+  "bright_sustainable_living": {
+   "questions": 108,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_sustainable_living/bright_sustainable_living.db",
+   "store_bytes": 248582144,
+   "today": {
+    "hit": 32,
+    "every_file": 10,
+    "held": 14
+   },
+   "shared": {
+    "hit": 73,
+    "every_file": 27,
+    "held": 33
+   },
+   "filing": {
+    "hit": 32,
+    "every_file": 10,
+    "held": 14
+   },
+   "shared-filing": {
+    "hit": 73,
+    "every_file": 27,
+    "held": 33
+   },
+   "packet": {
+    "hit": 47,
+    "every_file": 16,
+    "held": 20
+   },
+   "packet-rephrased": {
+    "hit": 85,
+    "every_file": 33,
+    "held": 42
+   },
+   "held_questions": 54
+  },
+  "bright_stackoverflow": {
+   "questions": 117,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_stackoverflow/bright_stackoverflow.db",
+   "store_bytes": 525209600,
+   "today": {
+    "hit": 49,
+    "every_file": 18,
+    "held": 26
+   },
+   "shared": {
+    "hit": 80,
+    "every_file": 36,
+    "held": 43
+   },
+   "filing": {
+    "hit": 49,
+    "every_file": 18,
+    "held": 26
+   },
+   "shared-filing": {
+    "hit": 80,
+    "every_file": 36,
+    "held": 43
+   },
+   "packet": {
+    "hit": 52,
+    "every_file": 18,
+    "held": 30
+   },
+   "packet-rephrased": {
+    "hit": 90,
+    "every_file": 46,
+    "held": 50
+   },
+   "held_questions": 59
+  },
+  "bright_earth_science": {
+   "questions": 116,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_earth_science/bright_earth_science.db",
+   "store_bytes": 564097024,
+   "today": {
+    "hit": 60,
+    "every_file": 19,
+    "held": 32
+   },
+   "shared": {
+    "hit": 94,
+    "every_file": 34,
+    "held": 50
+   },
+   "filing": {
+    "hit": 60,
+    "every_file": 19,
+    "held": 32
+   },
+   "shared-filing": {
+    "hit": 94,
+    "every_file": 34,
+    "held": 50
+   },
+   "packet": {
+    "hit": 68,
+    "every_file": 18,
+    "held": 37
+   },
+   "packet-rephrased": {
+    "hit": 100,
+    "every_file": 42,
+    "held": 52
+   },
+   "held_questions": 58
+  },
+  "bright_aops": {
+   "questions": 111,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_aops/bright_aops.db",
+   "store_bytes": 923181056,
+   "today": {
+    "hit": 23,
+    "every_file": 0,
+    "held": 12
+   },
+   "shared": {
+    "hit": 16,
+    "every_file": 0,
+    "held": 11
+   },
+   "filing": {
+    "hit": 23,
+    "every_file": 0,
+    "held": 12
+   },
+   "shared-filing": {
+    "hit": 16,
+    "every_file": 0,
+    "held": 11
+   },
+   "packet": {
+    "hit": 26,
+    "every_file": 1,
+    "held": 16
+   },
+   "packet-rephrased": {
+    "hit": 30,
+    "every_file": 0,
+    "held": 19
+   },
+   "held_questions": 56,
+   "bright_rule": {
+    "today": 31,
+    "rephrased": 32
+   }
+  },
+  "bright_theoremqa_questions": {
+   "questions": 194,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_theoremqa_questions/bright_theoremqa_questions.db",
+   "store_bytes": 940957696,
+   "today": {
+    "hit": 30,
+    "every_file": 16,
+    "held": 16
+   },
+   "shared": {
+    "hit": 86,
+    "every_file": 58,
+    "held": 43
+   },
+   "filing": {
+    "hit": 30,
+    "every_file": 16,
+    "held": 16
+   },
+   "shared-filing": {
+    "hit": 86,
+    "every_file": 58,
+    "held": 43
+   },
+   "packet": {
+    "hit": 32,
+    "every_file": 18,
+    "held": 15
+   },
+   "packet-rephrased": {
+    "hit": 98,
+    "every_file": 69,
+    "held": 48
+   },
+   "held_questions": 97,
+   "bright_rule": {
+    "today": 34,
+    "rephrased": 116
+   }
+  },
+  "bright_leetcode": {
+   "questions": 142,
+   "store": "F:/tmp/bench24-2026-12-24/beds/bright_leetcode/bright_leetcode.db",
+   "store_bytes": 3019427840,
+   "today": {
+    "hit": 54,
+    "every_file": 22,
+    "held": 26
+   },
+   "shared": {
+    "hit": 50,
+    "every_file": 21,
+    "held": 26
+   },
+   "filing": {
+    "hit": 54,
+    "every_file": 22,
+    "held": 26
+   },
+   "shared-filing": {
+    "hit": 50,
+    "every_file": 21,
+    "held": 26
+   },
+   "packet": {
+    "hit": 64,
+    "every_file": 31,
+    "held": 32
+   },
+   "packet-rephrased": {
+    "hit": 59,
+    "every_file": 27,
+    "held": 31
+   },
+   "held_questions": 71,
+   "bright_rule": {
+    "today": 62,
+    "rephrased": 57
+   }
+  },
+  "multihoprag": {
+   "questions": 100,
+   "store": "F:/tmp/bench24-2026-12-24/beds/multihoprag/multihoprag.db",
+   "store_bytes": 36757504,
+   "today": {
+    "hit": 100,
+    "every_file": 72,
+    "held": 50
+   },
+   "shared": {
+    "hit": 100,
+    "every_file": 77,
+    "held": 50
+   },
+   "filing": {
+    "hit": 100,
+    "every_file": 72,
+    "held": 50
+   },
+   "shared-filing": {
+    "hit": 100,
+    "every_file": 77,
+    "held": 50
+   },
+   "packet": {
+    "hit": 100,
+    "every_file": 90,
+    "held": 50
+   },
+   "packet-rephrased": {
+    "hit": 100,
+    "every_file": 90,
+    "held": 50
+   },
+   "held_questions": 50
+  },
+  "musique": {
+   "questions": 100,
+   "store": "F:/tmp/bench24-2026-12-24/beds/musique/musique.db",
+   "store_bytes": 142958592,
+   "today": {
+    "hit": 94,
+    "every_file": 19,
+    "held": 48
+   },
+   "shared": {
+    "hit": 97,
+    "every_file": 46,
+    "held": 49
+   },
+   "filing": {
+    "hit": 94,
+    "every_file": 19,
+    "held": 48
+   },
+   "shared-filing": {
+    "hit": 97,
+    "every_file": 46,
+    "held": 49
+   },
+   "packet": {
+    "hit": 96,
+    "every_file": 21,
+    "held": 47
+   },
+   "packet-rephrased": {
+    "hit": 98,
+    "every_file": 59,
+    "held": 49
+   },
+   "held_questions": 50
+  }
+ },
+ "totals": {
+  "10 release beds, all": {
+   "questions": 1420,
+   "today": {
+    "hit": 925,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0,
+    "every_file": 829
+   },
+   "shared": {
+    "hit": 1185,
+    "gained": 272,
+    "lost": 12,
+    "p": 3.055761832197136e-65,
+    "every_file": 1058
+   },
+   "filing": {
+    "hit": 954,
+    "gained": 31,
+    "lost": 2,
+    "p": 1.3085082173347473e-07,
+    "every_file": 854
+   },
+   "shared-filing": {
+    "hit": 1200,
+    "gained": 287,
+    "lost": 12,
+    "p": 1.7461198080874808e-69,
+    "every_file": 1078
+   },
+   "packet": {
+    "hit": 911,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0,
+    "every_file": 821
+   },
+   "packet-rephrased": {
+    "hit": 1248,
+    "gained": 345,
+    "lost": 8,
+    "p": 6.159597654476392e-91,
+    "every_file": 1138
+   }
+  },
+  "10 release beds, held": {
+   "questions": 710,
+   "today": {
+    "hit": 450,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "shared": {
+    "hit": 593,
+    "gained": 147,
+    "lost": 4,
+    "p": 1.4983753071938456e-38
+   },
+   "filing": {
+    "hit": 468,
+    "gained": 18,
+    "lost": 0,
+    "p": 7.62939453125e-06
+   },
+   "shared-filing": {
+    "hit": 599,
+    "gained": 153,
+    "lost": 4,
+    "p": 2.7373981238272037e-40
+   },
+   "packet": {
+    "hit": 454,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "packet-rephrased": {
+    "hit": 622,
+    "gained": 171,
+    "lost": 3,
+    "p": 7.334651031773318e-47
+   }
+  },
+  "10 without CoSQA and CodeRAG docs, all": {
+   "questions": 1220,
+   "today": {
+    "hit": 847,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0,
+    "every_file": 755
+   },
+   "shared": {
+    "hit": 1055,
+    "gained": 216,
+    "lost": 8,
+    "p": 1.0668511038171146e-53,
+    "every_file": 945
+   },
+   "filing": {
+    "hit": 876,
+    "gained": 31,
+    "lost": 2,
+    "p": 1.3085082173347473e-07,
+    "every_file": 780
+   },
+   "shared-filing": {
+    "hit": 1070,
+    "gained": 231,
+    "lost": 8,
+    "p": 5.4988601877248915e-58,
+    "every_file": 965
+   },
+   "packet": {
+    "hit": 819,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0,
+    "every_file": 738
+   },
+   "packet-rephrased": {
+    "hit": 1095,
+    "gained": 281,
+    "lost": 5,
+    "p": 2.5210161089012967e-76,
+    "every_file": 1003
+   }
+  },
+  "10 without CoSQA and CodeRAG docs, held": {
+   "questions": 610,
+   "today": {
+    "hit": 409,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "shared": {
+    "hit": 527,
+    "gained": 120,
+    "lost": 2,
+    "p": 2.8226910747425425e-33
+   },
+   "filing": {
+    "hit": 427,
+    "gained": 18,
+    "lost": 0,
+    "p": 7.62939453125e-06
+   },
+   "shared-filing": {
+    "hit": 533,
+    "gained": 126,
+    "lost": 2,
+    "p": 4.853028427369814e-35
+   },
+   "packet": {
+    "hit": 402,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "packet-rephrased": {
+    "hit": 547,
+    "gained": 148,
+    "lost": 3,
+    "p": 4.021390280980787e-40
+   }
+  },
+  "24 beds, all": {
+   "questions": 3004,
+   "today": {
+    "hit": 1566,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0,
+    "every_file": 1051
+   },
+   "shared": {
+    "hit": 2153,
+    "gained": 656,
+    "lost": 69,
+    "p": 6.0338945347496404e-121,
+    "every_file": 1502
+   },
+   "filing": {
+    "hit": 1595,
+    "gained": 31,
+    "lost": 2,
+    "p": 1.3085082173347473e-07,
+    "every_file": 1076
+   },
+   "shared-filing": {
+    "hit": 2168,
+    "gained": 671,
+    "lost": 69,
+    "p": 8.092444354412981e-125,
+    "every_file": 1522
+   },
+   "packet": {
+    "hit": 1640,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0,
+    "every_file": 1092
+   },
+   "packet-rephrased": {
+    "hit": 2335,
+    "gained": 759,
+    "lost": 64,
+    "p": 9.579747784938777e-152,
+    "every_file": 1689
+   }
+  },
+  "24 beds, held": {
+   "questions": 1505,
+   "today": {
+    "hit": 782,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "shared": {
+    "hit": 1086,
+    "gained": 337,
+    "lost": 33,
+    "p": 1.3728255906537237e-64
+   },
+   "filing": {
+    "hit": 800,
+    "gained": 18,
+    "lost": 0,
+    "p": 7.62939453125e-06
+   },
+   "shared-filing": {
+    "hit": 1092,
+    "gained": 343,
+    "lost": 33,
+    "p": 3.7296635465221024e-66
+   },
+   "packet": {
+    "hit": 832,
+    "gained": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "packet-rephrased": {
+    "hit": 1176,
+    "gained": 373,
+    "lost": 29,
+    "p": 2.809074413597295e-77
+   }
+  }
+ },
+ "speed": [
+  {
+   "bed": "financebench",
+   "arm": "one",
+   "callers": 1,
+   "n": 60,
+   "p50": 20.3,
+   "p95": 39.2,
+   "per_s": 43.9,
+   "private_mb": 30,
+   "others_cpu": 1.1,
+   "own_cpu": 12.0,
+   "gpu_avg": 38,
+   "gpu_max": 38,
+   "at": "13:31:50"
+  },
+  {
+   "bed": "financebench",
+   "arm": "one",
+   "callers": 1,
+   "n": 60,
+   "p50": 32.0,
+   "p95": 63.9,
+   "per_s": 30.0,
+   "private_mb": 39,
+   "others_cpu": 9.9,
+   "own_cpu": 11.0,
+   "gpu_avg": 28,
+   "gpu_max": 35,
+   "at": "13:33:39"
+  },
+  {
+   "bed": "financebench",
+   "arm": "one",
+   "callers": 1,
+   "n": 60,
+   "p50": 31.7,
+   "p95": 70.0,
+   "per_s": 29.1,
+   "private_mb": 31,
+   "others_cpu": 7.7,
+   "own_cpu": 11.4,
+   "gpu_avg": 19,
+   "gpu_max": 23,
+   "at": "13:43:06"
+  },
+  {
+   "bed": "financebench",
+   "arm": "one",
+   "callers": 8,
+   "n": 160,
+   "p50": 35.2,
+   "p95": 77.9,
+   "per_s": 172.7,
+   "private_mb": 61,
+   "others_cpu": 0.0,
+   "own_cpu": 80.8,
+   "gpu_avg": 40,
+   "gpu_max": 40,
+   "at": "14:09:09"
+  },
+  {
+   "bed": "financebench",
+   "arm": "one",
+   "callers": 8,
+   "n": 160,
+   "p50": 35.3,
+   "p95": 74.0,
+   "per_s": 178.7,
+   "private_mb": 68,
+   "others_cpu": 0.0,
+   "own_cpu": 78.0,
+   "gpu_avg": 39,
+   "gpu_max": 39,
+   "at": "14:09:13"
+  },
+  {
+   "bed": "financebench",
+   "arm": "one",
+   "callers": 8,
+   "n": 160,
+   "p50": 34.8,
+   "p95": 73.6,
+   "per_s": 180.6,
+   "private_mb": 85,
+   "others_cpu": 0.0,
+   "own_cpu": 78.9,
+   "gpu_avg": 41,
+   "gpu_max": 41,
+   "at": "14:09:17"
+  },
+  {
+   "bed": "financebench",
+   "arm": "script",
+   "callers": 1,
+   "n": 60,
+   "p50": 54.6,
+   "p95": 78.7,
+   "per_s": 18.7,
+   "private_mb": 102,
+   "others_cpu": 0.0,
+   "own_cpu": 36.4,
+   "gpu_avg": 37,
+   "gpu_max": 39,
+   "at": "14:11:03"
+  },
+  {
+   "bed": "financebench",
+   "arm": "script",
+   "callers": 1,
+   "n": 60,
+   "p50": 52.2,
+   "p95": 72.0,
+   "per_s": 19.3,
+   "private_mb": 103,
+   "others_cpu": 0.0,
+   "own_cpu": 37.2,
+   "gpu_avg": 36,
+   "gpu_max": 38,
+   "at": "14:26:10"
+  },
+  {
+   "bed": "financebench",
+   "arm": "script",
+   "callers": 1,
+   "n": 60,
+   "p50": 55.5,
+   "p95": 79.8,
+   "per_s": 18.5,
+   "private_mb": 104,
+   "others_cpu": 0.0,
+   "own_cpu": 35.6,
+   "gpu_avg": 37,
+   "gpu_max": 39,
+   "at": "14:26:16"
+  },
+  {
+   "bed": "financebench",
+   "arm": "script",
+   "callers": 8,
+   "n": 160,
+   "p50": 188.2,
+   "p95": 245.6,
+   "per_s": 41.4,
+   "private_mb": 129,
+   "others_cpu": 0.0,
+   "own_cpu": 97.8,
+   "gpu_avg": 37,
+   "gpu_max": 38,
+   "at": "14:31:56"
+  },
+  {
+   "bed": "financebench",
+   "arm": "script",
+   "callers": 8,
+   "n": 160,
+   "p50": 180.9,
+   "p95": 236.9,
+   "per_s": 41.8,
+   "private_mb": 94,
+   "others_cpu": 0.0,
+   "own_cpu": 99.2,
+   "gpu_avg": 37,
+   "gpu_max": 38,
+   "at": "14:32:03"
+  },
+  {
+   "bed": "financebench",
+   "arm": "script",
+   "callers": 8,
+   "n": 160,
+   "p50": 182.3,
+   "p95": 232.1,
+   "per_s": 42.6,
+   "private_mb": 96,
+   "others_cpu": 0.0,
+   "own_cpu": 98.7,
+   "gpu_avg": 36,
+   "gpu_max": 36,
+   "at": "14:32:10"
+  },
+  {
+   "bed": "financebench",
+   "arm": "new",
+   "callers": 1,
+   "n": 60,
+   "p50": 36.4,
+   "p95": 55.1,
+   "per_s": 25.9,
+   "private_mb": 54,
+   "others_cpu": 1.6,
+   "own_cpu": 16.4,
+   "gpu_avg": 34,
+   "gpu_max": 36,
+   "at": "14:32:20"
+  },
+  {
+   "bed": "financebench",
+   "arm": "new",
+   "callers": 1,
+   "n": 60,
+   "p50": 37.5,
+   "p95": 77.4,
+   "per_s": 24.2,
+   "private_mb": 55,
+   "others_cpu": 2.0,
+   "own_cpu": 15.8,
+   "gpu_avg": 36,
+   "gpu_max": 36,
+   "at": "14:32:25"
+  },
+  {
+   "bed": "financebench",
+   "arm": "new",
+   "callers": 1,
+   "n": 60,
+   "p50": 34.7,
+   "p95": 62.0,
+   "per_s": 26.1,
+   "private_mb": 56,
+   "others_cpu": 1.4,
+   "own_cpu": 14.4,
+   "gpu_avg": 37,
+   "gpu_max": 38,
+   "at": "14:32:31"
+  },
+  {
+   "bed": "financebench",
+   "arm": "new",
+   "callers": 8,
+   "n": 160,
+   "p50": 60.8,
+   "p95": 113.1,
+   "per_s": 109.9,
+   "private_mb": 72,
+   "others_cpu": 0.0,
+   "own_cpu": 102.1,
+   "gpu_avg": 38,
+   "gpu_max": 40,
+   "at": "14:32:35"
+  },
+  {
+   "bed": "financebench",
+   "arm": "new",
+   "callers": 8,
+   "n": 160,
+   "p50": 59.3,
+   "p95": 104.0,
+   "per_s": 112.2,
+   "private_mb": 88,
+   "others_cpu": 0.0,
+   "own_cpu": 92.3,
+   "gpu_avg": 35,
+   "gpu_max": 37,
+   "at": "14:34:41"
+  },
+  {
+   "bed": "financebench",
+   "arm": "new",
+   "callers": 8,
+   "n": 160,
+   "p50": 58.2,
+   "p95": 103.2,
+   "per_s": 117.6,
+   "private_mb": 95,
+   "others_cpu": 0.0,
+   "own_cpu": 95.7,
+   "gpu_avg": 34,
+   "gpu_max": 35,
+   "at": "14:37:55"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "one",
+   "callers": 1,
+   "n": 60,
+   "p50": 158.6,
+   "p95": 438.9,
+   "per_s": 5.7,
+   "private_mb": 402,
+   "others_cpu": 1.5,
+   "own_cpu": 12.5,
+   "gpu_avg": 35,
+   "gpu_max": 38,
+   "at": "14:40:04"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "one",
+   "callers": 1,
+   "n": 60,
+   "p50": 156.9,
+   "p95": 430.0,
+   "per_s": 5.6,
+   "private_mb": 403,
+   "others_cpu": 1.1,
+   "own_cpu": 12.4,
+   "gpu_avg": 36,
+   "gpu_max": 39,
+   "at": "14:40:18"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "one",
+   "callers": 1,
+   "n": 60,
+   "p50": 162.1,
+   "p95": 435.0,
+   "per_s": 5.6,
+   "private_mb": 404,
+   "others_cpu": 2.0,
+   "own_cpu": 12.4,
+   "gpu_avg": 35,
+   "gpu_max": 37,
+   "at": "14:40:31"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "one",
+   "callers": 8,
+   "n": 160,
+   "p50": 263.2,
+   "p95": 648.7,
+   "per_s": 22.7,
+   "private_mb": 791,
+   "others_cpu": 0.0,
+   "own_cpu": 82.9,
+   "gpu_avg": 35,
+   "gpu_max": 38,
+   "at": "14:40:41"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "one",
+   "callers": 8,
+   "n": 160,
+   "p50": 259.7,
+   "p95": 654.1,
+   "per_s": 22.6,
+   "private_mb": 809,
+   "others_cpu": 0.0,
+   "own_cpu": 82.2,
+   "gpu_avg": 36,
+   "gpu_max": 39,
+   "at": "14:40:51"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "one",
+   "callers": 8,
+   "n": 160,
+   "p50": 258.7,
+   "p95": 664.3,
+   "per_s": 22.6,
+   "private_mb": 801,
+   "others_cpu": 0.0,
+   "own_cpu": 82.0,
+   "gpu_avg": 35,
+   "gpu_max": 37,
+   "at": "14:41:01"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "script",
+   "callers": 1,
+   "n": 60,
+   "p50": 303.7,
+   "p95": 611.4,
+   "per_s": 3.1,
+   "private_mb": 880,
+   "others_cpu": 0.0,
+   "own_cpu": 36.9,
+   "gpu_avg": 36,
+   "gpu_max": 39,
+   "at": "14:41:38"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "script",
+   "callers": 1,
+   "n": 60,
+   "p50": 291.0,
+   "p95": 622.8,
+   "per_s": 3.1,
+   "private_mb": 883,
+   "others_cpu": 0.0,
+   "own_cpu": 37.1,
+   "gpu_avg": 35,
+   "gpu_max": 38,
+   "at": "14:42:00"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "script",
+   "callers": 1,
+   "n": 60,
+   "p50": 318.1,
+   "p95": 650.1,
+   "per_s": 3.0,
+   "private_mb": 885,
+   "others_cpu": 0.0,
+   "own_cpu": 36.7,
+   "gpu_avg": 36,
+   "gpu_max": 40,
+   "at": "14:42:23"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "script",
+   "callers": 8,
+   "n": 160,
+   "p50": 1114.8,
+   "p95": 1555.4,
+   "per_s": 7.0,
+   "private_mb": 880,
+   "others_cpu": 0.0,
+   "own_cpu": 97.5,
+   "gpu_avg": 36,
+   "gpu_max": 39,
+   "at": "14:44:24"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "script",
+   "callers": 8,
+   "n": 160,
+   "p50": 1100.9,
+   "p95": 1545.5,
+   "per_s": 7.0,
+   "private_mb": 871,
+   "others_cpu": 0.0,
+   "own_cpu": 98.2,
+   "gpu_avg": 36,
+   "gpu_max": 41,
+   "at": "14:46:25"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "script",
+   "callers": 8,
+   "n": 160,
+   "p50": 1102.6,
+   "p95": 1575.6,
+   "per_s": 6.9,
+   "private_mb": 874,
+   "others_cpu": 0.0,
+   "own_cpu": 97.4,
+   "gpu_avg": 35,
+   "gpu_max": 39,
+   "at": "14:46:51"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "new",
+   "callers": 1,
+   "n": 60,
+   "p50": 215.8,
+   "p95": 413.7,
+   "per_s": 4.2,
+   "private_mb": 470,
+   "others_cpu": 0.0,
+   "own_cpu": 23.9,
+   "gpu_avg": 35,
+   "gpu_max": 38,
+   "at": "14:47:19"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "new",
+   "callers": 1,
+   "n": 60,
+   "p50": 217.9,
+   "p95": 401.3,
+   "per_s": 4.2,
+   "private_mb": 470,
+   "others_cpu": 0.0,
+   "own_cpu": 23.7,
+   "gpu_avg": 37,
+   "gpu_max": 42,
+   "at": "14:47:36"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "new",
+   "callers": 1,
+   "n": 60,
+   "p50": 212.5,
+   "p95": 425.3,
+   "per_s": 4.2,
+   "private_mb": 471,
+   "others_cpu": 0.0,
+   "own_cpu": 24.4,
+   "gpu_avg": 34,
+   "gpu_max": 39,
+   "at": "14:47:54"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "new",
+   "callers": 8,
+   "n": 160,
+   "p50": 358.1,
+   "p95": 786.9,
+   "per_s": 17.7,
+   "private_mb": 839,
+   "others_cpu": 0.0,
+   "own_cpu": 134.1,
+   "gpu_avg": 31,
+   "gpu_max": 40,
+   "at": "14:48:06"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "new",
+   "callers": 8,
+   "n": 160,
+   "p50": 337.6,
+   "p95": 759.3,
+   "per_s": 17.7,
+   "private_mb": 854,
+   "others_cpu": 0.0,
+   "own_cpu": 133.4,
+   "gpu_avg": 35,
+   "gpu_max": 38,
+   "at": "14:48:18"
+  },
+  {
+   "bed": "erb947k_lean",
+   "arm": "new",
+   "callers": 8,
+   "n": 160,
+   "p50": 361.9,
+   "p95": 761.2,
+   "per_s": 17.7,
+   "private_mb": 858,
+   "others_cpu": 0.0,
+   "own_cpu": 134.2,
+   "gpu_avg": 34,
+   "gpu_max": 37,
+   "at": "14:48:30"
+  }
+ ],
+ "arms": {
+  "today": "question alone, /context",
+  "shared": "question + 3 rephrasings, /context",
+  "filing": "question alone, filing_search_enabled",
+  "shared-filing": "both",
+  "packet": "question alone, /context/packet, max_genes 12, all pieces",
+  "packet-rephrased": "question + 3 rephrasings, /context/packet"
+ },
+ "notes": [
+  "hit: a piece of a right file in the first 12 pieces of the answer",
+  "answers of shared and shared-filing: build of f5537065; run again at 46416042 for shared: 3004 of 3004 the same",
+  "speed: fat LTO build of 722 at c583f283 merged with 721, whose setting was off; it answers as 722 alone does (sha256 1ba74b316b4f313c); 13:31 to 14:49; others_cpu is the load by other programs during the run, in percent of 16 threads; all three runs of each kind are listed"
+ ]
+}

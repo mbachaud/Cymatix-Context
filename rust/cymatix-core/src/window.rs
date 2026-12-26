@@ -12,18 +12,21 @@ use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::Health;
 use crate::learning::{harmonic_weights, Weight};
+use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, estimate_tokens};
 use crate::recent::Stages;
 use crate::refine::{follow_topic, peak_width, refine};
-use crate::retrieve::{retrieve, RetrieveRequest};
+use crate::retrieve::{retrieve_merged, Wording};
 use crate::signals;
 use crate::store::{Reader, StoreError};
 use crate::tcm::{topic_of, Snapshot, Topic};
-use crate::tiers::{Contributions, Links};
+use crate::tiers::Contributions;
 
 #[derive(Default)]
 pub struct WindowRequest<'a> {
     pub query: &'a str,
+    /// Other wordings of it, searched for as well.
+    pub rephrasings: &'a [String],
     /// The caller's open project and files.
     pub session_context: Option<&'a Value>,
     pub party: Option<&'a str>,
@@ -148,32 +151,24 @@ fn build(
     let prompt = asked.or(by_class).unwrap_or(default_prompt);
 
     // What is searched for. The answer still goes by the question as asked.
-    let sought = config.sought(query);
-    let (domains, entities) = signals::extract(&sought);
-    let entities = signals::with_session_context(entities, request.session_context);
+    let asked = Wording::new(query, request.session_context, config);
+    let (domains, entities) = (&asked.domains, &asked.entities);
     note("signals", json!({"domains": domains, "entities": entities}));
     ended("extract");
 
-    let r = &config.retrieval;
-    let name = class.as_ref().map(|c| c.cls);
     let configured = config.budget.max_genes_per_turn.max(0) as usize;
     let max_genes = request.max_genes.unwrap_or(configured);
-    let retrieval = RetrieveRequest {
-        query: Some(&sought),
-        domains: &domains,
-        entities: &entities,
-        max_genes,
-        party: request.party,
-        combinator: name
-            .and_then(|c| r.rerank_combinator_by_class.get(c))
-            .map(String::as_str),
-        rerank: name.and_then(|c| {
-            let switches = &r.rerank_enabled_by_class;
-            switches.get(c).or_else(|| switches.get("default")).copied()
-        }),
-        links: Links::Direct,
-    };
-    let found = retrieve(reader, &retrieval, config, now, dump.as_deref_mut())?;
+    let mut texts = vec![query];
+    texts.extend(new_wordings(query, request.rephrasings));
+    let others: Vec<Wording<'_>> = texts[1..]
+        .iter()
+        .map(|text| Wording::new(text, request.session_context, config))
+        .collect();
+    let wordings: Vec<_> = std::iter::once(&asked)
+        .chain(&others)
+        .map(|wording| wording.request(max_genes, request.party, config))
+        .collect();
+    let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
     ended("express");
     let (mut scores, contrib) = (found.scores, found.contrib);
     let pool_total = Some(found.pool_total).filter(|n| *n > 0);
@@ -209,7 +204,7 @@ fn build(
 
     let documents = refine(
         reader,
-        &sought,
+        &config.sought(query),
         found.documents,
         &mut scores,
         max_genes,
@@ -278,8 +273,8 @@ fn build(
     let input = AssembleInput {
         documents: kept.documents,
         query,
-        domains: &domains,
-        entities: &entities,
+        domains,
+        entities,
         scores: &scores,
         contrib: &contrib,
         caller_class: request.caller_class,
