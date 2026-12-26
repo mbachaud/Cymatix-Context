@@ -867,6 +867,17 @@ fn a_program_is_ours_under_every_name_it_has() {
     let engine = engine.to_string_lossy();
     assert_eq!(owners(true).of(&engine, Whose::Other), Whose::This);
 
+    // Settings of a project can name a program on another computer, which must
+    // not be asked: this one would be there.
+    #[cfg(windows)]
+    {
+        let there = home.put("other/python3.12.exe", "x");
+        let share = there.display().to_string().replacen(':', "$", 1);
+        let share = format!(r"\\localhost\{share}");
+        assert!(Path::new(&share).is_file());
+        assert_eq!(owners(false).of(&share, Whose::Nobody), Whose::Other);
+    }
+
     // A Python with packages in an unusual place.
     let odd = home.put("odd/python3.12", "x");
     let odd = odd.to_string_lossy();

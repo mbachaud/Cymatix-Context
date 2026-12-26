@@ -73,6 +73,21 @@ fn the_command_of_the_python_version_is_known_by_what_is_in_it() {
         "CARGO_BIN_EXE_cymatix"
     ))));
     assert!(!python::is_command(&place.dir.join("nowhere")));
+    // The same file by a path that a project could use to reach another computer.
+    #[cfg(windows)]
+    {
+        let script = place.dir.join("script").display().to_string();
+        let share = script.replacen(':', "$", 1);
+        for path in [
+            format!(r"\\localhost\{share}"),
+            format!("//localhost/{}", share.replace('\\', "/")),
+            format!(r"\\?\{script}"),
+            format!(r"\\.\{script}"),
+        ] {
+            assert!(std::fs::metadata(&path).is_ok(), "{path} can be read");
+            assert!(!python::is_command(Path::new(&path)), "{path}");
+        }
+    }
 }
 
 #[test]

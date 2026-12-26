@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use cymatix_core::config::Config;
+use cymatix_core::files::is_network_path;
 use cymatix_core::{lanes, trace};
 
 use super::files::{
@@ -1177,7 +1178,8 @@ impl<'a> Collector<'a> {
         for entry in entries.iter().filter(|entry| entry.starts != Starts::Other) {
             let program = entry.program.as_deref().unwrap_or_default();
             // One of the desktop app is kept also when the app is gone.
-            let is_there = entry.starts != Starts::Desktop || Path::new(program).is_file();
+            let is_there = entry.starts != Starts::Desktop
+                || (!is_network_path(program) && Path::new(program).is_file());
             if self.whose_entry(entry) == Whose::Other && is_there {
                 return Some(format!("{} starts {program}", self.short(&entry.path)));
             }

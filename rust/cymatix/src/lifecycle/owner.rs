@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use cymatix_core::files::is_network_path;
+
 use super::files::{children, is_same, name_of};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +137,11 @@ impl Owners<'_> {
     /// Python that keeps its packages in an unusual place.
     pub fn of(&self, program: &str, unsure: Whose) -> Whose {
         let path = Path::new(program);
+        // Settings of a project name it too, and Windows signs in on a computer
+        // that is asked for a file.
+        if is_network_path(program) && !is_same(path, self.program) {
+            return Whose::Other;
+        }
         if self.is_ours(path) {
             return Whose::This;
         }
