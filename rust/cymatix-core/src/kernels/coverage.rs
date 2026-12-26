@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::params_from_iter;
 
-use crate::scan::with_conn;
+use crate::kernels::scan::with_conn;
 
 const STOP: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do", "does", "for", "from",
@@ -107,7 +107,11 @@ pub fn coverage_features(query: &str, docs: &[String]) -> Vec<(f64, f64)> {
             qt.push(t);
         }
     }
-    let qidx: HashMap<&str, usize> = qt.iter().enumerate().map(|(i, t)| (t.as_str(), i)).collect();
+    let qidx: HashMap<&str, usize> = qt
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.as_str(), i))
+        .collect();
     // Per doc: positions of each query term.
     let per_doc: Vec<Vec<Vec<usize>>> = docs
         .iter()
@@ -131,7 +135,11 @@ pub fn coverage_features(query: &str, docs: &[String]) -> Vec<(f64, f64)> {
     let tot: f64 = {
         // Python: sum(idf.values()) or 1.0, summed in query-term order.
         let s = py_sum(idf.iter().copied());
-        if s == 0.0 { 1.0 } else { s }
+        if s == 0.0 {
+            1.0
+        } else {
+            s
+        }
     };
     per_doc
         .iter()
@@ -174,7 +182,10 @@ pub fn coverage_scan(
         }
         Ok(())
     })?;
-    let docs: Vec<String> = ids.iter().map(|g| by_id.remove(g).unwrap_or_default()).collect();
+    let docs: Vec<String> = ids
+        .iter()
+        .map(|g| by_id.remove(g).unwrap_or_default())
+        .collect();
     Ok(coverage_features(query, &docs))
 }
 
@@ -185,7 +196,10 @@ mod tests {
     #[test]
     fn tokens_and_features_match_hand_computation() {
         let stop: HashSet<&str> = STOP.iter().copied().collect();
-        assert_eq!(terms("The Kelvin-scale ID x9 FOO2bar", &stop), vec!["kelvin", "scale", "foo2bar"]);
+        assert_eq!(
+            terms("The Kelvin-scale ID x9 FOO2bar", &stop),
+            vec!["kelvin", "scale", "foo2bar"]
+        );
         let docs = vec![
             "alpha beta gamma".to_string(),
             "alpha xx yy zz beta".to_string(),

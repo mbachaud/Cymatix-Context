@@ -1,7 +1,7 @@
 """Remote cross-encoder rerank transport — stdlib-only HTTP client.
 
 The cross-encoder rerank seam (#341, ``rerank_backend._remote_scores``) can
-score pairs on a separate server, such as ``native/rerank-daemon`` (#602),
+score pairs on a separate server, such as ``rust/rerank-daemon`` (#602),
 that speaks ``GET /ready`` and ``POST /encode/rerank``. This client is all
 that is left of the Fork 1 encoder-daemon transport: the Python daemon and
 its dense, SPLADE and SEMA routes were removed in #593 (last tree with them:

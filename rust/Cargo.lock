@@ -738,7 +738,6 @@ dependencies = [
 name = "cymatix-core"
 version = "0.0.1"
 dependencies = [
- "cymatix-native",
  "fancy-regex",
  "flate2",
  "gethostname",
@@ -757,21 +756,13 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "tantivy",
  "toml",
  "tree-sitter",
  "tree-sitter-javascript",
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
-]
-
-[[package]]
-name = "cymatix-native"
-version = "0.1.0"
-dependencies = [
- "memmap2",
- "rusqlite",
- "tantivy",
 ]
 
 [[package]]

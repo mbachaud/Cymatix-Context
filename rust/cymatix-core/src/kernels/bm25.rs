@@ -30,7 +30,9 @@ use rusqlite::{Connection, OpenFlags};
 use tantivy::collector::TopDocs;
 use tantivy::directory::MmapDirectory;
 use tantivy::indexer::merge_indices;
-use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery};
+use tantivy::query::{
+    Bm25StatisticsProvider, BooleanQuery, BoostQuery, Occur, PhraseQuery, Query, TermQuery,
+};
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, Value as TantivyValue,
     STORED, STRING,
@@ -38,7 +40,10 @@ use tantivy::schema::{
 use tantivy::tokenizer::{
     Language, LowerCaser, SimpleTokenizer, Stemmer, TextAnalyzer, Token, TokenStream, Tokenizer,
 };
-use tantivy::{doc, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, SingleSegmentIndexWriter, TantivyDocument, Term};
+use tantivy::{
+    doc, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, SingleSegmentIndexWriter,
+    TantivyDocument, Term,
+};
 
 const TOKENIZER_NAME: &str = "cymatix_unicode61";
 const TOKENIZER_SPLIT_LOWER: &str = "cymatix_split_lower";
@@ -151,7 +156,11 @@ impl Default for Boosts {
     fn default() -> Self {
         // Equal weights: the 2026-12-07 10-bed joint boost sweep beat the ERB-tuned
         // e=1.0 s=0.35 m=0.5 (delivered +122/-33, no bed net-negative).
-        Boosts { exact: 1.0, stem: 1.0, meta: 1.0 }
+        Boosts {
+            exact: 1.0,
+            stem: 1.0,
+            meta: 1.0,
+        }
     }
 }
 
@@ -167,7 +176,9 @@ impl SchemaVersion {
         match s.trim().to_ascii_lowercase().as_str() {
             "v1" | "1" | "" => Ok(SchemaVersion::V1),
             "v2" | "2" => Ok(SchemaVersion::V2),
-            other => Err(format!("unknown tantivy schema {other:?} (expected v1 or v2)")),
+            other => Err(format!(
+                "unknown tantivy schema {other:?} (expected v1 or v2)"
+            )),
         }
     }
 }
@@ -220,7 +231,9 @@ fn register_tokenizers(index: &Index) {
     let split_lower = TextAnalyzer::builder(SimpleTokenizer::default())
         .filter(LowerCaser)
         .build();
-    index.tokenizers().register(TOKENIZER_SPLIT_LOWER, split_lower);
+    index
+        .tokenizers()
+        .register(TOKENIZER_SPLIT_LOWER, split_lower);
 
     let split_porter = TextAnalyzer::builder(SimpleTokenizer::default())
         .filter(LowerCaser)
@@ -373,19 +386,42 @@ fn v1_text(gid: &str, content: &str, complement: &str, out: &mut String) {
 /// The fields of a new index.
 #[derive(Clone, Copy)]
 enum Fields {
-    V1 { gene_id: Field, body: Field },
-    V2 { gene_id: Field, exact: Field, stem: Field, meta: Field },
+    V1 {
+        gene_id: Field,
+        body: Field,
+    },
+    V2 {
+        gene_id: Field,
+        exact: Field,
+        stem: Field,
+        meta: Field,
+    },
 }
 
 impl Fields {
     fn document(self, row: &OverlayDoc, body: &mut String, meta: &mut String) -> TantivyDocument {
         match self {
-            Self::V1 { gene_id, body: field } => {
+            Self::V1 {
+                gene_id,
+                body: field,
+            } => {
                 v1_text(&row.gene_id, &row.content, &row.complement, body);
                 doc!(gene_id => row.gene_id.as_str(), field => body.as_str())
             }
-            Self::V2 { gene_id, exact, stem, meta: field } => {
-                v2_text(&row.gene_id, &row.content, &row.complement, &row.source_id, body, meta);
+            Self::V2 {
+                gene_id,
+                exact,
+                stem,
+                meta: field,
+            } => {
+                v2_text(
+                    &row.gene_id,
+                    &row.content,
+                    &row.complement,
+                    &row.source_id,
+                    body,
+                    meta,
+                );
                 doc!(
                     gene_id => row.gene_id.as_str(),
                     exact => body.as_str(),
@@ -410,7 +446,13 @@ pub fn build_from_sqlite(
     heap_mb: usize,
     schema: SchemaVersion,
 ) -> Result<(usize, f64), String> {
-    build_from_sqlite_with_schema(db_path, index_dir, num_threads, heap_mb, schema == SchemaVersion::V2)
+    build_from_sqlite_with_schema(
+        db_path,
+        index_dir,
+        num_threads,
+        heap_mb,
+        schema == SchemaVersion::V2,
+    )
 }
 
 fn build_from_sqlite_with_schema(
@@ -433,7 +475,15 @@ fn build_from_sqlite_with_schema(
 
     let (schema, fields) = if v2 {
         let (schema, gene_id, exact, stem, meta) = build_schema_v2();
-        (schema, Fields::V2 { gene_id, exact, stem, meta })
+        (
+            schema,
+            Fields::V2 {
+                gene_id,
+                exact,
+                stem,
+                meta,
+            },
+        )
     } else {
         let (schema, gene_id, body) = build_schema_v1(TOKENIZER_NAME);
         (schema, Fields::V1 { gene_id, body })
@@ -470,7 +520,11 @@ fn build_from_sqlite_with_schema(
         drop(send);
         let mut runs = Vec::new();
         for worker in workers {
-            runs.extend(worker.join().map_err(|_| "a tantivy worker panicked".to_string())??);
+            runs.extend(
+                worker
+                    .join()
+                    .map_err(|_| "a tantivy worker panicked".to_string())??,
+            );
         }
         Ok::<_, String>((read?, runs))
     })?;
@@ -496,16 +550,28 @@ fn read_runs(
     take: impl Fn(usize, Vec<OverlayDoc>) -> bool,
 ) -> Result<usize, String> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(db_path, flags).map_err(|e| format!("open sqlite {db_path}: {e}"))?;
-    let source_id = if table_has_column(&conn, "genes", "source_id") { "COALESCE(source_id, '')" } else { "''" };
+    let conn = Connection::open_with_flags(db_path, flags)
+        .map_err(|e| format!("open sqlite {db_path}: {e}"))?;
+    let source_id = if table_has_column(&conn, "genes", "source_id") {
+        "COALESCE(source_id, '')"
+    } else {
+        "''"
+    };
     let sql = format!(
         "SELECT gene_id, COALESCE(content, ''), COALESCE(complement, ''), {source_id} FROM genes ORDER BY rowid"
     );
-    let mut stmt = conn.prepare(&sql).map_err(|e| format!("prepare genes scan: {e}"))?;
-    let mut rows = stmt.query([]).map_err(|e| format!("query genes scan: {e}"))?;
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("prepare genes scan: {e}"))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| format!("query genes scan: {e}"))?;
     let (mut count, mut n, mut size, mut run) = (0, 0, 0, Vec::new());
     while let Some(r) = rows.next().map_err(|e| format!("step genes scan: {e}"))? {
-        let column = |at: usize| r.get::<_, String>(at).map_err(|e| format!("read genes column {at}: {e}"));
+        let column = |at: usize| {
+            r.get::<_, String>(at)
+                .map_err(|e| format!("read genes column {at}: {e}"))
+        };
         let row = OverlayDoc {
             gene_id: column(0)?,
             content: column(1)?,
@@ -538,9 +604,11 @@ fn index_run(
     memory: usize,
 ) -> Result<Index, String> {
     std::fs::create_dir(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    let index = Index::create_in_dir(dir, schema.clone()).map_err(|e| format!("create tantivy run: {e}"))?;
+    let index = Index::create_in_dir(dir, schema.clone())
+        .map_err(|e| format!("create tantivy run: {e}"))?;
     register_tokenizers(&index);
-    let mut writer = SingleSegmentIndexWriter::new(index, memory).map_err(|e| format!("create tantivy writer: {e}"))?;
+    let mut writer = SingleSegmentIndexWriter::new(index, memory)
+        .map_err(|e| format!("create tantivy writer: {e}"))?;
     let (mut body, mut meta) = (String::with_capacity(4096), String::with_capacity(256));
     for row in &rows {
         writer
@@ -548,7 +616,9 @@ fn index_run(
             .map_err(|e| format!("add_document: {e}"))?;
     }
     drop(rows);
-    writer.finalize().map_err(|e| format!("write tantivy run: {e}"))
+    writer
+        .finalize()
+        .map_err(|e| format!("write tantivy run: {e}"))
 }
 
 fn tokenize_with(analyzer: &mut TextAnalyzer, raw: &str) -> Vec<String> {
@@ -749,7 +819,10 @@ impl Bm25StatisticsProvider for MergedStats<'_> {
         self.0.iter().map(|s| s.total_num_docs()).sum()
     }
     fn doc_freq(&self, term: &Term) -> tantivy::Result<u64> {
-        self.0.iter().map(|s| Bm25StatisticsProvider::doc_freq(s, term)).sum()
+        self.0
+            .iter()
+            .map(|s| Bm25StatisticsProvider::doc_freq(s, term))
+            .sum()
     }
 }
 
@@ -766,8 +839,14 @@ pub fn search_shards(
         return Ok(vec![Vec::new(); index_dirs.len()]);
     }
     let _gate = SWAP_GATE.read().unwrap_or_else(|e| e.into_inner());
-    let cis = index_dirs.iter().map(|d| open_cached(d)).collect::<Result<Vec<_>, _>>()?;
-    if cis.iter().any(|c| c.index.schema() != cis[0].index.schema()) {
+    let cis = index_dirs
+        .iter()
+        .map(|d| open_cached(d))
+        .collect::<Result<Vec<_>, _>>()?;
+    if cis
+        .iter()
+        .any(|c| c.index.schema() != cis[0].index.schema())
+    {
         return Err("shard indexes have different schemas".to_string());
     }
     let Some(query) = build_query(&cis[0], terms, boosts)? else {
@@ -790,8 +869,7 @@ pub fn swap_dir(tmp_dir: &str, index_dir: &str, old_dir: &str) -> Result<(), Str
     clear_pool(Some(index_dir));
     let had_old = Path::new(index_dir).exists();
     if had_old {
-        std::fs::rename(index_dir, old_dir)
-            .map_err(|e| format!("move old index aside: {e}"))?;
+        std::fs::rename(index_dir, old_dir).map_err(|e| format!("move old index aside: {e}"))?;
     }
     if let Err(e) = std::fs::rename(tmp_dir, index_dir) {
         if had_old {
@@ -869,7 +947,10 @@ impl Overlay {
         for id in changed {
             let term = Term::from_field_text(ci.gene_id_field, id);
             if set.insert(id.clone())
-                && base.doc_freq(&term).map_err(|e| format!("overlay doc_freq: {e}"))? > 0
+                && base
+                    .doc_freq(&term)
+                    .map_err(|e| format!("overlay doc_freq: {e}"))?
+                    > 0
             {
                 in_base += 1;
             }
@@ -877,9 +958,21 @@ impl Overlay {
         }
         let (mut body, mut meta) = (String::new(), String::new());
         for d in docs {
-            let document = match (ci.body_exact_field, ci.body_stem_field, ci.meta_field, ci.body_field) {
+            let document = match (
+                ci.body_exact_field,
+                ci.body_stem_field,
+                ci.meta_field,
+                ci.body_field,
+            ) {
                 (Some(exact), Some(stem), Some(meta_field), _) => {
-                    v2_text(&d.gene_id, &d.content, &d.complement, &d.source_id, &mut body, &mut meta);
+                    v2_text(
+                        &d.gene_id,
+                        &d.content,
+                        &d.complement,
+                        &d.source_id,
+                        &mut body,
+                        &mut meta,
+                    );
                     doc!(
                         ci.gene_id_field => d.gene_id.as_str(),
                         exact => body.as_str(),
@@ -897,8 +990,12 @@ impl Overlay {
                 .add_document(document)
                 .map_err(|e| format!("overlay add_document: {e}"))?;
         }
-        st.writer.commit().map_err(|e| format!("overlay commit: {e}"))?;
-        st.reader.reload().map_err(|e| format!("overlay reload: {e}"))?;
+        st.writer
+            .commit()
+            .map_err(|e| format!("overlay commit: {e}"))?;
+        st.reader
+            .reload()
+            .map_err(|e| format!("overlay reload: {e}"))?;
         st.changed = Arc::new(set);
         st.in_base = in_base;
         Ok(())
@@ -906,7 +1003,11 @@ impl Overlay {
 
     /// Number of changed ids recorded.
     pub fn len(&self) -> usize {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).changed.len()
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .changed
+            .len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -933,7 +1034,13 @@ impl Overlay {
             (st.changed.clone(), st.in_base, st.reader.searcher())
         };
         let base = ci.reader.searcher();
-        let mut hits = top_hits(&base, &query, limit.saturating_add(in_base), ci.gene_id_field, &base)?;
+        let mut hits = top_hits(
+            &base,
+            &query,
+            limit.saturating_add(in_base),
+            ci.gene_id_field,
+            &base,
+        )?;
         hits.retain(|(g, _)| !changed.contains(g));
         hits.extend(top_hits(&live, &query, limit, ci.gene_id_field, &base)?);
         // Stable: on a tie the base document comes first. Lower = better.
@@ -1023,23 +1130,41 @@ mod tests {
             "CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT, source_id TEXT);",
         )
         .unwrap();
-        let ids: Vec<String> = (0..3000u32).map(|n| format!("{:08x}", n.wrapping_mul(2_654_435_761))).collect();
+        let ids: Vec<String> = (0..3000u32)
+            .map(|n| format!("{:08x}", n.wrapping_mul(2_654_435_761)))
+            .collect();
         let text = format!("harbour lighthouse {}", "calm water ".repeat(180));
         let tx = conn.transaction().unwrap();
         for id in &ids {
-            tx.execute("INSERT INTO genes VALUES (?, ?, '', '')", [id, &text]).unwrap();
+            tx.execute("INSERT INTO genes VALUES (?, ?, '', '')", [id, &text])
+                .unwrap();
         }
         tx.commit().unwrap();
         drop(conn);
         for (v2, threads) in [(true, 1), (true, 4), (true, 8), (false, 8)] {
             let dir = base.join("test.db.tantivy");
             let dir = dir.to_str().unwrap();
-            let (n, _) = build_from_sqlite_with_schema(db.to_str().unwrap(), dir, threads, 64, v2).unwrap();
+            let (n, _) =
+                build_from_sqlite_with_schema(db.to_str().unwrap(), dir, threads, 64, v2).unwrap();
             assert_eq!(n, ids.len());
-            let hits = search(dir, &["harbour".into(), "lighthouse".into()], 200, Boosts::default()).unwrap();
+            let hits = search(
+                dir,
+                &["harbour".into(), "lighthouse".into()],
+                200,
+                Boosts::default(),
+            )
+            .unwrap();
             let found: Vec<&String> = hits.iter().map(|(id, _)| id).collect();
-            assert_eq!(found, ids[..200].iter().collect::<Vec<_>>(), "v2 {v2}, {threads} threads");
-            let left: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.path().is_dir()).collect();
+            assert_eq!(
+                found,
+                ids[..200].iter().collect::<Vec<_>>(),
+                "v2 {v2}, {threads} threads"
+            );
+            let left: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().is_dir())
+                .collect();
             assert!(left.is_empty(), "{left:?}");
         }
         clear_pool(base.join("test.db.tantivy").to_str());
@@ -1054,13 +1179,17 @@ mod tests {
         let db = base.join("test.db");
         Connection::open(&db)
             .unwrap()
-            .execute_batch("CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT);")
+            .execute_batch(
+                "CREATE TABLE genes (gene_id TEXT PRIMARY KEY, content TEXT, complement TEXT);",
+            )
             .unwrap();
         let dir = base.join("test.db.tantivy");
         let dir = dir.to_str().unwrap();
         let (n, _) = build_from_sqlite_with_schema(db.to_str().unwrap(), dir, 4, 64, true).unwrap();
         assert_eq!(n, 0);
-        assert!(search(dir, &["anything".into()], 5, Boosts::default()).unwrap().is_empty());
+        assert!(search(dir, &["anything".into()], 5, Boosts::default())
+            .unwrap()
+            .is_empty());
         clear_pool(Some(dir));
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1097,7 +1226,12 @@ mod tests {
         // Meta field routes 3M + 2018 directly to g1 even though content lacks '3M' or '2018'.
         let hits = search(
             idx_dir.to_str().unwrap(),
-            &["3m".into(), "2018".into(), "capital".into(), "expenditure".into()],
+            &[
+                "3m".into(),
+                "2018".into(),
+                "capital".into(),
+                "expenditure".into(),
+            ],
             5,
             Boosts::default(),
         )
@@ -1139,16 +1273,26 @@ mod tests {
         let before = search(i, &q, 10, Boosts::default()).unwrap();
 
         let od = |g: &str, c: &str| OverlayDoc {
-            gene_id: g.into(), content: c.into(), complement: String::new(), source_id: String::new(),
+            gene_id: g.into(),
+            content: c.into(),
+            complement: String::new(),
+            source_id: String::new(),
         };
         let ov = Overlay::new(i).unwrap();
         assert!(ov.is_empty());
         assert_eq!(ov.search(&q, 10, Boosts::default()).unwrap(), before);
 
         // g4 has g2's text: same score as g2. g1 loses the term.
-        ov.apply(&["g4".into(), "g1".into()], &[od("g4", "turbine memo"), od("g1", "marmalade")]).unwrap();
+        ov.apply(
+            &["g4".into(), "g1".into()],
+            &[od("g4", "turbine memo"), od("g1", "marmalade")],
+        )
+        .unwrap();
         let hits = ov.search(&q, 10, Boosts::default()).unwrap();
-        assert_eq!(hits.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["g2", "g4"]);
+        assert_eq!(
+            hits.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(),
+            ["g2", "g4"]
+        );
         assert_eq!(hits[0].1, hits[1].1);
 
         // Re-applied as deleted: gone, and a limit of 1 is still filled.

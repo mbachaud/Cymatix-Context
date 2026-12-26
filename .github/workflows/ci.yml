@@ -254,56 +254,7 @@ jobs:
       - name: Uninstall for real
         run: python scripts/smoke_uninstall.py
 
-  # Optional Rust kernels (native/, issue #552). Builds the extension from
-  # source and runs the exact-parity tests against the Python reference.
-  # CYMATIX_REQUIRE_NATIVE=1 turns "extension missing" from a skip into a
-  # failure, so a broken build cannot pass as skipped. The other jobs never
-  # install the extension, so they keep covering the pure-Python path.
-  test-native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Rust kernel unit tests (no Python linkage)
-        run: cargo test --manifest-path native/Cargo.toml
-
-      # The optional Rust rerank server (#602). `--locked` builds the committed
-      # Cargo.lock, so a floating pre-release dependency cannot break it
-      # silently again; `load-dynamic` needs no onnxruntime at build time.
-      - name: Rerank daemon builds (locked)
-        run: cargo check --locked --manifest-path native/rerank-daemon/Cargo.toml
-
-      - name: Install CPU-only torch
-        run: pip install --index-url https://download.pytorch.org/whl/cpu torch
-
-      - name: Install package + test deps + native extension
-        run: |
-          pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
-          pip install ./native
-
-      - name: Native parity tests
-        env:
-          CYMATIX_REQUIRE_NATIVE: "1"
-        run: pytest tests/test_native_authority.py tests/test_native_authority_scan.py tests/test_native_tag_scan.py tests/test_native_rrf_and_fused_tags.py tests/test_native_bm25_sidecar.py tests/test_sidecar_live_writes.py tests/test_cross_shard_ranking.py tests/test_shortlist_fts_dedup.py tests/test_authority_head_index.py tests/test_access_rate_index.py tests/test_knowledge_store_batched_in.py tests/test_tier_sql_overlap.py -v -rs
-
-      # The answer key for the Rust engine (scripts/parity/): this Python tree
-      # has to reproduce the recorded answers on both systems, sidecars
-      # included. If a change is meant to alter answers, record them again.
-      - name: Python still gives its recorded answers
-        env:
-          CYMATIX_REQUIRE_NATIVE: "1"
-        run: pytest tests/test_parity_goldens.py tests/test_parity_fixture.py -v -rs
-
   # The Rust version (rust/, docs/specs/2026-12-23-rust-rewrite-design.md).
-  # Formatting is checked for its own crates only; native/ keeps its layout.
   rust:
     strategy:
       fail-fast: false
@@ -325,6 +276,11 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+      # The optional rerank server (#602) has versions of its own. `--locked`, so
+      # that a floating pre-release cannot break it silently.
+      - name: Rerank server builds
+        run: cargo check --locked --manifest-path rerank-daemon/Cargo.toml
+
       # Under a name of its own; the usual tests leave the keyring alone.
       - name: The keyring of the system
         run: cargo test --locked -p cymatix --lib keyring_of_the_system -- --ignored
@@ -338,7 +294,7 @@ jobs:
         shell: bash
         run: |
           cargo build --locked -p cymatix
-          python -m pip install -e "..[mcp,otel,launcher]" ../native pytest jsonschema
+          python -m pip install -e "..[mcp,otel,launcher]" pytest jsonschema
           python -c "import os; print('CYMATIX_RS=' + os.path.abspath('target/debug/cymatix${{ runner.os == 'Windows' && '.exe' || '' }}'))" >> "$GITHUB_ENV"
           python ../scripts/parity/goldens.py check --rust target/debug/cymatix${{ runner.os == 'Windows' && '.exe' || '' }}
 

@@ -4,7 +4,7 @@
     python scripts/parity/goldens.py record-indexes
     python scripts/parity/goldens.py check                      # this Python tree
     python scripts/parity/goldens.py check --rust rust/target/release/cymatix
-    python scripts/parity/goldens.py check --url http://127.0.0.1:11442 --store store --variant fts
+    python scripts/parity/goldens.py check --url http://127.0.0.1:11437 --store store --variant fts
 
 Variants: ``fts`` has no sidecars and searches with SQLite; ``tantivy`` builds
 the BM25 and tag sidecars first (``record-indexes`` keeps those Python built,

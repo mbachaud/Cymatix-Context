@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** approved by Max on 2026-12-25, with the recommended decisions. Tasks 1 to 3 are under way. Task 4 waits for the end of the trial, and the release needs a yes of its own.
+**Status:** approved by Max on 2026-12-25, with the recommended decisions. Tasks 1 to 3 are done. Task 4 waits for the end of the trial, and the release needs a yes of its own.
 
 **Goal:** Cymatix is one Rust program called `cymatix`, released as v0.16.0. The Python package is gone from the repository.
 
@@ -79,9 +79,9 @@
 
 **Files:** move `native/src/*` to `rust/cymatix-core/src/kernels/`; delete the Python binding and `native/pyproject.toml`; `native/rerank-daemon` moves to `rust/rerank-daemon`.
 
-- [ ] **Step 1:** Move the kernels with their tests, without changing a line of what they compute. The Python package keeps working until task 4 without its extension, slower.
-- [ ] **Step 2:** Compare the board against the recorded answers, and the time per question on the 947k store with that before the move.
-- [ ] **Done when** the answers are the same and the median and 95th percentile are within what two runs of the same program differ by.
+- [x] **Step 1:** Move the kernels with their tests, without changing a line of what they compute. The Python package keeps working until task 4 without its extension, slower.
+- [x] **Step 2:** Compare the board against the recorded answers, and the time per question on the 947k store with that before the move.
+- [x] **Done when** the answers are the same and the median and 95th percentile are within what two runs of the same program differ by.
 
 ### Task 4: Delete Python
 
@@ -89,7 +89,8 @@ This is the step without an easy way back. It starts after the trial's evaluatio
 
 **Files:** delete `cymatix_context/`, `pyproject.toml` as a package, the tests of the package, the `.bat` files, `training/`, `deploy/{launchd,systemd,windows}` where they start Python; rewrite `.github/workflows/ci.yml`.
 
-- [ ] **Step 1:** Tag the head of `beta` as `tombstone/python-engine` and push the tag.
+- [ ] **Step 1:** Tag the last commit of `beta` before task 3 as `tombstone/python-engine` and push the tag. It still has
+  the extension Python was measured with; task 3 takes that away.
 - [ ] **Step 2:** Go through the tests that ask a running program (`test_mcp_parity.py`, `test_parity_*.py`, `test_rust_*.py`). They stay, for the one engine there is, without importing the package.
 - [ ] **Step 3:** Go through the tests that are deleted by subject. For each behaviour Rust keeps, name the Rust test that covers it, or write it first. The list goes into the PR.
 - [ ] **Step 4:** Delete. CI becomes: Rust tests on three systems, the tests against the program, install and uninstall, documents. The required checks of `beta` are changed in the same hour, by Max or with a yes.

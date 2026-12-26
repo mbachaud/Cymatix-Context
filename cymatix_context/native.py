@@ -1,7 +1,7 @@
 """Optional Rust kernels (``cymatix_native``), with a pure-Python reference.
 
-EXPERIMENTAL, issue #552. The extension lives in ``native/`` and is built
-with maturin; ``pip install cymatix-context`` never pulls it in, and without
+EXPERIMENTAL, issue #552. The extension was built from ``native/`` with
+maturin until v0.15.0, and is now a part of the Rust program (``rust/cymatix-core/src/kernels``); ``pip install cymatix-context`` never pulls it in, and without
 it every caller takes the Python path unchanged.
 
 Contract for every kernel exposed here:
@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 log = logging.getLogger(__name__)
 
-# Bump together with ABI_VERSION in native/src/lib.rs whenever a kernel's
+# Bump together with ABI_VERSION in native/src/lib.rs of v0.15.0 whenever a kernel's
 # signature or semantics change. 2: authority_scan.
 # 3: authority_scan returns (hits, access_maybe) + parallel workers.
 # 4: adds tag_postings_scan and tag_prefix_scan.

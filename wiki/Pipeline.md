@@ -120,7 +120,7 @@
      stage was off. Naming a cross-encoder in `rerank_model` (for example
      `cross-encoder/ms-marco-MiniLM-L-6-v2`) makes this the pipeline's only
      retrieval-path model stage; `[encoder_daemon] url` can move that model to
-     a separate server such as `native/rerank-daemon`.
+     a separate server such as `rust/rerank-daemon`.
   2. **Post-fusion rerank classes** — algorithmic signals (authority, party
      attribution, access rate; the SEMA `sema_boost` class was removed in
      0.14.0, #593) that combine with the fused

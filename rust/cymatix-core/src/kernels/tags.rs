@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{params_from_iter, Connection};
 
-use crate::scan::{effective_workers, per_worker_cache_size, with_conn, ExtraWorkerLease};
+use crate::kernels::scan::{effective_workers, per_worker_cache_size, with_conn, ExtraWorkerLease};
 
 /// Output of `tag_postings` (used by IDF/df_cap fallback paths and direct callers):
 /// - `postings`: `{tag_value: [gene_id, ...]}` of live postings, `gene_id` ascending
@@ -99,10 +99,7 @@ fn run_postings(
     for lst in postings.values_mut() {
         lst.sort();
     }
-    let term_df: HashMap<String, usize> = seen_df
-        .into_iter()
-        .map(|(k, s)| (k, s.len()))
-        .collect();
+    let term_df: HashMap<String, usize> = seen_df.into_iter().map(|(k, s)| (k, s.len())).collect();
 
     Ok(PostingsResult {
         postings,
@@ -211,7 +208,7 @@ pub fn tag_exact_and_lex(
     let step1_eff = if workers == 0 {
         4
     } else {
-        workers.clamp(1, crate::scan::MAX_SCAN_WORKERS)
+        workers.clamp(1, crate::kernels::scan::MAX_SCAN_WORKERS)
     };
     let step1_cache = per_worker_cache_size(cache_size, step1_eff);
     let (raw_gids, mut postings, exact_n_genes): (Vec<String>, Vec<Vec<u32>>, usize) =
@@ -235,8 +232,8 @@ pub fn tag_exact_and_lex(
                 match r.get_ref(1)? {
                     ValueRef::Null => continue,
                     ValueRef::Text(b) => {
-                        let gid_str = std::str::from_utf8(b)
-                            .map_err(|e| rusqlite::Error::Utf8Error(e))?;
+                        let gid_str =
+                            std::str::from_utf8(b).map_err(|e| rusqlite::Error::Utf8Error(e))?;
                         let g_idx = if let Some(&idx) = gid_to_idx.get(gid_str) {
                             idx
                         } else {
@@ -324,11 +321,24 @@ pub fn tag_exact_and_lex(
             }
         }
         let (tag_exact, lex_anchor) = score_exact_and_lex(
-            &valid, &sorted_gids, &postings, &term_df, &query_term_indices,
-            num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
-            total_genes_est, tag_idf_enabled, tag_df_cap,
+            &valid,
+            &sorted_gids,
+            &postings,
+            &term_df,
+            &query_term_indices,
+            num_uniq_terms,
+            n_genes,
+            exact_n_genes,
+            tag_exact_weight,
+            lex_anchor_weight,
+            total_genes_est,
+            tag_idf_enabled,
+            tag_df_cap,
         );
-        return Ok(ExactAndLexResult { tag_exact, lex_anchor });
+        return Ok(ExactAndLexResult {
+            tag_exact,
+            lex_anchor,
+        });
     }
     let wanted = effective_workers(n_genes, batch, workers);
     let lease = ExtraWorkerLease::acquire(wanted.saturating_sub(1));
@@ -388,7 +398,10 @@ pub fn tag_exact_and_lex(
             let mut out = Vec::with_capacity(shards.len());
             out.push(first);
             for h in handles {
-                out.push(h.join().unwrap_or_else(|_| Err("tag valid worker panicked".into())));
+                out.push(
+                    h.join()
+                        .unwrap_or_else(|_| Err("tag valid worker panicked".into())),
+                );
             }
             out
         });
@@ -401,11 +414,24 @@ pub fn tag_exact_and_lex(
     };
 
     let (tag_exact, lex_anchor) = score_exact_and_lex(
-        &valid, &sorted_gids, &postings, &term_df, &query_term_indices,
-        num_uniq_terms, n_genes, exact_n_genes, tag_exact_weight, lex_anchor_weight,
-        total_genes_est, tag_idf_enabled, tag_df_cap,
+        &valid,
+        &sorted_gids,
+        &postings,
+        &term_df,
+        &query_term_indices,
+        num_uniq_terms,
+        n_genes,
+        exact_n_genes,
+        tag_exact_weight,
+        lex_anchor_weight,
+        total_genes_est,
+        tag_idf_enabled,
+        tag_df_cap,
     );
-    Ok(ExactAndLexResult { tag_exact, lex_anchor })
+    Ok(ExactAndLexResult {
+        tag_exact,
+        lex_anchor,
+    })
 }
 
 /// Step 4 of `tag_exact_and_lex`: Tier-1 and lex_anchor scoring over the
@@ -543,7 +569,9 @@ pub fn tag_prefix(
     weight: f64,
     cache_size: i64,
 ) -> Result<Vec<(String, f64)>, String> {
-    with_conn(path, cache_size, |conn| run_prefix(conn, sql, params, weight))
+    with_conn(path, cache_size, |conn| {
+        run_prefix(conn, sql, params, weight)
+    })
 }
 
 pub fn run_prefix(
@@ -568,13 +596,14 @@ pub fn run_prefix(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan::{clear_pool, clear_pool_path};
+    use crate::kernels::scan::{clear_pool, clear_pool_path};
     use std::sync::Mutex;
 
     static SERIAL: Mutex<()> = Mutex::new(());
 
     fn make_db(name: &str) -> String {
-        let p = std::env::temp_dir().join(format!("cymatix_tags_{}_{}.db", name, std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("cymatix_tags_{}_{}.db", name, std::process::id()));
         let _ = std::fs::remove_file(&p);
         let c = Connection::open(&p).unwrap();
         c.execute_batch(
@@ -613,7 +642,15 @@ mod tests {
             Value::Text("missing".into()),
             Value::Integer(2),
         ];
-        let res = tag_postings(&path, rows_sql, &rows_params, valid_sql, &valid_params, -2000).unwrap();
+        let res = tag_postings(
+            &path,
+            rows_sql,
+            &rows_params,
+            valid_sql,
+            &valid_params,
+            -2000,
+        )
+        .unwrap();
         assert_eq!(
             res.postings.get("alpha").unwrap(),
             &vec!["g1".to_string(), "g1".to_string(), "g2".to_string()]
@@ -658,18 +695,49 @@ mod tests {
         let qterms = vec!["alpha".into(), "alpha".into(), "alphabet".into()];
 
         let serial = tag_exact_and_lex(
-            &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, false, &[],
+            &path,
+            rows_sql,
+            &rows_params,
+            valid_prefix,
+            &valid_params,
+            &qterms,
+            3.0,
+            1.5,
+            100,
+            -2000,
+            1,
+            1,
+            false,
+            0.0,
+            false,
+            &[],
         )
         .unwrap();
         // g1 has 2 postings for 'alpha' -> 6.0; g2 has 1 'alpha' + 1 'alphabet' -> 6.0
-        assert_eq!(serial.tag_exact, vec![("g1".into(), 6.0), ("g2".into(), 6.0)]);
+        assert_eq!(
+            serial.tag_exact,
+            vec![("g1".into(), 6.0), ("g2".into(), 6.0)]
+        );
         assert_eq!(serial.lex_anchor.len(), 2);
 
         for w in [2, 4] {
             let par = tag_exact_and_lex(
-                &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-                &qterms, 3.0, 1.5, 100, -2000, 1, w, false, 0.0, false, &[],
+                &path,
+                rows_sql,
+                &rows_params,
+                valid_prefix,
+                &valid_params,
+                &qterms,
+                3.0,
+                1.5,
+                100,
+                -2000,
+                1,
+                w,
+                false,
+                0.0,
+                false,
+                &[],
             )
             .unwrap();
             assert_eq!(par, serial, "mismatch at workers={}", w);
@@ -679,8 +747,22 @@ mod tests {
         // 'alpha' has df=3 (3/3 = 1.0 > 0.5 -> dropped by df_cap=0.5);
         // 'alphabet' has df=1 (1/3 = 0.333 <= 0.5 -> kept, idf = ln(3/1)/ln(3) = 1.0 -> 3.0).
         let idf_cap = tag_exact_and_lex(
-            &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 2, true, 0.5, false, &[],
+            &path,
+            rows_sql,
+            &rows_params,
+            valid_prefix,
+            &valid_params,
+            &qterms,
+            3.0,
+            1.5,
+            100,
+            -2000,
+            1,
+            2,
+            true,
+            0.5,
+            false,
+            &[],
         )
         .unwrap();
 
@@ -689,14 +771,31 @@ mod tests {
         // caller only passes it for a store snapshot with no cold genes and no
         // orphans. Without those two ids the output is the validated one.
         let skipped = tag_exact_and_lex(
-            &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, true, &[],
+            &path,
+            rows_sql,
+            &rows_params,
+            valid_prefix,
+            &valid_params,
+            &qterms,
+            3.0,
+            1.5,
+            100,
+            -2000,
+            1,
+            1,
+            false,
+            0.0,
+            true,
+            &[],
         )
         .unwrap();
         assert!(skipped.tag_exact.iter().any(|(g, _)| g == "g_cold"));
         assert!(skipped.tag_exact.iter().any(|(g, _)| g == "orphan"));
         let keep = |v: &Vec<(String, f64)>| -> Vec<(String, f64)> {
-            v.iter().filter(|(g, _)| g != "g_cold" && g != "orphan").cloned().collect()
+            v.iter()
+                .filter(|(g, _)| g != "g_cold" && g != "orphan")
+                .cloned()
+                .collect()
         };
         assert_eq!(keep(&skipped.tag_exact), serial.tag_exact);
         assert_eq!(keep(&skipped.lex_anchor), keep(&serial.lex_anchor));
@@ -705,13 +804,41 @@ mod tests {
         let excl = vec!["g_cold".to_string(), "orphan".to_string()];
         for idf_cap_on in [(false, 0.0), (true, 0.5)] {
             let validated = tag_exact_and_lex(
-                &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-                &qterms, 3.0, 1.5, 100, -2000, 1, 1, idf_cap_on.0, idf_cap_on.1, false, &[],
+                &path,
+                rows_sql,
+                &rows_params,
+                valid_prefix,
+                &valid_params,
+                &qterms,
+                3.0,
+                1.5,
+                100,
+                -2000,
+                1,
+                1,
+                idf_cap_on.0,
+                idf_cap_on.1,
+                false,
+                &[],
             )
             .unwrap();
             let excluded = tag_exact_and_lex(
-                &path, rows_sql, &rows_params, valid_prefix, &valid_params,
-                &qterms, 3.0, 1.5, 100, -2000, 1, 1, idf_cap_on.0, idf_cap_on.1, true, &excl,
+                &path,
+                rows_sql,
+                &rows_params,
+                valid_prefix,
+                &valid_params,
+                &qterms,
+                3.0,
+                1.5,
+                100,
+                -2000,
+                1,
+                1,
+                idf_cap_on.0,
+                idf_cap_on.1,
+                true,
+                &excl,
             )
             .unwrap();
             assert_eq!(excluded, validated);
@@ -723,8 +850,22 @@ mod tests {
             "SELECT g.gene_id FROM genes g WHERE g.chromatin < ? AND ? IS NOT NULL AND g.gene_id IN (";
         let party_params = vec![Value::Integer(2), Value::Text("p".into())];
         let with_party = tag_exact_and_lex(
-            &path, rows_sql, &rows_params, party_prefix, &party_params,
-            &qterms, 3.0, 1.5, 100, -2000, 1, 1, false, 0.0, true, &[],
+            &path,
+            rows_sql,
+            &rows_params,
+            party_prefix,
+            &party_params,
+            &qterms,
+            3.0,
+            1.5,
+            100,
+            -2000,
+            1,
+            1,
+            false,
+            0.0,
+            true,
+            &[],
         )
         .unwrap();
         assert_eq!(with_party, serial);
