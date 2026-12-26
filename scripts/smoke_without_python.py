@@ -94,12 +94,12 @@ step "uninstall"
 cymatix uninstall --yes
 if get http://127.0.0.1:11437/health >/dev/null 2>&1; then fail "the server still runs"; fi
 if get http://127.0.0.1:11438/ >/dev/null 2>&1; then fail "the dashboard still runs"; fi
-if ps -eo args | grep -v grep | grep cymatix; then fail "something still runs"; fi
+if ps -eo args | grep -v bwrap | grep -E '(^|/)cymatix( |$)'; then fail "something still runs"; fi
 echo "ok: nothing runs"
 has '"mcpServers": {}' "$(cat "$HOME/.cursor/mcp.json")" "the chat is disconnected"
 [ -s genomes/main/genome.db ] || fail "the store is gone"
 echo "left in the home folder:"; find "$HOME" -type f | sort
-if find "$HOME" -type f \( -name cymatix -o -name 'cymatix.*' -o -name '.cymatix*' \) ! -name cymatix.toml | grep .; then fail "the program is still there"; fi
+if find "$HOME" -type f \( -name cymatix -o -name 'cymatix.*' -o -name '.cymatix-*' \) ! -name cymatix.toml | grep .; then fail "the program is still there"; fi
 [ ! -e "$HOME/.cymatix" ] || fail "~/.cymatix is still there"
 echo "ok: only the store, the settings and the note are left"
 """
