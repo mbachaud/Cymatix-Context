@@ -3,14 +3,19 @@
 What the Python engine answered and wrote, recorded on 2026-12-25 and 26 before it was deleted. The Rust program is compared
 with this. Nothing here needs `cymatix_context`.
 
-**The last Python tree** is `49b6ef7c` (`beta`, v0.15.0 with the fixes of phase 4). Its folders `cymatix_context/`
+**The answers come from** `49b6ef7c` (`beta`, v0.15.0 with the fixes of phase 4). Its folders `cymatix_context/`
 (git tree `4f1942cf`) and `native/` (`cf5554fa`) are the same as in `f042f601`, which gave the answers to the 13,095
 questions.
+
+**The tag `tombstone/python-engine`** is on `84668113`, two merges later: the last commit of `beta` that has both the
+extension Python was measured with and the commands that recorded this. The engine is the same there. In
+`cymatix_context/` only two lines differ: they find a running server also under the program's new name `cymatix`.
 
 ## In this repository
 
 `python scripts/parity/NAME.py check --rust BINARY` compares a program with these files. The commands that recorded them went with
-Python; they are at the tag `tombstone/python-engine`.
+Python; they are at the tag `tombstone/python-engine`. `recorded/tests/` was added after the tag, by the tests
+themselves and `scripts/parity/tape.py` as they are at `1fba3de4`.
 
 | Check | Recorded in | What it holds |
 |---|---|---|
