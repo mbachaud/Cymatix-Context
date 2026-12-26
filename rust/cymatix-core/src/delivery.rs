@@ -39,6 +39,21 @@ pub fn already_delivered(
         .optional()?)
 }
 
+/// When the session was last sent this document with this very text.
+pub fn text_delivered(
+    conn: &Connection,
+    session: &str,
+    delivery: &Delivery,
+) -> Result<Option<f64>, StoreError> {
+    let mut find = conn.prepare_cached(
+        "SELECT delivered_at FROM session_delivery_log \
+         WHERE session_id = ? AND gene_id = ? AND content_hash = ? \
+         ORDER BY delivered_at DESC LIMIT 1",
+    )?;
+    let sent = params![session, delivery.gene_id, delivery.content_hash];
+    Ok(find.query_row(sent, |row| row.get(0)).optional()?)
+}
+
 /// How many questions the session has asked since then.
 pub fn queries_since(conn: &Connection, session: &str, at: f64) -> Result<i64, StoreError> {
     let mut count =

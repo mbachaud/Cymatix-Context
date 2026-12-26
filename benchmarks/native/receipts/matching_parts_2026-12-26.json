@@ -1,0 +1,506 @@
+{
+ "date": "2026-12-26",
+ "base": "0b2dbb70",
+ "setting": "[budget] matching_parts",
+ "shipped_config_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "program_measured_sha256": "6534e01f12df58addb17c3a35587ce269144e38e7769c2a10d84e94f9619d974",
+ "packets_on_24_stores": {
+  "erb947k_lean": {
+   "questions": 470,
+   "off_text_equals_beta": 470,
+   "off": {
+    "right_piece_delivered": 362,
+    "mean_chars": 28956,
+    "p50_ms": 294,
+    "p95_ms": 772
+   },
+   "on": {
+    "right_piece_delivered": 362,
+    "mean_chars": 28933,
+    "p50_ms": 364,
+    "p95_ms": 1089
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "swebench": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 70,
+    "mean_chars": 27653,
+    "p50_ms": 106,
+    "p95_ms": 175
+   },
+   "on": {
+    "right_piece_delivered": 70,
+    "mean_chars": 27686,
+    "p50_ms": 103,
+    "p95_ms": 166
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "muloc": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 53,
+    "mean_chars": 28363,
+    "p50_ms": 146,
+    "p95_ms": 247
+   },
+   "on": {
+    "right_piece_delivered": 53,
+    "mean_chars": 28774,
+    "p50_ms": 153,
+    "p95_ms": 248
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "coderag_docs": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 23,
+    "mean_chars": 24912,
+    "p50_ms": 72,
+    "p95_ms": 138
+   },
+   "on": {
+    "right_piece_delivered": 23,
+    "mean_chars": 28111,
+    "p50_ms": 84,
+    "p95_ms": 172
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "locomo": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 56,
+    "mean_chars": 4400,
+    "p50_ms": 8,
+    "p95_ms": 25
+   },
+   "on": {
+    "right_piece_delivered": 56,
+    "mean_chars": 4400,
+    "p50_ms": 9,
+    "p95_ms": 34
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "cosqa": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 55,
+    "mean_chars": 6290,
+    "p50_ms": 9,
+    "p95_ms": 52
+   },
+   "on": {
+    "right_piece_delivered": 55,
+    "mean_chars": 6422,
+    "p50_ms": 10,
+    "p95_ms": 47
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "coderag_solutions": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 100,
+    "mean_chars": 5643,
+    "p50_ms": 8,
+    "p95_ms": 26
+   },
+   "on": {
+    "right_piece_delivered": 100,
+    "mean_chars": 5643,
+    "p50_ms": 8,
+    "p95_ms": 21
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "enronqa_v2": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 95,
+    "mean_chars": 23914,
+    "p50_ms": 39,
+    "p95_ms": 100
+   },
+   "on": {
+    "right_piece_delivered": 95,
+    "mean_chars": 26838,
+    "p50_ms": 41,
+    "p95_ms": 90
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "enronqa_padded": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 87,
+    "mean_chars": 24436,
+    "p50_ms": 82,
+    "p95_ms": 325
+   },
+   "on": {
+    "right_piece_delivered": 87,
+    "mean_chars": 26805,
+    "p50_ms": 100,
+    "p95_ms": 364
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "musique": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 94,
+    "mean_chars": 8916,
+    "p50_ms": 11,
+    "p95_ms": 19
+   },
+   "on": {
+    "right_piece_delivered": 94,
+    "mean_chars": 8916,
+    "p50_ms": 12,
+    "p95_ms": 25
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "multihoprag": {
+   "questions": 100,
+   "off_text_equals_beta": 100,
+   "off": {
+    "right_piece_delivered": 100,
+    "mean_chars": 27469,
+    "p50_ms": 19,
+    "p95_ms": 29
+   },
+   "on": {
+    "right_piece_delivered": 100,
+    "mean_chars": 27306,
+    "p50_ms": 24,
+    "p95_ms": 30
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_pony": {
+   "questions": 112,
+   "off_text_equals_beta": 112,
+   "off": {
+    "right_piece_delivered": 40,
+    "mean_chars": 11369,
+    "p50_ms": 12,
+    "p95_ms": 32
+   },
+   "on": {
+    "right_piece_delivered": 40,
+    "mean_chars": 11373,
+    "p50_ms": 13,
+    "p95_ms": 31
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_theoremqa_theorems": {
+   "questions": 76,
+   "off_text_equals_beta": 76,
+   "off": {
+    "right_piece_delivered": 9,
+    "mean_chars": 14196,
+    "p50_ms": 12,
+    "p95_ms": 31
+   },
+   "on": {
+    "right_piece_delivered": 9,
+    "mean_chars": 15641,
+    "p50_ms": 14,
+    "p95_ms": 34
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_robotics": {
+   "questions": 101,
+   "off_text_equals_beta": 101,
+   "off": {
+    "right_piece_delivered": 41,
+    "mean_chars": 15366,
+    "p50_ms": 30,
+    "p95_ms": 63
+   },
+   "on": {
+    "right_piece_delivered": 41,
+    "mean_chars": 17377,
+    "p50_ms": 35,
+    "p95_ms": 72
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_economics": {
+   "questions": 103,
+   "off_text_equals_beta": 103,
+   "off": {
+    "right_piece_delivered": 36,
+    "mean_chars": 14892,
+    "p50_ms": 21,
+    "p95_ms": 40
+   },
+   "on": {
+    "right_piece_delivered": 36,
+    "mean_chars": 18237,
+    "p50_ms": 25,
+    "p95_ms": 47
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_psychology": {
+   "questions": 101,
+   "off_text_equals_beta": 101,
+   "off": {
+    "right_piece_delivered": 36,
+    "mean_chars": 12554,
+    "p50_ms": 18,
+    "p95_ms": 31
+   },
+   "on": {
+    "right_piece_delivered": 36,
+    "mean_chars": 15269,
+    "p50_ms": 19,
+    "p95_ms": 33
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_biology": {
+   "questions": 103,
+   "off_text_equals_beta": 103,
+   "off": {
+    "right_piece_delivered": 37,
+    "mean_chars": 8594,
+    "p50_ms": 15,
+    "p95_ms": 32
+   },
+   "on": {
+    "right_piece_delivered": 37,
+    "mean_chars": 9853,
+    "p50_ms": 17,
+    "p95_ms": 34
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_sustainable_living": {
+   "questions": 108,
+   "off_text_equals_beta": 108,
+   "off": {
+    "right_piece_delivered": 32,
+    "mean_chars": 10590,
+    "p50_ms": 17,
+    "p95_ms": 39
+   },
+   "on": {
+    "right_piece_delivered": 32,
+    "mean_chars": 12056,
+    "p50_ms": 19,
+    "p95_ms": 41
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_stackoverflow": {
+   "questions": 117,
+   "off_text_equals_beta": 117,
+   "off": {
+    "right_piece_delivered": 49,
+    "mean_chars": 22638,
+    "p50_ms": 44,
+    "p95_ms": 73
+   },
+   "on": {
+    "right_piece_delivered": 49,
+    "mean_chars": 26395,
+    "p50_ms": 39,
+    "p95_ms": 71
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_earth_science": {
+   "questions": 116,
+   "off_text_equals_beta": 116,
+   "off": {
+    "right_piece_delivered": 60,
+    "mean_chars": 11202,
+    "p50_ms": 16,
+    "p95_ms": 37
+   },
+   "on": {
+    "right_piece_delivered": 60,
+    "mean_chars": 17908,
+    "p50_ms": 29,
+    "p95_ms": 94
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_aops": {
+   "questions": 111,
+   "off_text_equals_beta": 111,
+   "off": {
+    "right_piece_delivered": 23,
+    "mean_chars": 15046,
+    "p50_ms": 31,
+    "p95_ms": 78
+   },
+   "on": {
+    "right_piece_delivered": 23,
+    "mean_chars": 15537,
+    "p50_ms": 25,
+    "p95_ms": 72
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_theoremqa_questions": {
+   "questions": 194,
+   "off_text_equals_beta": 194,
+   "off": {
+    "right_piece_delivered": 30,
+    "mean_chars": 16661,
+    "p50_ms": 16,
+    "p95_ms": 37
+   },
+   "on": {
+    "right_piece_delivered": 30,
+    "mean_chars": 17462,
+    "p50_ms": 19,
+    "p95_ms": 38
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "bright_leetcode": {
+   "questions": 142,
+   "off_text_equals_beta": 142,
+   "off": {
+    "right_piece_delivered": 54,
+    "mean_chars": 22603,
+    "p50_ms": 46,
+    "p95_ms": 81
+   },
+   "on": {
+    "right_piece_delivered": 54,
+    "mean_chars": 24060,
+    "p50_ms": 47,
+    "p95_ms": 87
+   },
+   "questions_that_lost_a_found_piece": 0
+  },
+  "financebench": {
+   "questions": 150,
+   "off_text_equals_beta": 150,
+   "off": {
+    "right_piece_delivered": 24,
+    "mean_chars": 26321,
+    "p50_ms": 42,
+    "p95_ms": 96
+   },
+   "on": {
+    "right_piece_delivered": 24,
+    "mean_chars": 27293,
+    "p50_ms": 48,
+    "p95_ms": 101
+   },
+   "questions_that_lost_a_found_piece": 0
+  }
+ },
+ "answers": {
+  "store": "erb947k_lean, 947,532 pieces",
+  "reader": "Claude Sonnet",
+  "grader": "Claude Opus, all variants of a question at once, order shuffled",
+  "cause_60_questions": {
+   "today_again": {
+    "correct": 26,
+    "mean_tokens": 16775
+   },
+   "full_packet": {
+    "correct": 33,
+    "mean_tokens": 25674
+   },
+   "content_only": {
+    "correct": 26,
+    "mean_tokens": 13436
+   },
+   "full_plain": {
+    "correct": 33,
+    "mean_tokens": 20378
+   },
+   "trim_plain": {
+    "correct": 26,
+    "mean_tokens": 11977
+   },
+   "today": {
+    "correct": 26
+   }
+  },
+  "candidates_same_60_questions_prototype": {
+   "files32": {
+    "correct": 34,
+    "mean_tokens": 13634
+   },
+   "trim_plain": {
+    "correct": 25,
+    "mean_tokens": 11977
+   },
+   "keep8": {
+    "correct": 35,
+    "mean_tokens": 19702
+   },
+   "full_plain": {
+    "correct": 32,
+    "mean_tokens": 20378
+   },
+   "parts25": {
+    "correct": 35,
+    "mean_tokens": 11480
+   }
+  },
+  "parts_against_trimmed": {
+   "questions": 60,
+   "trim_plain": 25,
+   "parts25": 35,
+   "gained": [
+    "erb_044",
+    "erb_069",
+    "erb_132",
+    "erb_136",
+    "erb_193",
+    "erb_354",
+    "erb_371",
+    "erb_375",
+    "erb_390",
+    "erb_409"
+   ],
+   "lost": []
+  },
+  "new_questions_program_packets": {
+   "questions": 27,
+   "off": 15,
+   "on": 22,
+   "gained": [
+    "erb_005",
+    "erb_012",
+    "erb_082",
+    "erb_102",
+    "erb_205",
+    "erb_321",
+    "erb_386"
+   ],
+   "lost": [],
+   "off_mean_tokens": 13484,
+   "on_mean_tokens": 13266,
+   "planned": 40,
+   "stopped_by": "spending ceiling"
+  }
+ }
+}

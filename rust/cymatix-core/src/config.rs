@@ -262,6 +262,7 @@ section!(Budget {
     ribosome_tokens: i64 = 3000,
     expression_tokens: i64 = 7000,
     full_text_delivery: bool = false,
+    matching_parts: bool = false,
     companion_chunks: i64 = 4,
     context_max_chars: i64 = 100_000,
     max_genes_per_turn: i64 = 12,
@@ -813,6 +814,9 @@ impl Budget {
     fn validate(&self) -> Result<(), ConfigError> {
         check((0..=32).contains(&self.companion_chunks), || {
             "[budget] companion_chunks must be between 0 and 32".into()
+        })?;
+        check(!(self.matching_parts && self.full_text_delivery), || {
+            "[budget] matching_parts and full_text_delivery cannot both be on".into()
         })?;
         check(self.context_max_chars >= 1, || {
             "[budget] context_max_chars must be positive".into()
