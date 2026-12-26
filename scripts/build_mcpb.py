@@ -248,6 +248,8 @@ def build_mcpb(
             _write_zip_bytes(zf, "icon.png", icon_bytes)
         if skill_bytes is not None:
             _write_zip_bytes(zf, _SKILL_ARCHIVE_PATH, skill_bytes)
+        for name in ("LICENSE", "THIRD-PARTY-LICENSES.txt"):
+            _write_zip_bytes(zf, name, (REPO_ROOT / name).read_bytes())
     return dest
 
 

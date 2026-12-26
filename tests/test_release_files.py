@@ -4,7 +4,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -92,7 +94,7 @@ def test_a_bundle_holds_the_program(tmp_path, program, system, file, platform):
     assert made.name == f"cymatix-context-0.99.0-{system}.mcpb"
     assert build_mcpb.validate_archive(made) == []
     with zipfile.ZipFile(made) as zipped:
-        assert set(zipped.namelist()) == {"manifest.json", file, "icon.png", "skills/cymatix-context/SKILL.md"}
+        assert set(zipped.namelist()) == {"manifest.json", file, "icon.png", "skills/cymatix-context/SKILL.md", *rust_release.LICENSES}
         assert zipped.read(file) == b"the program"
         assert zipped.getinfo(file).external_attr >> 16 & 0o111
         manifest = json.loads(zipped.read("manifest.json"))
@@ -139,6 +141,14 @@ def test_a_bundle_names_the_tools_of_the_program(tmp_path):
     assert {tool["name"] for tool in answers[2]["result"]["tools"]} == {tool["name"] for tool in manifest["tools"]}, done.stderr
 
 
+def test_the_licenses_of_all_libraries_go_along():
+    """If not: python scripts/third_party_licenses.py"""
+    locked = tomllib.loads((ROOT / "rust/Cargo.lock").read_text(encoding="utf-8"))["package"]
+    listed = (ROOT / "THIRD-PARTY-LICENSES.txt").read_text(encoding="utf-8").split("\n" + "=" * 80, 1)[0]
+    named = set(re.findall(r"(?m)^(\S+ \d\S*): ", listed))
+    assert named == {f"{one['name']} {one['version']}" for one in locked if "source" in one}
+
+
 # -- wheels, and the way to PyPI -----------------------------------------------
 
 def test_a_wheel_says_what_it_is(tmp_path, program):
@@ -147,7 +157,7 @@ def test_a_wheel_says_what_it_is(tmp_path, program):
     with zipfile.ZipFile(made) as zipped:
         about = "cymatix_context-1.2.3b4.dist-info"
         assert set(zipped.namelist()) == {"cymatix_context-1.2.3b4.data/scripts/cymatix",
-                                          *(f"{about}/{name}" for name in ("METADATA", "WHEEL", "licenses/LICENSE", "RECORD"))}
+                                          *(f"{about}/{name}" for name in ("METADATA", "WHEEL", "licenses/LICENSE", "licenses/THIRD-PARTY-LICENSES.txt", "RECORD"))}
         text = zipped.read(f"{about}/METADATA").decode()
     assert "\nVersion: 1.2.3b4\n" in text and text.endswith((ROOT / "README.md").read_text(encoding="utf-8"))
     assert "Requires-Dist" not in text

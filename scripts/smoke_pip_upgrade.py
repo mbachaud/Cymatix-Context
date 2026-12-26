@@ -97,6 +97,7 @@ def upgrade(wheel: Path, base: Path) -> None:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(errors="backslashreplace")  # Windows prints in an old encoding when nobody watches
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("wheel", type=Path)
     base = Path(tempfile.mkdtemp(prefix="cymatix-upgrade-")).resolve()

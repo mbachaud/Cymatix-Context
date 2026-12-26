@@ -21,7 +21,9 @@ from scripts.parity import recorded
 
 SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 #: What is of this computer, by its name in a recording.
-_HERE = {"<PROJECT>": str(recorded.OUT.parents[1]), "<HOME>": str(Path.home()), "<COMPUTER>": socket.gethostname(), "<USER>": getpass.getuser()}
+_HERE = {"<PROJECT>": str(recorded.OUT.parents[1]), "<HOME>": str(Path.home()), "<COMPUTER>": socket.gethostname(), "<USER>": getpass.getuser(),
+         # The computer as a party: Cymatix shortens a long name.
+         "<PARTY>": socket.gethostname().strip().lower()[:64]}
 
 _tapes: Dict[str, Dict[str, List[List[Any]]]] = {}
 _at: Dict[str, int] = {}
