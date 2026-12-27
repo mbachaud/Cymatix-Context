@@ -358,6 +358,15 @@ struct Block {
     /// `None` without a session, or when the text only says that the session
     /// already has the document.
     delivery: Option<Delivery>,
+    /// Of a file that comes whole, its parts. Only they count towards the
+    /// token budget, so that the other files get what they would get anyway.
+    counts_as: Option<String>,
+}
+
+impl Block {
+    fn counted(&self) -> &str {
+        self.counts_as.as_deref().unwrap_or(&self.text)
+    }
 }
 
 fn delivery_of(document: &Document, text: &str) -> Delivery {
@@ -380,9 +389,11 @@ fn wrapped(inner: &str) -> String {
     format!("<expressed_context>\n{inner}\n</expressed_context>")
 }
 
+const BETWEEN: &str = "\n---\n";
+
 fn joined(blocks: &[Block]) -> String {
     let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
-    texts.join("\n---\n")
+    texts.join(BETWEEN)
 }
 
 pub fn assemble(
@@ -438,10 +449,8 @@ pub fn assemble(
         }
         false => (chosen.clone(), HashMap::new()),
     };
-    // What whole files take comes on top of the budget, so that they leave the
-    // other files their parts.
     let limit = b.context_max_chars.max(0) as usize;
-    let whole = send_whole(&mut sized, &mut files, &writer, limit);
+    let mut parts_of = send_whole(&mut sized, &mut files, &writer, limit);
     if let Some(stages) = input.stages {
         stages.skip();
     }
@@ -514,6 +523,7 @@ pub fn assemble(
                     document,
                     text: stub.clone(),
                     delivery: None,
+                    counts_as: None,
                 };
             }
             let mut text = if b.full_text_delivery {
@@ -522,23 +532,28 @@ pub fn assemble(
                 writer.trimmed(&document, &trimmed[&document.gene_id])
             };
             let delivery = input.session.map(|_| delivery_of(&document, &text));
+            let mut counts_as = parts_of.remove(&document.gene_id);
             if b.legibility_enabled && !small {
-                let header = Header {
+                let mut header = Header {
                     id: &document.gene_id,
                     raw_chars: files
                         .get(&document.gene_id)
                         .map_or_else(|| char_len(&document.content), |f| f.chars),
-                    final_chars: char_len(&text),
+                    final_chars: 0,
                     score: score(&document),
                     tiers: input.contrib.get(&document.gene_id),
                     canonical,
                 };
-                text = format!("{}\n{text}", header.render(stats));
+                for text in std::iter::once(&mut text).chain(&mut counts_as) {
+                    header.final_chars = char_len(text);
+                    *text = format!("{}\n{text}", header.render(stats));
+                }
             }
             Block {
                 document,
                 text,
                 delivery,
+                counts_as,
             }
         })
         .collect();
@@ -559,7 +574,7 @@ pub fn assemble(
     } else {
         input.prompt
     };
-    let budget = b.ribosome_tokens + b.expression_tokens + whole.tokens;
+    let budget = b.ribosome_tokens + b.expression_tokens;
     let mut evicted = 0;
     if b.full_text_delivery {
         while !blocks.is_empty() && char_len(&wrapped(&joined(&blocks))) > limit {
@@ -595,6 +610,7 @@ pub fn assemble(
                         blocks.push(Block {
                             document: document.clone(),
                             delivery: input.session.map(|_| delivery_of(document, &text)),
+                            counts_as: None,
                             text,
                         });
                     }
@@ -636,7 +652,17 @@ pub fn assemble(
         [] => no_match("no_promoter_match"),
         blocks => joined(blocks),
     };
-    let estimate = |blocks: &[Block]| decoder_tokens + estimate_tokens(&wrapped(&inner(blocks)));
+    let estimate = |blocks: &[Block]| {
+        let text = match blocks {
+            [] => inner(blocks),
+            blocks => blocks
+                .iter()
+                .map(Block::counted)
+                .collect::<Vec<_>>()
+                .join(BETWEEN),
+        };
+        decoder_tokens + estimate_tokens(&wrapped(&text))
+    };
     let mut est_tokens = estimate(&blocks);
     if b.full_text_delivery {
         while est_tokens > budget && !blocks.is_empty() {
@@ -650,7 +676,7 @@ pub fn assemble(
         if floor >= 2 && blocks.len() <= floor {
             // Enough seats are gone: shorten the longest text instead, and
             // only when all are short go below the floor.
-            if !shorten_longest(&mut blocks, canonical, &whole.ids) {
+            if !shorten_longest(&mut blocks, canonical) {
                 floor = 0;
                 continue;
             }
@@ -668,6 +694,9 @@ pub fn assemble(
     }
 
     let inner = inner(&blocks);
+    if blocks.iter().any(|b| b.counts_as.is_some()) {
+        est_tokens = decoder_tokens + estimate_tokens(&wrapped(&inner));
+    }
     let final_chars = char_len(&inner);
     let new_deliveries = blocks.iter().filter_map(|b| b.delivery.clone()).collect();
     let documents: Vec<Document> = blocks
@@ -734,28 +763,21 @@ struct WholeFile {
     pieces: Vec<Document>,
 }
 
-/// The files that come whole, by the id of their document.
-#[derive(Default)]
-struct SentWhole {
-    ids: HashSet<String>,
-    /// How many tokens they have more than their parts.
-    tokens: i64,
-}
-
 /// Gives the first files all their text, the best first, as long as the
 /// answer stays within `limit` characters. One that is too large keeps its
-/// parts, and the next is tried.
+/// parts, and the next is tried. Returns the parts of those that come whole,
+/// by the id of their document.
 fn send_whole(
     documents: &mut [Document],
     files: &mut HashMap<String, FileParts>,
     writer: &Writer<'_>,
     limit: usize,
-) -> SentWhole {
+) -> HashMap<String, String> {
     /// More than the line above a document, and what stands between two.
     const AROUND: usize = 300;
-    let mut sent = SentWhole::default();
+    let mut parts_of = HashMap::new();
     if files.values().all(|f| f.whole.is_none()) {
-        return sent;
+        return parts_of;
     }
     let written = |document: &Document| writer.trimmed_document(document, &document.content);
     let mut used: usize = documents
@@ -776,13 +798,12 @@ fn send_whole(
             continue;
         }
         used = size;
-        sent.tokens += (estimate_tokens(&all) - estimate_tokens(&parts)).max(0);
-        sent.ids.insert(document.gene_id.clone());
+        parts_of.insert(document.gene_id.clone(), parts);
         document.content = whole.text;
         file.chars = whole.pieces.iter().map(|d| char_len(&d.content)).sum();
         file.pieces = whole.pieces;
     }
-    sent
+    parts_of
 }
 
 /// One document for each file among the chosen ones, the best file first. It
@@ -924,25 +945,19 @@ fn stubs(
     })
 }
 
-/// Takes a quarter off the first of the longest texts, but not off those of
-/// `whole` files. `false` when none can be shortened any more.
-fn shorten_longest(blocks: &mut [Block], canonical: bool, whole: &HashSet<String>) -> bool {
+/// Takes a quarter off the first of the longest texts. `false` when none can
+/// be shortened any more. A file that comes whole stays so.
+fn shorten_longest(blocks: &mut [Block], canonical: bool) -> bool {
     const LEAST: usize = 280;
     const MARK: &str = " ...[budget-trimmed]";
     const CLOSE: &str = "\n</DOCUMENT>";
-    let lengths: Vec<usize> = blocks
-        .iter()
-        .map(|b| match whole.contains(&b.document.gene_id) {
-            true => 0,
-            false => char_len(&b.text),
-        })
-        .collect();
+    let lengths: Vec<usize> = blocks.iter().map(|b| char_len(b.counted())).collect();
     let longest = lengths.iter().copied().max().unwrap_or(0);
     let at = lengths.iter().position(|l| *l == longest).unwrap_or(0);
     if longest <= LEAST {
         return false;
     }
-    let text = &blocks[at].text;
+    let text = blocks[at].counted();
     let target = LEAST.max((longest as f64 * 0.75) as usize);
     let closes = canonical && text.ends_with(CLOSE);
     let (suffix, least) = if closes {
@@ -960,7 +975,10 @@ fn shorten_longest(blocks: &mut [Block], canonical: bool, whole: &HashSet<String
     if canonical && char_len(&shorter) >= longest {
         return false;
     }
-    blocks[at].text = shorter;
+    match &mut blocks[at].counts_as {
+        Some(parts) => *parts = shorter,
+        None => blocks[at].text = shorter,
+    }
     true
 }
 

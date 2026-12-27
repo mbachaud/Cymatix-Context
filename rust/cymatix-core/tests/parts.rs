@@ -425,14 +425,19 @@ fn a_file_too_large_for_the_limit_gives_its_parts_and_the_next_comes_whole() {
 }
 
 #[test]
-fn a_whole_file_is_not_cut_to_make_room() {
-    let mut config = with_whole_files(1);
-    let (store, _dir) = notes_with(&config, MORE);
-    let before = blocks(&ask_in(&store, &config, QUERY, None));
-    config.budget.ribosome_tokens = -500; // so that something has to go
-    let after = blocks(&ask_in(&store, &config, QUERY, None));
-    assert_ne!(before[1..], after[1..]);
-    assert_eq!(before[0], after[0]);
+fn a_whole_file_takes_nothing_from_the_others_when_room_is_short() {
+    for tokens in [-500, 0, 500] {
+        let mut config = with_whole_files(0);
+        config.budget.ribosome_tokens = tokens; // so that something has to go
+        let (store, _dir) = notes_with(&config, MORE);
+        let before = blocks(&ask_in(&store, &config, QUERY, None));
+        config.budget.whole_top_files = 1;
+        let after = blocks(&ask_in(&store, &config, QUERY, None));
+        assert_eq!(before[1..], after[1..], "{tokens}");
+        assert!(!after[0].1.contains("[budget-trimmed]"), "{}", after[0].1);
+        let last = format!("Appendix {} of", MORE - 1);
+        assert!(after[0].1.contains(&last), "{}", after[0].1);
+    }
 }
 
 #[test]
