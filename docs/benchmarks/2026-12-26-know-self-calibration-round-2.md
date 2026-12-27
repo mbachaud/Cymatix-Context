@@ -149,6 +149,14 @@ On the ten unseen stores, with 30 marks and the floor: 17% known with 91% right,
 stores fell below 85%, SciDocs to 53% and CQADupStack programmers to 61%. Thirty marks are few, and a lucky
 handful sets a threshold that is too low. It needs a stricter rule and stores nobody has looked at.
 
+## Were judged questions used to calibrate?
+
+No. The splits are made from saved signals, the question log of a store is not read, and no question is on both sides. In the
+rephrasing table 46 of 2,557 judged questions share 90% of their words with one that calibrated; without them every
+share stays the same. At the ten unseen stores it is 1% on scifact and next to none elsewhere, with no change either. One
+column is different by design: "all 470" in the table on EnterpriseRAG calibrates on the questions it counts, so it says how often the store speaks,
+not how often it is right. The live runs of the first round did have this fault, see the correction there.
+
 ## What counts as seen now
 
 All 24 stores were used for choosing, and the ten of BEIR are spent. The 1,000 questions set aside for the

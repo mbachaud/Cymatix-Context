@@ -99,7 +99,13 @@ On stores used for developing it, 100 marks took EnterpriseRAG from 14% to 45% k
 12% to 95% with 90%, and silenced SWE-bench. These are not a test. Marks on questions people pick themselves
 were not tried; the numbers hold for questions drawn at random.
 
+## Were judged questions used to calibrate?
+
+No. No question is on both sides of a split, marked ones are all on the calibrating side, and the question log of a store is
+not read. Judged questions that share 90% of their words with a calibrating one are at most 0.2% of a store; without
+them no number in the table of means changes.
+
 ## What counts as seen now
 
 These twelve stores are spent as well, together with the ten of round 2 and the 24. The 1,000 questions set aside for the
-next ranking round were left out.
+next ranking round were left out. Fourteen other CoIR stores followed in [2026-12-26-know-self-calibration-no-marks.md](2026-12-26-know-self-calibration-no-marks.md).

@@ -593,10 +593,10 @@ the repo yet.
 
 ### `[know] self_calibrate`: a store finds out by itself (Rust version only, off)
 
-- **It does not keep 85% on every store.** On 22 stores it had never seen, what it
-  called known was under 85% right on 5 of them on `/context` and on 7 on
+- **It does not keep 85% on every store.** On 34 stores it had never seen, what it
+  called known was under 85% right on 6 of them on `/context` and on 8 on
   `/context/packet`. The worst, CoIR apps, was 5% right on 11% of its questions.
-  Long questions are the main risk: the best match stands out and is still wrong.
+  The best match can stand out and still be wrong, and a store cannot see that.
   Check a store with questions whose answers you know before turning it on.
 - With `self_calibrate = true` a store estimates when its best match can be
   trusted. It needs no right answers and no language model, only 200 questions it
@@ -625,8 +625,8 @@ the repo yet.
 - Only a `miss` with the reason `sparse` can become a `know`. A changed, replaced or
   missing source still wins, so a store without its source files needs
   `[context] freshness_basis = "source"`. Documents, order and text never change.
-- Numbers: `docs/benchmarks/2026-12-26-know-self-calibration.md`, `-round-2.md` and
-  `-marks.md`.
+- Numbers: `docs/benchmarks/2026-12-26-know-self-calibration.md`, `-round-2.md`,
+  `-marks.md` and `-no-marks.md`.
 
 ### `[know] model = "lanes"`: a dense-free know confidence (0.11.1-0.11.2)
 
