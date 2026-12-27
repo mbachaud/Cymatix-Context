@@ -367,9 +367,11 @@ matching_parts = false   # true = each found file once, with the parts that matc
 - By default `/context` cuts every piece at the same length to fit
   `expression_tokens`. With `matching_parts = true` it joins the stored pieces of
   each found file and fills the same budget with the parts that match the
-  question. Text left out is marked `[...]`.
-- On 27 EnterpriseRAG questions a model answered 22 right instead of 15, for the
-  same tokens. Other stores were not tested for answers. See
+  question. Text left out is marked `[...]`. A file of at most 4,000 characters
+  comes whole when it fits, and rows of a table keep its head.
+- It helps where files are long. On 40 EnterpriseRAG questions a model answered 30
+  right instead of 20, for the same tokens. FinanceBench, whose files are single
+  pages, and MultiHop-RAG gained nothing. See
   [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md).
 - `delivered_gene_ids` also lists neighbours whose text went along, so there can
   be more than `max_docs_per_turn`.

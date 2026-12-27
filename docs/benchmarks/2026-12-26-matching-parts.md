@@ -14,7 +14,13 @@ the answer stands. With `matching_parts = true` the Rust version
    sentences are whole again. A shorter one gets its blank line back;
 2. sends the start of each file, the best part of every piece the search found, and
    then the parts of about 600 characters that match the question best, until the
-   same budget is full. Gaps are marked `[...]`.
+   same budget is full. Gaps are marked `[...]`;
+3. keeps things together that say little apart. A table of up to 1,500 characters is one
+   part, rows of a longer one bring its head along, and a heading stays with its text.
+   A file of at most 4,000 characters, one piece, comes whole when it fits.
+
+Step 3 came later. "First version" below is without it (`530b2f79`), "second version"
+with it (`8d7e289b`).
 
 Each file is one block, the best file first. No model is involved. It is off by
 default, and only Rust has it.
@@ -51,30 +57,68 @@ sitting with the trimmed and the untrimmed pieces:
 Matching parts against trimmed pieces: +10 / -0, p = 0.002. Against untrimmed pieces
 +5 / -2, which may be chance.
 
-Then the Rust program itself, on 27 EnterpriseRAG questions not used before:
+Then the Rust program itself, on 27 EnterpriseRAG questions not used before (first
+version): 15 right with the setting off, 22 with it on, +7 / -0, p = 0.016.
 
-| Setting | Right | Mean tokens |
-|---|---:|---:|
-| off | 15 | 13,484 |
-| on | 22 | 13,266 |
+### Three stores, alone and with rephrasings
 
-+7 / -0, p = 0.016. 40 were planned; a spending ceiling ended the run.
+95 questions, first version. "Rephrasings" is the `rephrasings` field of
+[PR 722](https://github.com/mbachaud/Cymatix-Context/pull/722) with three rephrasings by
+a small model. All four answers to a question were graded in one call. The 40
+EnterpriseRAG questions include the 27 above, answered again.
 
-3,004 questions on the 24 stores of the benchmark board and its extension:
+| Right answers | Neither | Matching parts | Rephrasings | Both |
+|---|---:|---:|---:|---:|
+| EnterpriseRAG, 40 | 20 | **30** | 21 | 27 |
+| FinanceBench, 40 | 9 | 6 | **33** | **33** |
+| MultiHop-RAG, 15 | 14 | 14 | 14 | 14 |
+| All, 95 | 43 | 50 | 68 | **74** |
+| Mean tokens | 12,014 | 12,053 | 12,265 | 12,279 |
+
+- EnterpriseRAG: matching parts +10 / -0 against neither, p = 0.002. The search had the
+  right piece for 31 of the 40 in every column, so only the packet made the difference.
+- FinanceBench: a right page was found for 6 questions without rephrasings and for 33
+  with them. Matching parts alone lost 3 and gained none, p = 0.25. In two of the three
+  no right page was found either way. In the third, Foot Locker's votes per director,
+  the row with the answer was left out. The second version sends it.
+- Both together against rephrasings alone: +8 / -2, p = 0.11. Both against matching parts
+  alone on EnterpriseRAG: +1 / -4, p = 0.38. Either may be chance.
+
+### Second version
+
+Where the right file was found, how much of what answers the question is in the packet?
+No model, three rephrasings, only questions outside the test above:
+
+| | First | Second | Questions better / worse |
+|---|---:|---:|---:|
+| FinanceBench, figures of the benchmark's evidence | 82.4% | 86.6% | 20 / 6, p = 0.009 |
+| FinanceBench, words of the answer | 90.3% | 90.9% | 11 / 5, p = 0.21 |
+| EnterpriseRAG, words of the answer | 89.0% | 89.1% | 12 / 6, p = 0.24 |
+
+It was the third variant tried on these questions, so 0.009 flatters it. Keeping tables
+together did nothing here by itself; whole short files made the difference.
+
+Answers on 40 other FinanceBench questions, both versions with rephrasings: 33 right with
+the first, 34 with the second (+1 / -0), for the same tokens. That is no measurable gain.
+
+### Packets on 24 stores
+
+3,004 questions on the stores of the benchmark board and its extension, second version:
 
 - Off, the text equals that of beta `3af2f9c7` for every question.
 - On, every piece that was delivered before still is, so the delivery rate of every
   store is the same.
-- Text per answer is within 1% on EnterpriseRAG, SWE-bench and LoCoMo. It grows where
-  the trimmed packet left budget unused: by 60% on BRIGHT earth science, by at most
-  23% on every other store.
-- Median time on EnterpriseRAG 294 ms off, 364 ms on; 95th percentile 772 and
-  1,089 ms. Other work ran on the machine, so take these as rough.
+- Text per answer is within 1% on EnterpriseRAG, SWE-bench, MultiHop-RAG and LoCoMo. It
+  grows where the trimmed packet left budget unused: by 60% on BRIGHT earth science, by
+  at most 23% on every other store.
+- Median time on EnterpriseRAG 154 ms off, 146 ms on; 95th percentile 395 and 349 ms.
+  Each ran once, so the setting costs no time that could be told from noise.
 
 ## Not measured
 
-- Answers on stores other than EnterpriseRAG. Its questions and files are synthetic,
-  so the answering model cannot know them.
+- Answers of the second version on EnterpriseRAG, and on the other 21 stores of either.
+  EnterpriseRAG is synthetic, so the answering model cannot know it. FinanceBench is
+  public, and some questions there were answered without a right page.
 - `/context/packet`, which has its own way to shorten text and does not use the setting.
 - Another answering model or grader for the runs above.
 
@@ -90,5 +134,8 @@ Then the Rust program itself, on 27 EnterpriseRAG questions not used before:
 - In a session, a file is only left out when the same text was sent before. Another
   question may need another part of it.
 
-Before it becomes the default it needs answers on more stores, and a decision on the
-extra text where budget was left.
+- Tables are told by their lines: figures or bars, with short lines between. Text that
+  looks like that without being a table is kept together too.
+
+Before it becomes the default it needs answers of the second version on EnterpriseRAG and
+more stores, and a decision on the extra text where budget was left.
