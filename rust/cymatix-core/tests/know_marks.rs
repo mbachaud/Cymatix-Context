@@ -10,6 +10,7 @@ use std::sync::Arc;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::know_own::{file_of, Way, FEWEST_QUESTIONS};
+use cymatix_core::learning::learn;
 use cymatix_core::marks::{best_share, Marks, NotMarked, FEWEST_MARKS};
 use cymatix_core::principal::Viewer;
 use cymatix_core::scope::Scope;
@@ -363,12 +364,58 @@ fn a_mark_stays_when_the_answer_holds_only_what_somebody_judged() {
     let dir = TempDir::new("marks-kept");
     // The answer has room to spare: nothing new comes in, and what is left was
     // there when somebody named only the first one.
-    let (after, open) = after_a_named_document_is_gone(&dir, "cache eviction policy");
+    let (after, open) = after_a_named_document_is_gone(&dir, TOPICS[0]);
     assert!(after.lapsed.is_empty(), "{:?}", after.lapsed);
     assert!(
         open.is_empty(),
         "it counts as wrong, and nobody is asked again"
     );
+}
+
+/// Every question teaches the store to bring other documents along. Nobody has
+/// judged those, but the marks have to outlive that.
+#[test]
+fn marks_stay_when_the_store_learns() {
+    let dir = TempDir::new("marks-learn");
+    let path = prepared(&dir, FEWEST_QUESTIONS);
+    let engine = open(&path, &strict(), Access::ReadWrite);
+    for _ in 0..3 {
+        for question in drawn(&engine, 10) {
+            mark_as(&engine, &question, "wrong");
+        }
+    }
+    calibrate(&engine);
+    let marks = |engine: &Engine| {
+        let made = engine.config().know.own.get().unwrap();
+        made.marks.clone().unwrap()
+    };
+    let before = marks(&engine);
+    let ids: Vec<String> = Connection::open(&path)
+        .unwrap()
+        .prepare("SELECT gene_id FROM genes WHERE chromatin < 2 ORDER BY gene_id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for (at, used) in ids.chunks(5).enumerate() {
+        let used = used.to_vec();
+        engine
+            .write(move |tx, now| {
+                for _ in 0..=at % 4 {
+                    learn(tx, &used, now)?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    drop(engine);
+    // Looks at every mark again.
+    std::fs::remove_file(file_of(&path)).unwrap();
+    let engine = open(&path, &strict(), Access::ReadWrite);
+    assert!(calibrate(&engine));
+    assert_eq!(marks(&engine), before);
+    assert!(before.lapsed.is_empty());
 }
 
 #[test]

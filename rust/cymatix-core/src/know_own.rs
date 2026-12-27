@@ -50,7 +50,7 @@ const LEAST_KNOWN: usize = 20;
 /// The store changed when it has this much more or fewer documents.
 const CHANGED: f64 = 0.10;
 /// Changes when the signals or the fit do.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 // -- How well an answer matches -------------------------------------------------
 

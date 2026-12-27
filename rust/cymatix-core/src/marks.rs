@@ -5,7 +5,9 @@
 //! with the store's past questions. That holds only for questions drawn at
 //! random, so only those count, and a draw counts once all of it is marked:
 //! else leaving out the hard ones would make a store look good. What is open
-//! again later counts as wrong meanwhile. The rule and its test:
+//! again later counts as wrong meanwhile. What the store learned from questions
+//! is left out of the answers that are judged: it changes with every question,
+//! and marks would never settle. The rule and its test:
 //! `docs/benchmarks/2026-12-26-know-self-calibration-marks.md`.
 
 use std::collections::{BTreeMap, HashSet};
