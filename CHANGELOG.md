@@ -10,6 +10,8 @@
   (a new setting, for packets only) brings the old order back. `/context`,
   `/fingerprint` and `/debug/preview` answer as before. See
   `docs/benchmarks/2026-12-27-packet-ranking.md`.
+- The install script for Windows tries for up to five seconds to put the program in its
+  place when Windows or a virus scanner still holds it. It used to give up at once.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
