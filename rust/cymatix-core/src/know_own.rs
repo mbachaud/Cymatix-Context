@@ -854,7 +854,9 @@ fn fit_rules(
     Ok(true)
 }
 
-/// `None` when a question finds too little to compare.
+/// `None` when a question finds too little to compare. Leaves out what the
+/// store learned: from this very question it may know which documents to bring,
+/// and then the answer looks good without its best match, too.
 pub fn look_at(
     reader: &Reader<'_>,
     config: &Config,
@@ -878,6 +880,7 @@ pub(crate) fn answer_to(
     let mut config = config.clone();
     config.retrieval.filing_search_enabled = false;
     let config = &config;
+    let _plain = reader.without_learning();
     let stages = ["refined", "retrieved"].map(String::from);
     let mut dump = StageDump::new(Some(stages.to_vec()));
     let (matched, delivered) = match way {

@@ -614,6 +614,8 @@ the repo yet.
   question and no text. A `--read-only` server keeps it in memory. It is made again
   when the settings of the search or the program change, when the store has 10% more
   or fewer documents, and when there are twice as many questions.
+- The calibration leaves out what the store learned from questions, such as which
+  documents were used together. Answers still use it.
 - A background thread does it and rests twice as long as it works.
 - `GET /admin/config-dump` shows it under `know_calibration`: `cut` is `null` for a
   store that cannot tell.

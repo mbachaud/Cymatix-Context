@@ -28,6 +28,10 @@ silent.
 "Right" means that the answer held a document the benchmark marks as right, not that a model
 answered correctly.
 
+**Added the same day:** none of these stores had learned from its questions, as a server's store does by default. With learning a
+store said `know` about half as often. The calibration leaves out what was learned since then, which brings these numbers back:
+[2026-12-26-know-and-learning.md](2026-12-26-know-and-learning.md).
+
 ## `/context` per store
 
 Calibrated without labels on a random half of the questions (at most 500), scored with gold on
