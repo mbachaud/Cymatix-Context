@@ -363,6 +363,18 @@ impl TextIndex {
     }
 }
 
+impl TextIndex {
+    /// How many documents have each of these stems, and how many there are,
+    /// as of the last build. `None` for an index without stems.
+    pub fn doc_freqs(&self, stems: &[String]) -> Result<Option<(Vec<u64>, u64)>, String> {
+        let found = bm25::doc_freqs(&self.dir, stems);
+        if self.state.must_give_way.load(Ordering::Acquire) {
+            bm25::clear_pool(Some(&self.dir));
+        }
+        found
+    }
+}
+
 /// `_tantivy_source`: `None` means SQLite has to answer.
 pub fn text_index(reader: &Reader<'_>, config: &Config) -> Result<Option<TextIndex>, StoreError> {
     let dir = beside(reader.store_path(), ".tantivy");

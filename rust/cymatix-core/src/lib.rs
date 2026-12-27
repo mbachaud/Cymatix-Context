@@ -29,6 +29,7 @@ pub mod ingest;
 pub mod inspect;
 pub mod kernels;
 pub mod know;
+pub mod know_own;
 pub mod lanes;
 pub mod learning;
 pub mod metrics;

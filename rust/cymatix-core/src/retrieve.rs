@@ -12,6 +12,7 @@ use crate::boosts::{access_boosts, add_boosts, authority_boosts};
 use crate::config::Config;
 use crate::document::Document;
 use crate::dump::StageDump;
+use crate::know_own::Matched;
 use crate::metrics::{self, timed};
 use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
@@ -52,6 +53,7 @@ pub struct Retrieved {
     pub pool_total: usize,
     /// The final order, before linked documents are added.
     pub ranked: Vec<String>,
+    pub matched: Matched,
 }
 
 pub fn retrieve(
@@ -189,6 +191,11 @@ pub fn retrieve(
         contrib: pool.contrib,
         pool_total,
         ranked,
+        matched: Matched {
+            words: terms.text,
+            scores: pool.text_scores,
+            chosen: HashSet::new(),
+        },
     })
 }
 

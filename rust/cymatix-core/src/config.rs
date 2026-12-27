@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use toml::{Table, Value};
 
+use crate::know_own::Own;
 use crate::{pytext, schema, signals};
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -549,6 +550,11 @@ pub struct Know {
     pub neutral: Option<Vec<f64>>,
     pub fitted_inputs: Option<Vec<String>>,
     pub model: String,
+    /// The store finds out by itself when a match can be trusted.
+    pub self_calibrate: bool,
+    /// What it found out.
+    #[serde(skip)]
+    pub own: Own,
 }
 
 impl Default for Know {
@@ -564,6 +570,8 @@ impl Default for Know {
             neutral: None,
             fitted_inputs: None,
             model: "legacy".into(),
+            self_calibrate: false,
+            own: Own::default(),
         }
     }
 }
@@ -1005,7 +1013,8 @@ impl Know {
     /// A malformed value falls back to its default: a bad calibration must
     /// never stop the server.
     fn read(table: &Table, warnings: &mut Vec<String>) -> Result<Self, ConfigError> {
-        const KEYS: [&str; 15] = [
+        const KEYS: [&str; 16] = [
+            "self_calibrate",
             "emit_floor",
             "s_ref",
             "g_ref",
@@ -1059,6 +1068,11 @@ impl Know {
                 out.fitted_inputs = Some(names)
             }
             Some(_) => bad("fitted_inputs"),
+            None => {}
+        }
+        match table.get("self_calibrate").map(bool::convert) {
+            Some(Ok(on)) => out.self_calibrate = on,
+            Some(Err(_)) => bad("self_calibrate"),
             None => {}
         }
         if let Some(model) = table.get("model") {

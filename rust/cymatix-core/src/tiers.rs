@@ -147,6 +147,8 @@ pub struct Pool {
     /// The best full-text hits as `(id, -score)`: the shortlist. `None` when
     /// it is switched off or full text could not be searched.
     pub shortlist: Option<Pairs>,
+    /// The full-text scores of the best hits, without a cap.
+    pub text_scores: HashMap<String, f64>,
     /// Set for a large pool: the tag tiers, of which `scores` and `contrib`
     /// hold only documents that can still be ranked.
     uncopied: Option<TagTiers>,
@@ -183,6 +185,7 @@ impl Pool {
             contrib: IndexMap::new(),
             fuser: LazyRrf::new(config.retrieval.rrf_k.max(0) as usize, 0, 0.0),
             shortlist: None,
+            text_scores: HashMap::new(),
             uncopied: None,
         }
     }
@@ -425,6 +428,7 @@ pub fn run_tiers(
         for (id, score) in &hits {
             pool.add("fts5", id, score.min(cap));
         }
+        pool.text_scores = hits.iter().cloned().collect();
         // Ranked by the uncapped score.
         pool.fuse("fts5", hits, r.fts5_weight, dump.as_deref_mut())?;
     }
