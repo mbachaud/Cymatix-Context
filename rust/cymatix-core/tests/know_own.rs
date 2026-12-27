@@ -15,6 +15,7 @@ use cymatix_core::know_own::{
     file_of, known, look_at, signals, Calibration, Evidence, Look, Rule, Way, FEWEST_QUESTIONS,
     SIGNALS,
 };
+use cymatix_core::learning::learn;
 use cymatix_core::packet::{build_packet, PacketRequest};
 use cymatix_core::store::Store;
 use cymatix_core::window::{build_window, WindowRequest};
@@ -448,6 +449,73 @@ fn only_which_questions_there_were_counts() {
     // One question a thousand times must not push the others out.
     let again = asked.iter().rev().chain((0..1000).map(|_| &asked[3]));
     assert_eq!(calibrated(again.collect()), once);
+}
+
+/// A store learns which documents a question used, and brings them again. Asked
+/// once more without its best match, such a question still looks answered, and
+/// the store would think that it cannot tell
+/// (2026-12-26-know-and-learning.md).
+#[test]
+fn a_store_that_learned_calibrates_as_if_it_had_not() {
+    let dir = TempDir::new("know-own-learned");
+    let path = prepared(&dir);
+    let mut config = config();
+    config.know.self_calibrate = true;
+    log_questions(&path, 0, 220);
+    let answer = |engine: &Engine| {
+        let fields = json!({"query": QUESTION, "read_only": true, "ignore_delivered": true});
+        let body = engine.context(fields.as_object().unwrap(), false);
+        let body = body.unwrap().body;
+        assert!(body[0]["delivery"].is_object());
+        body[0]["delivery"]["delivered_gene_ids"].clone()
+    };
+    let calibrated = |engine: &Engine| {
+        assert!(engine.calibrate_know(&|_| true).unwrap());
+        let made = engine.config().know.own.get().unwrap();
+        (
+            made.rule(Way::Context).clone(),
+            made.rule(Way::Packet).clone(),
+        )
+    };
+    let before = open(&path, &config, Access::ReadOnly);
+    // Asked of both, because a question also counts for the calibration.
+    let unused = answer(&before);
+    let plain = calibrated(&before);
+    drop(before);
+
+    // Just now, so that recent use counts as well.
+    let ids: Vec<String> = Connection::open(&path)
+        .unwrap()
+        .prepare("SELECT gene_id FROM genes WHERE chromatin < 2 ORDER BY gene_id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let engine = open(&path, &config, Access::ReadWrite);
+    for (at, used) in ids.chunks(5).enumerate() {
+        let used = used.to_vec();
+        let link = "INSERT OR REPLACE INTO harmonic_links \
+                    (gene_id_a, gene_id_b, weight, updated_at, source) \
+                    VALUES (?, ?, 0.9, ?, 'co_retrieved')";
+        engine
+            .write(move |tx, now| {
+                // Not all equally often, or it would make no difference.
+                for _ in 0..=at % 4 {
+                    learn(tx, &used, now)?;
+                }
+                for two in used.windows(2) {
+                    tx.execute(link, (&two[0], &two[1], now))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let learned = answer(&engine);
+    assert_ne!(learned, unused, "the test needs an answer that changed");
+    assert_eq!(calibrated(&engine), plain);
+    // Only the calibration leaves it out.
+    assert_eq!(answer(&engine), learned);
 }
 
 #[test]

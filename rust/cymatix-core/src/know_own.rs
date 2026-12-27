@@ -46,7 +46,7 @@ const LEAST_KNOWN: usize = 20;
 /// The store changed when it has this much more or fewer documents.
 const CHANGED: f64 = 0.10;
 /// Changes when the signals or the fit do.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 // -- How well an answer matches -------------------------------------------------
 
@@ -692,7 +692,9 @@ pub fn calibrate(
     Ok(true)
 }
 
-/// `None` when a question finds too little to compare.
+/// `None` when a question finds too little to compare. Leaves out what the
+/// store learned: from this very question it may know which documents to bring,
+/// and then the answer looks good without its best match, too.
 pub fn look_at(
     reader: &Reader<'_>,
     config: &Config,
@@ -700,6 +702,7 @@ pub fn look_at(
     question: &str,
     now: f64,
 ) -> Result<Option<Look>, StoreError> {
+    let _plain = reader.without_learning();
     let stages = ["refined", "retrieved"].map(String::from);
     let mut dump = StageDump::new(Some(stages.to_vec()));
     let (matched, delivered) = match way {

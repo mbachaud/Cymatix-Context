@@ -461,9 +461,10 @@ pub fn harmonic_tier(
     // Python creates the table when it opens a store without one.
     if reader.features().has_table("harmonic_links") {
         let sql = format!(
-            "SELECT gene_id_a, gene_id_b FROM harmonic_links WHERE gene_id_a IN ({}) \
+            "SELECT gene_id_a, gene_id_b FROM harmonic_links WHERE gene_id_a IN ({}) {} \
              ORDER BY gene_id_a, gene_id_b",
-            placeholders(pool.scores.len())
+            placeholders(pool.scores.len()),
+            reader.which_links()
         );
         let mut statement = reader.connection().prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(pool.scores.keys()))?;
