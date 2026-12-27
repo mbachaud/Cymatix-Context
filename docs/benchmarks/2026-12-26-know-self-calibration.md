@@ -101,6 +101,7 @@ Five real servers, each on its own store, first all at once and then each alone.
 the questions was asked, each server calibrated itself while questions went on, then the second half
 was asked on both paths.
 
+- **The numbers in this table are not a clean test: see the correction below it.**
 - **All 1,566 questions got the same verdicts alone and together**, and the calibrations were equal.
 - Documents, their order and the text were the same as with the setting off, for all 1,566.
 
@@ -119,6 +120,28 @@ little slower meanwhile; elsewhere there is no difference to see. CoSQA is a mis
 
 A first run gave different verdicts alone and together. The lanes did not disturb each other: the
 calibration depended on the order of the questions. It now depends only on which there were.
+
+**Correction, same day: in these runs the stores had seen the judged questions.** The copied stores came with a
+question log of earlier benchmark runs, which held the second half too. Four of the five calibrated on 500 questions
+with all or half of the judged ones among them (MuSiQue on one). No right answers are used, but it was not the test described
+above. Repeated with an empty log, so that only the first half calibrates, and without the questions set aside for the
+ranking round. The same questions before and after, known and right:
+
+| Store | Calibrated with | Judged | `/context`: before | Empty log | `/context/packet`: before | Empty log |
+|---|---:|---:|---:|---:|---:|---:|
+| enronqa_v2 | 206 | 194 | 81, 79 | 82, 80 | 0 | 0 |
+| musique | 470 | 468 | 62, 62 | 65, 65 | 0 | 0 |
+| coderag_solutions | 283 | 279 | 277, 277 | 276, 276 | 242, 242 | 255, 255 |
+| cosqa | 195 | 205 | 0 | 0 | 8, 4 | 0 |
+| erb947k_lean | 235 | 235 | 10, 10 | 34, 34 | 0 | 0 |
+
+All 1,381 got the same verdicts alone and together again. ERB says more and CoSQA packets nothing now: near the
+threshold it is chance which questions a store learned from. Documents changed places in a few answers, since the search index
+was built again and orders equal scores differently; what was delivered right did not change.
+
+The tables from splits, above and below, do not have this fault: they never read the log, and no question was on both sides
+of a split. The same question under two ids, or one with 90% of the same words, is on both sides for 18% of the judged ones
+in CodeRAG docs, 6% in MultiHop-RAG and at most 2% elsewhere. Without those the share of known questions moves by less than half a point at every store.
 
 ## Shards
 

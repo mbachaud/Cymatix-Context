@@ -4349,5 +4349,1244 @@
     "rephrasings": []
    }
   }
+ },
+ "lanes_correction": {
+  "why": "the copied stores' health_log held the judged questions, so `lanes` calibrated on them",
+  "log_check": [
+   "cosqa                          0.1 GB wal 4 MB log  5000 rows   500 different | asked 500, second half 250: in the log 250, a live run would calibrate with 500, of these judged 250 | same question again under another id 0",
+   "financebench                   0.9 GB wal 4 MB log  5000 rows   150 different | asked 150, second half 75: in the log 75, a live run would calibrate with 150, of these judged 75 | same question again under another id 0",
+   "muloc                          1.8 GB wal 4 MB log  5000 rows   677 different | asked 680, second half 340: in the log 338, a live run would calibrate with 500, of these judged 160 | same question again under another id 0",
+   "enronqa_v2                     1.2 GB wal 4 MB log  5000 rows   500 different | asked 500, second half 250: in the log 250, a live run would calibrate with 500, of these judged 250 | same question again under another id 0",
+   "enronqa_padded                 9.7 GB wal 4 MB log  5000 rows   500 different | asked 500, second half 250: in the log 250, a live run would calibrate with 500, of these judged 250 | same question again under another id 0",
+   "musique                        0.1 GB wal 4 MB log  5000 rows  2412 different | asked 2417, second half 500: in the log 500, a live run would calibrate with 500, of these judged 1 | same question again under another id 7",
+   "bright_biology                 0.2 GB wal 3 MB log   655 rows   103 different | asked 103, second half 51: in the log 51, a live run would calibrate with 103, of these judged 51 | same question again under another id 0",
+   "bright_pony                    0.0 GB wal 3 MB log   709 rows   112 different | asked 112, second half 56: in the log 56, a live run would calibrate with 112, of these judged 56 | same question again under another id 0",
+   "bright_aops                    0.9 GB wal 3 MB log   703 rows   111 different | asked 111, second half 55: in the log 55, a live run would calibrate with 111, of these judged 55 | same question again under another id 0",
+   "bright_robotics                0.2 GB wal 3 MB log   643 rows   101 different | asked 101, second half 50: in the log 50, a live run would calibrate with 101, of these judged 50 | same question again under another id 0",
+   "bright_economics               0.2 GB wal 3 MB log   655 rows   103 different | asked 103, second half 51: in the log 51, a live run would calibrate with 103, of these judged 51 | same question again under another id 0",
+   "bright_leetcode                3.0 GB wal 4 MB log  1011 rows   142 different | asked 142, second half 71: in the log 71, a live run would calibrate with 142, of these judged 71 | same question again under another id 0",
+   "locomo                         0.0 GB wal 4 MB log  5000 rows  2366 different | asked 2378, second half 500: in the log 500, a live run would calibrate with 500, of these judged 0 | same question again under another id 12",
+   "coderag_docs                   0.7 GB wal 4 MB log  5000 rows   700 different | asked 709, second half 354: in the log 354, a live run would calibrate with 500, of these judged 154 | same question again under another id 11",
+   "coderag_solutions              0.0 GB wal 4 MB log  5000 rows   662 different | asked 663, second half 331: in the log 330, a live run would calibrate with 500, of these judged 168 | same question again under another id 2",
+   "swebench                       1.1 GB wal 4 MB log  5000 rows   489 different | asked 489, second half 244: in the log 244, a live run would calibrate with 489, of these judged 244 | same question again under another id 0",
+   "erb947k_lean                  13.6 GB wal 3 MB log  5000 rows   574 different | asked 470, second half 235: in the log 235, a live run would calibrate with 500, of these judged 235 | same question again under another id 0",
+   "multihoprag                    0.0 GB wal 4 MB log  5000 rows  2255 different | asked 2255, second half 500: in the log 500, a live run would calibrate with 500, of these judged 0 | same question again under another id 0",
+   "bright_earth_science           0.6 GB wal 3 MB log   733 rows   116 different | asked 116, second half 58: in the log 58, a live run would calibrate with 116, of these judged 58 | same question again under another id 0",
+   "bright_psychology              0.2 GB wal 3 MB log   643 rows   101 different | asked 101, second half 50: in the log 50, a live run would calibrate with 101, of these judged 50 | same question again under another id 0",
+   "bright_stackoverflow           0.5 GB wal 4 MB log   739 rows   117 different | asked 117, second half 58: in the log 58, a live run would calibrate with 117, of these judged 58 | same question again under another id 0",
+   "bright_sustainable_living      0.2 GB wal 3 MB log   685 rows   108 different | asked 108, second half 54: in the log 54, a live run would calibrate with 108, of these judged 54 | same question again under another id 0",
+   "bright_theoremqa_questions     0.9 GB wal 4 MB log  1349 rows   194 different | asked 194, second half 97: in the log 97, a live run would calibrate with 194, of these judged 97 | same question again under another id 0",
+   "bright_theoremqa_theorems      0.1 GB wal 2 MB log   417 rows    76 different | asked 76, second half 38: in the log 38, a live run would calibrate with 76, of these judged 38 | same question again under another id 0"
+  ],
+  "runs_with_an_empty_log": {
+   "enronqa_v2": {
+    "calibrated_with": 206,
+    "calibrated_with_before": 500,
+    "judged": 194,
+    "same_verdicts_alone_and_together": 194,
+    "context": {
+     "before_on_these": [
+      81,
+      79
+     ],
+     "empty_log": [
+      82,
+      80
+     ]
+    },
+    "packet": {
+     "before_on_these": [
+      0,
+      0
+     ],
+     "empty_log": [
+      0,
+      0
+     ]
+    },
+    "calibration": {
+     "v": 1,
+     "engine": "a62a50040b492be94120ac0d7f3cef03093dde10",
+     "settings": "784750e7d3dab4e42dd66da3b4650ecad6fbc0a3d0a1af432ef16bc25739c37f",
+     "made_at": 1798000000.0,
+     "questions": 206,
+     "parts": [
+      {
+       "first": "be7e642a686400dc",
+       "documents": 84677
+      }
+     ],
+     "context": {
+      "mean": [
+       0.6948997933195984,
+       0.720029413723202,
+       0.7702265372168287,
+       2.2862113146214744,
+       0.15458194151699045,
+       0.43306375951702053,
+       0.24732937781335707,
+       0.8179611650485437,
+       2.489506679315778
+      ],
+      "scale": [
+       0.16515456060434783,
+       0.14621273023321116,
+       0.2739267621299283,
+       0.6054377242983489,
+       0.16589956114602572,
+       0.17876771346750384,
+       0.15108914314288754,
+       0.38587653144622985,
+       0.2893523354069251
+      ],
+      "betas": [
+       1.195117434448988,
+       -0.021784732418088943,
+       -0.2138648280151468,
+       0.24511671607698632,
+       0.5825342981767785,
+       0.22076510453367743,
+       0.0299766629575953,
+       -0.05376839376774423,
+       -0.15031363353486088
+      ],
+      "intercept": -0.0306384670747213,
+      "cut": 0.6565685497776448,
+      "right": 0.897763432728688,
+      "absent_know": 0.1407766990291262,
+      "know": 0.5776699029126213
+     },
+     "packet": {
+      "mean": [
+       0.49252972492938485,
+       0.6345162950643916,
+       0.5388349514563108,
+       2.14804591787035,
+       0.1645320300493559,
+       0.5259475258236763,
+       0.2204135217430174,
+       0.6067961165048543,
+       2.5014380456597443
+      ],
+      "scale": [
+       0.22162542707891983,
+       0.17360312011602144,
+       0.3542802566712823,
+       0.6552023369948102,
+       0.16868380861003437,
+       0.3113668137183413,
+       0.14699414305957695,
+       0.4884614513955843,
+       0.3025557344536279
+      ],
+      "betas": [
+       0.12462552581699574,
+       -0.03993196783829936,
+       0.09899834390907773,
+       0.31411854462858707,
+       0.2890025026155047,
+       0.1903795739263928,
+       -0.02123311660179125,
+       -0.28029153789757183,
+       -0.027115198865553563
+      ],
+      "intercept": -0.0005823716766721369,
+      "cut": null,
+      "right": 0.0,
+      "absent_know": 0.0,
+      "know": 0.0
+     }
+    },
+    "seconds_until_calibrated": {
+     "alone": 76,
+     "together": 79
+    }
+   },
+   "musique": {
+    "calibrated_with": 470,
+    "calibrated_with_before": 500,
+    "judged": 468,
+    "same_verdicts_alone_and_together": 468,
+    "context": {
+     "before_on_these": [
+      62,
+      62
+     ],
+     "empty_log": [
+      65,
+      65
+     ]
+    },
+    "packet": {
+     "before_on_these": [
+      0,
+      0
+     ],
+     "empty_log": [
+      0,
+      0
+     ]
+    },
+    "calibration": {
+     "v": 1,
+     "engine": "a62a50040b492be94120ac0d7f3cef03093dde10",
+     "settings": "784750e7d3dab4e42dd66da3b4650ecad6fbc0a3d0a1af432ef16bc25739c37f",
+     "made_at": 1798000000.0,
+     "questions": 470,
+     "parts": [
+      {
+       "first": "a9f443a8c937aa5b",
+       "documents": 21100
+      }
+     ],
+     "context": {
+      "mean": [
+       0.5445783696841889,
+       0.5853246459064679,
+       0.5732269503546101,
+       1.6878564326244465,
+       0.15034751244343877,
+       0.4134645722130795,
+       0.20064774225515025,
+       0.7063829787234043,
+       1.861443055397088
+      ],
+      "scale": [
+       0.15663680144217834,
+       0.1502580567313117,
+       0.2534364068624023,
+       0.49604278111388467,
+       0.1464531716814001,
+       0.14806622165809755,
+       0.11993052507271605,
+       0.4554185614281171,
+       0.3443899876415656
+      ],
+      "betas": [
+       0.30462249638031325,
+       -0.2158700943589321,
+       0.02576830520892956,
+       0.5688002059820819,
+       0.25553589213129774,
+       0.2285315972156702,
+       0.2227176435845268,
+       -0.09473431064163919,
+       0.26566594788698095
+      ],
+      "intercept": 0.04506392067413533,
+      "cut": 0.8624853224224621,
+      "right": 0.8641353244382115,
+      "absent_know": 0.01702127659574468,
+      "know": 0.12340425531914893
+     },
+     "packet": {
+      "mean": [
+       0.503852181069506,
+       0.5573443365380298,
+       0.5595744680851057,
+       1.7184814050059807,
+       0.1450803426473118,
+       0.33765345635807625,
+       0.1782616404894933,
+       0.8180851063829787,
+       1.8616387266157304
+      ],
+      "scale": [
+       0.16493326453443777,
+       0.1571347367317228,
+       0.2546203004663753,
+       0.5262306707001054,
+       0.14570922027081,
+       0.1631361251621021,
+       0.12451649391623673,
+       0.3857743707108171,
+       0.34267931422475606
+      ],
+      "betas": [
+       0.050217849300551655,
+       -0.014057793278180263,
+       0.09009262455644383,
+       0.5428591364759193,
+       0.07537608694422647,
+       0.38992127933372783,
+       0.08211313598472668,
+       -0.04112299489281282,
+       0.2287560090043343
+      ],
+      "intercept": 0.030851537426471943,
+      "cut": null,
+      "right": 0.0,
+      "absent_know": 0.0,
+      "know": 0.0
+     }
+    },
+    "seconds_until_calibrated": {
+     "alone": 84,
+     "together": 78
+    }
+   },
+   "coderag_solutions": {
+    "calibrated_with": 283,
+    "calibrated_with_before": 500,
+    "judged": 279,
+    "same_verdicts_alone_and_together": 279,
+    "context": {
+     "before_on_these": [
+      277,
+      277
+     ],
+     "empty_log": [
+      276,
+      276
+     ]
+    },
+    "packet": {
+     "before_on_these": [
+      242,
+      242
+     ],
+     "empty_log": [
+      255,
+      255
+     ]
+    },
+    "calibration": {
+     "v": 1,
+     "engine": "a62a50040b492be94120ac0d7f3cef03093dde10",
+     "settings": "784750e7d3dab4e42dd66da3b4650ecad6fbc0a3d0a1af432ef16bc25739c37f",
+     "made_at": 1798000000.0,
+     "questions": 283,
+     "parts": [
+      {
+       "first": "167c340f0403275e",
+       "documents": 1127
+      }
+     ],
+     "context": {
+      "mean": [
+       0.7907674701696272,
+       0.810803844670273,
+       0.7644287396937591,
+       2.4731116349218296,
+       0.28003800670690876,
+       0.5686682544986726,
+       0.4243398352196394,
+       0.8639575971731449,
+       2.2852910377912625
+      ],
+      "scale": [
+       0.2674040955924275,
+       0.2498120872554701,
+       0.33017184126591004,
+       0.8871759826197083,
+       0.2263707549924334,
+       0.18262945122796156,
+       0.2474719884763134,
+       0.3428335856650451,
+       0.4731992565730294
+      ],
+      "betas": [
+       1.221132844075057,
+       1.7997270971062613,
+       0.5240148572359309,
+       1.4335152699103477,
+       0.2185021651984667,
+       0.2022498615695267,
+       0.7281539711603975,
+       -0.47211758301526696,
+       0.8387778722611366
+      ],
+      "intercept": -1.7737383067159471,
+      "cut": 0.4408374673517524,
+      "right": 0.9941687488957875,
+      "absent_know": 0.13074204946996468,
+      "know": 0.9929328621908127
+     },
+     "packet": {
+      "mean": [
+       0.7390495860672553,
+       0.7796838082291583,
+       0.747349823321557,
+       2.4127658396161493,
+       0.2709376066844829,
+       0.5043172475919419,
+       0.3818012210371951,
+       0.9204946996466431,
+       2.2765772041576504
+      ],
+      "scale": [
+       0.28165876201990225,
+       0.26296872352402023,
+       0.3350483626333159,
+       0.912550543290213,
+       0.2211660745545436,
+       0.20884644762154794,
+       0.23728241513150045,
+       0.27052579834292856,
+       0.4801520736215087
+      ],
+      "betas": [
+       -0.20038672570360827,
+       0.9031663160303234,
+       1.421638432314887,
+       0.6130733550213854,
+       0.21299318557149283,
+       0.8748625933751553,
+       0.11128313280970979,
+       -0.25097637742003864,
+       0.4623756047496287
+      ],
+      "intercept": -0.5315145874790966,
+      "cut": 0.5819335209204934,
+      "right": 0.9907147606382979,
+      "absent_know": 0.14487632508833923,
+      "know": 0.9045936395759717
+     }
+    },
+    "seconds_until_calibrated": {
+     "alone": 73,
+     "together": 68
+    }
+   },
+   "cosqa": {
+    "calibrated_with": 195,
+    "calibrated_with_before": 500,
+    "judged": 205,
+    "same_verdicts_alone_and_together": 205,
+    "context": {
+     "before_on_these": [
+      0,
+      0
+     ],
+     "empty_log": [
+      0,
+      0
+     ]
+    },
+    "packet": {
+     "before_on_these": [
+      8,
+      4
+     ],
+     "empty_log": [
+      0,
+      0
+     ]
+    },
+    "calibration": {
+     "v": 1,
+     "engine": "a62a50040b492be94120ac0d7f3cef03093dde10",
+     "settings": "784750e7d3dab4e42dd66da3b4650ecad6fbc0a3d0a1af432ef16bc25739c37f",
+     "made_at": 1798000000.0,
+     "questions": 195,
+     "parts": [
+      {
+       "first": "2428a787826d33ec",
+       "documents": 6271
+      }
+     ],
+     "context": {
+      "mean": [
+       0.5658734037864968,
+       0.6210113892984963,
+       0.5974358974358968,
+       1.7821095985665896,
+       0.10172421692753576,
+       0.38491721294921233,
+       0.19338883102507032,
+       0.6102564102564103,
+       1.4998889524412535
+      ],
+      "scale": [
+       0.17832454164505704,
+       0.1711702458071915,
+       0.22498934642516122,
+       0.5239779538171538,
+       0.10297581768795223,
+       0.11742737645347617,
+       0.11425398510981774,
+       0.4876920380705126,
+       0.22878776063126513
+      ],
+      "betas": [
+       0.06263492441453618,
+       0.0178304687391187,
+       0.07090351834288813,
+       0.1256400265916568,
+       -0.15926464061605977,
+       0.3632287128477831,
+       0.14623554958796883,
+       -0.08520173472737412,
+       0.053189152739359716
+      ],
+      "intercept": 0.00445838768823341,
+      "cut": null,
+      "right": 0.0,
+      "absent_know": 0.0,
+      "know": 0.0
+     },
+     "packet": {
+      "mean": [
+       0.4729889062194046,
+       0.541100776387699,
+       0.4829059829059829,
+       1.6696062044811715,
+       0.11449053664403683,
+       0.594998420223387,
+       0.16149056870531361,
+       0.6461538461538462,
+       1.542502891514283
+      ],
+      "scale": [
+       0.195990724114798,
+       0.20475410303146538,
+       0.26793201872744044,
+       0.6807241698239354,
+       0.11795668909169434,
+       0.3583552399628395,
+       0.1268751206219848,
+       0.4781621620898496,
+       0.2781228374030956
+      ],
+      "betas": [
+       0.6963491628477338,
+       -0.6643993186251763,
+       -0.041072971720668504,
+       0.20032801014025886,
+       0.13325504188411272,
+       -0.06623610244468177,
+       0.248734669364775,
+       0.001675249260120135,
+       0.12679952689749138
+      ],
+      "intercept": 0.006466160836612792,
+      "cut": null,
+      "right": 0.0,
+      "absent_know": 0.0,
+      "know": 0.0
+     }
+    },
+    "seconds_until_calibrated": {
+     "alone": 70,
+     "together": 66
+    }
+   },
+   "erb947k_lean": {
+    "calibrated_with": 235,
+    "calibrated_with_before": 500,
+    "judged": 235,
+    "same_verdicts_alone_and_together": 235,
+    "context": {
+     "before_on_these": [
+      10,
+      10
+     ],
+     "empty_log": [
+      34,
+      34
+     ]
+    },
+    "packet": {
+     "before_on_these": [
+      0,
+      0
+     ],
+     "empty_log": [
+      0,
+      0
+     ]
+    },
+    "calibration": {
+     "v": 1,
+     "engine": "a62a50040b492be94120ac0d7f3cef03093dde10",
+     "settings": "784750e7d3dab4e42dd66da3b4650ecad6fbc0a3d0a1af432ef16bc25739c37f",
+     "made_at": 1798000000.0,
+     "questions": 235,
+     "parts": [
+      {
+       "first": "dd9199a3497d1ca2",
+       "documents": 947532
+      }
+     ],
+     "context": {
+      "mean": [
+       0.6710195178005105,
+       0.7269265931168547,
+       0.5822695035460993,
+       2.4735073146496114,
+       0.07313793138828086,
+       0.23504866733011592,
+       0.15188075644099414,
+       0.6468085106382979,
+       2.8870999559953234
+      ],
+      "scale": [
+       0.1618018679827117,
+       0.15011440466363063,
+       0.30861170595272847,
+       0.8245971749031661,
+       0.08538689611479965,
+       0.12983566659826248,
+       0.08850313317122932,
+       0.47796156875230555,
+       0.3577809470833293
+      ],
+      "betas": [
+       0.44871325926248684,
+       -0.11220258100113426,
+       0.023639318624736335,
+       0.015239356517091395,
+       0.2925027106245873,
+       0.26255887316750576,
+       0.2308714392723348,
+       -0.1452486781182021,
+       0.3469336744229295
+      ],
+      "intercept": 0.03983370544120383,
+      "cut": 0.80431257759548,
+      "right": 0.8655483896802096,
+      "absent_know": 0.02127659574468085,
+      "know": 0.13617021276595745
+     },
+     "packet": {
+      "mean": [
+       0.4743214184839413,
+       0.5541088166277139,
+       0.4042553191489364,
+       2.1686492405774636,
+       0.0795797231550313,
+       0.539672679980876,
+       0.12302277684929047,
+       0.6872340425531915,
+       2.983762026395431
+      ],
+      "scale": [
+       0.1794816110506001,
+       0.18308510068541242,
+       0.32278464970317206,
+       0.9719139080469894,
+       0.09262373437317224,
+       0.4080707654234943,
+       0.08427677826239204,
+       0.46361990176133355,
+       0.38802967751690026
+      ],
+      "betas": [
+       0.2733140904606921,
+       -0.4932577659917202,
+       -0.05424377089726162,
+       0.41162063237136987,
+       0.31896508982901534,
+       -0.04943136623008292,
+       0.08979702043808444,
+       0.03865599778389382,
+       0.13928968879899054
+      ],
+      "intercept": 0.010552228942145253,
+      "cut": null,
+      "right": 0.0,
+      "absent_know": 0.0,
+      "know": 0.0
+     }
+    },
+    "seconds_until_calibrated": {
+     "alone": 176,
+     "together": 171
+    }
+   }
+  }
+ },
+ "repeats_check": {
+  "what": "published splits, all judged questions against those that share under 90% of their words with every calibrating one: known, right, judged, summed over 20 splits",
+  "stores": [
+   {
+    "store": "cosqa",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     4000
+    ],
+    "new": [
+     0,
+     0,
+     4000
+    ]
+   },
+   {
+    "store": "financebench",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1500
+    ],
+    "new": [
+     0,
+     0,
+     1472
+    ]
+   },
+   {
+    "store": "muloc",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     5780
+    ],
+    "new": [
+     0,
+     0,
+     5768
+    ]
+   },
+   {
+    "store": "enronqa_v2",
+    "path": "context",
+    "all": [
+     1785,
+     1770,
+     4000
+    ],
+    "new": [
+     1750,
+     1735,
+     3950
+    ]
+   },
+   {
+    "store": "enronqa_padded",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     4000
+    ],
+    "new": [
+     0,
+     0,
+     3962
+    ]
+   },
+   {
+    "store": "musique",
+    "path": "context",
+    "all": [
+     2549,
+     2542,
+     23180
+    ],
+    "new": [
+     2540,
+     2533,
+     23018
+    ]
+   },
+   {
+    "store": "bright_biology",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1040
+    ],
+    "new": [
+     0,
+     0,
+     1040
+    ]
+   },
+   {
+    "store": "bright_pony",
+    "path": "context",
+    "all": [
+     24,
+     9,
+     1120
+    ],
+    "new": [
+     24,
+     9,
+     1120
+    ]
+   },
+   {
+    "store": "bright_robotics",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1020
+    ],
+    "new": [
+     0,
+     0,
+     1020
+    ]
+   },
+   {
+    "store": "bright_economics",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1040
+    ],
+    "new": [
+     0,
+     0,
+     1040
+    ]
+   },
+   {
+    "store": "locomo",
+    "path": "context",
+    "all": [
+     2750,
+     2272,
+     22780
+    ],
+    "new": [
+     2726,
+     2248,
+     22703
+    ]
+   },
+   {
+    "store": "coderag_docs",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     6100
+    ],
+    "new": [
+     0,
+     0,
+     4989
+    ]
+   },
+   {
+    "store": "coderag_solutions",
+    "path": "context",
+    "all": [
+     5587,
+     5587,
+     5640
+    ],
+    "new": [
+     5514,
+     5514,
+     5567
+    ]
+   },
+   {
+    "store": "swebench",
+    "path": "context",
+    "all": [
+     373,
+     251,
+     3900
+    ],
+    "new": [
+     373,
+     251,
+     3900
+    ]
+   },
+   {
+    "store": "erb947k_lean",
+    "path": "context",
+    "all": [
+     471,
+     465,
+     4700
+    ],
+    "new": [
+     471,
+     465,
+     4700
+    ]
+   },
+   {
+    "store": "multihoprag",
+    "path": "context",
+    "all": [
+     51,
+     51,
+     21560
+    ],
+    "new": [
+     49,
+     49,
+     20322
+    ]
+   },
+   {
+    "store": "bright_earth_science",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1160
+    ],
+    "new": [
+     0,
+     0,
+     1160
+    ]
+   },
+   {
+    "store": "bright_psychology",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1020
+    ],
+    "new": [
+     0,
+     0,
+     1020
+    ]
+   },
+   {
+    "store": "bright_stackoverflow",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1180
+    ],
+    "new": [
+     0,
+     0,
+     1180
+    ]
+   },
+   {
+    "store": "bright_sustainable_living",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     1080
+    ],
+    "new": [
+     0,
+     0,
+     1080
+    ]
+   },
+   {
+    "store": "bright_theoremqa_theorems",
+    "path": "context",
+    "all": [
+     0,
+     0,
+     760
+    ],
+    "new": [
+     0,
+     0,
+     760
+    ]
+   },
+   {
+    "store": "cosqa",
+    "path": "packet",
+    "all": [
+     21,
+     12,
+     4000
+    ],
+    "new": [
+     21,
+     12,
+     4000
+    ]
+   },
+   {
+    "store": "financebench",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1500
+    ],
+    "new": [
+     0,
+     0,
+     1472
+    ]
+   },
+   {
+    "store": "muloc",
+    "path": "packet",
+    "all": [
+     36,
+     18,
+     5780
+    ],
+    "new": [
+     36,
+     18,
+     5769
+    ]
+   },
+   {
+    "store": "enronqa_v2",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     4000
+    ],
+    "new": [
+     0,
+     0,
+     3950
+    ]
+   },
+   {
+    "store": "enronqa_padded",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     4000
+    ],
+    "new": [
+     0,
+     0,
+     3962
+    ]
+   },
+   {
+    "store": "musique",
+    "path": "packet",
+    "all": [
+     676,
+     667,
+     23180
+    ],
+    "new": [
+     673,
+     664,
+     23018
+    ]
+   },
+   {
+    "store": "bright_biology",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1040
+    ],
+    "new": [
+     0,
+     0,
+     1040
+    ]
+   },
+   {
+    "store": "bright_pony",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1120
+    ],
+    "new": [
+     0,
+     0,
+     1120
+    ]
+   },
+   {
+    "store": "bright_robotics",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1020
+    ],
+    "new": [
+     0,
+     0,
+     1020
+    ]
+   },
+   {
+    "store": "bright_economics",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1040
+    ],
+    "new": [
+     0,
+     0,
+     1040
+    ]
+   },
+   {
+    "store": "locomo",
+    "path": "packet",
+    "all": [
+     727,
+     601,
+     22780
+    ],
+    "new": [
+     717,
+     591,
+     22703
+    ]
+   },
+   {
+    "store": "coderag_docs",
+    "path": "packet",
+    "all": [
+     15,
+     9,
+     6100
+    ],
+    "new": [
+     13,
+     8,
+     4989
+    ]
+   },
+   {
+    "store": "coderag_solutions",
+    "path": "packet",
+    "all": [
+     4834,
+     4834,
+     5640
+    ],
+    "new": [
+     4778,
+     4778,
+     5567
+    ]
+   },
+   {
+    "store": "swebench",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     3900
+    ],
+    "new": [
+     0,
+     0,
+     3900
+    ]
+   },
+   {
+    "store": "erb947k_lean",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     4700
+    ],
+    "new": [
+     0,
+     0,
+     4700
+    ]
+   },
+   {
+    "store": "multihoprag",
+    "path": "packet",
+    "all": [
+     66,
+     66,
+     21560
+    ],
+    "new": [
+     63,
+     63,
+     20322
+    ]
+   },
+   {
+    "store": "bright_earth_science",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1160
+    ],
+    "new": [
+     0,
+     0,
+     1160
+    ]
+   },
+   {
+    "store": "bright_psychology",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1020
+    ],
+    "new": [
+     0,
+     0,
+     1020
+    ]
+   },
+   {
+    "store": "bright_stackoverflow",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1180
+    ],
+    "new": [
+     0,
+     0,
+     1180
+    ]
+   },
+   {
+    "store": "bright_sustainable_living",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     1080
+    ],
+    "new": [
+     0,
+     0,
+     1080
+    ]
+   },
+   {
+    "store": "bright_theoremqa_theorems",
+    "path": "packet",
+    "all": [
+     0,
+     0,
+     760
+    ],
+    "new": [
+     0,
+     0,
+     760
+    ]
+   }
+  ]
  }
 }
