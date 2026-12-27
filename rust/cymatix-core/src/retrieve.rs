@@ -1,6 +1,7 @@
 //! Retrieval as a whole: search, boost, rank, and return the documents
 //! (`KnowledgeStore.query_docs`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
@@ -12,12 +13,19 @@ use crate::boosts::{access_boosts, add_boosts, authority_boosts};
 use crate::config::Config;
 use crate::document::Document;
 use crate::dump::StageDump;
+use crate::filing_search;
+use crate::know_own::Matched;
+use crate::merge;
 use crate::metrics::{self, timed};
 use crate::pytext;
 use crate::rank::{by_score, combine, coverage_order, permute_scores, Combine};
+use crate::signals;
 use crate::store::{placeholders, Reader, StoreError};
 use crate::symbols;
-use crate::tiers::{party_scope, run_tiers, Contributions, Links, PartyScope, QueryTerms};
+use crate::tiers::{
+    hits_for, index_for, party_scope, run_tiers_with, Contributions, Links, PartyScope, Pending,
+    Pool, QueryTerms,
+};
 
 /// `eps_band_coverage` reads this many documents.
 const COVERAGE_DEPTH: usize = 60;
@@ -52,6 +60,7 @@ pub struct Retrieved {
     pub pool_total: usize,
     /// The final order, before linked documents are added.
     pub ranked: Vec<String>,
+    pub matched: Matched,
 }
 
 pub fn retrieve(
@@ -61,7 +70,211 @@ pub fn retrieve(
     now: f64,
     mut dump: Option<&mut StageDump>,
 ) -> Result<Retrieved, StoreError> {
-    let r = &config.retrieval;
+    let party = party_scope(reader, request.party)?;
+    let terms = terms_of(request, config);
+    let dumped = dump.as_deref_mut();
+    let found = search(reader, request, terms, None, &party, config, now, dumped)?;
+    let Some(mut found) = found else {
+        return Ok(Retrieved::default());
+    };
+    let (ranked, scores) = (
+        std::mem::take(&mut found.ranked),
+        std::mem::take(&mut found.scores),
+    );
+    let limit = request.max_genes * 2;
+    let matched = Matched {
+        words: found.terms.text.clone(),
+        scores: std::mem::take(&mut found.pool.text_scores),
+        ..Matched::default()
+    };
+    let searches = vec![found];
+    let retrieved = deliver(
+        reader, searches, ranked, scores, limit, &party, config, now, dump,
+    )?;
+    Ok(Retrieved {
+        matched,
+        ..retrieved
+    })
+}
+
+/// One wording of a question and what is searched for in it.
+pub(crate) struct Wording<'a> {
+    sought: Cow<'a, str>,
+    pub domains: Vec<String>,
+    pub entities: Vec<String>,
+    class: Option<&'static str>,
+}
+
+impl<'a> Wording<'a> {
+    pub fn new(
+        text: &'a str,
+        session_context: Option<&serde_json::Value>,
+        config: &Config,
+    ) -> Self {
+        let is_told = config.classifier.enabled;
+        let sought = config.sought(text);
+        let (domains, entities) = signals::extract(&sought);
+        Self {
+            domains,
+            entities: signals::with_session_context(entities, session_context),
+            class: is_told.then(|| signals::classify(text).cls),
+            sought,
+        }
+    }
+
+    pub fn request<'r>(
+        &'r self,
+        max_genes: usize,
+        party: Option<&'r str>,
+        config: &'r Config,
+    ) -> RetrieveRequest<'r> {
+        let r = &config.retrieval;
+        RetrieveRequest {
+            query: Some(&self.sought),
+            domains: &self.domains,
+            entities: &self.entities,
+            max_genes,
+            party,
+            combinator: self
+                .class
+                .and_then(|c| r.rerank_combinator_by_class.get(c))
+                .map(String::as_str),
+            rerank: self.class.and_then(|c| {
+                let switches = &r.rerank_enabled_by_class;
+                switches.get(c).or_else(|| switches.get("default")).copied()
+            }),
+            links: Links::Direct,
+        }
+    }
+}
+
+/// Searches for each of several wordings of one question, the question itself
+/// first, and merges what they find by rank. All ask for the same party and
+/// number of documents. `texts` are the wordings as they were written. With
+/// one wording, and no filing it names, this is [`retrieve`].
+pub fn retrieve_merged(
+    reader: &Reader<'_>,
+    wordings: &[RetrieveRequest<'_>],
+    texts: &[&str],
+    config: &Config,
+    now: f64,
+    mut dump: Option<&mut StageDump>,
+) -> Result<Retrieved, StoreError> {
+    let Some(first) = wordings.first() else {
+        return Ok(Retrieved::default());
+    };
+    let party = party_scope(reader, first.party)?;
+    let filing = match (config.retrieval.filing_search_enabled, texts.first()) {
+        (true, Some(question)) => timed("filing", || {
+            filing_search::pieces(reader, question, texts, &party)
+        })?,
+        _ => Vec::new(),
+    };
+    if wordings.len() == 1 && filing.is_empty() {
+        return retrieve(reader, first, config, now, dump);
+    }
+    let deep = merge::settings(config);
+    let all_terms: Vec<QueryTerms> = wordings
+        .iter()
+        .enumerate()
+        .map(|(at, wording)| QueryTerms {
+            // Tags take most of the time of a search, and the question's own
+            // are enough: a rephrasing is there for the words of the text.
+            text_only: at > 0,
+            ..terms_of(wording, &deep)
+        })
+        .collect();
+    let indexes = all_terms
+        .iter()
+        .map(|terms| index_for(reader, terms, &deep));
+    let indexes = indexes.collect::<Result<Vec<_>, _>>()?;
+    let (searches, own) = std::thread::scope(|scope| {
+        // The index is searched for all of them at once, while this thread
+        // reads the database.
+        let mut own = None;
+        let mut pending: Vec<Option<Pending<'_>>> = Vec::new();
+        for (index, terms) in indexes.iter().zip(&all_terms) {
+            let deep = &deep;
+            pending.push(index.as_ref().map(|index| {
+                let looking = scope.spawn(move || hits_for(index, terms, deep));
+                let crashed = |_| Err("the search crashed".to_string());
+                Box::new(move || looking.join().unwrap_or_else(crashed)) as Pending<'_>
+            }));
+        }
+        let mut searches = Vec::new();
+        let asked = wordings.iter().zip(&all_terms).zip(pending);
+        for (at, ((wording, terms), pending)) in asked.enumerate() {
+            // The stages of a dump are those of the question.
+            let dump = dump.as_deref_mut().filter(|_| at == 0);
+            let terms = terms.clone();
+            let found = search(reader, wording, terms, pending, &party, &deep, now, dump)?;
+            if at == 0 {
+                own = found.as_ref().map(Search::matched);
+            }
+            searches.extend(found);
+        }
+        Ok::<_, StoreError>((searches, own.unwrap_or_default()))
+    })?;
+    let matched = Matched {
+        is_merged: true,
+        ..own
+    };
+    if searches.is_empty() && filing.is_empty() {
+        return Ok(Retrieved::default());
+    }
+    let orders: Vec<Vec<String>> = searches.iter().map(Search::order).collect();
+    let lists = orders.iter().map(|order| (order.as_slice(), 1.0));
+    let lists = lists.chain([(filing.as_slice(), merge::FILING)]);
+    let scores: IndexMap<String, f64> = merge::weighted(lists).into_iter().collect();
+    if let Some(dump) = dump.as_deref_mut() {
+        dump.put_pairs("merged", scores.iter().map(|(id, s)| (id.as_str(), *s)));
+    }
+    let limit = first.max_genes * 2;
+    let ranked = scores.keys().take(limit).cloned().collect();
+    let retrieved = deliver(
+        reader, searches, ranked, scores, limit, &party, &deep, now, dump,
+    )?;
+    Ok(Retrieved {
+        matched,
+        ..retrieved
+    })
+}
+
+/// What one search found, before any text is read for the answer.
+struct Search {
+    terms: QueryTerms,
+    pool: Pool,
+    pool_total: usize,
+    /// The only documents that could be ranked, if not all.
+    shortlist: Option<HashSet<String>>,
+    /// Of every document that could be ranked, best first but for the rerank.
+    scores: IndexMap<String, f64>,
+    /// The first documents in their final order.
+    ranked: Vec<String>,
+}
+
+impl Search {
+    /// What a verdict on this search alone goes by.
+    fn matched(&self) -> Matched {
+        let score = |id: &String| self.scores.get(id).copied().unwrap_or(0.0);
+        let found = self.ranked.iter().map(|id| (id.clone(), score(id)));
+        Matched {
+            words: self.terms.text.clone(),
+            scores: self.pool.text_scores.clone(),
+            found: found.collect(),
+            ..Matched::default()
+        }
+    }
+
+    /// The final order, then the rest by score.
+    fn order(&self) -> Vec<String> {
+        let first: HashSet<&String> = self.ranked.iter().collect();
+        let rest = self.scores.keys().filter(|id| !first.contains(id));
+        self.ranked.iter().chain(rest).cloned().collect()
+    }
+}
+
+fn terms_of(request: &RetrieveRequest<'_>, config: &Config) -> QueryTerms {
     let mut terms = QueryTerms::new(
         request.query,
         request.domains,
@@ -70,6 +283,21 @@ pub fn retrieve(
         config,
     );
     terms.links = request.links;
+    terms
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search(
+    reader: &Reader<'_>,
+    request: &RetrieveRequest<'_>,
+    terms: QueryTerms,
+    pending: Option<Pending<'_>>,
+    party: &PartyScope,
+    config: &Config,
+    now: f64,
+    mut dump: Option<&mut StageDump>,
+) -> Result<Option<Search>, StoreError> {
+    let r = &config.retrieval;
     let mut note = |stage: &str, value: serde_json::Value| {
         if let Some(dump) = dump.as_deref_mut() {
             dump.put(stage, value);
@@ -77,21 +305,22 @@ pub fn retrieve(
     };
     note("query_terms", json!(terms.tags));
     if terms.tags.is_empty() {
-        return Ok(Retrieved::default());
+        return Ok(None);
     }
     note("fts_terms", json!(terms.text));
     note("title_terms", json!(terms.title));
 
-    let party = party_scope(reader, request.party)?;
-    let Some(mut pool) = run_tiers(reader, &terms, config, &party, dump.as_deref_mut())? else {
-        return Ok(Retrieved::default());
+    let Some(mut pool) =
+        run_tiers_with(reader, &terms, config, party, pending, dump.as_deref_mut())?
+    else {
+        return Ok(None);
     };
     let mut pool_total = pool.size();
     let boosts = add_boosts(
         reader,
         &mut pool,
         &terms,
-        &party,
+        party,
         config,
         now,
         dump.as_deref_mut(),
@@ -102,7 +331,7 @@ pub fn retrieve(
         pool_total = pool.size();
     }
     if pool.scores.is_empty() {
-        return Ok(Retrieved::default());
+        return Ok(None);
     }
     report_tiers(&pool.contrib);
 
@@ -158,26 +387,66 @@ pub fn retrieve(
         })?;
     }
     ranked.truncate(limit);
-    if let Some(dump) = dump.as_deref_mut() {
+    if let Some(dump) = dump {
         dump.put("ranked", json!(ranked));
     }
+    Ok(Some(Search {
+        terms,
+        pool,
+        pool_total,
+        shortlist,
+        scores,
+        ranked,
+    }))
+}
 
+/// Reads the documents of `ranked` and those linked to them, at most `limit`,
+/// and what `searches` gave each.
+#[allow(clippy::too_many_arguments)]
+fn deliver(
+    reader: &Reader<'_>,
+    searches: Vec<Search>,
+    ranked: Vec<String>,
+    scores: IndexMap<String, f64>,
+    limit: usize,
+    party: &PartyScope,
+    config: &Config,
+    now: f64,
+    dump: Option<&mut StageDump>,
+) -> Result<Retrieved, StoreError> {
     let found = timed("body_fetch", || reader.documents(&ranked, now))?;
     let mut documents: Vec<Document> = found.into_values().collect();
     let linked = timed("coact_expand", || {
-        linked_documents(reader, &documents, &party, config, now)
+        linked_documents(reader, &documents, party, config, now)
     })?;
     documents.extend(linked);
     documents.truncate(limit);
 
-    if let Some(shortlist) = shortlist {
-        // Boosts were only worked out for the shortlist. A linked document
-        // from the rest of the pool shows its own, too.
-        let mut late: Vec<String> = documents.iter().map(|d| d.gene_id.clone()).collect();
-        late.retain(|id| !shortlist.contains(id));
-        pool.copy_contributions(&late);
-        late.retain(|id| pool.contains(id));
-        add_late_boosts(reader, &mut pool.contrib, &late, &terms.tags, now)?;
+    let mut contrib = Contributions::new();
+    let mut pool_total = 0;
+    for (at, search) in searches.into_iter().enumerate() {
+        let mut pool = search.pool;
+        pool_total = pool_total.max(search.pool_total);
+        if let Some(shortlist) = search.shortlist {
+            // Boosts were only worked out for the shortlist. A linked document
+            // from the rest of the pool shows its own, too.
+            let mut late: Vec<String> = documents.iter().map(|d| d.gene_id.clone()).collect();
+            late.retain(|id| !shortlist.contains(id));
+            pool.copy_contributions(&late);
+            late.retain(|id| pool.contains(id));
+            add_late_boosts(reader, &mut pool.contrib, &late, &search.terms.tags, now)?;
+        }
+        if at == 0 {
+            contrib = pool.contrib;
+            continue;
+        }
+        // The question does not say why these are here, but a rephrasing does.
+        for document in &documents {
+            let id = &document.gene_id;
+            if let (false, Some(tiers)) = (contrib.contains_key(id), pool.contrib.get(id)) {
+                contrib.insert(id.clone(), tiers.clone());
+            }
+        }
     }
     if let Some(dump) = dump {
         let ids: Vec<_> = documents.iter().map(|d| &d.gene_id).collect();
@@ -186,9 +455,11 @@ pub fn retrieve(
     Ok(Retrieved {
         documents,
         scores,
-        contrib: pool.contrib,
+        contrib,
         pool_total,
         ranked,
+        // Whoever knows whether this is one search or several fills it in.
+        matched: Matched::default(),
     })
 }
 
