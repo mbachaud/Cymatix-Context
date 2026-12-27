@@ -174,6 +174,28 @@ fn a_heading_stays_with_the_text_under_it() {
 }
 
 #[test]
+fn a_file_of_one_piece_comes_whole_before_parts_of_others() {
+    // The page of a filing: the question has words of its first half only.
+    let page = format!(
+        "Current assets of the company: 57,517\n{}Obligations due: 45,101\n",
+        filler("page", 40)
+    );
+    let long = format!("current assets\n{}", filler("assets of a company", 200));
+    let files = [File::new(&page, vec![]), File::new(&long, vec![])];
+    let spans = choose(&files, "current assets of the company", 4000);
+    assert_eq!(render(&page, &spans[0]), page);
+    assert!(char_len(&render(&long, &spans[1])) > 600);
+}
+
+#[test]
+fn a_file_of_one_piece_that_does_not_fit_gives_parts() {
+    let page = format!("current assets\n{}", filler("page", 60));
+    let files = [File::new(&page, vec![])];
+    let shown = render(&page, &choose(&files, "current assets", 1500)[0]);
+    assert!((900..1520).contains(&char_len(&shown)), "{shown}");
+}
+
+#[test]
 fn a_long_table_does_not_break_the_budget() {
     let rows: String = (0..400)
         .map(|i| format!("| store{i} | {} | {} |\n", i * 3, i * 7))

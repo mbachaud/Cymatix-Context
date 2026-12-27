@@ -102,22 +102,29 @@ pub fn choose(files: &[File<'_>], question: &str, budget: usize) -> Vec<Vec<Rang
         .map(|(f, spans)| char_len(&f.text[spans[0].clone()]))
         .sum();
     let mut taken = vec![false; parts.len()];
-    let mut take = |i: usize, budget: usize| {
-        let part = &parts[i];
-        let text = files[part.file].text;
-        let there = &mut chosen[part.file];
-        // The start is in already, and the top of the table may be.
-        let start = there[0].end;
+    // Takes all of these parts of one file, or none.
+    let mut take = |which: &[usize], budget: usize| -> bool {
+        let new: Vec<usize> = which.iter().copied().filter(|i| !taken[*i]).collect();
+        let Some(file) = new.first().map(|i| parts[*i].file) else {
+            return true;
+        };
+        let text = files[file].text;
+        // The start is in already, and the top of a table may be.
+        let start = chosen[file][0].end;
         let after = |s: &Range<usize>| s.start.max(start).min(s.end)..s.end;
-        let head = Some(after(&part.head)).filter(|h| !there.contains(h));
-        let new = [Some(after(&part.span)), head];
-        let new = new.into_iter().flatten();
-        let size: usize = new.clone().map(|s| char_len(&text[s])).sum();
-        if !taken[i] && used + size <= budget {
-            taken[i] = true;
-            used += size;
-            there.extend(new);
+        let mut spans: Vec<Range<usize>> = new.iter().map(|i| after(&parts[*i].span)).collect();
+        if let [one] = new[..] {
+            let head = after(&parts[one].head);
+            spans.extend(Some(head).filter(|h| !chosen[file].contains(h)));
         }
+        let size: usize = spans.iter().map(|s| char_len(&text[s.clone()])).sum();
+        let fits = used + size <= budget;
+        if fits {
+            used += size;
+            new.iter().for_each(|i| taken[*i] = true);
+            chosen[file].extend(spans);
+        }
+        fits
     };
     // Equal scores go by the order of the files, then by their text.
     let mut order: Vec<usize> = (0..parts.len()).collect();
@@ -127,12 +134,26 @@ pub fn choose(files: &[File<'_>], question: &str, budget: usize) -> Vec<Vec<Rang
             let inside =
                 |p: &Part| p.file == file && p.span.start < hit.end && p.span.end > hit.start;
             if let Some(best) = order.iter().find(|i| inside(&parts[**i])) {
-                take(*best, usize::MAX);
+                take(&[*best], usize::MAX);
             }
         }
     }
+    // A file no longer than one piece, such as a page, is not worth a gap.
+    let short: Vec<Vec<usize>> = files
+        .iter()
+        .enumerate()
+        .map(|(file, f)| match char_len(f.text) <= BLOCK_CHARS {
+            true => (0..parts.len())
+                .filter(|i| parts[*i].file == file)
+                .collect(),
+            false => Vec::new(),
+        })
+        .collect();
     for i in order {
-        take(i, budget);
+        let whole = &short[parts[i].file];
+        if whole.is_empty() || !take(whole, budget) {
+            take(&[i], budget);
+        }
     }
     for spans in &mut chosen {
         merge(spans);
