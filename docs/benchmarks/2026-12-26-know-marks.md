@@ -7,11 +7,11 @@ unseen stores. "Right" means that a document the benchmark marks as right was de
 ## Result
 
 - **`[know] require_marks` is built, off by default.** In five real servers the two stores whose automatic `know` is weakest
-  (2% and 83% right there) stayed silent, and what was called known because of marks was 88% to 99% right.
+  (2% and 83% right there) stayed silent, and 90% to 93% of all that was called known because of marks was right.
 - **Thirty marks are the least, not enough for most.** Of 10 cases (five stores, two paths) 1 said `know` after 30 marks and 4 after
-  100. Where the stores had learned from their questions it was none and 1.
-- **A store that learns from its questions can say `know` less often,** with marks and without. On one store of five it
-  stopped altogether. All earlier numbers on `know` come from stores that learned nothing.
+  100. Where the stores had learned from their questions it was 3 and 4.
+- **Servers that learn from their questions do the same since the calibration leaves out what was learned.** Before, one store of five stopped
+  saying `know` altogether. See [2026-12-26-know-and-learning.md](2026-12-26-know-and-learning.md).
 - **Automatic `know` is at 80% or above on 27 of 34 unseen stores on `/context` and on 22 of 34 on packets.** Of all it
   calls known there, 91% and 90% is right. It is below on 5 and 7, and the others never say `know`.
 
@@ -40,7 +40,25 @@ The 500 questions asked read-only, so that the store learns nothing from them:
 | CoIR csnccr_ruby | `/context` | 500 | 114 / 109 | 0 | 114 / 109 | 253 / 222 |
 | | packet | 500 | 32 / 30 | 0 | 0 | 32 / 30 |
 
-The same questions asked the usual way, so that the store learns which documents were used, and which together:
+The same questions asked the usual way, so that the store learns which documents were used, and which together. With the calibration that
+leaves this out:
+
+| Store | Path | Judged | Automatic | 0 marks | 30 marks | 100 marks |
+|---|---|---:|---:|---:|---:|---:|
+| CoIR apps | `/context` | 500 | 113 / 2 | 0 | 0 | 0 |
+|  | packet | 500 | 0 | 0 | 0 | 0 |
+| CoIR csnccr_go | `/context` | 500 | 58 / 47 | 0 | 0 | 0 |
+|  | packet | 500 | 0 | 0 | 0 | 0 |
+| cqadupstack_mathematica | `/context` | 304 | 0 | 0 | 0 | 0 |
+|  | packet | 304 | 0 | 0 | 0 | 0 |
+| CoIR stackoverflow_qa | `/context` | 500 | 164 / 161 | 0 | 164 / 161 | 164 / 161 |
+|  | packet | 500 | 0 | 0 | 0 | 12 / 12 |
+| CoIR csnccr_ruby | `/context` | 500 | 105 / 101 | 0 | 105 / 101 | 301 / 260 |
+|  | packet | 500 | 19 / 15 | 0 | 19 / 15 | 121 / 107 |
+
+After 100 marks 598 answers are called known and 540 (90%) are right; without required marks it is 459 and 326 (71%). After 30 marks it is
+288 and 277, though packets of csnccr_ruby are right only 15 times of 19. No mark was opened
+again. With the older calibration the same runs had given:
 
 | Store | Path | Judged | Automatic | 0 marks | 30 marks | 100 marks |
 |---|---|---:|---:|---:|---:|---:|
@@ -50,11 +68,10 @@ The same questions asked the usual way, so that the store learns which documents
 | CoIR csnccr_ruby | `/context` | 500 | **0** | 0 | 0 | **0** |
 | every other case | | | 0 | 0 | 0 | 0 |
 
-- **Learning silences csnccr_ruby.** The signals collected before give 152 known and 143 right for the same questions. The
+- **Learning silenced csnccr_ruby.** The signals collected before give 152 known and 143 right for the same questions. The
   answers hardly change (392 instead of 393 right on `/context`), but the store calibrates on questions it has already
-  learned from. That more documents come along with their best match, which makes the answer without it look better, is my
-  guess and not tested. The clock of these runs stands still, so every use counts as just now, and real use may do less. It errs to the
-  silent side here. Nothing was changed for it.
+  learned from. The cause is measured in [2026-12-26-know-and-learning.md](2026-12-26-know-and-learning.md). The clock of these runs stands
+  still, so every use counts as just now.
 - Marks are drawn anew in each run, so the same store can come out differently at 30 marks.
 - After the last question a store took 75 to 111 s to calibrate, and at most 57 s to take new marks into account. It looks once a
   minute.

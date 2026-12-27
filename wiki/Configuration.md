@@ -655,8 +655,7 @@ the repo yet.
 - It aims at 85% right, with a probability of 90%. In a test on 12 stores it had not seen, with the benchmark's
   labels as marks, 97% of what it called known was right after 30 marks and 92% after 100. A store
   whose answers are mostly wrong stays silent for good. Marks that are wrong themselves make it quieter.
-- **Thirty marks are the least.** In five live servers one case of ten said `know` after 30 and four after 100. A store
-  that learns from its questions, as a server does by default, may say it less often; one of the five stopped.
+- **Thirty marks are the least.** In five live servers three cases of ten said `know` after 30 and four after 100.
   Numbers: `docs/benchmarks/2026-12-26-know-marks.md`.
 - **Mark with** `cymatix marks draw`, then `cymatix marks right <question> <document>...`, `wrong <question>` or
   `unsure <question>`; `undo` takes one back and `status` shows how far you are. They ask the running server, which
@@ -669,7 +668,8 @@ the repo yet.
 - Marks lie in the store, in the table `know_marks`, which is made with the first draw. They hold the question, the
   ids of the documents and the verdict. The newest 200 count.
 - **When answers change,** an answer stays right while it holds a document you named, and wrong while it holds only documents
-  you were shown. An id is made from the text, so a changed text is a new document. Otherwise the question is open again,
+  you were shown. An id is made from the text, so a changed text is a new document. What the store learned from questions is left out
+  here, so documents it brings along because of that open nothing. Otherwise the question is open again,
   counts as wrong until you mark it, and `draw` shows it first. The store checks this when it calibrates itself again
   (see above), when a mark changes, and when a document you named is gone.
 - A frozen or read-only store takes no marks but uses those it has. Who may see only a part of the store can
