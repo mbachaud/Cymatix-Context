@@ -429,6 +429,7 @@ section!(Retrieval {
     query_title_weight: f64 = 3.0,
     query_title_min_terms: i64 = 24,
     fiscal_year_terms: bool = false,
+    packet_combinator: String = String::new(),
     tantivy_schema: String = "v2".into(),
     tantivy_exact_boost: f64 = 1.0,
     tantivy_stem_boost: f64 = 1.0,
@@ -850,6 +851,9 @@ impl Retrieval {
             &self.doc_type_boost_mode,
             &["additive", "rank", "off"],
         )?;
+        if !self.packet_combinator.is_empty() {
+            one_of("packet_combinator", &self.packet_combinator, &COMBINATORS)?;
+        }
         for (class, combinator) in &self.rerank_combinator_by_class {
             one_of("rerank_combinator_by_class", class, &QUERY_CLASSES)?;
             one_of("rerank_combinator_by_class", combinator, &COMBINATORS)?;
