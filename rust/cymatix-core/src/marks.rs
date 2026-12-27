@@ -332,7 +332,7 @@ pub(crate) fn judge(
         }
     }
     let [context, packet] = of_way;
-    let marked = |way: Way, (marks, checked): (Vec<(f64, bool)>, Vec<(f64, bool)>)| {
+    let marked = |way: Way, marks: Vec<(f64, bool)>, checked: Vec<(f64, bool)>| {
         let rule = made.rule(way);
         let own = rule.cut.map_or(0.0, |_| rule.know);
         let (share, expected) = match marks.len() {
@@ -360,8 +360,8 @@ pub(crate) fn judge(
     Ok(Some(Marks {
         made_from,
         lapsed,
-        context: marked(Way::Context, context),
-        packet: marked(Way::Packet, packet),
+        context: marked(Way::Context, context.0, context.1),
+        packet: marked(Way::Packet, packet.0, packet.1),
     }))
 }
 
