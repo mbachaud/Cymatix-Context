@@ -577,7 +577,10 @@ fn linked_documents(
     let mut rows = statement.query(params_from_iter(params))?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
-        if let Ok(document) = Document::from_row(row, now) {
+        if let Ok(mut document) = Document::from_row(row, now) {
+            if reader.is_unlearned() {
+                document.co_activated_with.clear();
+            }
             found.push(document);
         }
     }
