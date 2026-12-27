@@ -1,7 +1,8 @@
-# Proposal: a "know" says whether it was estimated or checked (2026-12-26)
+# A "know" says whether it was estimated or checked (2026-12-26)
 
-Written by Claude (Opus 5.6). **Not built and not decided.** What is built, marks and `[know] require_marks`, is in
-[Configuration](../../wiki/Configuration.md). Numbers: `benchmarks/native/receipts/know_marks_2026-12-26.json`.
+Written by Claude (Opus 5.6). **Decided and built.** Max chose "Yes, labelled 'estimated'" to the question whether automatic `know` may be
+given before a store has any marks. How to use it: [Configuration](../../wiki/Configuration.md), `[know] self_calibrate`. Its test:
+[2026-12-26-know-estimated.md](../benchmarks/2026-12-26-know-estimated.md).
 
 ## The question
 
@@ -10,14 +11,16 @@ than 80% of the time. A store without marks cannot tell whether that is so for i
 automatic know was at 80% or above on 27 on `/context` and 22 on packets, and below on 5 and 7. The others never said
 `know`. Nothing the store can see separates the two kinds: two rounds of looking for it failed.
 
-## What I propose
+## What it does
 
 1. **`know` gets a field `basis`:** `"estimated"` when only the store itself vouches for it, `"checked"` when enough marks do.
    `found` stays `true` for both.
 2. **Without marks,** `self_calibrate` goes on as it does now, and every `know` it gives is `"estimated"`.
 3. **A short check comes first.** The store offers up to 30 random answers *that it called known*. If they make it less than
-   70% likely that 80% are right, estimated `know` stops.
-4. **With 30 marks on random questions** the strict rule takes over, and its `know` is `"checked"`.
+   70% likely that 80% are right, estimated `know` stops. It is looked at from 10 answers on, after each finished draw.
+4. **With 30 marks on random questions** the strict rule is asked as well, and what it lets through is `"checked"`. The rest that the store lets
+   through stays `"estimated"`: the strict rule often says nothing at first, and marking must not take away what worked.
+   If these marks make it less than 10% likely that 80% are right, the estimate stops, too.
 5. `require_marks = true` stays the setting for who wants checked ones only.
 
 ## Why the short check draws from known answers
@@ -34,12 +37,20 @@ benchmark's labels as marks and 40 splits each (share of the runs that said `kno
 | 30 on random questions | 97% | 54% | 52% | 95.2% |
 | 30 on random known answers | 90% | 7% | 87% | 94.0% |
 
-These stores were all used before and I looked at three levels (50%, 70%, 80%) before naming 70%, so this shows that
-the idea can work and is no test of it. Real marks are also less exact than labels. Before it is built, the rule has to
-be written down and tried on questions nobody has used.
+These stores were all used before, and the levels were chosen on them. The rule was then fixed and tried once on questions nobody had read, see
+the write-up.
 
-Marks on known answers must not count for the strict rule: they are not random questions. A mark would have to record
-which of the two draws it came from.
+Marks on known answers do not count for the strict rule: they are not random questions. Each mark records which of the two draws it came from. A
+question can be in both.
+
+## What happens later
+
+- **The check went well, and there are fewer than 30 random marks:** everything stays `"estimated"`. The check shows that the estimate is good
+  enough to go on, not where the line should be, and it says nothing about answers the store did not call known.
+- **The store changes a lot** (10% more or fewer documents, twice as many questions, other settings): it calibrates itself again and looks at all
+  marks again. Those that the new estimate no longer calls known drop out of the check. An answer that now holds documents nobody judged
+  counts as wrong and is offered first. With fewer than 10 left, the store counts as not checked and speaks again as an estimate.
+- **An estimate that was silenced** can come back with more marks. The check goes on offering what the store would call known.
 
 ## What an existing caller sees
 
@@ -48,14 +59,10 @@ which of the two draws it came from.
 - **One that reads `confidence`** gets the store's own estimate for an estimated one (0.85 or more, also at a store where 5% are right)
   and what the marks say for a checked one. Two numbers with such different backing under one name mislead, which is
   why `basis` has to be there from the start.
-- **A new field breaks nobody** who ignores unknown fields. The Python version has a fixed `KnowBlock` and would need the field too,
-  or the difference written down in `rust/ACCEPTED_DIFFERENCES.md`.
-- **The other way,** an estimated one as `miss` with a new reason such as `unchecked`, is safer for callers that only read `found`, but
+- **A new field breaks nobody** who ignores unknown fields. The Python version does not have it
+  (`rust/ACCEPTED_DIFFERENCES.md`).
+- **Not taken:** an estimated one as `miss` with a new reason such as `unchecked`, is safer for callers that only read `found`, but
   takes away the automatic `know` that is wanted above 80%, and older clients treat an unknown reason as an abstention.
 
-Agents should be told in `wiki/Agent-Contract.md`: answer from a `"checked"` know; with an `"estimated"` one, answer and name the source.
-
-## To decide
-
-- Is an estimated `know` with `found: true` right for callers that read nothing else, or should those get a `miss` until the short check is done?
-- Should a store be allowed to give estimated ones before anybody has marked anything?
+Agents are told to answer from a `"checked"` one, and with an `"estimated"` one to name the source and verify what matters: in the advice of
+`/context` whatever the health of the answer is, in the notes of a packet, which MCP hands on, and in `cymatix packet`.

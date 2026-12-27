@@ -22,6 +22,11 @@
   Documents, order and text stay the same. With `rephrasings` the question's own
   search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
   `-round-2.md`, `-marks.md` and `-no-marks.md`.
+- A `know` says what it rests on (Rust version only): `"basis": "estimated"` when the
+  store alone vouches for it with `[know] self_calibrate`, `"checked"` when people marked
+  enough answers. Agents are told not to trust an estimate unseen. `cymatix marks check`
+  draws answers the store called known, and too many wrong ones silence the estimate. See
+  `docs/benchmarks/2026-12-26-know-estimated.md`.
 - `[know] require_marks = true` (Rust version only, off by default): a store says `know`
   only after people marked at least 30 of its answers. `cymatix marks` and
   `/admin/know/marks` draw the questions at random and take the marks, which stay in
