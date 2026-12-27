@@ -30,6 +30,7 @@ use crate::know::{
 };
 use crate::know_own::{self, Calibration, Own};
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
+use crate::marks::{self, About, Mark, NotMarked};
 use crate::merge;
 use crate::metrics::{self, Agents};
 use crate::packet::{build_packet, PacketRequest};
@@ -769,6 +770,105 @@ impl Engine {
         Ok(is_new)
     }
 
+    /// Nobody knows who asked what, and a mark counts for everybody, so only
+    /// those who may see everything have to do with marks.
+    fn whole_reader(&self) -> Result<Reader<'_>, NotMarked> {
+        if self.viewer.bound() != Bound::Nothing || self.viewer.scope.is_some() {
+            return Err(NotMarked::Limited);
+        }
+        Ok(self.reader()?)
+    }
+
+    /// `GET /admin/know/marks`: how far the marks are.
+    pub fn marks(&self) -> Result<Value, NotMarked> {
+        let rows = marks::rows(self.whole_reader()?.connection())?;
+        Ok(marks::status(&rows, &self.config).into())
+    }
+
+    /// Questions for somebody to mark, with what the answers hold: those that
+    /// are open, or else at most `most` new ones, drawn from the log at random.
+    pub fn draw_marks(&self, most: usize) -> Result<Value, NotMarked> {
+        let reader = self.whole_reader()?;
+        if self.content_writer().is_none() {
+            return Err(NotMarked::Frozen);
+        }
+        let most = most.clamp(1, marks::MOST_DRAWN);
+        let now = self.clock.now();
+        let made = self.config.know.own.get();
+        let judged = made.as_deref().and_then(|made| made.marks.as_ref());
+        let mut rows = marks::rows(reader.connection())?;
+        if marks::open(&rows, judged).is_empty() {
+            marks::check_index(&reader, &self.config)?;
+            let mut drawn = Vec::new();
+            for question in marks::undrawn(reader.connection(), &rows)? {
+                // The calibration leaves out what finds nothing, too.
+                if let Some(shown) = marks::shown(&reader, &self.config, &question, now)? {
+                    drawn.push((question, shown));
+                }
+                if drawn.len() == most {
+                    break;
+                }
+            }
+            self.write(move |tx, _| marks::add_draw(tx, &drawn))?;
+            rows = marks::rows(self.whole_reader()?.connection())?;
+        }
+        let mut questions = Vec::new();
+        for row in marks::open(&rows, judged).into_iter().take(most) {
+            let shown = marks::shown(&reader, &self.config, &row.question, now)?;
+            let (id, shown) = (row.id, shown.unwrap_or_default());
+            questions.push(row.as_json(&shown));
+            self.write(move |tx, _| marks::offer(tx, id, &shown))?;
+        }
+        let mut answer = marks::status(&rows, &self.config);
+        answer.insert("questions".into(), questions.into());
+        Ok(answer.into())
+    }
+
+    /// Notes what somebody says about the answers to one question.
+    pub fn mark(&self, fields: &Fields) -> Result<Value, NotMarked> {
+        let reader = self.whole_reader()?;
+        if self.content_writer().is_none() {
+            return Err(NotMarked::Frozen);
+        }
+        let mark = Mark::read(fields)?;
+        let rows = marks::rows(reader.connection())?;
+        let known = rows.iter().find(|row| match &mark.about {
+            About::Id(id) => row.id == *id,
+            About::Question(question) => row.question == *question,
+        });
+        let id = match (known, &mark.about) {
+            (Some(row), _) => {
+                mark.check(row.shown())?;
+                row.id
+            }
+            (None, About::Id(id)) => {
+                return Err(NotMarked::Refused(format!("there is no question {id}")))
+            }
+            (None, About::Question(question)) => {
+                marks::check_index(&reader, &self.config)?;
+                let is_logged = marks::is_logged(reader.connection(), question)?;
+                let now = self.clock.now();
+                let shown = match is_logged {
+                    true => marks::shown(&reader, &self.config, question, now)?,
+                    false => None,
+                };
+                let Some(shown) = shown else {
+                    let why = "the log has no such question with an answer";
+                    return Err(NotMarked::Refused(why.into()));
+                };
+                let ids = shown.iter().filter_map(|d| d["gene_id"].as_str());
+                mark.check(&ids.map(String::from).collect::<Vec<_>>())?;
+                let question = question.clone();
+                self.write(move |tx, _| marks::add_picked(tx, &question, &shown))?
+            }
+        };
+        self.write(move |tx, now| mark.write(tx, id, now))?;
+        let rows = marks::rows(self.whole_reader()?.connection())?;
+        let mut answer = marks::status(&rows, &self.config);
+        answer.insert("id".into(), id.into());
+        Ok(answer.into())
+    }
+
     /// Moves what was written from the log into the store.
     pub fn checkpoint(&self, mode: Checkpoint) -> Result<(), StoreError> {
         let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
@@ -972,7 +1072,7 @@ impl Engine {
             let (config, profile) = self.profiled(fields)?;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
             let party = self.party(fields);
-            if self.config.know.self_calibrate {
+            if self.config.know.judges_itself() {
                 self.config.know.own.note(&query);
             }
             let request = PacketRequest {
@@ -1761,7 +1861,7 @@ impl Engine {
         }
         let new = std::mem::take(&mut window.new_deliveries);
         let labelled = self.label_session(fields, caller);
-        if self.config.know.self_calibrate {
+        if self.config.know.judges_itself() {
             self.config.know.own.note(query);
         }
         let tail = TailWrites {
@@ -2073,7 +2173,7 @@ fn open_writer(
 /// The settings with what the store found out about itself earlier.
 fn with_own_calibration(mut config: Config, store: &Store) -> Result<Config, StoreError> {
     config.know.own = Own::default();
-    if config.know.self_calibrate {
+    if config.know.judges_itself() {
         if let Some(made) = Calibration::load(store.path()) {
             if made.fits(&store.reader()?, &config)? {
                 config.know.own.set(made);

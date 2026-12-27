@@ -22,6 +22,11 @@
   Documents, order and text stay the same. With `rephrasings` the question's own
   search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
   `-round-2.md`, `-marks.md` and `-no-marks.md`.
+- `[know] require_marks = true` (Rust version only, off by default): a store says `know`
+  only after people marked at least 30 of its answers. `cymatix marks` and
+  `/admin/know/marks` draw the questions at random and take the marks, which stay in
+  the store. It aims at 85% right. Many stores need 100 marks or more, and some never
+  say it. See `docs/benchmarks/2026-12-26-know-marks.md`.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page

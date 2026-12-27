@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use indexmap::IndexMap;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::assemble::sha256_hex;
 use crate::config::Config;
@@ -27,6 +27,7 @@ use crate::document::Document;
 use crate::dump::StageDump;
 use crate::kernels::bm25;
 use crate::know::MtimeCache;
+use crate::marks::{self, Marks};
 use crate::packet::{build_packet, PacketRequest};
 use crate::refine::refine;
 use crate::sidecars;
@@ -39,9 +40,9 @@ pub const SIGNALS: usize = 9;
 /// often promise too much.
 pub const FEWEST_QUESTIONS: usize = 200;
 /// The newest ones count.
-const MOST_QUESTIONS: usize = 500;
+pub(crate) const MOST_QUESTIONS: usize = 500;
 /// Of those it calls known, at least this share should be right.
-const TARGET: f64 = 0.85;
+pub(crate) const TARGET: f64 = 0.85;
 /// Of answers without the best match, at most this share may be called known.
 const MOST_ABSENT: f64 = 0.15;
 /// A cut has to let through at least this many questions.
@@ -49,7 +50,7 @@ const LEAST_KNOWN: usize = 20;
 /// The store changed when it has this much more or fewer documents.
 const CHANGED: f64 = 0.10;
 /// Changes when the signals or the fit do.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 // -- How well an answer matches -------------------------------------------------
 
@@ -86,9 +87,9 @@ impl Matched {
     ) -> Result<(), StoreError> {
         let is_asked = || {
             let made = config.know.own.get();
-            made.is_some_and(|made| made.rule(way).cut.is_some())
+            made.is_some_and(|made| made.can_know(way, config))
         };
-        if !self.is_merged || !config.know.self_calibrate || !is_asked() {
+        if !self.is_merged || !config.know.judges_itself() || !is_asked() {
             return Ok(());
         }
         let ids: Vec<String> = self.found.keys().take(2 * way.seats()).cloned().collect();
@@ -271,6 +272,9 @@ pub struct Rule {
     pub absent_know: f64,
     /// The share of questions called known.
     pub know: f64,
+    /// The rates of the questions it was made from, sorted.
+    #[serde(default)]
+    past: Vec<f64>,
 }
 
 impl Rule {
@@ -292,6 +296,7 @@ impl Rule {
         }
         let mut rule = Self::logistic(&looks.iter().collect::<Vec<_>>());
         rule.set_cut(&targets, &decoys, &seconds);
+        rule.past = targets;
         rule
     }
 
@@ -362,6 +367,7 @@ impl Rule {
             right: 0.0,
             absent_know: 0.0,
             know: 0.0,
+            past: Vec::new(),
         };
         for _ in 0..50 {
             // One step of Newton's method. The last place is the intercept.
@@ -409,6 +415,12 @@ impl Rule {
         self.cut
             .filter(|cut| self.rate(x) >= *cut)
             .map(|_| self.right)
+    }
+
+    /// Where a rate stands among those of past questions, never quite 0 or 1.
+    pub fn place(&self, rate: f64) -> f64 {
+        let below = self.past.partition_point(|past| *past < rate);
+        (below as f64 + 0.5) / (self.past.len() as f64 + 1.0)
     }
 }
 
@@ -493,6 +505,8 @@ pub struct Calibration {
     pub parts: Vec<Part>,
     context: Rule,
     packet: Rule,
+    /// What people's marks say. `None` before somebody looked at them.
+    pub marks: Option<Marks>,
 }
 
 /// `<store>.know.json`
@@ -536,7 +550,44 @@ impl Calibration {
             parts: vec![Part::of(reader)?],
             context,
             packet,
+            marks: None,
         })
+    }
+
+    /// Whether any answer can be called known.
+    fn can_know(&self, way: Way, config: &Config) -> bool {
+        match config.know.require_marks {
+            true => self.marks.as_ref().is_some_and(|m| m.of(way).share > 0.0),
+            false => self.rule(way).cut.is_some(),
+        }
+    }
+
+    /// How sure the store is, when it calls the answer known.
+    fn known(&self, way: Way, config: &Config, x: &[f64; SIGNALS]) -> Option<f64> {
+        let rule = self.rule(way);
+        if !config.know.require_marks {
+            return rule.known(x);
+        }
+        let marked = self.marks.as_ref()?.of(way);
+        let rate = rule.rate(x);
+        let is_known = match marked.is_own_cut {
+            true => rate >= rule.cut?,
+            false => {
+                marked.share > 0.0 && rate.is_finite() && rule.place(rate) >= 1.0 - marked.share
+            }
+        };
+        is_known.then_some(marked.expected)
+    }
+
+    /// To show it. The rates of past questions are many numbers that say little.
+    pub fn as_json(&self) -> Value {
+        let mut shown = json!(self);
+        for way in ["context", "packet"] {
+            if let Some(rule) = shown[way].as_object_mut() {
+                rule.remove("past");
+            }
+        }
+        shown
     }
 
     pub fn rule(&self, way: Way) -> &Rule {
@@ -640,13 +691,15 @@ pub fn known(
     documents: &[&Document],
 ) -> Option<f64> {
     // It was not made for those who may see only a part.
-    if !config.know.self_calibrate || reader.is_limited() {
+    if !config.know.judges_itself() || reader.is_limited() {
         return None;
     }
     let calibration = config.know.own.get()?;
-    let rule = calibration.rule(way);
-    rule.cut?;
-    rule.known(&judged(reader, config, way, matched, documents)?)
+    if !calibration.can_know(way, config) {
+        return None;
+    }
+    let signals = judged(reader, config, way, matched, documents)?;
+    calibration.known(way, config, &signals)
 }
 
 /// The signals of an answer. `None` when there is nothing to judge.
@@ -708,10 +761,53 @@ pub fn calibrate(
     now: f64,
     rest: &dyn Fn(Duration) -> bool,
 ) -> Result<bool, StoreError> {
-    let own = &config.know.own;
-    if !config.know.self_calibrate {
+    if !config.know.judges_itself() {
         return Ok(false);
     }
+    let is_new = fit_rules(store, config, now, rest)?;
+    Ok(look_at_marks(store, config, now, rest)? || is_new)
+}
+
+/// Marks are looked at whenever they or the rules have changed.
+fn look_at_marks(
+    store: &Store,
+    config: &Config,
+    now: f64,
+    rest: &dyn Fn(Duration) -> bool,
+) -> Result<bool, StoreError> {
+    let own = &config.know.own;
+    let Some(made) = own.get().filter(|_| config.know.require_marks) else {
+        return Ok(false);
+    };
+    // With other settings answers would be rated that the rules never saw.
+    if !made.fits(&store.reader()?, config)? {
+        return Ok(false);
+    }
+    let Some(marks) = marks::judge(store, config, &made, now, rest)? else {
+        return Ok(false);
+    };
+    for (name, way) in [("/context", Way::Context), ("/context/packet", Way::Packet)] {
+        let marked = marks.of(way);
+        log::info!(
+            "{name} says know for about {:.0}% of the questions, after {} marks",
+            100.0 * marked.share,
+            marked.counted
+        );
+    }
+    own.set(Calibration {
+        marks: Some(marks),
+        ..Calibration::clone(&made)
+    });
+    Ok(true)
+}
+
+fn fit_rules(
+    store: &Store,
+    config: &Config,
+    now: f64,
+    rest: &dyn Fn(Duration) -> bool,
+) -> Result<bool, StoreError> {
+    let own = &config.know.own;
     let reader = store.reader()?;
     let questions = questions(&reader, own)?;
     if questions.len() < FEWEST_QUESTIONS || sidecars::text_index(&reader, config)?.is_none() {
@@ -766,6 +862,18 @@ pub fn look_at(
     question: &str,
     now: f64,
 ) -> Result<Option<Look>, StoreError> {
+    let answer = answer_to(reader, config, way, question, now)?;
+    Ok(answer.map(|(look, _)| look))
+}
+
+/// The same with the documents of the answer.
+pub(crate) fn answer_to(
+    reader: &Reader<'_>,
+    config: &Config,
+    way: Way,
+    question: &str,
+    now: f64,
+) -> Result<Option<(Look, Vec<String>)>, StoreError> {
     // Only single searches teach something: this one would be merged in.
     let mut config = config.clone();
     config.retrieval.filing_search_enabled = false;
@@ -826,10 +934,11 @@ pub fn look_at(
     let Some(target) = look(&answer) else {
         return Ok(None);
     };
-    Ok(Some(Look {
+    let look = Look {
         target,
         // Nothing is left: as bad as it gets.
         decoy: look(&left).unwrap_or_default(),
         second: look(&further).unwrap_or_default(),
-    }))
+    };
+    Ok(Some((look, delivered)))
 }

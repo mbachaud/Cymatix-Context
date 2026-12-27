@@ -597,7 +597,7 @@ the repo yet.
   called known was under 85% right on 6 of them on `/context` and on 8 on
   `/context/packet`. The worst, CoIR apps, was 5% right on 11% of its questions.
   The best match can stand out and still be wrong, and a store cannot see that.
-  Check a store with questions whose answers you know before turning it on.
+  Check a store with questions whose answers you know before turning it on, or use `require_marks` below.
 - With `self_calibrate = true` a store estimates when its best match can be
   trusted. It needs no right answers and no language model, only 200 questions it
   was asked. It takes the newest 500 from its question log and, for
@@ -627,6 +627,34 @@ the repo yet.
   `[context] freshness_basis = "source"`. Documents, order and text never change.
 - Numbers: `docs/benchmarks/2026-12-26-know-self-calibration.md`, `-round-2.md`,
   `-marks.md` and `-no-marks.md`.
+
+### `[know] require_marks`: people say which answers were right (Rust version only, off)
+
+- With `require_marks = true` a store says `know` only because of answers somebody marked, from 30 marks on. Before
+  that it never does, whatever the other `[know]` settings are. It includes the calibration of `self_calibrate`, so it
+  needs the same 200 questions and the full-text index.
+- It aims at 85% right, with a probability of 90%. In a test on 12 stores it had not seen, with the benchmark's
+  labels as marks, 97% of what it called known was right after 30 marks and 92% after 100. A store
+  whose answers are mostly wrong stays silent for good. Marks that are wrong themselves make it quieter.
+- **Thirty marks are the least.** In five live servers one case of ten said `know` after 30 and four after 100. A store
+  that learns from its questions, as a server does by default, may say it less often; one of the five stopped.
+  Numbers: `docs/benchmarks/2026-12-26-know-marks.md`.
+- **Mark with** `cymatix marks draw`, then `cymatix marks right <question> <document>...`, `wrong <question>` or
+  `unsure <question>`; `undo` takes one back and `status` shows how far you are. They ask the running server, which
+  does it at `/admin/know/marks` ([HTTP API](HTTP-API)). A person should judge, not the agent that got the answer.
+- `draw` picks up to 10 questions from the question log at random, with the documents of both kinds of
+  answers. The next ones come when these are all marked, and a draw counts only then: leaving out the hard ones
+  would make the store look good. `unsure` counts as wrong.
+- Over HTTP you can also mark a question you choose. Such marks are kept apart and do not count, because chosen questions
+  say nothing about the others. One that is drawn later counts from then on.
+- Marks lie in the store, in the table `know_marks`, which is made with the first draw. They hold the question, the
+  ids of the documents and the verdict. The newest 200 count.
+- **When answers change,** an answer stays right while it holds a document you named, and wrong while it holds only documents
+  you were shown. An id is made from the text, so a changed text is a new document. Otherwise the question is open again,
+  counts as wrong until you mark it, and `draw` shows it first. The store checks this when it calibrates itself again
+  (see above), when a mark changes, and when a document you named is gone.
+- A frozen or read-only store takes no marks but uses those it has. Who may see only a part of the store can
+  neither mark nor read marks.
 
 ### `[know] model = "lanes"`: a dense-free know confidence (0.11.1-0.11.2)
 

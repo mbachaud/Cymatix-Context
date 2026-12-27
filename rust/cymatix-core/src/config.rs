@@ -553,9 +553,18 @@ pub struct Know {
     pub model: String,
     /// The store finds out by itself when a match can be trusted.
     pub self_calibrate: bool,
+    /// Only answers that people marked decide when it can be ([`crate::marks`]).
+    pub require_marks: bool,
     /// What it found out.
     #[serde(skip)]
     pub own: Own,
+}
+
+impl Know {
+    /// Whether the store itself rates its answers.
+    pub fn judges_itself(&self) -> bool {
+        self.self_calibrate || self.require_marks
+    }
 }
 
 impl Default for Know {
@@ -572,6 +581,7 @@ impl Default for Know {
             fitted_inputs: None,
             model: "legacy".into(),
             self_calibrate: false,
+            require_marks: false,
             own: Own::default(),
         }
     }
@@ -1014,8 +1024,9 @@ impl Know {
     /// A malformed value falls back to its default: a bad calibration must
     /// never stop the server.
     fn read(table: &Table, warnings: &mut Vec<String>) -> Result<Self, ConfigError> {
-        const KEYS: [&str; 16] = [
+        const KEYS: [&str; 17] = [
             "self_calibrate",
+            "require_marks",
             "emit_floor",
             "s_ref",
             "g_ref",
@@ -1071,10 +1082,15 @@ impl Know {
             Some(_) => bad("fitted_inputs"),
             None => {}
         }
-        match table.get("self_calibrate").map(bool::convert) {
-            Some(Ok(on)) => out.self_calibrate = on,
-            Some(Err(_)) => bad("self_calibrate"),
-            None => {}
+        for (name, switch) in [
+            ("self_calibrate", &mut out.self_calibrate),
+            ("require_marks", &mut out.require_marks),
+        ] {
+            match table.get(name).map(bool::convert) {
+                Some(Ok(on)) => *switch = on,
+                Some(Err(_)) => bad(name),
+                None => {}
+            }
         }
         if let Some(model) = table.get("model") {
             let model = String::convert(model).map_err(ConfigError::Invalid)?;
