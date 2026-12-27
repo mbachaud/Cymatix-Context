@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `cymatix update` on Windows tries for up to five seconds to put the new program in
+  its place when Windows or a virus scanner still holds it. It used to give up at
+  once, and if the old one could not be put back either, there was no `cymatix.exe`.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
