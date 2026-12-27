@@ -10,7 +10,7 @@ use std::sync::Arc;
 use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::know_own::{file_of, Way, FEWEST_QUESTIONS};
-use cymatix_core::marks::{best_share, NotMarked, FEWEST_MARKS};
+use cymatix_core::marks::{best_share, Marks, NotMarked, FEWEST_MARKS};
 use cymatix_core::principal::Viewer;
 use cymatix_core::scope::Scope;
 use rusqlite::Connection;
@@ -305,46 +305,70 @@ fn a_mark_can_be_changed_and_taken_back() {
     assert_eq!((&after["picked"], &after["drawn"]), (&json!(0), &json!(30)));
 }
 
-/// An id is made from the text, so a document whose text changed is another.
-#[test]
-fn a_mark_is_open_again_when_the_answer_holds_what_nobody_judged() {
-    let dir = TempDir::new("marks-changed");
-    let path = prepared(&dir, FEWEST_QUESTIONS);
+/// Marks the first documents as the right ones and removes the one named for a
+/// question on `topic`. Gives the marks after that, and the questions that
+/// are open again.
+fn after_a_named_document_is_gone(dir: &TempDir, topic: &str) -> (Marks, Vec<i64>) {
+    let path = prepared(dir, FEWEST_QUESTIONS);
     let engine = open(&path, &strict(), Access::ReadWrite);
-    let mut all = Vec::new();
-    for _ in 0..3 {
-        all.extend(drawn(&engine, 10));
-        for question in &all[all.len() - 10..] {
+    let is_on_topic = |q: &Value| q["question"].as_str().unwrap().starts_with(topic);
+    let mut all: Vec<Value> = Vec::new();
+    // What is drawn is random, so the topic may take another draw.
+    while all.len() < FEWEST_MARKS || !all.iter().any(is_on_topic) {
+        let questions = drawn(&engine, 10);
+        for question in &questions {
             let first = &question["documents"][0]["gene_id"];
             let fields = json!({"id": question["id"], "verdict": "right", "gene_ids": [first]});
             mark(&engine, fields).unwrap();
         }
+        all.extend(questions);
     }
     calibrate(&engine);
-    let marks = |engine: &Engine| {
+    let marks = || {
         let made = engine.config().know.own.get().unwrap();
         made.marks.clone().unwrap()
     };
-    let before = marks(&engine).of(Way::Context).right;
-    assert!(before > 0);
-    assert!(marks(&engine).lapsed.is_empty());
+    let before = marks();
+    assert!(before.lapsed.is_empty());
 
-    let gone = all[0]["documents"][0]["gene_id"].as_str().unwrap();
+    let question = all.iter().find(|q| is_on_topic(q)).unwrap();
+    let gone = question["documents"][0]["gene_id"].as_str().unwrap();
     let db = Connection::open(&path).unwrap();
     db.execute("DELETE FROM genes WHERE gene_id = ?", [gone])
         .unwrap();
     drop(db);
     assert!(calibrate(&engine), "a marked document is gone");
-    let after = marks(&engine);
-    assert_eq!(after.of(Way::Context).counted, 30);
-    assert!(after.of(Way::Context).right < before);
-    // Another document has taken its place, which nobody has judged.
-    let open: Vec<i64> = drawn(&engine, 10)
-        .iter()
-        .map(|q| q["id"].as_i64().unwrap())
-        .collect();
+    let after = marks();
+    let counted = |marks: &Marks| marks.of(Way::Context).counted;
+    assert_eq!((counted(&before), counted(&after)), (all.len(), all.len()));
+    assert!(after.of(Way::Context).right < before.of(Way::Context).right);
+    let drawn_before = |q: &Value| all.iter().any(|old| old["id"] == q["id"]);
+    let open = drawn(&engine, 10);
+    let open = open.iter().filter(|q| drawn_before(q));
+    (after, open.map(|q| q["id"].as_i64().unwrap()).collect())
+}
+
+/// An id is made from the text, so a document whose text changed is another.
+#[test]
+fn a_mark_is_open_again_when_the_answer_holds_what_nobody_judged() {
+    let dir = TempDir::new("marks-changed");
+    // Another document takes the place of the one that is gone.
+    let (after, open) = after_a_named_document_is_gone(&dir, "login token session");
     assert!(!open.is_empty());
     assert!(open.iter().all(|id| after.lapsed.contains_key(id)));
+}
+
+#[test]
+fn a_mark_stays_when_the_answer_holds_only_what_somebody_judged() {
+    let dir = TempDir::new("marks-kept");
+    // The answer has room to spare: nothing new comes in, and what is left was
+    // there when somebody named only the first one.
+    let (after, open) = after_a_named_document_is_gone(&dir, "cache eviction policy");
+    assert!(after.lapsed.is_empty(), "{:?}", after.lapsed);
+    assert!(
+        open.is_empty(),
+        "it counts as wrong, and nobody is asked again"
+    );
 }
 
 #[test]
