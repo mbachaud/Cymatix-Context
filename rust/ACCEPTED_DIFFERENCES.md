@@ -144,6 +144,11 @@ Other:
 - Only the Rust program has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
   `trace` whether the server records.
 - Only Rust has `[retrieval] fiscal_year_terms`. It is off, and off gives Python's answers.
+- **Packets rank differently on purpose since 2026-12-27** (`[retrieval] packet_combinator = "eps_band"`, only in Rust; Max's decision).
+  Answers to `/context/packet` and to `response_mode: "packet"` hold other documents in another order, with smaller
+  `relevance_score`, and `/context/refresh-plan` can name other sources. `packet_combinator = ""` gives Python's answers; the checks
+  run with it. Python gives the new ones with `rerank_combinator = "eps_band"`. All other answers are the same. A profile that sets
+  `rerank_combinator` no longer reaches packets; it sets `packet_combinator`.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
 - After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.

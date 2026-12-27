@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Packets of the Rust version rank as `/context` does.** What a document gets for a word
+  of the question in its path or tags, or for recent use, now decides only between nearly
+  equal matches; it used to outweigh every match. On 24 benchmarks 57.7% of the packets
+  hold a right piece instead of 54.4%. SWE-bench, FinanceBench and CodeRAG docs lose a
+  few, and BRIGHT pony after heavy use. `[retrieval] packet_combinator = "additive"`
+  (a new setting, for packets only) brings the old order back. `/context`,
+  `/fingerprint` and `/debug/preview` answer as before. See
+  `docs/benchmarks/2026-12-27-packet-ranking.md`.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page

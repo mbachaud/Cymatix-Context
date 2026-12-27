@@ -84,8 +84,25 @@ fn it_ranks_packets_and_nothing_else() {
 }
 
 #[test]
-fn it_is_empty_and_takes_only_known_names() {
-    assert_eq!(Config::default().retrieval.packet_combinator, "");
+fn boosts_only_break_near_ties_in_packets_as_shipped() {
+    let text = std::fs::read_to_string(common::parity_dir().join("../../cymatix.toml")).unwrap();
+    let (shipped, _) = Config::parse(Some(&text), &|_| None).unwrap();
+    for config in [&shipped, &Config::default()] {
+        assert_eq!(config.retrieval.packet_combinator, "eps_band");
+        assert_eq!(config.retrieval.rerank_combinator, "additive");
+    }
+}
+
+#[test]
+fn a_profile_can_rank_packets_its_own_way() {
+    let text = "[retrieval_profiles.old]\npacket_combinator = \"additive\"\n";
+    let (config, _) = Config::parse(Some(text), &|_| None).unwrap();
+    let old = config.get_profile(Some("old")).unwrap().unwrap();
+    assert_eq!(old.retrieval.packet_combinator, "additive");
+}
+
+#[test]
+fn it_takes_only_known_names() {
     let load = |name: &str| {
         let text = format!("[retrieval]\npacket_combinator = \"{name}\"\n");
         Config::parse(Some(&text), &|_| None)

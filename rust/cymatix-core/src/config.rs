@@ -429,7 +429,7 @@ section!(Retrieval {
     query_title_weight: f64 = 3.0,
     query_title_min_terms: i64 = 24,
     fiscal_year_terms: bool = false,
-    packet_combinator: String = String::new(),
+    packet_combinator: String = "eps_band".into(),
     tantivy_schema: String = "v2".into(),
     tantivy_exact_boost: f64 = 1.0,
     tantivy_stem_boost: f64 = 1.0,
@@ -724,7 +724,7 @@ const BUDGET_ALIASES: [(&str, &str); 2] = [
 ];
 
 /// `profiles.QUERY_TIME_RETRIEVAL_KEYS`
-const PROFILE_RETRIEVAL_KEYS: [&str; 27] = [
+const PROFILE_RETRIEVAL_KEYS: [&str; 28] = [
     "rrf_k",
     "fts5_weight",
     "tag_exact_weight",
@@ -752,6 +752,8 @@ const PROFILE_RETRIEVAL_KEYS: [&str; 27] = [
     "tantivy_meta_boost",
     "rerank_enabled_by_class",
     "rerank_combinator_by_class",
+    // Not in Python.
+    "packet_combinator",
 ];
 
 /// `profiles.QUERY_TIME_BUDGET_KEYS`
