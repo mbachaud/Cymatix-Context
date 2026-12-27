@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `[budget] whole_top_files = N` (Rust version only, off by default, needs
+  `matching_parts = true`) sends the first N files of an answer with all their text.
+  The other files keep the parts they had, and the answer stays within
+  `context_max_chars`. With 5, answers to 120 new EnterpriseRAG questions held 78%
+  of the expected facts instead of 73%, for 58% more tokens, but only 3 more of them
+  were right, which failed its check. See `docs/benchmarks/2026-12-27-whole-top-files.md`.
 - `[budget] matching_parts = true` (Rust version only, off by default) puts each file
   that was found together again and sends the parts of it that match the question,
   instead of the first part of every piece. A file of one piece or less, such as a page

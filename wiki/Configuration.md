@@ -362,6 +362,7 @@ expression_tokens = 7000     # set 25000 for the full-text companion profile
 ```toml
 [budget]
 matching_parts = false   # true = each found file once, with the parts that match the question
+whole_top_files = 0      # with matching_parts: this many of the first files come whole
 ```
 
 - By default `/context` cuts every piece at the same length to fit
@@ -373,6 +374,14 @@ matching_parts = false   # true = each found file once, with the parts that matc
   right instead of 20, for the same tokens. FinanceBench, whose files are single
   pages, and MultiHop-RAG gained nothing. See
   [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md).
+- `whole_top_files = 5` sends the first five files with all their text, on top of the
+  budget. The other files keep exactly the parts they had. An answer stays within
+  `context_max_chars`: a file that is too large keeps its parts, and the next one is
+  tried. Answers get a little more complete, but its check found no clear gain in right
+  ones. It costs tokens where files are long: about 1.8 times the text on
+  EnterpriseRAG and 3 times on SWE-bench. It takes 0 to 32 and needs
+  `matching_parts = true`. See
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-27-whole-top-files.md).
 - `delivered_gene_ids` also lists neighbours whose text went along, so there can
   be more than `max_docs_per_turn`.
 - It cannot be on together with `full_text_delivery`, and `/context/packet` does
