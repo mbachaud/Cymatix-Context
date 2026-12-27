@@ -263,6 +263,7 @@ section!(Budget {
     expression_tokens: i64 = 7000,
     full_text_delivery: bool = false,
     matching_parts: bool = false,
+    whole_top_files: i64 = 0,
     companion_chunks: i64 = 4,
     context_max_chars: i64 = 100_000,
     max_genes_per_turn: i64 = 12,
@@ -817,6 +818,12 @@ impl Budget {
         })?;
         check(!(self.matching_parts && self.full_text_delivery), || {
             "[budget] matching_parts and full_text_delivery cannot both be on".into()
+        })?;
+        check((0..=32).contains(&self.whole_top_files), || {
+            "[budget] whole_top_files must be between 0 and 32".into()
+        })?;
+        check(self.matching_parts || self.whole_top_files == 0, || {
+            "[budget] whole_top_files needs matching_parts = true".into()
         })?;
         check(self.context_max_chars >= 1, || {
             "[budget] context_max_chars must be positive".into()

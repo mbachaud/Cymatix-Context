@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::companions::rank_companions;
-use crate::config::Config;
+use crate::config::{Budget, Config};
 use crate::delivery::{already_delivered, queries_since, stub, text_delivered, Delivery};
 use crate::document::Document;
 use crate::dump::StageDump;
@@ -423,13 +423,25 @@ pub fn assemble(
     let target = splice_target(b.splice_target_chars, b.expression_tokens, chosen.len());
     // With matching parts there is one document for each file from here on,
     // and its text is ready.
-    let (sized, mut files) = match b.matching_parts {
+    let (mut sized, mut files) = match b.matching_parts {
         true => {
             let budget = target * chosen.len();
-            matching_parts(reader, &chosen, input.query, input.party, input.now, budget)?
+            matching_parts(
+                reader,
+                &chosen,
+                input.query,
+                input.party,
+                input.now,
+                budget,
+                b,
+            )?
         }
         false => (chosen.clone(), HashMap::new()),
     };
+    // What whole files take comes on top of the budget, so that they leave the
+    // other files their parts.
+    let limit = b.context_max_chars.max(0) as usize;
+    let whole = send_whole(&mut sized, &mut files, &writer, limit);
     if let Some(stages) = input.stages {
         stages.skip();
     }
@@ -547,10 +559,9 @@ pub fn assemble(
     } else {
         input.prompt
     };
-    let budget = b.ribosome_tokens + b.expression_tokens;
+    let budget = b.ribosome_tokens + b.expression_tokens + whole.tokens;
     let mut evicted = 0;
     if b.full_text_delivery {
-        let limit = b.context_max_chars.max(0) as usize;
         while !blocks.is_empty() && char_len(&wrapped(&joined(&blocks))) > limit {
             blocks.pop();
             evicted += 1;
@@ -639,7 +650,7 @@ pub fn assemble(
         if floor >= 2 && blocks.len() <= floor {
             // Enough seats are gone: shorten the longest text instead, and
             // only when all are short go below the floor.
-            if !shorten_longest(&mut blocks, canonical) {
+            if !shorten_longest(&mut blocks, canonical, &whole.ids) {
                 floor = 0;
                 continue;
             }
@@ -714,11 +725,70 @@ struct FileParts {
     pieces: Vec<Document>,
     /// The size of all its pieces together.
     chars: usize,
+    /// All of the file, when it is one of the first and may come whole.
+    whole: Option<WholeFile>,
+}
+
+struct WholeFile {
+    text: String,
+    pieces: Vec<Document>,
+}
+
+/// The files that come whole, by the id of their document.
+#[derive(Default)]
+struct SentWhole {
+    ids: HashSet<String>,
+    /// How many tokens they have more than their parts.
+    tokens: i64,
+}
+
+/// Gives the first files all their text, the best first, as long as the
+/// answer stays within `limit` characters. One that is too large keeps its
+/// parts, and the next is tried.
+fn send_whole(
+    documents: &mut [Document],
+    files: &mut HashMap<String, FileParts>,
+    writer: &Writer<'_>,
+    limit: usize,
+) -> SentWhole {
+    /// More than the line above a document, and what stands between two.
+    const AROUND: usize = 300;
+    let mut sent = SentWhole::default();
+    if files.values().all(|f| f.whole.is_none()) {
+        return sent;
+    }
+    let written = |document: &Document| writer.trimmed_document(document, &document.content);
+    let mut used: usize = documents
+        .iter()
+        .map(|d| char_len(&written(d)) + AROUND)
+        .sum();
+    for document in documents {
+        let Some(file) = files.get_mut(&document.gene_id) else {
+            continue;
+        };
+        let Some(whole) = file.whole.take() else {
+            continue;
+        };
+        let parts = written(document);
+        let all = writer.trimmed_document(document, &whole.text);
+        let size = used - char_len(&parts) + char_len(&all);
+        if size > limit {
+            continue;
+        }
+        used = size;
+        sent.tokens += (estimate_tokens(&all) - estimate_tokens(&parts)).max(0);
+        sent.ids.insert(document.gene_id.clone());
+        document.content = whole.text;
+        file.chars = whole.pieces.iter().map(|d| char_len(&d.content)).sum();
+        file.pieces = whole.pieces;
+    }
+    sent
 }
 
 /// One document for each file among the chosen ones, the best file first. It
 /// is the best piece found, with the matching parts of the whole file as its
-/// text.
+/// text. The first `[budget] whole_top_files` also bring all their text,
+/// unless it could never fit.
 fn matching_parts(
     reader: &Reader<'_>,
     chosen: &[Document],
@@ -726,6 +796,7 @@ fn matching_parts(
     party: Option<&str>,
     now: f64,
     budget: usize,
+    settings: &Budget,
 ) -> Result<(Vec<Document>, HashMap<String, FileParts>), StoreError> {
     /// A longer file gives only the pieces this near to one that was found.
     const REACH: usize = 20;
@@ -743,6 +814,8 @@ fn matching_parts(
     });
     let found: HashSet<&str> = chosen.iter().map(|d| d.gene_id.as_str()).collect();
     let mut groups: Vec<(Vec<Document>, Vec<usize>)> = Vec::new();
+    let mut complete: Vec<Option<WholeFile>> = Vec::new();
+    let place = |d: &Document| d.sequence_index.unwrap_or(0);
     let mut grouped: HashSet<String> = HashSet::new();
     for document in chosen {
         if grouped.contains(&document.gene_id) {
@@ -757,6 +830,13 @@ fn matching_parts(
             let is_hit = |i: &usize| found.contains(pieces[*i].gene_id.as_str());
             (0..pieces.len()).filter(is_hit).collect()
         };
+        let size = || -> usize { pieces.iter().map(|d| char_len(&d.content)).sum() };
+        let may_be_whole = (groups.len() as i64) < settings.whole_top_files
+            && size() as i64 <= settings.context_max_chars;
+        complete.push(may_be_whole.then(|| WholeFile {
+            text: parts::rejoin(pieces.iter().map(|d| (d.content.as_str(), place(d)))).0,
+            pieces: pieces.clone(),
+        }));
         let near = hits(&pieces);
         let mut at = 0..;
         pieces.retain(|_| {
@@ -770,10 +850,7 @@ fn matching_parts(
 
     let joined: Vec<(String, Vec<Range<usize>>)> = groups
         .iter()
-        .map(|(pieces, _)| {
-            let place = |d: &Document| d.sequence_index.unwrap_or(0);
-            parts::rejoin(pieces.iter().map(|d| (d.content.as_str(), place(d))))
-        })
+        .map(|(pieces, _)| parts::rejoin(pieces.iter().map(|d| (d.content.as_str(), place(d)))))
         .collect();
     let files: Vec<parts::File<'_>> = joined
         .iter()
@@ -785,7 +862,8 @@ fn matching_parts(
     let picked = parts::choose(&files, query, budget);
 
     let (mut documents, mut made_of) = (Vec::new(), HashMap::new());
-    for (((pieces, hits), (text, spans)), parts) in groups.into_iter().zip(&joined).zip(&picked) {
+    let made = groups.into_iter().zip(&joined).zip(&picked).zip(complete);
+    for ((((pieces, hits), (text, spans)), parts), mut whole) in made {
         let has_text = |i: usize| {
             let piece = &spans[i];
             parts
@@ -800,11 +878,19 @@ fn matching_parts(
             .filter(|(i, _)| hits.contains(i) || has_text(*i))
             .map(|(_, d)| d)
             .collect();
-        kept.sort_by_key(|d| rank(&d.gene_id).unwrap_or(usize::MAX));
+        let found_first = |d: &Document| rank(&d.gene_id).unwrap_or(usize::MAX);
+        kept.sort_by_key(found_first);
+        if let Some(whole) = &mut whole {
+            whole.pieces.sort_by_key(found_first);
+        }
         let mut document = kept[0].clone();
         document.content = parts::render(text, parts);
-        let pieces = kept;
-        made_of.insert(document.gene_id.clone(), FileParts { pieces, chars });
+        let file = FileParts {
+            pieces: kept,
+            chars,
+            whole,
+        };
+        made_of.insert(document.gene_id.clone(), file);
         documents.push(document);
     }
     Ok((documents, made_of))
@@ -838,13 +924,19 @@ fn stubs(
     })
 }
 
-/// Takes a quarter off the first of the longest texts. `false` when none can
-/// be shortened any more.
-fn shorten_longest(blocks: &mut [Block], canonical: bool) -> bool {
+/// Takes a quarter off the first of the longest texts, but not off those of
+/// `whole` files. `false` when none can be shortened any more.
+fn shorten_longest(blocks: &mut [Block], canonical: bool, whole: &HashSet<String>) -> bool {
     const LEAST: usize = 280;
     const MARK: &str = " ...[budget-trimmed]";
     const CLOSE: &str = "\n</DOCUMENT>";
-    let lengths: Vec<usize> = blocks.iter().map(|b| char_len(&b.text)).collect();
+    let lengths: Vec<usize> = blocks
+        .iter()
+        .map(|b| match whole.contains(&b.document.gene_id) {
+            true => 0,
+            false => char_len(&b.text),
+        })
+        .collect();
     let longest = lengths.iter().copied().max().unwrap_or(0);
     let at = lengths.iter().position(|l| *l == longest).unwrap_or(0);
     if longest <= LEAST {
@@ -911,6 +1003,14 @@ impl Writer<'_> {
             (false, _) => text.to_string(),
             (true, true) => neutralize_markup(text),
             (true, false) => text.replace("<cymatix:", "&lt;cymatix:"),
+        }
+    }
+
+    /// A document with this much of its text, as it will be delivered.
+    fn trimmed_document(&self, document: &Document, body: &str) -> String {
+        match self.canonical {
+            true => self.trimmed(document, body),
+            false => self.trimmed(document, &self.plain_wrapper(document, body)),
         }
     }
 

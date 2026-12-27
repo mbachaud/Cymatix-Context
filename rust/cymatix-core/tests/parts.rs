@@ -212,9 +212,16 @@ fn a_long_table_does_not_break_the_budget() {
 // -- In whole answers -------------------------------------------------------
 
 const NOTES: &str = "/parity-fixture/cache/all.md";
+const OTHER: &str = "/parity-fixture/cache/other.md";
 
 /// The fixture store, with its notes about caches as the pieces of one file.
 fn one_file_of_notes(config: &Config) -> (Store, TempDir) {
+    notes_with(config, 0)
+}
+
+/// The same, but every third note is of another file, and the first file has
+/// this many more pieces at its end.
+fn notes_with(config: &Config, more: usize) -> (Store, TempDir) {
     let dir = TempDir::new("parts");
     let path = dir.copy_fixture("store");
     let db = Connection::open(&path).unwrap();
@@ -228,13 +235,44 @@ fn one_file_of_notes(config: &Config) -> (Store, TempDir) {
         .collect();
     drop(find);
     assert!(ids.len() > 3);
+    let mut places = [0i64; 2];
     for (index, id) in ids.iter().enumerate() {
+        let is_other = more > 0 && index % 3 == 2;
+        let source = if is_other { OTHER } else { NOTES };
+        let place = &mut places[usize::from(is_other)];
         db.execute(
             "UPDATE genes SET source_id = ?, promoter = json_set(promoter, '$.sequence_index', ?) \
              WHERE gene_id = ? AND json_valid(promoter)",
-            params![NOTES, index as i64, id],
+            params![source, *place, id],
         )
         .unwrap();
+        *place += 1;
+    }
+    let columns: Vec<String> = db
+        .prepare("SELECT name FROM pragma_table_info('genes')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let values: Vec<&str> = columns
+        .iter()
+        .map(|c| match c.as_str() {
+            "gene_id" => "?1",
+            "content" => "?2",
+            "promoter" => "json_set(promoter, '$.sequence_index', ?3)",
+            name => name,
+        })
+        .collect();
+    let copy = format!(
+        "INSERT INTO genes ({}) SELECT {} FROM genes WHERE gene_id = ?4",
+        columns.join(", "),
+        values.join(", ")
+    );
+    for n in 0..more {
+        let (id, text) = (format!("{n:016x}"), format!("Appendix {n} of the notes."));
+        let place = places[0] + n as i64;
+        db.execute(&copy, params![id, text, place, ids[0]]).unwrap();
     }
     drop(db);
     (Store::open(&path, config).unwrap(), dir)
@@ -322,4 +360,100 @@ fn both_ways_to_deliver_more_text_at_once_are_refused() {
     let text = "[budget]\nmatching_parts = true\nfull_text_delivery = true\n";
     let refused = Config::parse(Some(text), &|_| None).err().unwrap();
     assert!(refused.to_string().contains("matching_parts"));
+}
+
+// -- Whole files for the first few ------------------------------------------
+
+/// So little room that no file comes whole by itself.
+fn with_whole_files(files: i64) -> Config {
+    let mut config = with_parts();
+    config.budget.expression_tokens = 1000;
+    config.budget.whole_top_files = files;
+    config
+}
+
+/// The text of each file in the answer, without its header, best file first.
+fn blocks(window: &Window) -> Vec<(String, String)> {
+    let parts = window.text.split("<GENE src=\"").skip(1);
+    parts
+        .map(|part| {
+            let (source, rest) = part.split_once('"').unwrap();
+            let body = rest.split_once(">\n").unwrap().1;
+            let body = body.split("\n</GENE>").next().unwrap();
+            (source.to_string(), body.to_string())
+        })
+        .collect()
+}
+
+const MORE: usize = 60;
+
+#[test]
+fn the_first_file_comes_whole_and_the_others_stay_as_they_were() {
+    let (store, _dir) = notes_with(&with_whole_files(0), MORE);
+    let before = ask_in(&store, &with_whole_files(0), QUERY, None);
+    let after = ask_in(&store, &with_whole_files(1), QUERY, None);
+    let (before, after) = (blocks(&before), blocks(&after));
+    assert!(before.len() > 1, "{before:?}");
+    assert!(NOTES.ends_with(&after[0].0), "{}", after[0].0);
+    // Also the pieces far from every one the search found.
+    for n in 0..MORE {
+        let text = format!("Appendix {n} of the notes.");
+        assert!(after[0].1.contains(&text), "{text}");
+    }
+    assert!(!after[0].1.contains("[...]"), "{}", after[0].1);
+    assert!(before[0].1.contains("[...]"), "{}", before[0].1);
+    assert_eq!(before[1..], after[1..]);
+}
+
+#[test]
+fn a_file_too_large_for_the_limit_gives_its_parts_and_the_next_comes_whole() {
+    let (store, _dir) = notes_with(&with_whole_files(0), 3000);
+    let mut config = with_whole_files(2);
+    let before = blocks(&ask_in(&store, &with_whole_files(0), QUERY, None));
+    config.budget.context_max_chars = 30_000; // the notes have about 80,000
+    let answer = ask_in(&store, &config, QUERY, None);
+    assert!(
+        char_len(&answer.text) <= 30_000,
+        "{}",
+        char_len(&answer.text)
+    );
+    let after = blocks(&answer);
+    assert_eq!(before[0], after[0]);
+    assert!(before[1].1.contains("[...]"), "{}", before[1].1);
+    assert!(!after[1].1.contains("[...]"), "{}", after[1].1);
+    assert_eq!(before[2..], after[2..]);
+}
+
+#[test]
+fn a_whole_file_is_not_cut_to_make_room() {
+    let mut config = with_whole_files(1);
+    let (store, _dir) = notes_with(&config, MORE);
+    let before = blocks(&ask_in(&store, &config, QUERY, None));
+    config.budget.ribosome_tokens = -500; // so that something has to go
+    let after = blocks(&ask_in(&store, &config, QUERY, None));
+    assert_ne!(before[1..], after[1..]);
+    assert_eq!(before[0], after[0]);
+}
+
+#[test]
+fn every_piece_of_a_whole_file_counts_as_delivered() {
+    let (store, _dir) = notes_with(&with_whole_files(1), MORE);
+    let after = ask_in(&store, &with_whole_files(1), QUERY, None);
+    let last = format!("{:016x}", MORE - 1);
+    assert!(after.gene_ids.contains(&last), "{:?}", after.gene_ids);
+}
+
+#[test]
+fn whole_files_need_matching_parts() {
+    let refused = |text: &str| {
+        let refused = Config::parse(Some(text), &|_| None).err();
+        refused.is_some_and(|e| e.to_string().contains("whole_top_files"))
+    };
+    assert!(refused("[budget]\nwhole_top_files = 5\n"));
+    assert!(refused(
+        "[budget]\nmatching_parts = true\nwhole_top_files = -1\n"
+    ));
+    assert!(!refused(
+        "[budget]\nmatching_parts = true\nwhole_top_files = 5\n"
+    ));
 }

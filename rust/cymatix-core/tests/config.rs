@@ -56,7 +56,7 @@ fn belongs_to_lanes(key: &str) -> bool {
 }
 
 /// Settings that came after the Python version.
-const NEW: [&str; 2] = ["fiscal_year_terms", "matching_parts"];
+const NEW: [&str; 3] = ["fiscal_year_terms", "matching_parts", "whole_top_files"];
 
 fn assert_section(case: &str, section: &str, rust: &Value, python: &Value) {
     let (rust, python) = (rust.as_object().unwrap(), python.as_object().unwrap());
