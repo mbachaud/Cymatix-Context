@@ -49,6 +49,26 @@ pub struct KnowBlock {
     pub coordinate_confidence: f64,
     /// The first document is fresh, but one below it is not.
     pub soft_stale: bool,
+    /// What it rests on. Nothing is said about numbers in the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub basis: Option<Basis>,
+}
+
+/// What a know rests on, when the store rates its own answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Basis {
+    /// The store alone vouches for it. That can be wrong for a whole store.
+    Estimated,
+    /// People marked enough answers like it.
+    Checked,
+}
+
+/// How sure the store is of an answer, and why.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Known {
+    pub confidence: f64,
+    pub basis: Basis,
 }
 
 /// The answer is not in the documents, or they cannot be trusted.
@@ -121,7 +141,7 @@ pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
 
 /// The same when the store may have rated the match itself: `known` is how
 /// sure it is then ([`crate::know_own`]).
-pub fn decide_with(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>) -> Verdict {
+pub fn decide_with(input: &KnowInput<'_>, calibration: &Know, known: Option<Known>) -> Verdict {
     let verdict = judge(input, calibration, known);
     let (outcome, reason) = match &verdict {
         Verdict::Know(know) => {
@@ -136,7 +156,7 @@ pub fn decide_with(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>
     verdict
 }
 
-fn judge(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>) -> Verdict {
+fn judge(input: &KnowInput<'_>, calibration: &Know, known: Option<Known>) -> Verdict {
     let rated = !calibration.is_shipped();
     let miss = |reason, escalate_to, refresh_targets| {
         // Nothing was found wrong with the documents: their source is gone,
@@ -173,7 +193,7 @@ fn judge(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>) -> Verdi
     if let Some(source) = gone.filter(|_| !rated) {
         return unverified(source);
     }
-    let confidence = known.unwrap_or_else(|| confidence(input, calibration));
+    let confidence = known.map_or_else(|| confidence(input, calibration), |k| k.confidence);
     // Where marks are required, no number in the settings replaces them.
     let is_known = confidence >= calibration.emit_floor && !calibration.require_marks;
     if known.is_none() && !is_known {
@@ -191,6 +211,7 @@ fn judge(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>) -> Verdi
         gene_id_match: matching_name(input.query, input.top_source),
         coordinate_confidence: input.coordinate.map_or(0.0, unit),
         soft_stale: input.freshness_min.is_some_and(|f| f < 0.5),
+        basis: known.map(|known| known.basis),
     })
 }
 

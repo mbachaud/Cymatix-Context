@@ -16,8 +16,8 @@ use crate::document::Document;
 use crate::dump::StageDump;
 use crate::engine::EngineError;
 use crate::know::{
-    coordinate_confidence, coordinate_signals, decide_with, revalidate_source, Freshness,
-    KnowBlock, KnowInput, MissBlock, MtimeCache, ScoreGap, Verdict,
+    coordinate_confidence, coordinate_signals, decide_with, revalidate_source, Basis, Freshness,
+    KnowBlock, KnowInput, Known, MissBlock, MtimeCache, ScoreGap, Verdict,
 };
 use crate::know_own::{known, Matched, Way};
 use crate::merge::new_wordings;
@@ -536,6 +536,10 @@ pub fn build_packet(
     if budget.full_text_delivery {
         fit(&mut packet, request.query, seeds, scores, config, known)?;
     }
+    let is_estimated = |know: &KnowBlock| know.basis == Some(Basis::Estimated);
+    if packet.know.as_ref().is_some_and(is_estimated) {
+        packet.notes.push(ESTIMATED.into());
+    }
     if let Some(dump) = dump {
         let items = packet
             .items()
@@ -564,6 +568,10 @@ fn sort_targets(targets: &mut [RefreshTarget]) {
         order.unwrap_or(Ordering::Equal)
     });
 }
+
+/// For agents that read a packet as text, or only whether something was found.
+const ESTIMATED: &str = "know is this store's own estimate; nobody has checked it. Name the \
+                         source, and verify what matters";
 
 fn notes(folder: f64, file: f64, coordinate: f64) -> Vec<String> {
     let short = |x: f64| fmt_fixed(x, 2);
@@ -597,7 +605,7 @@ fn fit(
     mut documents: Vec<&Document>,
     mut scores: IndexMap<String, f64>,
     config: &Config,
-    known: Option<f64>,
+    known: Option<Known>,
 ) -> Result<(), EngineError> {
     let all = documents.len();
     while !packet.fits(config) {
@@ -633,7 +641,7 @@ fn decide_for_packet(
     documents: &[&Document],
     scores: &IndexMap<String, f64>,
     config: &Config,
-    known: Option<f64>,
+    known: Option<Known>,
 ) -> Verdict {
     let mut items = packet.verified.iter().chain(&packet.stale_risk).peekable();
     let any = items.peek().is_some();

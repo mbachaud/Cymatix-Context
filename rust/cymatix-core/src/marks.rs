@@ -1,5 +1,6 @@
 //! Answers that people marked right or wrong, and from when on a store may say
-//! know because of them (`[know] require_marks`).
+//! know because of them (`[know] require_marks`), or no longer because of its own
+//! estimate (`[know] self_calibrate`).
 //!
 //! The marks say how often answers are right, by how well they match compared
 //! with the store's past questions. That holds only for questions drawn at
@@ -34,6 +35,17 @@ const MOST_MARKS: usize = 200;
 pub const MOST_DRAWN: usize = 10;
 /// How likely it has to be that [`TARGET`] is kept.
 const SURE: f64 = 0.90;
+/// An estimate is silent when it is less likely than this that enough of it is
+/// right (`docs/benchmarks/2026-12-26-know-estimated.md`).
+const GOOD_ENOUGH: f64 = 0.80;
+const SURE_OF_ESTIMATE: f64 = 0.70;
+/// Fewer checked answers do not silence it.
+pub const FEWEST_CHECKED: usize = 10;
+/// So many are asked for.
+const CHECKS: usize = 30;
+/// Marks on random questions say little about the few answers that are called
+/// known, so they have to be this clear.
+const HARDLY: f64 = 0.10;
 /// How much of a document is shown to who marks.
 const SHOWN_CHARS: usize = 600;
 
@@ -94,43 +106,68 @@ fn logistic(x: f64) -> f64 {
 /// the store lets through by itself: it stays unless the marks speak against
 /// it.
 pub fn best_share(marks: &[(f64, bool)], own: f64) -> (f64, f64) {
-    let marks: Vec<(f64, bool)> = marks
-        .iter()
-        .map(|(place, right)| (normal_deviate(place.clamp(1e-3, 1.0 - 1e-3)), *right))
-        .collect();
-    let mut chances: Vec<f64> = CURVES
-        .iter()
-        .map(|curve| {
-            let fits = |(z, right): &(f64, bool)| {
-                let x = curve.a + curve.b * z;
-                logistic(if *right { x } else { -x }).ln()
-            };
-            curve.before + marks.iter().map(fits).sum::<f64>()
-        })
-        .collect();
-    let most = chances.iter().copied().fold(f64::MIN, f64::max);
-    chances.iter_mut().for_each(|c| *c = (*c - most).exp());
-    let all: f64 = chances.iter().sum();
-    let over = |of: &dyn Fn(&Curve) -> f64| {
-        let parts = CURVES
-            .iter()
-            .zip(&chances)
-            .map(|(c, chance)| chance * of(c));
-        parts.sum::<f64>() / all
-    };
-    let holds = |at: usize| over(&|c| f64::from(u8::from(c.right[at] >= TARGET)));
-    let expected = |at: usize| over(&|c| c.right[at]);
-
+    let after = After::new(marks);
+    let holds = |at: usize| after.holds(at, TARGET);
     let best = (0..SHARES.len()).rev().find(|at| holds(*at) >= SURE);
     if own > 0.0 && best.is_none_or(|at| SHARES[at] < own) {
-        let apart = |at: &usize| (SHARES[*at] - own).abs();
-        let near = (0..SHARES.len()).min_by(|a, b| apart(a).total_cmp(&apart(b)));
-        let near = near.expect("there are shares");
+        let near = nearest(own);
         if holds(near) >= 0.5 {
-            return (own, expected(near));
+            return (own, after.expected(near));
         }
     }
-    best.map_or((0.0, 0.0), |at| (SHARES[at], expected(at)))
+    best.map_or((0.0, 0.0), |at| (SHARES[at], after.expected(at)))
+}
+
+/// How likely it is that at least `right` of the best `share` of the questions
+/// are right.
+pub fn chance_of(marks: &[(f64, bool)], share: f64, right: f64) -> f64 {
+    After::new(marks).holds(nearest(share), right)
+}
+
+fn nearest(share: f64) -> usize {
+    let apart = |at: &usize| (SHARES[*at] - share).abs();
+    let near = (0..SHARES.len()).min_by(|a, b| apart(a).total_cmp(&apart(b)));
+    near.expect("there are shares")
+}
+
+/// How likely each curve is after some marks.
+struct After(Vec<f64>);
+
+impl After {
+    fn new(marks: &[(f64, bool)]) -> Self {
+        let marks: Vec<(f64, bool)> = marks
+            .iter()
+            .map(|(place, right)| (normal_deviate(place.clamp(1e-3, 1.0 - 1e-3)), *right))
+            .collect();
+        let mut chances: Vec<f64> = CURVES
+            .iter()
+            .map(|curve| {
+                let fits = |(z, right): &(f64, bool)| {
+                    let x = curve.a + curve.b * z;
+                    logistic(if *right { x } else { -x }).ln()
+                };
+                curve.before + marks.iter().map(fits).sum::<f64>()
+            })
+            .collect();
+        let most = chances.iter().copied().fold(f64::MIN, f64::max);
+        chances.iter_mut().for_each(|c| *c = (*c - most).exp());
+        let all: f64 = chances.iter().sum();
+        chances.iter_mut().for_each(|c| *c /= all);
+        Self(chances)
+    }
+
+    fn over(&self, of: impl Fn(&Curve) -> f64) -> f64 {
+        let parts = CURVES.iter().zip(&self.0);
+        parts.map(|(curve, chance)| chance * of(curve)).sum()
+    }
+
+    fn holds(&self, at: usize, right: f64) -> f64 {
+        self.over(|curve| f64::from(u8::from(curve.right[at] >= right)))
+    }
+
+    fn expected(&self, at: usize) -> f64 {
+        self.over(|curve| curve.right[at])
+    }
 }
 
 /// Which value a normally distributed one stays below with the chance `p`
@@ -198,6 +235,11 @@ pub struct Marked {
     pub is_own_cut: bool,
     /// The share of right ones among them, as far as the marks tell.
     pub expected: f64,
+    /// How many answers that the store called known were checked.
+    pub checked: usize,
+    pub checked_right: usize,
+    /// The marks speak against the store's own estimate.
+    pub is_silent: bool,
 }
 
 /// Kept with the calibration. It holds no question and no text.
@@ -236,7 +278,17 @@ pub(crate) fn judge(
 ) -> Result<Option<Marks>, StoreError> {
     let reader = store.reader()?;
     let rows = rows(reader.connection())?;
-    let rows = counting(&rows);
+    if rows.is_empty() && made.marks.is_none() {
+        return Ok(None);
+    }
+    let random = counting(&rows, Draw::Random);
+    let check = counting(&rows, Draw::Check);
+    let mut rows = random.clone();
+    rows.extend(
+        check
+            .iter()
+            .filter(|c| !random.iter().any(|r| r.id == c.id)),
+    );
     let made_from = fingerprint(reader.connection(), &rows)?;
     if made
         .marks
@@ -247,11 +299,15 @@ pub(crate) fn judge(
     }
     drop(reader);
     let mut lapsed = BTreeMap::new();
-    let mut of_way = [Vec::new(), Vec::new()];
+    let ids = |rows: &[&Row]| rows.iter().map(|row| row.id).collect::<HashSet<i64>>();
+    let (random, check) = (ids(&random), ids(&check));
+    // Of each kind of answer the marks on random questions, and those on answers
+    // that the store calls known.
+    let mut of_way = [(); 2].map(|()| (Vec::new(), Vec::new()));
     for row in rows {
         let started = Instant::now();
         let reader = store.reader()?;
-        for (way, marks) in [Way::Context, Way::Packet].into_iter().zip(&mut of_way) {
+        for (way, (marks, checked)) in [Way::Context, Way::Packet].into_iter().zip(&mut of_way) {
             let answer = answer_to(&reader, config, way, &row.question, now)?;
             // The calibration left out such questions as well.
             let Some((look, delivered)) = answer else {
@@ -262,7 +318,13 @@ pub(crate) fn judge(
                 lapsed.insert(row.id, row.changes);
             }
             let rule = made.rule(way);
-            marks.push((rule.place(rule.rate(&look.target)), is_right));
+            let mark = (rule.place(rule.rate(&look.target)), is_right);
+            if random.contains(&row.id) {
+                marks.push(mark);
+            }
+            if check.contains(&row.id) && rule.known(&look.target).is_some() {
+                checked.push(mark);
+            }
         }
         drop(reader);
         if !rest(started.elapsed()) {
@@ -270,16 +332,26 @@ pub(crate) fn judge(
         }
     }
     let [context, packet] = of_way;
-    let marked = |way: Way, marks: Vec<(f64, bool)>| {
+    let marked = |way: Way, (marks, checked): (Vec<(f64, bool)>, Vec<(f64, bool)>)| {
         let rule = made.rule(way);
         let own = rule.cut.map_or(0.0, |_| rule.know);
         let (share, expected) = match marks.len() {
             0..FEWEST_MARKS => (0.0, 0.0),
             _ => best_share(&marks, own),
         };
+        let right = |marks: &[(f64, bool)]| marks.iter().filter(|(_, right)| *right).count();
+        let is_silent = own > 0.0
+            && match (checked.len(), marks.len()) {
+                (FEWEST_CHECKED.., _) => chance_of(&checked, own, GOOD_ENOUGH) < SURE_OF_ESTIMATE,
+                (_, FEWEST_MARKS..) => chance_of(&marks, own, GOOD_ENOUGH) < HARDLY,
+                _ => false,
+            };
         Marked {
             counted: marks.len(),
-            right: marks.iter().filter(|(_, is_right)| *is_right).count(),
+            right: right(&marks),
+            checked: checked.len(),
+            checked_right: right(&checked),
+            is_silent,
             share,
             is_own_cut: share > 0.0 && share == own,
             expected,
@@ -294,18 +366,21 @@ pub(crate) fn judge(
 }
 
 /// Of the drawn questions the newest whose draw was marked as a whole.
-fn counting(rows: &[Row]) -> Vec<&Row> {
+fn counting(rows: &[Row], draw: Draw) -> Vec<&Row> {
     let is_untouched = |row: &&Row| !row.was_marked;
     let unfinished: HashSet<i64> = rows
         .iter()
         .filter(is_untouched)
-        .filter_map(|r| r.batch)
+        .filter_map(|r| r.batch_of(draw))
         .collect();
     let mut rows: Vec<&Row> = rows
         .iter()
-        .filter(|row| row.batch.is_some_and(|batch| !unfinished.contains(&batch)))
+        .filter(|row| {
+            let batch = row.batch_of(draw);
+            batch.is_some_and(|batch| !unfinished.contains(&batch))
+        })
         .collect();
-    rows.sort_by_key(|row| std::cmp::Reverse((row.batch, row.id)));
+    rows.sort_by_key(|row| std::cmp::Reverse((row.batch_of(draw), row.id)));
     rows.truncate(MOST_MARKS);
     rows
 }
@@ -361,6 +436,25 @@ impl From<StoreError> for NotMarked {
     }
 }
 
+/// From what questions are drawn. A question can be in both, with one mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Draw {
+    /// All in the log, for the strict rule.
+    Random,
+    /// Those whose answers the store calls known, to check its estimate. They
+    /// say nothing about the others, so the strict rule must not see them.
+    Check,
+}
+
+impl Draw {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Random => "batch",
+            Self::Check => "check_batch",
+        }
+    }
+}
+
 /// A question, and what somebody said about the answers to it.
 #[derive(Debug, Clone)]
 pub(crate) struct Row {
@@ -369,6 +463,8 @@ pub(crate) struct Row {
     /// The draw it came with. `None`: somebody picked it, so it says nothing
     /// about other questions.
     batch: Option<i64>,
+    /// The same for a check.
+    check_batch: Option<i64>,
     /// The documents that were there to judge.
     shown: Vec<String>,
     /// `right`, `wrong` or `unsure`; `None` while it is open.
@@ -385,6 +481,7 @@ const TABLE: &str = "CREATE TABLE IF NOT EXISTS know_marks (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     question   TEXT NOT NULL UNIQUE,
     batch      INTEGER,
+    check_batch INTEGER,
     shown      TEXT NOT NULL,
     verdict    TEXT,
     documents  TEXT NOT NULL DEFAULT '[]',
@@ -399,8 +496,8 @@ pub(crate) fn rows(conn: &Connection) -> Result<Vec<Row>, StoreError> {
         return Ok(Vec::new());
     }
     let ids = |text: String| serde_json::from_str::<Vec<String>>(&text).unwrap_or_default();
-    let sql = "SELECT id, question, batch, shown, verdict, documents, was_marked, changes \
-               FROM know_marks ORDER BY id";
+    let sql = "SELECT id, question, batch, shown, verdict, documents, was_marked, changes, \
+               check_batch FROM know_marks ORDER BY id";
     let mut find = conn.prepare(sql)?;
     let found = find.query_map([], |row| {
         Ok(Row {
@@ -412,23 +509,29 @@ pub(crate) fn rows(conn: &Connection) -> Result<Vec<Row>, StoreError> {
             documents: ids(row.get(5)?),
             was_marked: row.get(6)?,
             changes: row.get(7)?,
+            check_batch: row.get(8)?,
         })
     })?;
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The drawn questions that somebody has to mark, the oldest first.
-pub(crate) fn open<'r>(rows: &'r [Row], marks: Option<&Marks>) -> Vec<&'r Row> {
+pub(crate) fn open<'r>(rows: &'r [Row], marks: Option<&Marks>, draw: Draw) -> Vec<&'r Row> {
     let again = |row: &Row| marks.is_some_and(|marks| marks.is_open_again(row));
     rows.iter()
-        .filter(|row| row.batch.is_some() && (row.verdict.is_none() || again(row)))
+        .filter(|row| row.batch_of(draw).is_some())
+        .filter(|row| row.verdict.is_none() || again(row))
         .collect()
 }
 
 /// The newest questions of the log, each once, that were not drawn yet, in
 /// random order.
-pub(crate) fn undrawn(conn: &Connection, rows: &[Row]) -> Result<Vec<String>, StoreError> {
-    let drawn = rows.iter().filter(|row| row.batch.is_some());
+pub(crate) fn undrawn(
+    conn: &Connection,
+    rows: &[Row],
+    draw: Draw,
+) -> Result<Vec<String>, StoreError> {
+    let drawn = rows.iter().filter(|row| row.batch_of(draw).is_some());
     let drawn: HashSet<&str> = drawn.map(|row| row.question.as_str()).collect();
     let sql = "SELECT query FROM health_log WHERE query != '' GROUP BY query \
                ORDER BY MAX(id) DESC LIMIT ?";
@@ -459,21 +562,29 @@ pub(crate) fn check_index(reader: &Reader<'_>, config: &Config) -> Result<(), No
 }
 
 /// What both kinds of answers to a question hold, for somebody to judge.
-/// `None` when they hold nothing.
+/// `None` when they hold nothing, or when `known_by` calls neither known.
 pub(crate) fn shown(
     reader: &Reader<'_>,
     config: &Config,
+    known_by: Option<&Calibration>,
     question: &str,
     now: f64,
 ) -> Result<Option<Vec<Value>>, StoreError> {
     let mut ids: Vec<String> = Vec::new();
+    let mut is_known = false;
     for way in [Way::Context, Way::Packet] {
-        let answer = answer_to(reader, config, way, question, now)?;
-        for id in answer.into_iter().flat_map(|(_, delivered)| delivered) {
+        let Some((look, delivered)) = answer_to(reader, config, way, question, now)? else {
+            continue;
+        };
+        is_known |= known_by.is_none_or(|made| made.rule(way).known(&look.target).is_some());
+        for id in delivered {
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
+    }
+    if !is_known {
+        return Ok(None);
     }
     let documents = reader.documents(&ids, now)?;
     let show = |id: &String| {
@@ -497,19 +608,25 @@ fn ids_of(shown: &[Value]) -> String {
 pub(crate) fn add_draw(
     tx: &Transaction<'_>,
     drawn: &[(String, Vec<Value>)],
+    draw: Draw,
 ) -> Result<(), StoreError> {
     tx.execute_batch(TABLE)?;
-    let sql = "SELECT EXISTS (SELECT 1 FROM know_marks WHERE batch IS NOT NULL AND NOT was_marked)";
-    if tx.query_row(sql, [], |row| row.get(0))? {
+    let column = draw.column();
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM know_marks WHERE {column} IS NOT NULL AND NOT was_marked)"
+    );
+    if tx.query_row(&sql, [], |row| row.get(0))? {
         return Ok(());
     }
-    let sql = "SELECT COALESCE(MAX(batch), 0) + 1 FROM know_marks";
-    let batch: i64 = tx.query_row(sql, [], |row| row.get(0))?;
+    let sql = format!("SELECT COALESCE(MAX({column}), 0) + 1 FROM know_marks");
+    let batch: i64 = tx.query_row(&sql, [], |row| row.get(0))?;
     for (question, shown) in drawn {
         // A mark that is there already was about what was shown then.
         tx.execute(
-            "INSERT INTO know_marks (question, batch, shown) VALUES (?1, ?2, ?3) \
-             ON CONFLICT (question) DO UPDATE SET batch = ?2",
+            &format!(
+                "INSERT INTO know_marks (question, {column}, shown) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (question) DO UPDATE SET {column} = ?2"
+            ),
             params![question, batch, ids_of(shown)],
         )?;
     }
@@ -614,7 +731,8 @@ impl Mark {
 
     pub fn write(&self, tx: &Transaction<'_>, id: i64, now: f64) -> Result<(), StoreError> {
         if self.verdict.is_none() {
-            let picked = "DELETE FROM know_marks WHERE id = ? AND batch IS NULL";
+            let picked = "DELETE FROM know_marks \
+                          WHERE id = ? AND batch IS NULL AND check_batch IS NULL";
             if tx.execute(picked, [id])? > 0 {
                 return Ok(());
             }
@@ -629,6 +747,13 @@ impl Mark {
 }
 
 impl Row {
+    fn batch_of(&self, draw: Draw) -> Option<i64> {
+        match draw {
+            Draw::Random => self.batch,
+            Draw::Check => self.check_batch,
+        }
+    }
+
     pub fn shown(&self) -> &[String] {
         &self.shown
     }
@@ -642,15 +767,25 @@ impl Row {
 pub(crate) fn status(rows: &[Row], config: &Config) -> Map<String, Value> {
     let made = config.know.own.get();
     let marks = made.as_deref().and_then(|made| made.marks.as_ref());
-    let drawn = rows.iter().filter(|row| row.batch.is_some()).count();
-    let open = open(rows, marks).len();
+    let count = |draw| {
+        let drawn = rows.iter().filter(|row| row.batch_of(draw).is_some());
+        (drawn.count(), open(rows, marks, draw).len())
+    };
+    let (drawn, open) = count(Draw::Random);
+    let check = count(Draw::Check);
+    let is_picked = |row: &&Row| row.batch.is_none() && row.check_batch.is_none();
     let mut status = Map::new();
     status.insert("required".into(), config.know.require_marks.into());
     status.insert("needed".into(), FEWEST_MARKS.into());
     status.insert("target".into(), TARGET.into());
     status.insert("drawn".into(), drawn.into());
     status.insert("open".into(), open.into());
-    status.insert("picked".into(), (rows.len() - drawn).into());
+    status.insert(
+        "picked".into(),
+        rows.iter().filter(is_picked).count().into(),
+    );
+    let check = json!({"needed": CHECKS, "drawn": check.0, "open": check.1});
+    status.insert("check".into(), check);
     // What the last look at them gave; `null` before that.
     status.insert("context".into(), json!(marks.map(|m| m.of(Way::Context))));
     status.insert("packet".into(), json!(marks.map(|m| m.of(Way::Packet))));

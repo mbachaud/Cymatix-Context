@@ -28,6 +28,15 @@ pub enum Action {
         #[command(flatten)]
         options: Options,
     },
+    /// The same with answers the store calls known by its own estimate. Too many
+    /// wrong ones silence that
+    Check {
+        /// At most this many
+        #[arg(short, long, default_value_t = 10, value_parser = clap::value_parser!(u8).range(1..=10))]
+        number: u8,
+        #[command(flatten)]
+        options: Options,
+    },
     /// These documents hold the answer
     Right {
         /// The number of the question
@@ -69,6 +78,9 @@ pub fn run(action: &Action, env: Env<'_>) -> ExitCode {
     let (options, body) = match action {
         Action::Status(options) => (options, None),
         Action::Draw { number, options } => (options, Some(json!({ "draw": number }))),
+        Action::Check { number, options } => {
+            (options, Some(json!({"draw": number, "of": "known"})))
+        }
         Action::Right {
             id,
             documents,
@@ -89,7 +101,7 @@ pub fn run(action: &Action, env: Env<'_>) -> ExitCode {
         print_json(&Value::from(answer));
         return ExitCode::SUCCESS;
     }
-    if matches!(action, Action::Draw { .. }) {
+    if matches!(action, Action::Draw { .. } | Action::Check { .. }) {
         print_questions(&answer);
     }
     print_status(&answer);

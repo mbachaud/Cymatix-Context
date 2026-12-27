@@ -147,7 +147,11 @@ fn print(packet: &Value) {
     }
     if packet["know"].is_object() {
         let old = py_str(&packet["know"]["soft_stale"]);
-        println!("verdict: know (soft_stale={old})");
+        let basis = match packet["know"]["basis"].as_str() {
+            Some(basis) => format!(", {basis}"),
+            None => String::new(),
+        };
+        println!("verdict: know (soft_stale={old}{basis})");
     } else if packet["miss"].is_object() {
         let tools = py_str(&packet["miss"]["escalate_to"]);
         println!("verdict: miss (escalate_to={tools})");
