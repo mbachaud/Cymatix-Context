@@ -19,6 +19,12 @@ pub const GAP: &str = "\n[...]\n";
 const PART: usize = 600;
 /// The start of a file always goes along: it says what the file is.
 const START: usize = 300;
+/// A table up to this size is never cut.
+const TABLE: usize = 1500;
+/// At most this much of the top of a longer one goes along with its rows.
+const HEAD: usize = 250;
+/// A line up to this size can be a heading or the label of a row.
+const LABEL: usize = 100;
 /// How much of its better neighbour's score a part gets.
 const NEIGHBOUR: f64 = 0.4;
 
@@ -60,6 +66,8 @@ impl<'a> File<'a> {
 struct Part {
     file: usize,
     span: Range<usize>,
+    /// The top of the table these rows are from.
+    head: Range<usize>,
     words: HashSet<String>,
     score: f64,
 }
@@ -70,9 +78,10 @@ pub fn choose(files: &[File<'_>], question: &str, budget: usize) -> Vec<Vec<Rang
     let asked: HashSet<String> = stems(question).collect();
     let mut parts: Vec<Part> = Vec::new();
     for (file, f) in files.iter().enumerate() {
-        parts.extend(split(f.text).into_iter().map(|span| {
+        parts.extend(split(f.text).into_iter().map(|(span, head)| {
             Part {
                 file,
+                head,
                 words: stems(&f.text[span.clone()])
                     .filter(|w| asked.contains(w))
                     .collect(),
@@ -95,14 +104,19 @@ pub fn choose(files: &[File<'_>], question: &str, budget: usize) -> Vec<Vec<Rang
     let mut taken = vec![false; parts.len()];
     let mut take = |i: usize, budget: usize| {
         let part = &parts[i];
-        // The start is in already.
-        let start = part.span.start.max(chosen[part.file][0].end);
-        let new = start.min(part.span.end)..part.span.end;
-        let size = char_len(&files[part.file].text[new.clone()]);
+        let text = files[part.file].text;
+        let there = &mut chosen[part.file];
+        // The start is in already, and the top of the table may be.
+        let start = there[0].end;
+        let after = |s: &Range<usize>| s.start.max(start).min(s.end)..s.end;
+        let head = Some(after(&part.head)).filter(|h| !there.contains(h));
+        let new = [Some(after(&part.span)), head];
+        let new = new.into_iter().flatten();
+        let size: usize = new.clone().map(|s| char_len(&text[s])).sum();
         if !taken[i] && used + size <= budget {
             taken[i] = true;
             used += size;
-            chosen[part.file].push(new);
+            there.extend(new);
         }
     };
     // Equal scores go by the order of the files, then by their text.
@@ -173,21 +187,120 @@ fn score(parts: &mut [Part]) {
     }
 }
 
-/// Cuts a text into parts, at the end of a line or a sentence where there is
-/// one in the second half of the part.
-fn split(text: &str) -> Vec<Range<usize>> {
+/// Cuts a text into parts. With each comes the top of the table it is from,
+/// or nothing.
+fn split(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let (mut out, mut at) = (Vec::new(), 0);
-    while at < text.len() {
-        let rest = &text[at..];
+    for table in tables(text) {
+        split_plain(text, at..table.start, &mut out);
+        at = table.end;
+        if char_len(&text[table.clone()]) <= TABLE {
+            out.push((table.clone(), table.end..table.end));
+            continue;
+        }
+        let first = out.len();
+        split_plain(text, table.clone(), &mut out);
+        // Not more than the first part, or it would be sent twice.
+        let most = out[first].0.end - table.start;
+        let top = char_prefix(&text[table.clone()], HEAD).len().min(most);
+        let top = text[table.start..table.start + top].rfind('\n');
+        let top = table.start..table.start + top.map_or(0, |n| n + 1);
+        for (_, head) in &mut out[first + 1..] {
+            *head = top.clone();
+        }
+    }
+    split_plain(text, at..text.len(), &mut out);
+    out
+}
+
+/// Cuts at the end of a line or a sentence where there is one in the second
+/// half of a part, but not between a heading and what it is about.
+fn split_plain(text: &str, within: Range<usize>, out: &mut Vec<(Range<usize>, Range<usize>)>) {
+    let mut at = within.start;
+    while at < within.end {
+        let rest = &text[at..within.end];
         let mut end = char_prefix(rest, PART).len();
         if end < rest.len() {
             let half = char_prefix(rest, PART / 2).len();
             end = last_break(&rest[half..end]).map_or(end, |n| half + n);
+            end = before_heading(&rest[..end])
+                .filter(|n| *n >= half)
+                .unwrap_or(end);
         }
-        out.push(at..at + end);
+        out.push((at..at + end, at..at));
         at += end;
     }
+}
+
+/// Where the heading starts that `text` ends with.
+fn before_heading(text: &str) -> Option<usize> {
+    let body = text.trim_end();
+    if !text[body.len()..].contains('\n') {
+        return None;
+    }
+    let start = body.rfind('\n')? + 1;
+    let line = &body[start..];
+    let is_heading = line.starts_with('#') || line.ends_with(':');
+    (is_heading && char_len(line) <= LABEL).then_some(start)
+}
+
+/// The tables of a text: lines with figures or cells, with the short lines
+/// between and above them. Pages of a PDF have no other marks, and some have
+/// each cell on a line of its own.
+fn tables(text: &str) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    let (mut rows, mut run, mut at) = (0, 0..0, 0);
+    let mut before = 0..0;
+    let mut close = |run: &Range<usize>, rows: usize| {
+        if rows >= 3 {
+            out.push(run.clone());
+        }
+    };
+    for line in text.split_inclusive('\n') {
+        let span = at..at + line.len();
+        at = span.end;
+        let line = line.trim();
+        let row = is_row(line);
+        if row || is_label(line) {
+            if run.is_empty() {
+                // A sentence that ends in a colon says what the table is.
+                let leads_in = text[before.clone()].trim_end().ends_with(':');
+                let short = char_len(&text[before.clone()]) <= 2 * LABEL;
+                run = if leads_in && short {
+                    before.clone()
+                } else {
+                    span.clone()
+                };
+            }
+            run.end = span.end;
+            rows += usize::from(row);
+        } else {
+            close(&run, rows);
+            (rows, run) = (0, 0..0);
+            before = span;
+        }
+    }
+    close(&run, rows);
     out
+}
+
+/// A line of cells: between bars, or for the most part figures.
+fn is_row(line: &str) -> bool {
+    if line.matches('|').count() >= 2 {
+        return true;
+    }
+    let is_figure = |w: &str| {
+        w.contains(|c: char| c.is_ascii_digit()) && !w.contains(|c: char| c.is_alphabetic())
+    };
+    let words = line.split_whitespace().count();
+    let figures = line.split_whitespace().filter(|w| is_figure(w)).count();
+    let ends_in_one = line.split_whitespace().next_back().is_some_and(is_figure);
+    ends_in_one && (figures == words || (figures >= 2 && figures * 5 >= words))
+}
+
+/// A line that can be the name of a row or a column, or the title.
+fn is_label(line: &str) -> bool {
+    char_len(line) <= LABEL && !line.ends_with(['.', '!', '?', ';', ','])
 }
 
 /// Where the last line or sentence of `text` ends. `\n` in the text of a JSON

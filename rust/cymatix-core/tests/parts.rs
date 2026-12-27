@@ -107,6 +107,86 @@ fn letters_of_many_bytes_are_never_split() {
     }
 }
 
+/// What `choose` sends of one file.
+fn shown(text: &str, question: &str, budget: usize) -> String {
+    let files = [File::new(text, vec![])];
+    render(text, &choose(&files, question, budget)[0])
+}
+
+#[test]
+fn a_table_of_a_few_rows_comes_whole() {
+    // Only its first lines have words of the question, not the row it asks for.
+    let table = "The votes for the nominees were cast as set forth below:\n\n\
+                 Name  Votes For Votes Against Abstentions\n\
+                 Virginia C. Drosos  59,657,810 294,935  10,714,238\n\
+                 Alan D. Feldman  54,760,830 5,184,437  10,721,716\n\
+                 Richard A. Johnson  54,484,293 16,105,005  77,685\n\
+                 Guillermo G. Marmol  54,193,921 5,753,395  10,719,667\n\
+                 Darlene Nicosia  55,123,930 4,827,808  10,715,245\n\
+                 Steven Oakland  55,421,657 4,524,393  10,720,933\n\
+                 Ulice Payne, Jr.  54,993,396 4,950,917  10,722,670\n\
+                 Kimberly Underhill  55,046,260 4,906,500  10,714,223\n\
+                 Tristan Walker  55,528,794 4,419,340  10,718,849\n\
+                 Dona D. Young  53,876,257 6,074,467  10,716,259\n";
+    for before in 40..52 {
+        let text = format!("{}{table}{}", filler("alpha", before), filler("beta", 60));
+        let shown = shown(&text, "Which nominees had more votes against them?", 1300);
+        assert!(shown.contains(table.trim_end()), "{before}: {shown}");
+    }
+}
+
+#[test]
+fn a_row_of_a_long_table_brings_the_names_of_the_columns() {
+    let rows: String = (0..120)
+        .map(|i| format!("| store{i} | {}.5 | {} |\n", i * 3, i * 7))
+        .collect();
+    let head = "| Store | Revenue 2021 | Revenue 2022 |\n|---|---|---|\n";
+    let text = format!("{}\n{head}{rows}", filler("alpha", 40));
+    let shown = shown(&text, "What did store97 sell?", 2000);
+    assert!(shown.contains("| store97 | 291.5 | 679 |"), "{shown}");
+    assert!(shown.contains(head.trim_end()), "{shown}");
+}
+
+#[test]
+fn a_table_with_one_cell_on_each_line_keeps_its_head_too() {
+    let rows: String = (0..100)
+        .map(|i| format!("Area{}\n{},100\n{},200\n", i + 100, i + 3, i + 5))
+        .collect();
+    let head = "Sales by place\n(in millions)\n2022\n2021\n";
+    let text = format!("{}\n{head}{rows}", filler("alpha", 40));
+    let shown = shown(&text, "How much came from area188?", 2000);
+    assert!(shown.contains("Area188\n91,100\n93,200"), "{shown}");
+    assert!(shown.contains(head.trim_end()), "{shown}");
+}
+
+#[test]
+fn a_heading_stays_with_the_text_under_it() {
+    let section = "## Rollback of canaries\n\nGo back to the version before and page the owner.";
+    for before in 40..52 {
+        let text = format!(
+            "{}\n{section}\n{}",
+            filler("alpha", before),
+            filler("beta", 60)
+        );
+        let shown = shown(&text, "How is a rollback of canaries done?", 1300);
+        assert!(shown.contains(section), "{before}: {shown}");
+    }
+}
+
+#[test]
+fn a_long_table_does_not_break_the_budget() {
+    let rows: String = (0..400)
+        .map(|i| format!("| store{i} | {} | {} |\n", i * 3, i * 7))
+        .collect();
+    let text = format!("| Store | 2021 | 2022 |\n|---|---|---|\n{rows}");
+    for budget in [1000, 3000, 8000] {
+        let files = [File::new(&text, vec![])];
+        let spans = choose(&files, "store1 store20 store300 2021", budget);
+        let sent: usize = spans[0].iter().map(|s| char_len(&text[s.clone()])).sum();
+        assert!(sent <= budget, "{sent} of {budget}");
+    }
+}
+
 // -- In whole answers -------------------------------------------------------
 
 const NOTES: &str = "/parity-fixture/cache/all.md";
