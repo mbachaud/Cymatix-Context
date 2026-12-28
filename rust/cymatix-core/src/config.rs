@@ -429,6 +429,7 @@ section!(Retrieval {
     query_title_weight: f64 = 3.0,
     query_title_min_terms: i64 = 24,
     fiscal_year_terms: bool = false,
+    filing_search_enabled: bool = false,
     tantivy_schema: String = "v2".into(),
     tantivy_exact_boost: f64 = 1.0,
     tantivy_stem_boost: f64 = 1.0,

@@ -15,6 +15,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::config::Config;
 use crate::document::Document;
+use crate::filing_search::Folders;
 use crate::scope::Scope;
 use crate::sidecars::{self, SidecarState};
 use crate::SQLITE_VARIABLE_LIMIT;
@@ -118,6 +119,7 @@ pub struct Store {
     mmap_size: i64,
     idle: Mutex<Vec<Pooled>>,
     sidecars: Arc<SidecarState>,
+    folders: Folders,
 }
 
 impl Store {
@@ -136,6 +138,7 @@ impl Store {
             mmap_size: config.sqlite_memory.mmap_size,
             idle: Mutex::default(),
             sidecars: Arc::default(),
+            folders: Folders::default(),
         };
         let reader = store.reader().map_err(|e| failed(e.to_string()))?;
         if !reader.features.has_table("genes") {
@@ -243,6 +246,10 @@ impl Reader<'_> {
 
     pub(crate) fn sidecar_state(&self) -> &Arc<SidecarState> {
         &self.store.sidecars
+    }
+
+    pub(crate) fn folders(&self) -> &Folders {
+        &self.store.folders
     }
 
     pub fn features(&self) -> &Features {
