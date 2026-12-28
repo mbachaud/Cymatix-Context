@@ -26,8 +26,8 @@ use crate::config::Config;
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::kernels::bm25;
-use crate::know::MtimeCache;
-use crate::marks::{self, Marks};
+use crate::know::{Basis, Known, MtimeCache};
+use crate::marks::{self, Marked, Marks};
 use crate::packet::{build_packet, PacketRequest};
 use crate::refine::refine;
 use crate::sidecars;
@@ -50,7 +50,7 @@ const LEAST_KNOWN: usize = 20;
 /// The store changed when it has this much more or fewer documents.
 const CHANGED: f64 = 0.10;
 /// Changes when the signals or the fit do.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 // -- How well an answer matches -------------------------------------------------
 
@@ -556,19 +556,34 @@ impl Calibration {
 
     /// Whether any answer can be called known.
     fn can_know(&self, way: Way, config: &Config) -> bool {
-        match config.know.require_marks {
-            true => self.marks.as_ref().is_some_and(|m| m.of(way).share > 0.0),
-            false => self.rule(way).cut.is_some(),
-        }
+        let marked = self.marks.as_ref().map(|marks| marks.of(way));
+        let is_checked = marked.is_some_and(|marked| marked.share > 0.0);
+        let is_silent = marked.is_some_and(|marked| marked.is_silent);
+        let estimates = !config.know.require_marks && !is_silent;
+        is_checked || (estimates && self.rule(way).cut.is_some())
     }
 
     /// How sure the store is, when it calls the answer known.
-    fn known(&self, way: Way, config: &Config, x: &[f64; SIGNALS]) -> Option<f64> {
-        let rule = self.rule(way);
-        if !config.know.require_marks {
-            return rule.known(x);
+    fn known(&self, way: Way, config: &Config, x: &[f64; SIGNALS]) -> Option<Known> {
+        let marked = self.marks.as_ref().map(|marks| marks.of(way));
+        let checked = marked.and_then(|marked| self.checked(way, marked, x));
+        let checked = checked.map(|confidence| Known {
+            confidence,
+            basis: Basis::Checked,
+        });
+        let is_silent = marked.is_some_and(|marked| marked.is_silent);
+        if checked.is_some() || config.know.require_marks || is_silent {
+            return checked;
         }
-        let marked = self.marks.as_ref()?.of(way);
+        self.rule(way).known(x).map(|confidence| Known {
+            confidence,
+            basis: Basis::Estimated,
+        })
+    }
+
+    /// How sure the marks make it, when they let the answer through.
+    fn checked(&self, way: Way, marked: &Marked, x: &[f64; SIGNALS]) -> Option<f64> {
+        let rule = self.rule(way);
         let rate = rule.rate(x);
         let is_known = match marked.is_own_cut {
             true => rate >= rule.cut?,
@@ -689,7 +704,7 @@ pub fn known(
     way: Way,
     matched: &Matched,
     documents: &[&Document],
-) -> Option<f64> {
+) -> Option<Known> {
     // It was not made for those who may see only a part.
     if !config.know.judges_itself() || reader.is_limited() {
         return None;
@@ -776,7 +791,7 @@ fn look_at_marks(
     rest: &dyn Fn(Duration) -> bool,
 ) -> Result<bool, StoreError> {
     let own = &config.know.own;
-    let Some(made) = own.get().filter(|_| config.know.require_marks) else {
+    let Some(made) = own.get() else {
         return Ok(false);
     };
     // With other settings answers would be rated that the rules never saw.
@@ -789,9 +804,13 @@ fn look_at_marks(
     for (name, way) in [("/context", Way::Context), ("/context/packet", Way::Packet)] {
         let marked = marks.of(way);
         log::info!(
-            "{name} says know for about {:.0}% of the questions, after {} marks",
+            "{name}: {} marks let {:.0}% of the questions be known{}",
+            marked.counted,
             100.0 * marked.share,
-            marked.counted
+            match marked.is_silent {
+                true => ", and the store's own estimate is wrong too often",
+                false => "",
+            }
         );
     }
     own.set(Calibration {

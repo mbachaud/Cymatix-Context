@@ -25,12 +25,12 @@ use crate::filing::{party_of_org, Local, Refused, Who};
 use crate::ingest::{self, Ingestor, Item};
 use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
-    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, KnowBlock,
-    MissBlock, MtimeCache, Verdict,
+    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, Basis,
+    KnowBlock, MissBlock, MtimeCache, Verdict,
 };
 use crate::know_own::{self, Calibration, Own};
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
-use crate::marks::{self, About, Mark, NotMarked};
+use crate::marks::{self, About, Draw, Mark, NotMarked};
 use crate::merge;
 use crate::metrics::{self, Agents};
 use crate::packet::{build_packet, PacketRequest};
@@ -788,6 +788,16 @@ impl Engine {
     /// Questions for somebody to mark, with what the answers hold: those that
     /// are open, or else at most `most` new ones, drawn from the log at random.
     pub fn draw_marks(&self, most: usize) -> Result<Value, NotMarked> {
+        self.draw(most, Draw::Random)
+    }
+
+    /// The same with answers that the store calls known by its own estimate, to
+    /// find out whether that is good enough.
+    pub fn draw_check(&self, most: usize) -> Result<Value, NotMarked> {
+        self.draw(most, Draw::Check)
+    }
+
+    fn draw(&self, most: usize, draw: Draw) -> Result<Value, NotMarked> {
         let reader = self.whole_reader()?;
         if self.content_writer().is_none() {
             return Err(NotMarked::Frozen);
@@ -796,25 +806,31 @@ impl Engine {
         let now = self.clock.now();
         let made = self.config.know.own.get();
         let judged = made.as_deref().and_then(|made| made.marks.as_ref());
+        if draw == Draw::Check && made.is_none() {
+            let why = "this store has not calibrated itself yet, so it calls nothing known";
+            return Err(NotMarked::Refused(why.into()));
+        }
         let mut rows = marks::rows(reader.connection())?;
-        if marks::open(&rows, judged).is_empty() {
+        if marks::open(&rows, judged, draw).is_empty() {
             marks::check_index(&reader, &self.config)?;
             let mut drawn = Vec::new();
-            for question in marks::undrawn(reader.connection(), &rows)? {
+            let known_by = made.as_deref().filter(|_| draw == Draw::Check);
+            for question in marks::undrawn(reader.connection(), &rows, draw)? {
                 // The calibration leaves out what finds nothing, too.
-                if let Some(shown) = marks::shown(&reader, &self.config, &question, now)? {
+                let found = marks::shown(&reader, &self.config, known_by, &question, now)?;
+                if let Some(shown) = found {
                     drawn.push((question, shown));
                 }
                 if drawn.len() == most {
                     break;
                 }
             }
-            self.write(move |tx, _| marks::add_draw(tx, &drawn))?;
+            self.write(move |tx, _| marks::add_draw(tx, &drawn, draw))?;
             rows = marks::rows(self.whole_reader()?.connection())?;
         }
         let mut questions = Vec::new();
-        for row in marks::open(&rows, judged).into_iter().take(most) {
-            let shown = marks::shown(&reader, &self.config, &row.question, now)?;
+        for row in marks::open(&rows, judged, draw).into_iter().take(most) {
+            let shown = marks::shown(&reader, &self.config, None, &row.question, now)?;
             let (id, shown) = (row.id, shown.unwrap_or_default());
             questions.push(row.as_json(&shown));
             self.write(move |tx, _| marks::offer(tx, id, &shown))?;
@@ -849,7 +865,7 @@ impl Engine {
                 let is_logged = marks::is_logged(reader.connection(), question)?;
                 let now = self.clock.now();
                 let shown = match is_logged {
-                    true => marks::shown(&reader, &self.config, question, now)?,
+                    true => marks::shown(&reader, &self.config, None, question, now)?,
                     false => None,
                 };
                 let Some(shown) = shown else {
@@ -2022,7 +2038,11 @@ fn milliseconds(since: Instant) -> f64 {
 }
 
 fn traced_know(know: &KnowBlock) -> Value {
-    json!({"kind": "know", "confidence": know.confidence})
+    let mut traced = json!({"kind": "know", "confidence": know.confidence});
+    if let Some(basis) = know.basis {
+        traced["basis"] = json!(basis);
+    }
+    traced
 }
 
 fn traced_miss(miss: &MissBlock) -> Value {
@@ -2267,8 +2287,16 @@ fn advice(verdict: &Verdict, status: &str) -> (&'static str, String) {
         }
         Verdict::Know(know) if know.soft_stale => (
             "refresh",
-            "Top-1 is fresh; supporting context is stale. Answer is safe to use, plan a refresh \
-             of lower-ranked supporting genes.",
+            match know.basis {
+                Some(Basis::Estimated) => {
+                    "Top-1 is fresh; supporting context is stale. Plan a refresh of lower-ranked \
+                     supporting genes."
+                }
+                _ => {
+                    "Top-1 is fresh; supporting context is stale. Answer is safe to use, plan a \
+                     refresh of lower-ranked supporting genes."
+                }
+            },
         ),
         Verdict::Know(_) => match status {
             "aligned" => ("trust", "Context is well-grounded. Use directly."),
@@ -2286,7 +2314,31 @@ fn advice(verdict: &Verdict, status: &str) -> (&'static str, String) {
             ),
         },
     };
-    (what, hint.to_string())
+    let basis = match verdict {
+        Verdict::Know(know) => know.basis,
+        Verdict::Miss(_) => None,
+    };
+    match basis {
+        None => (what, hint.to_string()),
+        Some(Basis::Checked) => {
+            let hint = format!("{hint} People checked answers like this one in this store.");
+            (what, hint)
+        }
+        // Whatever else is said, nobody may take it for more than it is.
+        Some(Basis::Estimated) => {
+            let what = if what == "trust" { "verify" } else { what };
+            let hint = match what {
+                "verify" => "",
+                _ => hint,
+            };
+            let hint = format!(
+                "{hint} That these documents answer the question is this store's own estimate; \
+                 nobody has checked it. Answer from them, name the source, and verify what \
+                 matters."
+            );
+            (what, hint.trim_start().to_string())
+        }
+    }
 }
 
 /// Where each delivered document comes from, and who added it.
@@ -2363,4 +2415,42 @@ fn new_packet_id() -> String {
         .rev()
         .map(|i| LETTERS[(value >> (5 * i)) as usize & 31] as char)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn know(basis: Option<Basis>, soft_stale: bool) -> Verdict {
+        Verdict::Know(KnowBlock {
+            found: true,
+            confidence: 0.9,
+            top_score: 1.0,
+            score_gap: 0.5,
+            lexical_dense_agree: false,
+            gene_id_match: None,
+            coordinate_confidence: 0.5,
+            soft_stale,
+            basis,
+        })
+    }
+
+    #[test]
+    fn advice_never_hides_that_a_know_is_an_estimate() {
+        for status in ["aligned", "sparse", "stale", "denatured"] {
+            for is_old in [false, true] {
+                let (what, hint) = advice(&know(Some(Basis::Estimated), is_old), status);
+                assert_ne!(what, "trust", "{status}");
+                assert!(hint.contains("own estimate"), "{status}: {hint}");
+                assert!(!hint.contains("safe to use"), "{status}: {hint}");
+                assert!(!hint.contains("Use directly"), "{status}: {hint}");
+
+                let plain = advice(&know(None, is_old), status);
+                let checked = advice(&know(Some(Basis::Checked), is_old), status);
+                assert_eq!(checked.0, plain.0);
+                assert!(checked.1.starts_with(&plain.1), "{checked:?}");
+                assert!(checked.1.contains("People checked"));
+            }
+        }
+    }
 }

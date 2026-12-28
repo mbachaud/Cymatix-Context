@@ -419,27 +419,13 @@ fn marks_stay_when_the_store_learns() {
 }
 
 #[test]
-fn marks_change_nothing_while_the_setting_is_off() {
+fn nothing_is_added_to_a_store_before_somebody_marks() {
     let dir = TempDir::new("marks-off");
     let path = prepared(&dir, FEWEST_QUESTIONS);
-    let mut off = config();
-    off.know.self_calibrate = true;
-    let engine = open(&path, &off, Access::ReadWrite);
+    let engine = open(&path, &strict(), Access::ReadWrite);
     calibrate(&engine);
-    assert!(!has_table(&path), "nothing is added before somebody asks");
-    let mut before = asked(&engine, "/context/packet");
-    for _ in 0..3 {
-        for question in drawn(&engine, 10) {
-            mark_as(&engine, &question, "wrong");
-        }
-    }
-    assert!(!calibrate(&engine));
-    let mut after = asked(&engine, "/context/packet");
-    for body in [&mut before, &mut after] {
-        body.as_object_mut().unwrap().remove("packet_id");
-    }
-    assert_eq!(after["know"], before["know"]);
-    assert_eq!(after["miss"], before["miss"]);
+    engine.marks().unwrap();
+    assert!(!has_table(&path));
 }
 
 /// Marks are to be the only way to know, so numbers in the settings are not.
