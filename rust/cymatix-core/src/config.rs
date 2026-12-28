@@ -433,6 +433,7 @@ section!(Retrieval {
     fiscal_year_terms: bool = false,
     packet_combinator: String = "eps_band".into(),
     filing_search_enabled: bool = false,
+    learn_from_questions: bool = true,
     tantivy_schema: String = "v2".into(),
     tantivy_exact_boost: f64 = 1.0,
     tantivy_stem_boost: f64 = 1.0,

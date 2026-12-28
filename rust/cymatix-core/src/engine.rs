@@ -1693,6 +1693,12 @@ impl Engine {
         Ok(found)
     }
 
+    /// Whether a question may change how later ones are answered. `--learn` of
+    /// `cymatix query` asks for it by itself, whatever the settings say.
+    fn learns(&self) -> bool {
+        self.config.retrieval.learn_from_questions && self.writer.is_some()
+    }
+
     /// Stores what a question left behind, before its answer goes out. The
     /// caller gets the answer even when that fails.
     ///
@@ -1739,7 +1745,7 @@ impl Engine {
             party: party.as_deref(),
             caller_class: class.unwrap_or("generic"),
             model: Some(model).filter(|m| !m.is_empty()),
-            learns: self.writer.is_some(),
+            learns: self.learns(),
             stages: Some(&stages),
             ..WindowRequest::default()
         };
@@ -1855,7 +1861,7 @@ impl Engine {
             max_genes: None,
             decoder: decoder.filter(|d| ["full", "condensed", "minimal", "none"].contains(d)),
             model: model.and_then(Value::as_str),
-            learns: self.writer.is_some() && !is_read_only(fields),
+            learns: self.learns() && !is_read_only(fields),
             topic: topic.as_ref(),
             has_session: session.is_some(),
             delivery_session: delivery_session.as_deref(),

@@ -231,7 +231,9 @@
   find it. Exchanges saved up to 0.14.2 have no owner and stay visible to every
   party.
 - This is what makes the store grow with use, and why co-activation edges
-  strengthen between documents that keep getting retrieved together.
+  strengthen between documents that keep getting retrieved together. The links
+  come from every question, not only from chats. In the Rust version
+  `[retrieval] learn_from_questions = false` stops them.
 - **Not on the per-turn path:** `[sync]` (0.11.0, default off) runs its own
   in-process pass over tracked folders, re-ingesting changed files and
   tombstoning the stale chunks of changed or deleted ones. A store marked
