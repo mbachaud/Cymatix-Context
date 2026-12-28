@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from scripts.parity.build_fixture import ENV, REPO
-from scripts.parity.client import start_python_server, start_rust_server
+from scripts.parity.client import shipped_settings, start_python_server, start_rust_server
 from scripts.parity.write_check import _bring_up_to_date
 from tests.test_rust_ingest_command import BINARY
 
@@ -60,7 +60,7 @@ def both(tmp_path: Path, settings: str, engines=({}, {}), instead=None, store="s
     """The two servers with these additions to the shipped ``[server]``, these
     lines of the shipped settings replaced, what only one of them has in its
     environment, and more settings for each of them."""
-    text = (REPO / "cymatix.toml").read_text(encoding="utf-8")
+    text = shipped_settings()
     assert "\n[server]\n" in text
     for old, new in (instead or {}).items():
         assert text.count(f"\n{old}") == 1, old

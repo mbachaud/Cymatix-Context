@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -19,6 +20,16 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Never through a proxy: these are loopback servers.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def shipped_settings(learns: bool = True) -> str:
+    """``cymatix.toml``, with a store that learns from questions as Python's always
+    does. The Rust version does so only when told to, and Python does not know the key."""
+    text = (REPO / "cymatix.toml").read_text(encoding="utf-8")
+    text, changed = re.subn(r"(?m)^\[retrieval\]$", f"[retrieval]\nlearn_from_questions = {str(learns).lower()}", text)
+    if changed != 1:
+        raise RuntimeError("cymatix.toml has no [retrieval] section")
+    return text
 
 
 def free_port() -> int:

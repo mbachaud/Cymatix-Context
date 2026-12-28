@@ -565,14 +565,17 @@ the repo yet.
   more than eight, is answered as before. FinanceBench: 53 instead of 24 of 150
   questions got a right page, and 134 instead of 119 with `rephrasings`. This is not
   the Python version's `filing_scope_enabled`, which leaves out all other folders.
-- **Learning from questions (Rust version only, on).** Each question marks the
-  documents it found as used and links them with each other. Recent use and links
-  count when the next question is ranked, so the same question can get another
-  answer later. With `learn_from_questions = false` questions teach nothing. They
-  are still logged, and what the store learned before still counts.
-  `cymatix query --learn` learns whatever the setting says; a request with
-  `read_only: true` never does. Saving chats is another matter: the environment
-  variable `CYMATIX_DISABLE_LEARN=1` stops that.
+- **Learning from questions (Rust version only, off).** With
+  `learn_from_questions = true` each question marks the documents it found as used
+  and links them with each other. Recent use and links count when the next question
+  is ranked, so the same question can get another answer later. The Python version
+  always does this. Off, questions are still logged, and what the store learned
+  before still counts. `cymatix query --learn` learns whatever the setting says; a
+  request with `read_only: true` never does. Saving chats is another matter: the
+  environment variable `CYMATIX_DISABLE_LEARN=1` stops that. Answers can still
+  change when documents do, with a session, which leaves out what it was sent and
+  follows its topic, and with time: documents of the last two days rank a little
+  higher.
 - **A long query's title counts extra (from 0.14.2, #620).** For a multi-line
   query with at least `query_title_min_terms = 24` distinct search terms, such
   as a pasted bug report, the first line's BM25 score is added again, times
