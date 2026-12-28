@@ -59,11 +59,12 @@ def request(url: str, body: Optional[dict] = None, timeout: float = 60.0,
         return {"status": status, "body": text}
 
 
-def python_ranking(settings: str) -> str:
-    """These settings with packets ranked as Python ranked them. Since 2026-12-27 the Rust version ranks them differently."""
-    settings, changed = re.subn(r"(?m)^\[retrieval\][ \t]*$", '[retrieval]\npacket_combinator = ""', settings, count=1)
-    if changed != 1:
-        raise RuntimeError("no [retrieval] in the settings")
+def python_answers(settings: str) -> str:
+    """These settings, with packets ranked as Python ranked them and no matching parts. Both defaults of the Rust version differ since 2026-12-27."""
+    for section, line in (("retrieval", 'packet_combinator = ""'), ("budget", "matching_parts = false")):
+        settings, changed = re.subn(rf"(?m)^\[{section}\][ \t]*$", f"[{section}]\n{line}", settings, count=1)
+        if changed != 1:
+            raise RuntimeError(f"no [{section}] in the settings")
     return settings
 
 

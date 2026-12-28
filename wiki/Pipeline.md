@@ -212,6 +212,10 @@
   gained on four beds with zero losses (+6/−0 to +11/−0), recall@12
   unchanged, about 5% more characters per packet. Set `false` for the legacy
   6-seat FOCUSED cut.
+- **Matching parts (Rust version, `[budget] matching_parts`, default `true` since
+  2026-12-27).** `/context` puts each found file together again and fills the budget with
+  the parts that match the question, instead of cutting every piece at the same length.
+  See [Configuration](Configuration#matching-parts-rust-version-only).
 - **Other 0.10.0 opt-ins at this stage**, all default off and all gated on
   [#469](https://github.com/mbachaud/Cymatix-Context/issues/469):
   - `[budget] full_text_delivery` delivers complete stored bodies plus up to

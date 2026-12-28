@@ -139,3 +139,7 @@ the first, 34 with the second (+1 / -0), for the same tokens. That is no measura
 
 Before it becomes the default it needs answers of the second version on EnterpriseRAG and
 more stores, and a decision on the extra text where budget was left.
+
+**Later:** those EnterpriseRAG answers are in
+[2026-12-27-matching-parts-default.md](2026-12-27-matching-parts-default.md), which makes it
+the default. Answers on more stores are still missing.

@@ -14,7 +14,7 @@ import pytest
 
 from scripts.parity import recorded, tape
 from scripts.parity.fixture import ENV, REPO
-from scripts.parity.client import python_ranking, shipped_settings, start_rust_server
+from scripts.parity.client import python_answers, shipped_settings, start_rust_server
 from tests.test_rust_ingest_command import BINARY
 
 pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
@@ -73,7 +73,7 @@ def both(tmp_path: Path, settings: str, instead=None, store="store-parties.db", 
     """What the Python server answered, and the Rust server with these
     additions to the shipped ``[server]``, these lines of the shipped settings
     replaced, more settings at the end and this in its environment."""
-    text = python_ranking(shipped_settings())
+    text = python_answers(shipped_settings())
     assert "\n[server]\n" in text
     for old, new in (instead or {}).items():
         assert text.count(f"\n{old}") == 1, old
