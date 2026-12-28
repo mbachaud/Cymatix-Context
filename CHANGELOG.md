@@ -22,6 +22,10 @@
   `BESTBUY_2024Q2_10Q` are both in the question, the pieces of that folder are ranked
   among themselves and join the result. FinanceBench with rephrasings: 134 instead of
   119 of 150.
+- `[retrieval] learn_from_questions = false` (Rust version only, on by default) keeps
+  questions from changing later answers. Otherwise each question marks its documents
+  as used and links them with each other, and both count when the next one is ranked.
+  Questions are still logged, and `cymatix query --learn` still learns.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
