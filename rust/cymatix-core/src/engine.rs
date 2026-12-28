@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use rusqlite::{params_from_iter, Connection, Transaction};
@@ -25,10 +25,13 @@ use crate::filing::{party_of_org, Local, Refused, Who};
 use crate::ingest::{self, Ingestor, Item};
 use crate::inspect::{self, Expand, Search, DIRECTIONS, PROFILES};
 use crate::know::{
-    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, KnowBlock,
-    MissBlock, MtimeCache, Verdict,
+    calibration_age_days, calibration_warnings, decide_for_window, is_calibration_stale, Basis,
+    KnowBlock, MissBlock, MtimeCache, Verdict,
 };
+use crate::know_own::{self, Calibration, Own};
 use crate::learning::{synthetic_session, tier_totals, write_tail, Label, TailWrites};
+use crate::marks::{self, About, Draw, Mark, NotMarked};
+use crate::merge;
 use crate::metrics::{self, Agents};
 use crate::packet::{build_packet, PacketRequest};
 use crate::party;
@@ -238,6 +241,8 @@ impl Engine {
             .map_err(|e| e.to_string())
             .map(|()| Ingestor::new(Arc::new(config.clone()), gate.clone(), clock.clone(), env));
         let sync = writer.as_ref().filter(|_| access == Access::ReadWrite);
+        let store = Arc::new(Store::open(store, &config)?);
+        let config = with_own_calibration(config, &store)?;
         Ok(Self {
             tracer: Arc::new(Tracer::open(traces, &config)),
             access,
@@ -245,7 +250,7 @@ impl Engine {
             ingestor: Arc::new(ingestor),
             local: Local::new(local_party.clone(), env),
             sync: sync.and_then(|writer| folder_sync(&config, writer).map(Arc::new)),
-            store: Arc::new(Store::open(store, &config)?),
+            store,
             writer: writer.map(Arc::new),
             local_party,
             config,
@@ -264,6 +269,8 @@ impl Engine {
     /// in step: those belong to the store this server was started with.
     pub fn with_store(&self, store: &Path, access: Access) -> Result<Self, StoreError> {
         let writer = open_writer(store, &self.config, access, &self.clock)?;
+        let store = Arc::new(Store::open(store, &self.config)?);
+        let config = with_own_calibration(self.config.clone(), &store)?;
         Ok(Self {
             tracer: self.tracer.clone(),
             access,
@@ -271,10 +278,10 @@ impl Engine {
             ingestor: self.ingestor.clone(),
             local: self.local.clone(),
             sync: None,
-            store: Arc::new(Store::open(store, &self.config)?),
+            store,
             writer: writer.map(Arc::new),
             local_party: self.local_party.clone(),
-            config: self.config.clone(),
+            config,
             clock: self.clock.clone(),
             modified: Arc::default(),
             sessions: Arc::default(),
@@ -290,9 +297,11 @@ impl Engine {
     /// that a running server cannot change must be the same in both.
     pub fn with_config(
         &self,
-        config: Config,
+        mut config: Config,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, StoreError> {
+        // Made again soon if the new settings change answers.
+        config.know.own = self.config.know.own.clone();
         let gate = Arc::new(GateRules::new(&config)?);
         let ingestor = config
             .check_ingest(env)
@@ -748,6 +757,134 @@ impl Engine {
         refresher.tick(writer, self.store.path(), &self.config, now)
     }
 
+    /// Finds out when a match in this store can be trusted, if that is due.
+    /// `rest` is asked after every question, see [`know_own::calibrate`].
+    pub fn calibrate_know(&self, rest: &dyn Fn(Duration) -> bool) -> Result<bool, StoreError> {
+        let is_new = know_own::calibrate(&self.store, &self.config, self.clock.now(), rest)?;
+        if is_new && self.access != Access::ReadOnly {
+            if let Some(made) = self.config.know.own.get() {
+                made.save(self.store.path())
+                    .unwrap_or_else(|e| log::warn!("the calibration was not kept: {e}"));
+            }
+        }
+        Ok(is_new)
+    }
+
+    /// Nobody knows who asked what, and a mark counts for everybody, so only
+    /// those who may see everything have to do with marks.
+    fn whole_reader(&self) -> Result<Reader<'_>, NotMarked> {
+        if self.viewer.bound() != Bound::Nothing || self.viewer.scope.is_some() {
+            return Err(NotMarked::Limited);
+        }
+        Ok(self.reader()?)
+    }
+
+    /// `GET /admin/know/marks`: how far the marks are.
+    pub fn marks(&self) -> Result<Value, NotMarked> {
+        let rows = marks::rows(self.whole_reader()?.connection())?;
+        Ok(marks::status(&rows, &self.config).into())
+    }
+
+    /// Questions for somebody to mark, with what the answers hold: those that
+    /// are open, or else at most `most` new ones, drawn from the log at random.
+    pub fn draw_marks(&self, most: usize) -> Result<Value, NotMarked> {
+        self.draw(most, Draw::Random)
+    }
+
+    /// The same with answers that the store calls known by its own estimate, to
+    /// find out whether that is good enough.
+    pub fn draw_check(&self, most: usize) -> Result<Value, NotMarked> {
+        self.draw(most, Draw::Check)
+    }
+
+    fn draw(&self, most: usize, draw: Draw) -> Result<Value, NotMarked> {
+        let reader = self.whole_reader()?;
+        if self.content_writer().is_none() {
+            return Err(NotMarked::Frozen);
+        }
+        let most = most.clamp(1, marks::MOST_DRAWN);
+        let now = self.clock.now();
+        let made = self.config.know.own.get();
+        let judged = made.as_deref().and_then(|made| made.marks.as_ref());
+        if draw == Draw::Check && made.is_none() {
+            let why = "this store has not calibrated itself yet, so it calls nothing known";
+            return Err(NotMarked::Refused(why.into()));
+        }
+        let mut rows = marks::rows(reader.connection())?;
+        if marks::open(&rows, judged, draw).is_empty() {
+            marks::check_index(&reader, &self.config)?;
+            let mut drawn = Vec::new();
+            let known_by = made.as_deref().filter(|_| draw == Draw::Check);
+            for question in marks::undrawn(reader.connection(), &rows, draw)? {
+                // The calibration leaves out what finds nothing, too.
+                let found = marks::shown(&reader, &self.config, known_by, &question, now)?;
+                if let Some(shown) = found {
+                    drawn.push((question, shown));
+                }
+                if drawn.len() == most {
+                    break;
+                }
+            }
+            self.write(move |tx, _| marks::add_draw(tx, &drawn, draw))?;
+            rows = marks::rows(self.whole_reader()?.connection())?;
+        }
+        let mut questions = Vec::new();
+        for row in marks::open(&rows, judged, draw).into_iter().take(most) {
+            let shown = marks::shown(&reader, &self.config, None, &row.question, now)?;
+            let (id, shown) = (row.id, shown.unwrap_or_default());
+            questions.push(row.as_json(&shown));
+            self.write(move |tx, _| marks::offer(tx, id, &shown))?;
+        }
+        let mut answer = marks::status(&rows, &self.config);
+        answer.insert("questions".into(), questions.into());
+        Ok(answer.into())
+    }
+
+    /// Notes what somebody says about the answers to one question.
+    pub fn mark(&self, fields: &Fields) -> Result<Value, NotMarked> {
+        let reader = self.whole_reader()?;
+        if self.content_writer().is_none() {
+            return Err(NotMarked::Frozen);
+        }
+        let mark = Mark::read(fields)?;
+        let rows = marks::rows(reader.connection())?;
+        let known = rows.iter().find(|row| match &mark.about {
+            About::Id(id) => row.id == *id,
+            About::Question(question) => row.question == *question,
+        });
+        let id = match (known, &mark.about) {
+            (Some(row), _) => {
+                mark.check(row.shown())?;
+                row.id
+            }
+            (None, About::Id(id)) => {
+                return Err(NotMarked::Refused(format!("there is no question {id}")))
+            }
+            (None, About::Question(question)) => {
+                marks::check_index(&reader, &self.config)?;
+                let is_logged = marks::is_logged(reader.connection(), question)?;
+                let now = self.clock.now();
+                let shown = match is_logged {
+                    true => marks::shown(&reader, &self.config, None, question, now)?,
+                    false => None,
+                };
+                let Some(shown) = shown else {
+                    let why = "the log has no such question with an answer";
+                    return Err(NotMarked::Refused(why.into()));
+                };
+                let ids = shown.iter().filter_map(|d| d["gene_id"].as_str());
+                mark.check(&ids.map(String::from).collect::<Vec<_>>())?;
+                let question = question.clone();
+                self.write(move |tx, _| marks::add_picked(tx, &question, &shown))?
+            }
+        };
+        self.write(move |tx, now| mark.write(tx, id, now))?;
+        let rows = marks::rows(self.whole_reader()?.connection())?;
+        let mut answer = marks::status(&rows, &self.config);
+        answer.insert("id".into(), id.into());
+        Ok(answer.into())
+    }
+
     /// Moves what was written from the log into the store.
     pub fn checkpoint(&self, mode: Checkpoint) -> Result<(), StoreError> {
         let writer = self.writer.as_ref().ok_or(StoreError::ReadOnly)?;
@@ -951,8 +1088,12 @@ impl Engine {
             let (config, profile) = self.profiled(fields)?;
             let max_genes = fields.get("max_genes").and_then(whole).unwrap_or(8);
             let party = self.party(fields);
+            if self.config.know.judges_itself() {
+                self.config.know.own.note(&query);
+            }
             let request = PacketRequest {
                 query: &query,
+                rephrasings: &rephrasings(fields)?,
                 party: party.as_deref(),
                 task: &task_type(fields),
                 max_genes: max_genes.clamp(1, 32) as usize,
@@ -988,6 +1129,7 @@ impl Engine {
             let party = self.party(fields);
             let request = PacketRequest {
                 query: &query,
+                rephrasings: &rephrasings(fields)?,
                 party: party.as_deref(),
                 task: &task,
                 max_genes: max_genes.clamp(1, 32) as usize,
@@ -1247,6 +1389,7 @@ impl Engine {
     ) -> Result<Value, EngineError> {
         let request = PacketRequest {
             query,
+            rephrasings: &[],
             party: None,
             task,
             max_genes: usize::try_from(max_genes).unwrap_or(0),
@@ -1338,7 +1481,11 @@ impl Engine {
         };
         let refused = |e: ProfileError| Refusal::with_allowed(&e.to_string(), &e.allowed);
         Ok(match self.config.get_profile(name).map_err(refused)? {
-            Some(config) => (Cow::Owned(config), name.map(pytext::strip)),
+            Some(mut config) => {
+                // The store calibrated itself with other settings.
+                config.know.own = Own::default();
+                (Cow::Owned(config), name.map(pytext::strip))
+            }
             None => (Cow::Borrowed(&self.config), None),
         })
     }
@@ -1546,6 +1693,12 @@ impl Engine {
         Ok(found)
     }
 
+    /// Whether a question may change how later ones are answered. `--learn` of
+    /// `cymatix query` asks for it by itself, whatever the settings say.
+    fn learns(&self) -> bool {
+        self.config.retrieval.learn_from_questions && self.writer.is_some()
+    }
+
     /// Stores what a question left behind, before its answer goes out. The
     /// caller gets the answer even when that fails.
     ///
@@ -1592,7 +1745,7 @@ impl Engine {
             party: party.as_deref(),
             caller_class: class.unwrap_or("generic"),
             model: Some(model).filter(|m| !m.is_empty()),
-            learns: self.writer.is_some(),
+            learns: self.learns(),
             stages: Some(&stages),
             ..WindowRequest::default()
         };
@@ -1659,6 +1812,7 @@ impl Engine {
             let party = self.party(fields);
             let request = PacketRequest {
                 query,
+                rephrasings: &rephrasings(fields)?,
                 party: party.as_deref(),
                 task: &task_type(fields),
                 max_genes: max_genes.clamp(1, 32) as usize,
@@ -1697,15 +1851,17 @@ impl Engine {
         });
         let party = self.party(fields);
         let stages = Stages::default();
+        let rephrasings = rephrasings(fields)?;
         let request = WindowRequest {
             query,
+            rephrasings: &rephrasings,
             session_context: fields.get("session_context"),
             party: party.as_deref(),
             caller_class,
             max_genes: None,
             decoder: decoder.filter(|d| ["full", "condensed", "minimal", "none"].contains(d)),
             model: model.and_then(Value::as_str),
-            learns: self.writer.is_some() && !is_read_only(fields),
+            learns: self.learns() && !is_read_only(fields),
             topic: topic.as_ref(),
             has_session: session.is_some(),
             delivery_session: delivery_session.as_deref(),
@@ -1727,6 +1883,9 @@ impl Engine {
         }
         let new = std::mem::take(&mut window.new_deliveries);
         let labelled = self.label_session(fields, caller);
+        if self.config.know.judges_itself() {
+            self.config.know.own.note(query);
+        }
         let tail = TailWrites {
             deliveries: delivery_session.map(|session| (session, new)),
             now,
@@ -1879,7 +2038,11 @@ fn milliseconds(since: Instant) -> f64 {
 }
 
 fn traced_know(know: &KnowBlock) -> Value {
-    json!({"kind": "know", "confidence": know.confidence})
+    let mut traced = json!({"kind": "know", "confidence": know.confidence});
+    if let Some(basis) = know.basis {
+        traced["basis"] = json!(basis);
+    }
+    traced
 }
 
 fn traced_miss(miss: &MissBlock) -> Value {
@@ -1962,6 +2125,21 @@ fn asked_query(fields: &Fields) -> Result<String, Refusal> {
     }
 }
 
+/// Other wordings of the question, which the caller wrote.
+fn rephrasings(fields: &Fields) -> Result<Vec<String>, Refusal> {
+    let texts = match fields.get("rephrasings") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(texts)) if texts.len() <= merge::MOST => texts,
+        Some(Value::Array(_)) => {
+            let most = format!("at most {} rephrasings are searched for", merge::MOST);
+            return Err(Refusal::new(400, &most));
+        }
+        Some(_) => return Err(Refusal::new(400, "rephrasings must be a list of texts")),
+    };
+    let texts: Option<Vec<String>> = texts.iter().map(|t| t.as_str().map(String::from)).collect();
+    texts.ok_or_else(|| Refusal::new(400, "rephrasings must be a list of texts"))
+}
+
 fn task_type(fields: &Fields) -> String {
     match fields.get("task_type") {
         Some(task) if is_true(task) => py_str(task),
@@ -2016,6 +2194,19 @@ fn open_writer(
     let clock = clock.clone();
     let upkeep = move |tx: &Transaction<'_>| registry::sweep(tx, clock.now());
     Writer::with_upkeep(store, config, now, Box::new(upkeep)).map(Some)
+}
+
+/// The settings with what the store found out about itself earlier.
+fn with_own_calibration(mut config: Config, store: &Store) -> Result<Config, StoreError> {
+    config.know.own = Own::default();
+    if config.know.judges_itself() {
+        if let Some(made) = Calibration::load(store.path()) {
+            if made.fits(&store.reader()?, &config)? {
+                config.know.own.set(made);
+            }
+        }
+    }
+    Ok(config)
 }
 
 /// Without it the store still answers.
@@ -2096,8 +2287,16 @@ fn advice(verdict: &Verdict, status: &str) -> (&'static str, String) {
         }
         Verdict::Know(know) if know.soft_stale => (
             "refresh",
-            "Top-1 is fresh; supporting context is stale. Answer is safe to use, plan a refresh \
-             of lower-ranked supporting genes.",
+            match know.basis {
+                Some(Basis::Estimated) => {
+                    "Top-1 is fresh; supporting context is stale. Plan a refresh of lower-ranked \
+                     supporting genes."
+                }
+                _ => {
+                    "Top-1 is fresh; supporting context is stale. Answer is safe to use, plan a \
+                     refresh of lower-ranked supporting genes."
+                }
+            },
         ),
         Verdict::Know(_) => match status {
             "aligned" => ("trust", "Context is well-grounded. Use directly."),
@@ -2115,7 +2314,31 @@ fn advice(verdict: &Verdict, status: &str) -> (&'static str, String) {
             ),
         },
     };
-    (what, hint.to_string())
+    let basis = match verdict {
+        Verdict::Know(know) => know.basis,
+        Verdict::Miss(_) => None,
+    };
+    match basis {
+        None => (what, hint.to_string()),
+        Some(Basis::Checked) => {
+            let hint = format!("{hint} People checked answers like this one in this store.");
+            (what, hint)
+        }
+        // Whatever else is said, nobody may take it for more than it is.
+        Some(Basis::Estimated) => {
+            let what = if what == "trust" { "verify" } else { what };
+            let hint = match what {
+                "verify" => "",
+                _ => hint,
+            };
+            let hint = format!(
+                "{hint} That these documents answer the question is this store's own estimate; \
+                 nobody has checked it. Answer from them, name the source, and verify what \
+                 matters."
+            );
+            (what, hint.trim_start().to_string())
+        }
+    }
 }
 
 /// Where each delivered document comes from, and who added it.
@@ -2192,4 +2415,42 @@ fn new_packet_id() -> String {
         .rev()
         .map(|i| LETTERS[(value >> (5 * i)) as usize & 31] as char)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn know(basis: Option<Basis>, soft_stale: bool) -> Verdict {
+        Verdict::Know(KnowBlock {
+            found: true,
+            confidence: 0.9,
+            top_score: 1.0,
+            score_gap: 0.5,
+            lexical_dense_agree: false,
+            gene_id_match: None,
+            coordinate_confidence: 0.5,
+            soft_stale,
+            basis,
+        })
+    }
+
+    #[test]
+    fn advice_never_hides_that_a_know_is_an_estimate() {
+        for status in ["aligned", "sparse", "stale", "denatured"] {
+            for is_old in [false, true] {
+                let (what, hint) = advice(&know(Some(Basis::Estimated), is_old), status);
+                assert_ne!(what, "trust", "{status}");
+                assert!(hint.contains("own estimate"), "{status}: {hint}");
+                assert!(!hint.contains("safe to use"), "{status}: {hint}");
+                assert!(!hint.contains("Use directly"), "{status}: {hint}");
+
+                let plain = advice(&know(None, is_old), status);
+                let checked = advice(&know(Some(Basis::Checked), is_old), status);
+                assert_eq!(checked.0, plain.0);
+                assert!(checked.1.starts_with(&plain.1), "{checked:?}");
+                assert!(checked.1.contains("People checked"));
+            }
+        }
+    }
 }

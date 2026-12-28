@@ -56,6 +56,22 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
         }
         throw "the release leads from one address to the next"
     }
+    # Windows or a virus scanner can hold a program for a moment after it ran.
+    $move = {
+        param([string]$Path, [string]$To)
+        $until = [DateTime]::UtcNow.AddSeconds(5)
+        while ($true) {
+            try {
+                Move-Item -LiteralPath $Path -Destination $To
+                return
+            } catch {
+                # 5: no access, 32: in use, 33: locked. Everything else stays as it is.
+                $why = $_.Exception.HResult -band 0xFFFF
+                if ((5, 32, 33) -notcontains $why -or [DateTime]::UtcNow -ge $until) { throw }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    }
     $from = if ($Version) { "$base/download/v$Version" } else { "$base/latest/download" }
 
     if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA "Programs\cymatix-cli" }
@@ -85,12 +101,12 @@ function Install-Cymatix([string]$Version, [string]$Dir, [bool]$NoPath) {
         if (Test-Path -LiteralPath $program) {
             # A program that runs cannot be written over, but it can be renamed.
             $old = Join-Path $Dir ("cymatix.old-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".exe")
-            Move-Item -LiteralPath $program -Destination $old
+            & $move $program $old
         }
         try {
-            Move-Item -LiteralPath $new -Destination $program
+            & $move $new $program
         } catch {
-            if ($old) { Move-Item -LiteralPath $old -Destination $program }
+            if ($old) { & $move $old $program }
             throw
         }
         if ($old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
