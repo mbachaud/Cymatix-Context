@@ -33,7 +33,14 @@
   `docs/benchmarks/2026-12-27-packet-ranking.md`.
 - The install script for Windows tries for up to five seconds to put the program in its
   place when Windows or a virus scanner still holds it. It used to give up at once.
-- `[budget] matching_parts = true` (Rust version only, off by default) puts each file
+- **`/context` of the Rust version sends the matching parts of each file by default**
+  (`[budget] matching_parts`, below). On 59 further EnterpriseRAG questions a model
+  answered 33 right instead of 25 (+11 / -3, p = 0.057), for the same tokens. Every
+  piece found before is still delivered. Answers get up to 60% longer where budget was
+  left unused, 7% on average over 24 benchmarks. `matching_parts = false` brings the old
+  text back. Settings with `full_text_delivery = true` keep whole documents.
+  `/context/packet` is unchanged. See `docs/benchmarks/2026-12-27-matching-parts-default.md`.
+- `[budget] matching_parts = true` (Rust version only) puts each file
   that was found together again and sends the parts of it that match the question,
   instead of the first part of every piece. A file of one piece or less, such as a page
   of a filing, comes whole when it fits, and rows of a table keep its head. On 40

@@ -361,22 +361,27 @@ expression_tokens = 7000     # set 25000 for the full-text companion profile
 
 ```toml
 [budget]
-matching_parts = false   # true = each found file once, with the parts that match the question
+matching_parts = true   # each found file once, with the parts that match the question; false = every piece cut alike
 ```
 
-- By default `/context` cuts every piece at the same length to fit
-  `expression_tokens`. With `matching_parts = true` it joins the stored pieces of
-  each found file and fills the same budget with the parts that match the
-  question. Text left out is marked `[...]`. A file of at most 4,000 characters
+- **On by default since 2026-12-27.** `/context` joins the stored pieces of each found
+  file and fills `expression_tokens` with the parts that match the question. With
+  `matching_parts = false`, as before and as in Python, it cuts every piece at the same
+  length to fit. Text left out is marked `[...]`. A file of at most 4,000 characters
   comes whole when it fits, and rows of a table keep its head.
-- It helps where files are long. On 40 EnterpriseRAG questions a model answered 30
-  right instead of 20, for the same tokens. FinanceBench, whose files are single
+- It helps where files are long. On 59 EnterpriseRAG questions a model answered 33
+  right instead of 25, for the same tokens; an earlier version of it had 30 instead of
+  20 on 40 others. FinanceBench, whose files are single
   pages, and MultiHop-RAG gained nothing. See
-  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md).
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md)
+  and [the change of the default](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-27-matching-parts-default.md).
+- Where the found pieces are short, answers get longer, as unused budget is filled: 7% on
+  average over 24 benchmarks, 60% at most. For shorter answers lower
+  `expression_tokens`, or switch it off.
 - `delivered_gene_ids` also lists neighbours whose text went along, so there can
   be more than `max_docs_per_turn`.
-- It cannot be on together with `full_text_delivery`, and `/context/packet` does
-  not use it. The Python version does not know the key.
+- `full_text_delivery = true` switches it off; a file that sets both to `true` is refused.
+  `/context/packet` does not use it. The Python version does not know the key.
 
 ### Experimental migrations (0.10.0)
 

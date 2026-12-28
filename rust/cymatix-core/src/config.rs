@@ -308,8 +308,8 @@ section!(Budget {
     expression_tokens: i64 = 7000,
     /// Give whole documents and neighbouring parts of the same file instead of trimmed ones.
     full_text_delivery: bool = false,
-    /// Put each file together again and give the parts of it that match the question.
-    matching_parts: bool = false,
+    /// Put each file together again and give the parts of it that match the question, in `/context`. `full_text_delivery` switches it off.
+    matching_parts: bool = true,
     /// With `full_text_delivery`: how many more parts of the same file to add.
     companion_chunks: i64 = 4,
     /// With `full_text_delivery`: the most characters of one answer.
@@ -1594,6 +1594,10 @@ impl Config {
         ];
         drop_unless_positive("budget", &mut budget, &ratios, warnings);
         self.budget = Budget::read("budget", &budget, warnings)?;
+        if self.budget.full_text_delivery && !budget.contains_key("matching_parts") {
+            // On by default, but whoever asks for whole documents gets those.
+            self.budget.matching_parts = false;
+        }
         self.budget.validate()?;
 
         self.genome = Genome::read("genome", table("genome"), warnings)?;
