@@ -12,6 +12,7 @@ use cymatix_core::config::Config;
 use cymatix_core::engine::{Access, Engine};
 use cymatix_core::erase::Selection;
 use cymatix_core::files::{is_network_path, real_path, seconds};
+use cymatix_core::marks::{NotMarked, MOST_DRAWN};
 use cymatix_core::pytext::{char_prefix, round_to};
 use cymatix_core::signals::is_true;
 use cymatix_core::store::StoreError;
@@ -273,6 +274,58 @@ fn selection(fields: &Fields) -> Result<(Selection, bool), String> {
         true => Err("name gene_ids, org_id, participant_id, source_id or before".into()),
         false => Ok((selection, dry_run)),
     }
+}
+
+/// How far the marks are.
+pub async fn marks(State(shared): App, who: Caller, headers: HeaderMap) -> Response {
+    marked(shared, who, &headers, |engine| engine.marks()).await
+}
+
+/// Draws questions with `draw`, or marks the answers to one.
+pub async fn mark(State(shared): App, who: Caller, headers: HeaderMap, body: Body) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, &headers) {
+        return refused;
+    }
+    let fields = match fields_of(body) {
+        Ok(fields) => fields,
+        Err(refused) => return refused,
+    };
+    let Some(number) = fields.get("draw") else {
+        return marked(shared, who, &headers, move |engine| engine.mark(&fields)).await;
+    };
+    let number = number.as_u64().and_then(|n| usize::try_from(n).ok());
+    match number.filter(|n| (1..=MOST_DRAWN).contains(n) && fields.len() == 1) {
+        Some(n) => marked(shared, who, &headers, move |engine| engine.draw_marks(n)).await,
+        None => {
+            let text = format!("draw must be a number from 1 to {MOST_DRAWN}, and alone");
+            error(StatusCode::BAD_REQUEST, &text)
+        }
+    }
+}
+
+async fn marked(
+    shared: Arc<Shared>,
+    who: Caller,
+    headers: &HeaderMap,
+    work: impl FnOnce(&Engine) -> Result<Value, NotMarked> + Send + 'static,
+) -> Response {
+    if let Some(refused) = who.refuse_stranger(&shared, headers) {
+        return refused;
+    }
+    let seat = shared.seats.upkeep.clone();
+    answer_from(seat, shared, who, "marking answers", move |engine| {
+        let problem = match work(engine) {
+            Ok(done) => return Ok((StatusCode::OK, done)),
+            Err(NotMarked::Failed(e)) => return Err(e),
+            Err(problem) => problem,
+        };
+        let status = match problem {
+            NotMarked::Refused(_) => StatusCode::BAD_REQUEST,
+            _ => StatusCode::FORBIDDEN,
+        };
+        Ok((status, json!({ "error": problem.to_string() })))
+    })
+    .await
 }
 
 /// What this server is made of, for the dashboard. Python also lists parts
