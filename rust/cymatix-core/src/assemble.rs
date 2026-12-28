@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use indexmap::{IndexMap, IndexSet};
@@ -13,11 +14,12 @@ use sha2::{Digest, Sha256};
 
 use crate::companions::rank_companions;
 use crate::config::Config;
-use crate::delivery::{already_delivered, queries_since, stub, Delivery};
+use crate::delivery::{already_delivered, queries_since, stub, text_delivered, Delivery};
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::{measure, Health};
 use crate::metrics;
+use crate::parts;
 use crate::pytext::{self, char_len, char_prefix, estimate_tokens, html_escape};
 use crate::recent::Stages;
 use crate::store::{placeholders, Reader, StoreError};
@@ -419,13 +421,22 @@ pub fn assemble(
     let terms: IndexSet<&String> = input.domains.iter().chain(input.entities).collect();
     let terms: Vec<String> = terms.into_iter().cloned().collect();
     let target = splice_target(b.splice_target_chars, b.expression_tokens, chosen.len());
+    // With matching parts there is one document for each file from here on,
+    // and its text is ready.
+    let (sized, mut files) = match b.matching_parts {
+        true => {
+            let budget = target * chosen.len();
+            matching_parts(reader, &chosen, input.query, input.party, input.now, budget)?
+        }
+        false => (chosen.clone(), HashMap::new()),
+    };
     if let Some(stages) = input.stages {
         stages.skip();
     }
-    let trimmed: IndexMap<String, String> = chosen
+    let trimmed: IndexMap<String, String> = sized
         .iter()
         .map(|d| {
-            let body = if b.full_text_delivery {
+            let body = if b.full_text_delivery || b.matching_parts {
                 d.content.clone()
             } else {
                 compress_text(&d.content, target, &terms)
@@ -453,15 +464,28 @@ pub fn assemble(
     }
 
     // Order, and one block of text for each document.
-    let mut ordered = chosen.clone();
-    if input.caller_class == "frontier" || input.use_slate {
+    let mut ordered = sized;
+    if b.matching_parts {
+        // The best file stays first.
+    } else if input.caller_class == "frontier" || input.use_slate {
         ordered.sort_by(by_score);
     } else {
         ordered.sort_by_key(|d| d.sequence_index.unwrap_or(0));
     }
     let stats = score_stats(&ordered.iter().map(score).collect::<Vec<_>>());
     let stubs = match input.session {
-        Some(session) => stubs(reader, session, &ordered, input.now, canonical),
+        Some(session) => {
+            // Another question may need other parts of a file, so only the
+            // same text counts as sent.
+            let sent = |document: &Document| match b.matching_parts {
+                true => {
+                    let text = writer.trimmed(document, &trimmed[&document.gene_id]);
+                    text_delivered(reader.connection(), session, &delivery_of(document, &text))
+                }
+                false => already_delivered(reader.connection(), session, &document.gene_id),
+            };
+            stubs(reader, session, &ordered, input.now, canonical, sent)
+        }
         None => HashMap::new(),
     };
     for (id, stub) in &stubs {
@@ -489,7 +513,9 @@ pub fn assemble(
             if b.legibility_enabled && !small {
                 let header = Header {
                     id: &document.gene_id,
-                    raw_chars: char_len(&document.content),
+                    raw_chars: files
+                        .get(&document.gene_id)
+                        .map_or_else(|| char_len(&document.content), |f| f.chars),
                     final_chars: char_len(&text),
                     score: score(&document),
                     tiers: input.contrib.get(&document.gene_id),
@@ -504,7 +530,13 @@ pub fn assemble(
             }
         })
         .collect();
-    let mut raw_chars: usize = blocks.iter().map(|b| char_len(&b.document.content)).sum();
+    let mut raw_chars: usize = blocks
+        .iter()
+        .map(|b| match files.get(&b.document.gene_id) {
+            Some(file) => file.chars,
+            None => char_len(&b.document.content),
+        })
+        .sum();
 
     let default_prompt = decoder_prompt(&b.decoder_mode, canonical)
         .or_else(|| decoder_prompt("full", canonical))
@@ -626,7 +658,15 @@ pub fn assemble(
 
     let inner = inner(&blocks);
     let final_chars = char_len(&inner);
-    let delivered: HashSet<&str> = blocks.iter().map(|b| b.document.gene_id.as_str()).collect();
+    let new_deliveries = blocks.iter().filter_map(|b| b.delivery.clone()).collect();
+    let documents: Vec<Document> = blocks
+        .into_iter()
+        .flat_map(|b| match files.remove(&b.document.gene_id) {
+            Some(file) => file.pieces,
+            None => vec![b.document],
+        })
+        .collect();
+    let delivered: HashSet<&str> = documents.iter().map(|d| d.gene_id.as_str()).collect();
     let judged: Vec<&Document> = chosen
         .iter()
         .filter(|d| delivered.len() >= chosen.len() || delivered.contains(d.gene_id.as_str()))
@@ -658,8 +698,8 @@ pub fn assemble(
     Ok(Assembled {
         text: wrapped(&inner),
         decoder_prompt: decoder,
-        new_deliveries: blocks.iter().filter_map(|b| b.delivery.clone()).collect(),
-        documents: blocks.into_iter().map(|b| b.document).collect(),
+        new_deliveries,
+        documents,
         est_tokens,
         compression_ratio,
         health,
@@ -668,20 +708,124 @@ pub fn assemble(
     })
 }
 
-/// A line for each document the session already has. When that cannot be
-/// looked up, it gets every document in full.
+/// What the text of one file was made of.
+struct FileParts {
+    /// The pieces with text in the answer, those the search found first.
+    pieces: Vec<Document>,
+    /// The size of all its pieces together.
+    chars: usize,
+}
+
+/// One document for each file among the chosen ones, the best file first. It
+/// is the best piece found, with the matching parts of the whole file as its
+/// text.
+fn matching_parts(
+    reader: &Reader<'_>,
+    chosen: &[Document],
+    query: &str,
+    party: Option<&str>,
+    now: f64,
+    budget: usize,
+) -> Result<(Vec<Document>, HashMap<String, FileParts>), StoreError> {
+    /// A longer file gives only the pieces this near to one that was found.
+    const REACH: usize = 20;
+    let mut stored: HashMap<String, Vec<Document>> = HashMap::new();
+    for document in documents_from(reader, chosen, party, now)? {
+        let source = document.source_id.clone().unwrap_or_default();
+        stored.entry(source).or_default().push(document);
+    }
+    // Pieces that do not say where they stand, or two in one place, are no
+    // file that could be put together: a folder of notes under one name, say.
+    stored.retain(|_, pieces| {
+        let mut places = HashSet::new();
+        let mut places_of = pieces.iter().map(|d| d.sequence_index);
+        places_of.all(|place| place.is_some_and(|i| places.insert(i)))
+    });
+    let found: HashSet<&str> = chosen.iter().map(|d| d.gene_id.as_str()).collect();
+    let mut groups: Vec<(Vec<Document>, Vec<usize>)> = Vec::new();
+    let mut grouped: HashSet<String> = HashSet::new();
+    for document in chosen {
+        if grouped.contains(&document.gene_id) {
+            continue;
+        }
+        let source = document.source_id.as_deref().unwrap_or_default();
+        let mut pieces = stored.remove(source).unwrap_or_default();
+        if !pieces.iter().any(|d| d.gene_id == document.gene_id) {
+            pieces = vec![document.clone()];
+        }
+        let hits = |pieces: &[Document]| -> Vec<usize> {
+            let is_hit = |i: &usize| found.contains(pieces[*i].gene_id.as_str());
+            (0..pieces.len()).filter(is_hit).collect()
+        };
+        let near = hits(&pieces);
+        let mut at = 0..;
+        pieces.retain(|_| {
+            let i = at.next().expect("endless");
+            near.iter().any(|hit| hit.abs_diff(i) <= REACH)
+        });
+        let hits = hits(&pieces);
+        grouped.extend(hits.iter().map(|i| pieces[*i].gene_id.clone()));
+        groups.push((pieces, hits));
+    }
+
+    let joined: Vec<(String, Vec<Range<usize>>)> = groups
+        .iter()
+        .map(|(pieces, _)| {
+            let place = |d: &Document| d.sequence_index.unwrap_or(0);
+            parts::rejoin(pieces.iter().map(|d| (d.content.as_str(), place(d))))
+        })
+        .collect();
+    let files: Vec<parts::File<'_>> = joined
+        .iter()
+        .zip(&groups)
+        .map(|((text, spans), (_, hits))| {
+            parts::File::new(text, hits.iter().map(|i| spans[*i].clone()).collect())
+        })
+        .collect();
+    let picked = parts::choose(&files, query, budget);
+
+    let (mut documents, mut made_of) = (Vec::new(), HashMap::new());
+    for (((pieces, hits), (text, spans)), parts) in groups.into_iter().zip(&joined).zip(&picked) {
+        let has_text = |i: usize| {
+            let piece = &spans[i];
+            parts
+                .iter()
+                .any(|p| p.start < piece.end && p.end > piece.start)
+        };
+        let rank = |id: &str| chosen.iter().position(|d| d.gene_id == id);
+        let chars = pieces.iter().map(|d| char_len(&d.content)).sum();
+        let mut kept: Vec<Document> = pieces
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| hits.contains(i) || has_text(*i))
+            .map(|(_, d)| d)
+            .collect();
+        kept.sort_by_key(|d| rank(&d.gene_id).unwrap_or(usize::MAX));
+        let mut document = kept[0].clone();
+        document.content = parts::render(text, parts);
+        let pieces = kept;
+        made_of.insert(document.gene_id.clone(), FileParts { pieces, chars });
+        documents.push(document);
+    }
+    Ok((documents, made_of))
+}
+
+/// A line for each document the session already has, as `sent` finds. When that
+/// cannot be looked up, it gets every document in full.
 fn stubs(
     reader: &Reader<'_>,
     session: &str,
     documents: &[Document],
     now: f64,
     canonical: bool,
+    sent: impl Fn(&Document) -> Result<Option<f64>, StoreError>,
 ) -> HashMap<String, String> {
     let conn = reader.connection();
     let find = || -> Result<_, StoreError> {
         let mut found = HashMap::new();
-        for id in documents.iter().map(|d| &d.gene_id) {
-            if let Some(at) = already_delivered(conn, session, id)? {
+        for document in documents {
+            let id = &document.gene_id;
+            if let Some(at) = sent(document)? {
                 let queries = queries_since(conn, session, at)?;
                 found.insert(id.clone(), stub(id, queries, now - at, canonical));
             }

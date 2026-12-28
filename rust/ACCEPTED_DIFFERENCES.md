@@ -143,7 +143,8 @@ Other:
   Rust goes on with the settings it has.
 - Only the Rust program has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
   `trace` whether the server records.
-- Only Rust has `[retrieval] fiscal_year_terms` and `filing_search_enabled`. They are off, and off gives Python's answers.
+- Only Rust has `[retrieval] fiscal_year_terms`, `[retrieval] filing_search_enabled` and `[budget] matching_parts`. They are off,
+  and off gives Python's answers.
 - Only Rust has `[know] self_calibrate` and `require_marks`. They are off, and off gives Python's verdicts.
 - Only Rust says in a `know` what it rests on (`basis`), and only with one of these two on; the advice for agents and the notes of a packet
   then differ too.

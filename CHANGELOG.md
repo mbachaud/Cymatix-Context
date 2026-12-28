@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `[budget] matching_parts = true` (Rust version only, off by default) puts each file
+  that was found together again and sends the parts of it that match the question,
+  instead of the first part of every piece. A file of one piece or less, such as a page
+  of a filing, comes whole when it fits, and rows of a table keep its head. On 40
+  EnterpriseRAG questions a model answered 30 right instead of 20, for the same tokens.
+  FinanceBench and MultiHop-RAG gained nothing from it. See
+  `docs/benchmarks/2026-12-26-matching-parts.md`.
 - **A question can bring its own rephrasings** (Rust version only). `POST /context`,
   `/context/packet` and `/context/refresh-plan` take `rephrasings`, up to eight other
   wordings the caller wrote. Each is searched for, and the results are merged by
