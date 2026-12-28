@@ -331,14 +331,22 @@ PASSING = {"pid", "uptime_s", "last_restart_at", "at", "last_seen_s_ago", "last_
            "participant_id", "participant_id_short", "checked_at", "harmonic_links", "duration_s", "last_pass_at", "last_pass", "started_at", "finished_at", "elapsed_s", "refresh_state"}
 #: Left out in this version, or about the version itself.
 DROPPED = {"observability", "bench"}
+#: Before ports are named: the number of a process can be that of a port.
+PIDS = ((r"pid=\d+", "pid=N"), (r"pid \d+", "pid N"), (r"PID \d+", "PID N"), (r"(?<=<dt>PID</dt>\n      <dd>)\d+", "N"))
 PASSING_HTML = (
     (r"\d{4}-\d\d-\d\dT[\d:.]+Z", "TIME"), (r"[\d.]+s ago", "AGO"), (r"[\d.]+ ms", "MS"), (r"(?<=last / )[\d.]+ avg / [\d.]+ p95", "MS"),
-    (r"pid \d+", "pid N"), (r"(?<=<dt>PID</dt>\n      <dd>)\d+", "N"), (r'data-(fresh-for|age)-s="[\d.]+"', "AGE"), (r"[\d.]+ [KMGT]?B used · [\d.]+ [KMGT]?B free", "SPACE"),
-    (r"(?<=SPACE of )[\d.]+ [KMGT]?B", "SPACE"), (r'aria-valuenow="[\d.]+"', "SPACE"), (r'style="width: [\d.]+%"', "SPACE"), (r"PID \d+", "PID N"), (r"<code>[0-9a-f-]{8,}</code>", "ID"),
+    (r'data-(fresh-for|age)-s="[\d.]+"', "AGE"), (r"[\d.]+ [KMGT]?B used · [\d.]+ [KMGT]?B free", "SPACE"),
+    (r"(?<=SPACE of )[\d.]+ [KMGT]?B", "SPACE"), (r'aria-valuenow="[\d.]+"', "SPACE"), (r'style="width: [\d.]+%"', "SPACE"), (r"<code>[0-9a-f-]{8,}</code>", "ID"),
     (r"(agent-id\">|full id )[0-9a-f-]+", "ID"),
     # Questions add some, and the count is kept for 30 seconds.
     (r"\d+</strong> harmonic links", "N harmonic links"), (r'data-refresh-state="\w+"', ""), (r"<dt>Refresh</dt><dd>\w+</dd>", ""),
 )
+
+
+def without_pids(text: str) -> str:
+    for pattern, name in PIDS:
+        text = re.sub(pattern, name, text)
+    return text
 
 
 def plain(value: Any, world: World, name: str = "") -> Any:
@@ -356,11 +364,11 @@ def plain(value: Any, world: World, name: str = "") -> Any:
         return int(value)
     if isinstance(value, int) and value in (world.port, world.lane, world.lane2):
         return world.shown(str(value))
-    return re.sub(r"pid=\d+", "pid=N", world.shown(value)) if isinstance(value, str) else value
+    return world.shown(without_pids(value)) if isinstance(value, str) else value
 
 
 def plain_html(text: str, world: World) -> str:
-    text = world.shown(text)
+    text = world.shown(without_pids(text))
     sizes = ((r"(?<=Sidecars/WAL: )[^\"]+", "SIZE"), (r"(?<= documents · )[\d.]+ \w+", "SIZE"),
              (r"(?s)(?<=panel--host-status\").*?(?=</section>)", "HOST")) if world.is_changing else ()
     for pattern, name in (*PASSING_HTML, *sizes):

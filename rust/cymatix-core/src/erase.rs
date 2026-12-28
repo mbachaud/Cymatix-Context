@@ -183,6 +183,10 @@ pub fn erase(tx: &Transaction<'_>, ids: &[String]) -> Result<usize, StoreError> 
             logs.push(sql);
         }
     }
+    if has.exists(["know_marks"])? {
+        let sql = "DELETE FROM know_marks WHERE question = ?1 AND ?3 AND ?2 IS ?2";
+        logs.push(sql.into());
+    }
     let has_owners = has.exists(["gene_attribution"])?;
     let mut deleted = 0;
     for id in ids {

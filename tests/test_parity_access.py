@@ -448,6 +448,7 @@ EVERYTHING = [
     ("POST", "/admin/checkpoint", None), ("POST", "/admin/vacuum", None), ("POST", "/admin/compact", None),
     ("POST", "/admin/kv-backfill", None), ("POST", "/admin/swap-db", {"path": "x"}),
     ("POST", "/admin/documents/delete", {"source_id": "x"}), ("GET", "/plugins/guard/x", None), ("GET", "/nowhere", None),
+    ("GET", "/admin/know/marks", None), ("POST", "/admin/know/marks", {"draw": 1}),
 ]
 
 
