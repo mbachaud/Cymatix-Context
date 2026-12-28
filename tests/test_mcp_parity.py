@@ -174,6 +174,19 @@ def both(work) -> tuple:
         return tuple(pool.map(work, ENGINES))
 
 
+def as_python_lists(tools: list) -> list:
+    """The tools of the Rust program without what only it offers: `rephrasings`."""
+    plain = json.loads(json.dumps(tools))
+    for tool in plain:
+        added = tool["inputSchema"]["properties"].pop("rephrasings", None)
+        assert (added is not None) == (tool["name"] in ("cymatix_context", "cymatix_context_packet"))
+        if added:
+            assert "rephrasings" not in tool["inputSchema"]["required"]
+            tool["description"], _, about = tool["description"].partition("rephrasings: ")
+            assert about
+    return plain
+
+
 # ── stdio ─────────────────────────────────────────────────────────────
 
 
@@ -186,7 +199,7 @@ def test_the_tools_are_the_same(full):
     python, rust = both(listed)
     python = [plain_tool(t) for t in python if t["name"] not in GONE]
     assert [t["name"] for t in rust] == [t["name"] for t in python]
-    for ours, theirs in zip(rust, python):
+    for ours, theirs in zip(as_python_lists(rust), python):
         assert ours == theirs
     assert len(rust) == (21 if full else 10)
 
@@ -259,6 +272,24 @@ def test_every_tool_sends_and_returns_the_same(env):
     assert len({name for name, *_ in CALLS}) == 21 + 1
     for ours, theirs in zip(rust, python):
         assert ours == theirs
+
+
+@pytest.mark.parametrize("name", ["cymatix_context", "cymatix_context_packet"])
+def test_rephrasings_are_sent_along(name):
+    with recording() as server, Stdio("rust", server.url) as mcp:
+        def sent(**arguments):
+            before = len(server.seen)
+            result = mcp.call(name, query="q", **arguments)
+            bodies = [s[2] for s in server.seen[before:] if s[1].startswith("/context")]
+            return bodies[0] if bodies else result
+
+        assert sent(rephrasings=["a", "b"])["rephrasings"] == ["a", "b"]
+        # Some clients send a list as a text that holds it.
+        assert sent(rephrasings='["a"]')["rephrasings"] == ["a"]
+        for nothing in ({}, {"rephrasings": None}, {"rephrasings": []}):
+            assert "rephrasings" not in sent(**nothing)
+        refused = sent(rephrasings=3)
+        assert refused["isError"] is True and "valid list" in refused["content"][0]["text"]
 
 
 @pytest.mark.parametrize("name,arguments,problem", [
@@ -410,7 +441,7 @@ def test_http_offers_the_tools_of_its_profile(profile, tmp_path):
             return mcp.post("tools/list")[1]["result"]["tools"], refused
 
     (python, no_python), (rust, no_rust) = both(listed)
-    assert rust == [plain_tool(t) for t in python if t["name"] not in GONE]
+    assert as_python_lists(rust) == [plain_tool(t) for t in python if t["name"] not in GONE]
     assert no_rust == no_python
 
 

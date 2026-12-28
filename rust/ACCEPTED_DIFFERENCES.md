@@ -152,6 +152,7 @@ Other:
   then differ too.
 - Only Rust has `/admin/know/marks` and the command `marks`. The first draw adds the table `know_marks` to the store, which Python leaves alone.
 - Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
+  The MCP tools `cymatix_context` and `cymatix_context_packet` offer it, and only they differ from Python's list.
 - **Packets rank differently on purpose since 2026-12-27** (`[retrieval] packet_combinator = "eps_band"`, only in Rust; Max's decision).
   Answers to `/context/packet` and to `response_mode: "packet"` hold other documents in another order, with smaller
   `relevance_score`, and `/context/refresh-plan` can name other sources. `packet_combinator = ""` gives Python's answers; the checks
