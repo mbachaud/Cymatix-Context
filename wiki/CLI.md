@@ -41,6 +41,7 @@
 | `cymatix mcp serve --http [--port N] [--lane L] [--profile P]` | Serve the MCP tools over loopback streamable HTTP for clients that cannot spawn a stdio process (0.12.0) |
 | `cymatix trace export --in SRC --out DIR` | Shareable, re-keyed export of metadata-level packet traces (0.11.3) |
 | `cymatix uninstall [--dry-run] [--delete-data]` | The same for the Rust program, and for what a Python version that is gone left behind (not released yet) |
+| `cymatix marks draw\|right\|wrong\|unsure\|undo\|status` | Say which answers were right, for `[know] require_marks` (Rust program, not released yet) |
 | `cymatix trace on\|off\|full\|status` | Turn the packet trace on or off (Rust program, not released yet) |
 | `cymatix report [PACKET_ID] [--full]` | Write one file to attach to a bug report; nothing is sent (Rust program, not released yet) |
 | `cymatix plugins list` | The add-ons found, with source, signature check and status (0.12.0) |
@@ -207,6 +208,16 @@ machine-readable summary.
   `pyarrow` is installed (the `trace-export` extra,
   `pip install "cymatix-context[trace-export]"`). Exit **1** when the export
   is refused or the input is missing.
+
+**`cymatix marks draw|right|wrong|unsure|undo|status`** (Rust program, not released yet)
+
+- `draw [-n 10]` shows questions from the log, drawn at random, with the documents
+  their answers hold. `right QUESTION DOCUMENT...` names the documents that hold the
+  answer, `wrong QUESTION` says that none does, `unsure QUESTION` counts as wrong,
+  and `undo QUESTION` takes a mark back.
+- It asks the running server, with the admin token of the settings when that server is on this
+  computer. Flags: `--url URL`, `--json`. What the marks do:
+  [Configuration](Configuration), `[know] require_marks`.
 
 **`cymatix trace on|off|full|status`** (Rust program, not released yet)
 

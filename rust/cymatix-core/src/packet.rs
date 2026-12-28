@@ -16,9 +16,10 @@ use crate::document::Document;
 use crate::dump::StageDump;
 use crate::engine::EngineError;
 use crate::know::{
-    coordinate_confidence, coordinate_signals, decide, revalidate_source, Freshness, KnowBlock,
-    KnowInput, MissBlock, MtimeCache, ScoreGap, Verdict,
+    coordinate_confidence, coordinate_signals, decide_with, revalidate_source, Freshness,
+    KnowBlock, KnowInput, MissBlock, MtimeCache, ScoreGap, Verdict,
 };
+use crate::know_own::{known, Matched, Way};
 use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, char_prefix, estimate_tokens, fmt_fixed};
 use crate::retrieve::{retrieve_merged, RetrieveRequest, Wording};
@@ -105,7 +106,9 @@ pub struct Packet {
     pub miss: Option<MissBlock>,
     coordinate_confidence: f64,
     file_coverage: f64,
-    delivery: Option<Delivery>,
+    pub delivery: Option<Delivery>,
+    #[serde(skip)]
+    pub matched: Matched,
 }
 
 impl Packet {
@@ -435,6 +438,13 @@ pub fn build_packet(
     }
     let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
     let (documents, scores) = (found.documents, found.scores);
+    // Judged by the rule for the kind of search it was.
+    let way = match as_answer.is_empty() {
+        true => Way::Packet,
+        false => Way::Context,
+    };
+    let mut matched = found.matched;
+    matched.read_own(reader, &config.sought(request.query), config, way, now)?;
 
     let seeds: Vec<&Document> = documents.iter().collect();
     let (folder, file) = coordinate_signals(request.query, &seeds);
@@ -461,6 +471,7 @@ pub fn build_packet(
         coordinate_confidence: coordinate,
         file_coverage: file,
         delivery: None,
+        matched,
     };
     let label = |document: &Document, relevance: f64| {
         let labels = judging.labels(document, cache);
@@ -509,7 +520,8 @@ pub fn build_packet(
         sort_targets(&mut packet.refresh_targets);
     }
 
-    let verdict = decide_for_packet(&packet, request.query, &seeds, &scores, config);
+    let known = known(reader, config, way, &packet.matched, &seeds);
+    let verdict = decide_for_packet(&packet, request.query, &seeds, &scores, config, known);
     packet.set_verdict(verdict);
     let ids = packet.item_ids();
     let pool_size = scores.len().max(documents.len());
@@ -522,7 +534,7 @@ pub fn build_packet(
     });
 
     if budget.full_text_delivery {
-        fit(&mut packet, request.query, seeds, scores, config)?;
+        fit(&mut packet, request.query, seeds, scores, config, known)?;
     }
     if let Some(dump) = dump {
         let items = packet
@@ -585,7 +597,9 @@ fn fit(
     mut documents: Vec<&Document>,
     mut scores: IndexMap<String, f64>,
     config: &Config,
+    known: Option<f64>,
 ) -> Result<(), EngineError> {
+    let all = documents.len();
     while !packet.fits(config) {
         if packet.companions.pop().is_none() {
             let removed = packet.stale_risk.pop().or_else(|| packet.verified.pop());
@@ -593,7 +607,9 @@ fn fit(
             // It may be the one the verdict points at, so decide again.
             documents.retain(|d| d.gene_id != removed.gene_id);
             scores.shift_remove(&removed.gene_id);
-            let verdict = decide_for_packet(packet, query, &documents, &scores, config);
+            // Only the whole answer was rated.
+            let known = known.filter(|_| documents.len() == all);
+            let verdict = decide_for_packet(packet, query, &documents, &scores, config, known);
             packet.set_verdict(verdict);
         }
         let left: HashSet<String> = packet.items().filter_map(|i| i.source_id.clone()).collect();
@@ -617,6 +633,7 @@ fn decide_for_packet(
     documents: &[&Document],
     scores: &IndexMap<String, f64>,
     config: &Config,
+    known: Option<f64>,
 ) -> Verdict {
     let mut items = packet.verified.iter().chain(&packet.stale_risk).peekable();
     let any = items.peek().is_some();
@@ -636,7 +653,7 @@ fn decide_for_packet(
         },
         successor: None,
     };
-    let mut verdict = decide(&input, &config.know);
+    let mut verdict = decide_with(&input, &config.know, known);
     if let Verdict::Know(know) = &mut verdict {
         if any && packet.verified.is_empty() {
             // Nothing here is known to be fresh: a pointer, not a promise.
