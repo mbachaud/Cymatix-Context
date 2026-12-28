@@ -148,6 +148,7 @@ Other:
   file once, with the parts that match the question. It can name neighbours of the found pieces as delivered, and `context_health` can
   say `aligned` instead of `sparse`, as more text is sent. The documents found are the same. `matching_parts = false` gives Python's answers;
   the checks run with it. `full_text_delivery = true` switches it off.
+- Only Rust has `[ingestion] squeeze_tables`. It is off, and off stores the same text as Python.
 - Only Rust has `[retrieval] learn_from_questions`. It is off, so a question does not change later answers. On gives Python's
   answers, and the checks that write to a store switch it on.
 - Only Rust has `[know] self_calibrate` and `require_marks`. They are off, and off gives Python's verdicts.

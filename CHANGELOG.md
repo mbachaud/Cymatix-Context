@@ -33,6 +33,13 @@
   does. `docs/config-reference.md` is that output.
 - Benchmark and migration scripts that imported the Python package are in
   `archive/`.
+- `[ingestion] squeeze_tables = true` (Rust version only, off by default) takes out the
+  spaces that line up the columns of a markdown table when a text is stored. PDF tools
+  such as Docling add them: in 100 papers its tables had 1.23 million characters, 0.44
+  million without. The spaces used up the room for answers. With them gone, the packets
+  held the value asked for in 52 of 58 questions about tables instead of 45. A store
+  built before has to be built anew to gain from it. See
+  `docs/benchmarks/2026-12-28-squeeze-tables.md`.
 - **Packets of the Rust version rank as `/context` does.** What a document gets for a word
   of the question in its path or tags, or for recent use, now decides only between nearly
   equal matches; it used to outweigh every match. On 24 benchmarks 57.7% of the packets
