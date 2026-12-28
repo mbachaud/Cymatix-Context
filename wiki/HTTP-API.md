@@ -194,6 +194,8 @@ curl -s http://127.0.0.1:11437/context/packet \
   under `edit` than under `explain`.
 - `include_raw: true` swaps each item's compressed thumbnail for the full
   document body; `max_item_chars` caps it.
+- `read_only: true` keeps the question from changing later answers. The Rust version
+  does not learn from questions unless `[retrieval] learn_from_questions` is on.
 - `clean: true` implies `read_only: true` and resets per-session caches before
   the request runs.
 

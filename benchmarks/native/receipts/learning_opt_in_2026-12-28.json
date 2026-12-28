@@ -1,0 +1,389 @@
+{
+ "date": "2026-12-28",
+ "base": "7ba3c090",
+ "setting": "[retrieval] learn_from_questions",
+ "script": "benchmarks/native/repeat_answers.py",
+ "note": "Counts of questions whose answer differs from the first round's. Both stores are small.",
+ "stores": {
+  "documentation": {
+   "what": "wiki and docs of this repository at 7ba3c090 without docs/archive, made by `cymatix ingest` (rules tagger)",
+   "questions": 40,
+   "rounds": 5,
+   "changed_since_the_first_round": {
+    "learning": {
+     "/context": [
+      {
+       "text": 40,
+       "order": 23,
+       "documents": 8,
+       "first_document": 3
+      },
+      {
+       "text": 40,
+       "order": 24,
+       "documents": 9,
+       "first_document": 3
+      },
+      {
+       "text": 40,
+       "order": 24,
+       "documents": 9,
+       "first_document": 3
+      },
+      {
+       "text": 40,
+       "order": 24,
+       "documents": 10,
+       "first_document": 3
+      }
+     ],
+     "/context/packet": [
+      {
+       "text": 0,
+       "order": 28,
+       "documents": 22,
+       "first_document": 1
+      },
+      {
+       "text": 0,
+       "order": 31,
+       "documents": 26,
+       "first_document": 5
+      },
+      {
+       "text": 0,
+       "order": 27,
+       "documents": 23,
+       "first_document": 7
+      },
+      {
+       "text": 0,
+       "order": 33,
+       "documents": 25,
+       "first_document": 8
+      }
+     ]
+    },
+    "not_learning": {
+     "/context": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ],
+     "/context/packet": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ]
+    },
+    "learning_read_only_requests": {
+     "/context": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ],
+     "/context/packet": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ]
+    }
+   },
+   "asked": [
+    "How does the splice step trim documents?",
+    "What does the know block contain?",
+    "When does Cymatix return a miss?",
+    "How do I calibrate confidence on my own store?",
+    "What is reciprocal rank fusion used for?",
+    "How do I install the MCP server for Claude Code?",
+    "Which port does the server use by default?",
+    "What is the freshness gate?",
+    "How does session delivery tracking work?",
+    "What does read_only do on the context endpoint?",
+    "How are co-activation links created?",
+    "What is the cymatics stage?",
+    "How do I set up Grafana dashboards?",
+    "What is a packet and when should I use it?",
+    "How does the launcher supervise the server?",
+    "How are stores sharded?",
+    "What did the EnronQA benchmark show?",
+    "Why was SPLADE removed?",
+    "How does the query classifier choose an answer mode?",
+    "What is the token budget default?",
+    "How do I add synonyms?",
+    "What are the four identity layers?",
+    "How does the rerank daemon work?",
+    "What is the plan for the Rust cutover?",
+    "How does the tagger extract entities?",
+    "What is the ribosome?",
+    "How do I troubleshoot no relevant context?",
+    "What is the filename anchor lane?",
+    "How is packet trace stored and hashed?",
+    "Which tests measure FinanceBench retrieval?",
+    "How does folder sync retire deleted files?",
+    "What is the difference between context and packet answers?",
+    "How do retrieval profiles work?",
+    "How does the uninstaller decide what to remove?",
+    "What is temporal context model session drift?",
+    "How do I use the OpenAI compatible proxy?",
+    "What is the harmonic links table?",
+    "How large was the EnterpriseRAG store?",
+    "What security review was done for hosted sessions?",
+    "How do I back up a knowledge store?"
+   ]
+  },
+  "fixture": {
+   "what": "tests/parity/store.db with the distinct /context questions of tests/parity/queries.jsonl",
+   "questions": 92,
+   "rounds": 5,
+   "changed_since_the_first_round": {
+    "learning": {
+     "/context": [
+      {
+       "text": 60,
+       "order": 38,
+       "documents": 22,
+       "first_document": 4
+      },
+      {
+       "text": 61,
+       "order": 42,
+       "documents": 27,
+       "first_document": 4
+      },
+      {
+       "text": 63,
+       "order": 44,
+       "documents": 29,
+       "first_document": 4
+      },
+      {
+       "text": 63,
+       "order": 43,
+       "documents": 28,
+       "first_document": 4
+      }
+     ],
+     "/context/packet": [
+      {
+       "text": 0,
+       "order": 37,
+       "documents": 26,
+       "first_document": 5
+      },
+      {
+       "text": 0,
+       "order": 44,
+       "documents": 33,
+       "first_document": 6
+      },
+      {
+       "text": 0,
+       "order": 45,
+       "documents": 34,
+       "first_document": 6
+      },
+      {
+       "text": 0,
+       "order": 47,
+       "documents": 38,
+       "first_document": 6
+      }
+     ]
+    },
+    "not_learning": {
+     "/context": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ],
+     "/context/packet": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ]
+    },
+    "learning_read_only_requests": {
+     "/context": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ],
+     "/context/packet": [
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      },
+      {
+       "text": 0,
+       "order": 0,
+       "documents": 0,
+       "first_document": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

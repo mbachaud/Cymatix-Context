@@ -22,10 +22,13 @@
   `BESTBUY_2024Q2_10Q` are both in the question, the pieces of that folder are ranked
   among themselves and join the result. FinanceBench with rephrasings: 134 instead of
   119 of 150.
-- `[retrieval] learn_from_questions = false` (Rust version only, on by default) keeps
-  questions from changing later answers. Otherwise each question marks its documents
-  as used and links them with each other, and both count when the next one is ranked.
-  Questions are still logged, and `cymatix query --learn` still learns.
+- **The same question gets the same answer again and again** (Rust version only). A
+  question no longer changes how later ones are ranked. Before, each one marked its
+  documents as used and linked them with each other: asked five times, 28 of 92 test
+  questions got other documents than at first, and 38 of 92 packets did.
+  `[retrieval] learn_from_questions = true` brings that back, and `cymatix query
+  --learn` still learns. Without it, `GET /context/expand` has no links to follow
+  on a new store. See `docs/benchmarks/2026-12-28-learning-opt-in.md`.
 - `[know] self_calibrate = true` (Rust version only, off by default): each store
   estimates from its own questions, without right answers, when it can say `know`.
   It aims at 85% right and does not reach that everywhere: on 34 unseen stores 6
