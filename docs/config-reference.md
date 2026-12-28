@@ -49,7 +49,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `ribosome_tokens` | whole number | `3000` | Tokens set aside for the instructions that come with the context. |
 | `expression_tokens` | whole number | `7000` | Tokens the documents of one answer may take. |
 | `full_text_delivery` | on or off | `false` | Give whole documents and neighbouring parts of the same file instead of trimmed ones. |
-| `matching_parts` | on or off | `false` | Put each file together again and give the parts of it that match the question. |
+| `matching_parts` | on or off | `true` | Put each file together again and give the parts of it that match the question, in `/context`. `full_text_delivery` switches it off. |
 | `companion_chunks` | whole number | `4` | With `full_text_delivery`: how many more parts of the same file to add. |
 | `context_max_chars` | whole number | `100000` | With `full_text_delivery`: the most characters of one answer. |
 | `max_genes_per_turn` | whole number | `12` | The most documents of one answer. |

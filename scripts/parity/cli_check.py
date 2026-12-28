@@ -30,14 +30,14 @@ if __package__ in (None, ""):
 
 from scripts.parity import recorded
 from scripts.parity.fixture import ENV, OUT, REPO
-from scripts.parity.client import NO_WINDOW, clean_env, python_ranking
+from scripts.parity.client import NO_WINDOW, clean_env, python_answers
 from scripts.parity.goldens import REL_TOL
 from scripts.parity.write_check import compare_stores
 
 #: Sections of features the Rust version does not have.
 DROPPED_SECTIONS = {"headroom", "hardware", "plr", "vault"}
 #: Settings that came after the Python version, by section, and what they may be. The second is the default, shown without a file.
-NEW_SETTINGS = {"retrieval": {"fiscal_year_terms": (False,), "filing_search_enabled": (False,), "learn_from_questions": (False,), "packet_combinator": ("", "eps_band")}, "budget": {"matching_parts": (False,)}, "know": {"self_calibrate": (False,), "require_marks": (False,)}}
+NEW_SETTINGS = {"retrieval": {"fiscal_year_terms": (False,), "filing_search_enabled": (False,), "learn_from_questions": (False,), "packet_combinator": ("", "eps_band")}, "budget": {"matching_parts": (False, True)}, "know": {"self_calibrate": (False,), "require_marks": (False,)}}
 #: Where Claude Desktop keeps its settings, below the home folder.
 CLAUDE_DESKTOP = {"win32": "AppData/Roaming/Claude/claude_desktop_config.json", "darwin": "Library/Application Support/Claude/claude_desktop_config.json"}.get(
     sys.platform, ".config/Claude/claude_desktop_config.json")
@@ -246,14 +246,14 @@ def lanes() -> Iterator[Dict[str, int]]:
 
 
 def _configs(out: Path, ports: Mapping[str, int]) -> Dict[str, Path]:
-    shipped = python_ranking((REPO / "cymatix.toml").read_text(encoding="utf-8"))
+    shipped = python_answers((REPO / "cymatix.toml").read_text(encoding="utf-8"))
     declared = "".join(f'\n[[lanes]]\nname = "{name}"\nport = {port}\ngenome_path = "{name}/store.db"\n' for name, port in ports.items())
     broken = '\n[[lanes]]\nname = "half"\n\n[[lanes]]\nname = "odd"\nport = "many"\ngenome_path = "x"\n'
     (out / "shipped.toml").write_text(shipped, encoding="utf-8")
     (out / "lanes.toml").write_text(shipped + declared + broken, encoding="utf-8")
     recorded_with = ("canonical", "tight", "fulltext")
     for name in recorded_with:
-        (out / f"{name}.toml").write_text(python_ranking((OUT / f"config-{name}.toml").read_text(encoding="utf-8")), encoding="utf-8")
+        (out / f"{name}.toml").write_text(python_answers((OUT / f"config-{name}.toml").read_text(encoding="utf-8")), encoding="utf-8")
     return {name: out / f"{name}.toml" for name in ("shipped", "lanes", *recorded_with)}
 
 

@@ -29,7 +29,7 @@ plugins go. What to do, once:
 | Thread | What it is | Default impact |
 |---|---|---|
 | The program | `cymatix`, for Windows, macOS and Linux, from a script, a download or pip. It needs no Python, also when pip installs it | The commands `cymatix-server`, `cymatix-launcher` and `cymatix-status` are `cymatix serve`, `cymatix launcher` and `cymatix status` |
-| Same answers | 13,095 of 13,095 questions on 24 stores gave the same documents, order and text as Python. BASELINES row `2026-12-25-rust-machine`. Two defaults have changed since: asking no longer changes later answers, and packets rank as `/context` does ([what differs](Coming-from-Python#answers-that-differ)) | Another order or choice in some packets, and in stores that kept learning |
+| Same answers | 13,095 of 13,095 questions on 24 stores gave the same documents, order and text as Python. BASELINES row `2026-12-25-rust-machine`. Three defaults have changed since: asking no longer changes later answers, `/context` sends the matching parts of each file, and packets rank as `/context` does ([what differs](Coming-from-Python#answers-that-differ)) | Other text in `/context`, another order or choice in some packets, and in stores that kept learning |
 | What is gone | Models inside Cymatix, the spaCy tagger, sharded stores, the Obsidian vault, traces and logs over OpenTelemetry, OKF import. Each with what to do instead: [Coming from Python](Coming-from-Python#what-is-gone) | None at shipped defaults |
 | Stricter | A broken `cymatix.toml` stops the start. Other computers reach the server only with sign-in on | Files with mistakes in them must be put right |
 | `cymatix update` | Checks the signature of a release, replaces the program and starts running servers again | New command |

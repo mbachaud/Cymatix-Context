@@ -145,8 +145,11 @@ Other:
   Rust goes on with the settings it has.
 - Only the Rust program has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
   `trace` whether the server records.
-- Only Rust has `[retrieval] fiscal_year_terms`, `[retrieval] filing_search_enabled` and `[budget] matching_parts`. They are off,
-  and off gives Python's answers.
+- Only Rust has `[retrieval] fiscal_year_terms` and `[retrieval] filing_search_enabled`. They are off, and off gives Python's answers.
+- **`/context` sends other text on purpose since 2026-12-27** (`[budget] matching_parts = true`, only in Rust; Max's decision): each found
+  file once, with the parts that match the question. It can name neighbours of the found pieces as delivered, and `context_health` can
+  say `aligned` instead of `sparse`, as more text is sent. The documents found are the same. `matching_parts = false` gives Python's answers;
+  the checks run with it. `full_text_delivery = true` switches it off.
 - Only Rust has `[retrieval] learn_from_questions`. It is off, so a question does not change later answers. On gives Python's
   answers, and the checks that write to a store switch it on.
 - Only Rust has `[know] self_calibrate` and `require_marks`. They are off, and off gives Python's verdicts.

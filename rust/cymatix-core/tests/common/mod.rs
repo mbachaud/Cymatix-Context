@@ -32,7 +32,8 @@ pub fn fixture(name: &str) -> PathBuf {
     parity_dir().join(format!("{name}.db"))
 }
 
-/// The shipped settings, but packets ranked as Python ranked them.
+/// The shipped settings, but with what Python lacks switched off: its order
+/// of packets, and no matching parts.
 pub fn config() -> Config {
     config_for("fts")
 }
@@ -46,6 +47,7 @@ pub fn config_for(variant: &str) -> Config {
     let text = std::fs::read_to_string(path).unwrap();
     let mut config = Config::parse(Some(&text), &|_| None).unwrap().0;
     config.retrieval.packet_combinator.clear();
+    config.budget.matching_parts = false;
     config
 }
 

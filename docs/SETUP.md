@@ -83,7 +83,10 @@ state. So go by the documents and the `reason`, not by `know` appearing.
 
 - On a store whose files do not change, set `[context] freshness_basis =
   "source"`. By default everything counts as stale about 15 days after ingest.
-- There is no tool to fit `[know]` to a store in this version. The scripts of the
+- `cymatix marks` lets you say which answers were right. With `[know] require_marks =
+  true` the store then says `know` only on that ground, from 30 marks on; many stores
+  need more. See the wiki page Configuration. The numbers themselves cannot be fitted
+  again: the scripts of the
   Python version are in [`archive/scripts`](../archive/README.md). Those that fit
   the `lanes` model are of no use here, as the program does not have that model.
 

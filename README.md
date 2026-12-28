@@ -63,7 +63,7 @@ Both carry one verdict, except `cymatix query`, which always prints `verdict: un
 - **`know { found, confidence }`**: the store holds an answer.
 - **`miss { reason, escalate_to }`**: don't answer from the store alone. Read the files it names, or search elsewhere.
 
-**Don't rely on the verdict yet.** With the repository's `cymatix.toml` it says `miss` nearly every time, even when the right document is there. Without a config file the built-in values apply; they can say `know`, but were never fitted to your documents. This version has no tool to fit them, so go by the documents and the `reason`. [More](docs/SETUP.md#the-verdict-know-and-miss) · [full contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract)
+**Don't rely on the verdict yet.** With the repository's `cymatix.toml` it says `miss` nearly every time, even when the right document is there. Without a config file the built-in values apply; they can say `know`, but were never fitted to your documents. So go by the documents and the `reason`, or let [your marks](https://github.com/mbachaud/Cymatix-Context/wiki/CLI) decide when the store says `know`. [More](docs/SETUP.md#the-verdict-know-and-miss) · [full contract](https://github.com/mbachaud/Cymatix-Context/wiki/Agent-Contract)
 
 ## How it works
 
@@ -74,7 +74,7 @@ Both carry one verdict, except `cymatix query`, which always prints `verdict: un
   1. Extract    keywords and entities
   2. Retrieve   BM25 + tags + synonyms + links between documents, fused by rank
   3. Re-rank    by how much of the query each document covers
-  4. Splice     trim each document, keeping lines with query terms
+  4. Splice     join the pieces of each file, keep the parts that match
   5. Assemble   fit the token budget, label each document, mark stale ones,
     ▼           leave out what this session already received
   context + know / miss

@@ -3,7 +3,7 @@
 Up to 0.15.0 Cymatix was a Python package. From 0.16.0 it is one program,
 `cymatix`, written in Rust. Your stores and your `cymatix.toml` stay as they are,
 and with the settings of 0.15.0 the program gave the same answer as Python to all
-13,095 test questions. Two defaults are different now: [see below](#answers-that-differ).
+13,095 test questions. Three defaults are different now: [see below](#answers-that-differ).
 
 ## What to do, once
 
@@ -47,9 +47,10 @@ start does no harm: it is one file, `genomes/main/genome.db`, plus those beside 
 | What | From 0.16.0 | As before |
 |---|---|---|
 | Learning from questions | Asking no longer changes later answers. Python noted which documents a question found and ranked them differently next time. What a store learned before still counts | `[retrieval] learn_from_questions = true` |
+| The text in `/context` | Each found file comes once, with the parts that match the question. Before, every piece was cut at the same length. The documents found are the same | `[budget] matching_parts = false` |
 | The order in packets (`/context/packet`) | Boosts for a word in the path, for tags and for recent use only decide between nearly equal matches, as in `/context` | `[retrieval] packet_combinator = "additive"` |
 
-More about both: [Configuration](Configuration).
+More about them: [Configuration](Configuration).
 
 ## What is gone
 

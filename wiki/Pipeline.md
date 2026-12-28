@@ -107,10 +107,13 @@
 
 ## Stage 4 — Splice
 
-- **A model-free trim.** Each surviving candidate is cut to the splice target by
+- **The matching parts of each file.** For `/context` the stored pieces of a found file
+  are joined, and the parts that match the question fill the token budget
+  ([Configuration](Configuration#matching-parts-from-0160)).
+- **With `matching_parts = false`,** each surviving candidate is cut to the splice target by
   a query-aware trim: a prefix cut that rescues lines holding query terms
-  instead of losing them past the cut. Every published board ran it. Up to
-  0.15.0 a language model could do this instead; that is gone.
+  instead of losing them past the cut. Every published board up to 0.15.0 ran it.
+- No model is used. Up to 0.15.0 a language model could do this instead; that is gone.
 
 ## Stage 5 — Assemble (and the Stage 7 freshness gate)
 
@@ -166,6 +169,10 @@
   gained on four beds with zero losses (+6/−0 to +11/−0), recall@12
   unchanged, about 5% more characters per packet. Set `false` for the legacy
   6-seat FOCUSED cut.
+- **Matching parts (`[budget] matching_parts`, default `true` from
+  0.16.0).** `/context` puts each found file together again and fills the budget with
+  the parts that match the question, instead of cutting every piece at the same length.
+  See [Configuration](Configuration#matching-parts-from-0160).
 - **Other 0.10.0 opt-ins at this stage**, all default off and all gated on
   [#469](https://github.com/mbachaud/Cymatix-Context/issues/469):
   - `[budget] full_text_delivery` delivers complete stored bodies plus up to
@@ -216,7 +223,7 @@
 | 1 Extract | rules | on |
 | 2 Retrieve | text search, tags, links, fusion | on |
 | 3 Re-rank | query coverage, tie-breaks | on |
-| 4 Splice | query-aware trim | on |
+| 4 Splice | the parts of each file that match the query | on |
 | 5 Assemble + 7 Freshness | budget, headers, checks | on |
 | 6 Persist | rules tagger | on (background) |
 
