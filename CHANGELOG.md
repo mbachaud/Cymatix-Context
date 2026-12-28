@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `[know] self_calibrate = true` (Rust version only, off by default): each store
+  finds out from its own questions, without right answers, when it can say `know`,
+  and never says it when its scores do not tell hits from misses. Documents, order
+  and text stay the same. See `docs/benchmarks/2026-12-26-know-self-calibration.md`.
 - `[budget] matching_parts = true` (Rust version only, off by default) puts each file
   that was found together again and sends the parts of it that match the question,
   instead of the first part of every piece. A file of one piece or less, such as a page

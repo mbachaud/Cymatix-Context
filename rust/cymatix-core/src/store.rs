@@ -188,6 +188,7 @@ impl Store {
             pooled: Some(pooled),
             features,
             scope: scope.filter(|scope| !scope.is_unrestricted()),
+            is_unlearned: Cell::new(false),
         })
     }
 
@@ -229,6 +230,17 @@ pub struct Reader<'s> {
     features: Features,
     /// What may be seen, when that is not everything.
     scope: Option<Arc<Scope>>,
+    /// Searches pass over what the store learned from questions.
+    is_unlearned: Cell<bool>,
+}
+
+/// While it lives, searches pass over what the store learned.
+pub(crate) struct WithoutLearning<'r>(&'r Cell<bool>);
+
+impl Drop for WithoutLearning<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }
 
 impl Reader<'_> {
@@ -254,6 +266,27 @@ impl Reader<'_> {
 
     pub fn features(&self) -> &Features {
         &self.features
+    }
+
+    /// Until the result is dropped, searches find what they would if no
+    /// question had taught the store anything: which documents were used, when,
+    /// and which together.
+    pub(crate) fn without_learning(&self) -> WithoutLearning<'_> {
+        self.is_unlearned.set(true);
+        WithoutLearning(&self.is_unlearned)
+    }
+
+    pub(crate) fn is_unlearned(&self) -> bool {
+        self.is_unlearned.get()
+    }
+
+    /// A condition for `harmonic_links`: only the seeded ones do not come from
+    /// questions.
+    pub(crate) fn which_links(&self) -> &'static str {
+        match self.is_unlearned() {
+            true => "AND source = 'seeded'",
+            false => "",
+        }
     }
 
     /// Whether some documents must not be seen.
@@ -328,7 +361,10 @@ impl Reader<'_> {
             let mut statement = self.connection().prepare(&sql)?;
             let mut rows = statement.query(rusqlite::params_from_iter(part))?;
             while let Some(row) = rows.next()? {
-                if let Ok(document) = Document::from_row(row, now) {
+                if let Ok(mut document) = Document::from_row(row, now) {
+                    if self.is_unlearned() {
+                        document.co_activated_with.clear();
+                    }
                     found.insert(document.gene_id.clone(), Some(document));
                 }
             }

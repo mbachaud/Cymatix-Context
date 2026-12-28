@@ -17,6 +17,7 @@ use crate::config::{Config, Know};
 use crate::document::Document;
 use crate::files::{is_network_path, seconds};
 use crate::health::source_coverage;
+use crate::know_own::{known, Way};
 use crate::metrics;
 use crate::paths::{file_tokens, path_tokens};
 use crate::pytext;
@@ -115,7 +116,13 @@ pub struct KnowInput<'a> {
 
 /// The verdict, which also counts it.
 pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
-    let verdict = judge(input, calibration);
+    decide_with(input, calibration, None)
+}
+
+/// The same when the store may have rated the match itself: `known` is how
+/// sure it is then ([`crate::know_own`]).
+pub fn decide_with(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>) -> Verdict {
+    let verdict = judge(input, calibration, known);
     let (outcome, reason) = match &verdict {
         Verdict::Know(know) => {
             metrics::measure("cymatix_know_confidence", know.confidence, &[]);
@@ -129,7 +136,7 @@ pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
     verdict
 }
 
-fn judge(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
+fn judge(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>) -> Verdict {
     let rated = !calibration.is_shipped();
     let miss = |reason, escalate_to, refresh_targets| {
         // Nothing was found wrong with the documents: their source is gone,
@@ -166,8 +173,8 @@ fn judge(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
     if let Some(source) = gone.filter(|_| !rated) {
         return unverified(source);
     }
-    let confidence = confidence(input, calibration);
-    if confidence < calibration.emit_floor {
+    let confidence = known.unwrap_or_else(|| confidence(input, calibration));
+    if known.is_none() && confidence < calibration.emit_floor {
         return escalate("sparse");
     }
     if let Some(source) = gone {
@@ -348,7 +355,8 @@ pub fn decide_for_window(
         },
         successor,
     };
-    decide(&input, &config.know)
+    let known = known(reader, config, Way::Context, &window.matched, &documents);
+    decide_with(&input, &config.know, known)
 }
 
 // -- Freshness --------------------------------------------------------------

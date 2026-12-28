@@ -146,6 +146,7 @@ Other:
 - Only Rust has `[retrieval] fiscal_year_terms`, `[retrieval] filing_search_enabled` and `[budget] matching_parts`. They are off,
   and off gives Python's answers.
 - Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
+- Only Rust has `[know] self_calibrate`. It is off, and off gives Python's verdicts.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
 - After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.

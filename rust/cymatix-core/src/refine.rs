@@ -349,6 +349,9 @@ pub fn walk_boosts(
 /// The raw link list, in stored order. Unlike `Document` this does not care
 /// whether the rest of the column is valid.
 pub(crate) fn used_together(reader: &Reader<'_>, id: &str) -> Result<Vec<String>, StoreError> {
+    if reader.is_unlearned() {
+        return Ok(Vec::new());
+    }
     let signals: Option<Option<String>> = reader
         .connection()
         .prepare_cached("SELECT epigenetics FROM genes WHERE gene_id = ?")?

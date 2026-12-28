@@ -76,7 +76,7 @@ pub async fn config_dump(
     let engine_now = shared.whole_engine();
     let config = engine_now.config();
     let path = engine_now.store().path();
-    let body = json!({
+    let mut body = json!({
         "engine": engine(),
         "genome": {
             "path": path.to_string_lossy(),
@@ -93,6 +93,10 @@ pub async fn config_dump(
         },
         "test_settings": {"test_now": shared.frozen_at, "math": "loops"},
     });
+    if config.know.self_calibrate {
+        // `null` until there were enough questions.
+        body["know_calibration"] = json!(config.know.own.get().as_deref());
+    }
     Json(body).into_response()
 }
 

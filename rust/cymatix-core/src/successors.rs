@@ -101,7 +101,8 @@ fn links_of(
         let marks = placeholders(ids.len());
         let sql = format!(
             "SELECT gene_id_a, gene_id_b FROM harmonic_links \
-             WHERE gene_id_a IN ({marks}) OR gene_id_b IN ({marks})"
+             WHERE (gene_id_a IN ({marks}) OR gene_id_b IN ({marks})) {}",
+            reader.which_links()
         );
         let mut statement = reader.connection().prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(ids.iter().chain(ids)))?;
