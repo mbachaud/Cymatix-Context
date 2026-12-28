@@ -618,7 +618,23 @@ the repo yet.
   called known was under 85% right on 6 of them on `/context` and on 8 on
   `/context/packet`. The worst, CoIR apps, was 5% right on 11% of its questions.
   The best match can stand out and still be wrong, and a store cannot see that.
-  Check a store with questions whose answers you know before turning it on, or use `require_marks` below.
+  Check it as described next, or use `require_marks` below.
+- **Every `know` it gives says `"basis": "estimated"`,** and so do the advice for agents
+  and a note in the packet: nobody has checked it. A program that reads only `found`
+  cannot tell it from a checked one.
+- **Check it with about 30 answers.** `cymatix marks check` shows answers the store called
+  known, 10 at a time; mark them with `right`, `wrong` or `unsure`. From 10 on, the
+  estimate goes silent when the marks make it less than 70% likely that 80% of what
+  it calls known is right, for `/context` and packets each on its own. More marks
+  can bring it back. A check that goes well changes nothing: the answers were chosen
+  because the store knew them, so they stay an estimate.
+- 30 marks on random questions (`cymatix marks draw`) that speak clearly against it
+  silence it as well. Where these are good enough for the strict rule below, the `know` says
+  `"basis": "checked"`.
+- When the store calibrates itself again, the marks are looked at again. Only answers the
+  new estimate still calls known count for the check, and one that now holds documents nobody
+  judged counts as wrong until it is marked again. With fewer than 10 left the
+  store has not been checked.
 - With `self_calibrate = true` a store estimates when its best match can be
   trusted. It needs no right answers and no language model, only 200 questions it
   was asked. It takes the newest 500 from its question log and, for
@@ -653,7 +669,8 @@ the repo yet.
 
 ### `[know] require_marks`: people say which answers were right (Rust version only, off)
 
-- With `require_marks = true` a store says `know` only because of answers somebody marked, from 30 marks on. Before
+- With `require_marks = true` a store says `know` only because of answers somebody marked, from 30 marks on, and the
+  `know` says `"basis": "checked"`. Before
   that it never does, whatever the other `[know]` settings are. It includes the calibration of `self_calibrate`, so it
   needs the same 200 questions and the full-text index.
 - It aims at 85% right, with a probability of 90%. In a test on 12 stores it had not seen, with the benchmark's

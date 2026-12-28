@@ -65,8 +65,9 @@ fn questions_are_drawn_from_the_log_and_marked() {
         .unwrap()
         .contains("full-text index"));
     index(&server.store);
-    let (code, drawn) = post(&server, &json!({"draw": 2}));
+    let (code, drawn) = post(&server, &json!({"draw": 2, "of": "all"}));
     assert_eq!(code, 200, "{drawn}");
+    assert_eq!(drawn["check"]["needed"], 30);
     let questions = drawn["questions"].as_array().unwrap();
     assert_eq!(questions.len(), 2);
     let first = &questions[0];
@@ -106,6 +107,9 @@ fn what_makes_no_sense_is_refused() {
         json!({"draw": 11}),
         json!({"draw": "two"}),
         json!({"draw": 2, "verdict": "wrong"}),
+        json!({"draw": 2, "of": "some"}),
+        // It has not calibrated itself, so it calls nothing known.
+        json!({"draw": 2, "of": "known"}),
         json!({"id": 1, "verdict": "wrong"}),
         json!({"question": "never asked", "verdict": "wrong"}),
     ] {

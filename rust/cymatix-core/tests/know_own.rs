@@ -290,6 +290,9 @@ fn only_the_verdict_changes_and_only_when_it_is_on() {
     assert_eq!(packet_after["know"]["found"], true);
     packet_after["know"] = packet_before["know"].clone();
     packet_after["miss"] = packet_before["miss"].clone();
+    // The last note says that this know is an estimate.
+    let last = packet_after["notes"].as_array_mut().unwrap().pop();
+    assert!(last.unwrap().as_str().unwrap().contains("estimate"));
     assert_eq!(packet_after, packet_before);
 
     // One that cannot tell leaves every verdict as it was.
