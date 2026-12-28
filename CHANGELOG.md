@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **A question can bring its own rephrasings** (Rust version only). `POST /context`,
+  `/context/packet` and `/context/refresh-plan` take `rephrasings`, up to eight other
+  wordings the caller wrote. Each is searched for, and the results are merged by
+  rank. With three per question, answers on the ten release benchmarks held a right
+  file for 83.5% of questions instead of 65.1%, and packets 87.9% instead of 64.2%.
+  BRIGHT AoPS and LeetCode got worse. A request
+  without the field is answered as before. See
+  `docs/benchmarks/2026-12-26-rephrasings.md`.
+- `[retrieval] filing_search_enabled = true` (Rust version only, off by default) looks
+  inside the report a question names: when the owner and the year of a folder such as
+  `BESTBUY_2024Q2_10Q` are both in the question, the pieces of that folder are ranked
+  among themselves and join the result. FinanceBench with rephrasings: 134 instead of
+  119 of 150.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
