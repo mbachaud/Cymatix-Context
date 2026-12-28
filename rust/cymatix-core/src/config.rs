@@ -431,6 +431,8 @@ section!(Ingestion {
     sidecar_refresh_quiet_s: f64 = 30.0,
     /// How many files are read at once. 0 goes by the computer.
     ingest_workers: i64 = 0,
+    /// Store tables with one space beside each cell, without the spaces that line up the columns. For text from PDF tools.
+    squeeze_tables: bool = false,
     /// Removed; `true` is ignored.
     splade_enabled: bool = false,
     /// No effect.

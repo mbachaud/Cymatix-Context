@@ -20,6 +20,7 @@ use crate::pytext::{char_len, char_prefix};
 use crate::registry::ensure_party;
 use crate::signals::is_true;
 use crate::store::StoreError;
+use crate::tables;
 use crate::tagger::{Origin, Tagger};
 use crate::upsert::{shrink, upsert, Gate, GateRules, NewDocument};
 use crate::writer::Writer;
@@ -65,7 +66,16 @@ impl Ingestor {
     }
 
     pub fn prepare(&self, item: &Item<'_>) -> Result<Tagged, String> {
-        prepare(item, &self.tagger, self.clock.now())
+        let squeezes = self.config.ingestion.squeeze_tables;
+        let text = match Kind::of_request(item.content_type) {
+            Kind::Text if squeezes => tables::squeeze(item.text),
+            _ => item.text.into(),
+        };
+        let item = Item {
+            text: &text,
+            ..*item
+        };
+        prepare(&item, &self.tagger, self.clock.now())
     }
 
     /// Stores it in one transaction and returns the ids of the blocks.

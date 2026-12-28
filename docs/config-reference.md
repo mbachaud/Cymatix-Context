@@ -159,6 +159,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `build_sidecars_on_ingest` | on or off | `true` | Build the search indexes beside the store after an ingest. |
 | `sidecar_refresh_quiet_s` | number | `30.0` | The server renews search indexes after so many seconds without a change. 0 never does. |
 | `ingest_workers` | whole number | `0` | How many files are read at once. 0 goes by the computer. |
+| `squeeze_tables` | on or off | `false` | Store tables with one space beside each cell, without the spaces that line up the columns. For text from PDF tools. |
 | `splade_enabled` | on or off | `false` | Removed; `true` is ignored. |
 | `rerank_model` | text | `"cross-encoder/ms-marco-MiniLM-L-6-v2"` | No effect. |
 | `entity_graph` | on or off | `true` | Link documents that name the same things. |
