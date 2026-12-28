@@ -96,7 +96,7 @@ destination, so passing both is plain last-wins. See [CLI](CLI).)
 | `[cymatics]` | The 256-bin term-spectrum scorer. Blends as a bonus, never re-sorts. | `enabled = true`, `harmonic_links = true`, `distance_metric = "cosine"` (`"w1"` is not in this version), `peak_width` unset (derives from `[budget] splice_aggressiveness`) |
 | `[classifier]` | The Stage-0 rule-based query classifier. | `enabled = true` — and that is the whole surface. Per-class caps and decoder hints are code constants pending [#205](https://github.com/mbachaud/Cymatix-Context/issues/205) |
 | `[retrieval]` | The big one: every recall tier, the fuser, the rerank layer. | `fusion_mode = "rrf"` *(the only mode; `"additive"` removed in 0.14.0, #593: still parses, ignored, warns once)*, `rrf_k = 20` *(0.9.1; was 60)*, `rerank_combinator_by_class` = all five classes → `eps_band` *(0.9.1; was `{multi_hop, default}`)*, `cover_walk_enabled = false` *(0.9.1, W2.1 — shipped inert, killed by its receipt, [#408](https://github.com/mbachaud/Cymatix-Context/pull/408); removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `dense_embedding_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once)*, `pki_enabled = false` *(removed in 0.14.0, #593: still parses, ignored, warns once when true)*, `rerank_enabled = true`, `rerank_model = "coverage"` *(0.13.2, model-free, experimental; the stage was off before)*, `fts5_weight = 12.0`, `tag_exact_weight = 1.0`, `tag_prefix_weight = 0.5`, `lex_anchor_weight = 0.75` *(0.13.2, BM25-dominant fusion; were 3.0 / 3.0 / 1.5 / 1.5)*, `long_query_fts5_fallback = false` *(0.13.2 it was briefly true; off since 2026-12-06)*, `long_query_fts5_min_terms = 10`, `filing_scope_enabled = false` *(these two from 0.13.2)*, `query_title_weight = 3.0`, `query_title_min_terms = 24` *(from 0.14.2, #620: extra weight for the first line of a long, multi-line query)*, `tantivy_schema = "v2"`, `tantivy_exact_boost = 1.0`, `tantivy_stem_boost = 1.0`, `tantivy_meta_boost = 1.0` *(0.13.2, multi-field Tantivy sidecar, native ABI 10)*, `filename_anchor_enabled = true`, `bm25_shortlist_enabled = true`, `sr_enabled = false`, `seeded_edges_enabled = false`, `harmonic_batching_enabled = false` *(0.10.0, opt-in)*, `blend_mode = "scale_relative"` *(or `"off"`; `"legacy"` removed in 0.14.0, #593: still parses, runs `scale_relative`, warns once)* |
-| `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `stale_after_days = 30`, `model = "legacy"` (`"lanes"` is not in this version) |
+| `[know]` | The KnowBlock confidence logistic and its calibration provenance. | `emit_floor = 0.45`, `s_ref = 4.2503`, `g_ref = 0.4386`, `betas` (6 coefficients), `stale_after_days = 30`, `self_calibrate = false`, `require_marks = false` (see below), `model = "legacy"` (`"lanes"` is not in this version) |
 | `[sync]` | In-process delta sync of tracked folders (0.11.0). | `enabled = false`, `roots = []`, `include` (same extension set as `cymatix ingest`), `exclude` (`.git`, `node_modules`, `.venv`, …), `interval_s = 30`, `max_delete_fraction = 0.2`, `max_files_per_pass = 200`, `max_file_bytes = 2000000` |
 | `[plugins]` | Optional add-ons from the plugin folder (0.12.0; programs of their own from 0.16.0). Core works the same with none installed. | `enabled = true` (`false` = none is started), `disabled = []` (names to skip), `required = []` (names the server does not start without), `dir = ""` (= `<user data dir>/cymatix/plugins`), `account_base = "https://cymatix.tech"` (from 0.14.1: account service for the launcher's Plugins page) |
 | `[synonyms]` | Query-keyword → tag expansion. Flat `key = [values]` map; read once at start. | Ships ~40 rows (`cache`, `auth`, `db`, `api`, …). **Add your own project vocabulary here** — see the note below |
@@ -359,6 +359,27 @@ expression_tokens = 7000     # set 25000 for the full-text companion profile
   companion profile averaged **15,917** tokens per packet against **8,345**
   for compressed delivery (1.9x).
 
+### Matching parts (from 0.16.0, off)
+
+```toml
+[budget]
+matching_parts = false   # true = each found file once, with the parts that match the question
+```
+
+- By default `/context` cuts every piece at the same length to fit
+  `expression_tokens`. With `matching_parts = true` it joins the stored pieces of
+  each found file and fills the same budget with the parts that match the
+  question. Text left out is marked `[...]`. A file of at most 4,000 characters
+  comes whole when it fits, and rows of a table keep its head.
+- It helps where files are long. On 40 EnterpriseRAG questions a model answered 30
+  right instead of 20, for the same tokens. FinanceBench, whose files are single
+  pages, and MultiHop-RAG gained nothing. See
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md).
+- `delivered_gene_ids` also lists neighbours whose text went along, so there can
+  be more than `max_docs_per_turn`.
+- It cannot be on together with `full_text_delivery`, and `/context/packet` does
+  not use it.
+
 ### Experimental migrations (0.10.0)
 
 | Knob | Default | What `true` / the non-default does |
@@ -519,10 +540,45 @@ the repo yet.
   3,119 ms at 10 workers, while turning it off cost a net 3 delivered
   needles (+7/−10). It only matters on stores that have
   the sidecar.
+- **How packets rank (from 0.16.0).** `packet_combinator = "eps_band"`, the default
+  lets boosts for a word in the file path, for tags and for recent
+  use decide only between nearly equal matches in `/context/packet`, as in
+  `/context`. Before, they were added to the match and outweighed it. On 24
+  benchmarks 57.7% instead of 54.4% of the packets hold a right piece; SWE-bench,
+  FinanceBench and CodeRAG docs lose a few. With `learn_from_questions = true`, stores
+  where a few documents answer most questions can also lose after heavy use. **The way back:**
+
+  ```toml
+  [retrieval]
+  packet_combinator = "additive"
+  ```
+
+  It takes the names `rerank_combinator` takes; `""` follows that setting. A profile
+  can set it. `/context`, `/fingerprint` and `/debug/preview` do not read it. See
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-27-packet-ranking.md).
 - **Fiscal years (from 0.16.0, off).** With `fiscal_year_terms = true` a
   question for `FY2018`, `FY'18` or `FY18` also searches for `2018`, which is what
   filings print. On FinanceBench 35 instead of 25 of 150 questions got a right page.
   Only capital `FY` counts.
+- **The filing a question names (from 0.16.0, off).** With
+  `filing_search_enabled = true`, a question that gives both the owner and the year of a
+  folder (`Best Buy` and `FY2024` for `BESTBUY_2024Q2_10Q/`) also ranks the pieces of
+  that folder among themselves, and they join the result. The names are those of the
+  folders in the store; no list of companies is kept. A question that fits no folder, or
+  more than eight, is answered as before. FinanceBench: 53 instead of 24 of 150
+  questions got a right page, and 134 instead of 119 with `rephrasings`. This is not
+  the older `filing_scope_enabled`, which left out all other folders.
+- **Learning from questions (from 0.16.0, off).** With
+  `learn_from_questions = true` each question marks the documents it found as used
+  and links them with each other. Recent use and links count when the next question
+  is ranked, so the same question can get another answer later. Up to 0.15.0
+  this was always so. Off, questions are still logged, and what the store learned
+  before still counts. `cymatix query --learn` learns whatever the setting says; a
+  request with `read_only: true` never does. Saving chats is another matter: the
+  environment variable `CYMATIX_DISABLE_LEARN=1` stops that. Answers can still
+  change when documents do, with a session, which leaves out what it was sent and
+  follows its topic, and with time: documents of the last two days rank a little
+  higher.
 - **A long query's title counts extra (from 0.14.2, #620).** For a multi-line
   query with at least `query_title_min_terms = 24` distinct search terms, such
   as a pasted bug report, the first line's BM25 score is added again, times
@@ -569,6 +625,90 @@ the repo yet.
   needs refresh, not on this disk = unknown (`stale_risk` for ordinary
   tasks), not stale. Any other value logs a warning and falls back to
   `"clock"`. See [Agent Contract](Agent-Contract).
+
+### `[know] self_calibrate`: a store finds out by itself (from 0.16.0, off)
+
+- **It does not keep 85% on every store.** On 34 stores it had never seen, what it
+  called known was under 85% right on 6 of them on `/context` and on 8 on
+  `/context/packet`. The worst, CoIR apps, was 5% right on 11% of its questions.
+  The best match can stand out and still be wrong, and a store cannot see that.
+  Check it as described next, or use `require_marks` below.
+- **Every `know` it gives says `"basis": "estimated"`,** and so do the advice for agents
+  and a note in the packet: nobody has checked it. A program that reads only `found`
+  cannot tell it from a checked one.
+- **Check it with about 30 answers.** `cymatix marks check` shows answers the store called
+  known, 10 at a time; mark them with `right`, `wrong` or `unsure`. From 10 on, the
+  estimate goes silent when the marks make it less than 70% likely that 80% of what
+  it calls known is right, for `/context` and packets each on its own. More marks
+  can bring it back. A check that goes well changes nothing: the answers were chosen
+  because the store knew them, so they stay an estimate.
+- 30 marks on random questions (`cymatix marks draw`) that speak clearly against it
+  silence it as well. Where these are good enough for the strict rule below, the `know` says
+  `"basis": "checked"`.
+- When the store calibrates itself again, the marks are looked at again. Only answers the
+  new estimate still calls known count for the check, and one that now holds documents nobody
+  judged counts as wrong until it is marked again. With fewer than 10 left the
+  store has not been checked.
+- With `self_calibrate = true` a store estimates when its best match can be
+  trusted. It needs no right answers and no language model, only 200 questions it
+  was asked. It takes the newest 500 from its question log and, for
+  `/context/packet`, from memory.
+- It looks at every question again without the best match and its copies. If such
+  answers look as good as the real ones, it never says `know`. Otherwise it says
+  `know` where it expects about 85% to be right, and at most 15% of the answers without
+  their best match would get there.
+- Many stores cannot tell. Of 24 benchmark stores, 5 said `know` for 10% or more of
+  their `/context` questions; 84% to 100% of those were right. One missed the
+  target: SWE-bench, 72% right on 6% of its questions. A store that is mostly asked
+  about things it does not have reaches 70% to 80%.
+- Each store, so each lane, has its own: `<store>.know.json` holds numbers only, no
+  question and no text. A `--read-only` server keeps it in memory. It is made again
+  when the settings of the search or the program change, when the store has 10% more
+  or fewer documents, and when there are twice as many questions.
+- The calibration leaves out what the store learned from questions, such as which
+  documents were used together. Answers still use it.
+- A background thread does it and rests twice as long as it works.
+- `GET /admin/config-dump` shows it under `know_calibration`: `cut` is `null` for a
+  store that cannot tell.
+- It needs the full-text index beside the store. A request with a
+  `retrieval_profile`, or from somebody who may see only a part of the store, is
+  judged as before.
+- With `rephrasings` the verdict goes by what the question finds by itself, and that
+  best match has to be in the answer. When it finds nothing there is no `know`.
+- Only a `miss` with the reason `sparse` can become a `know`. A changed, replaced or
+  missing source still wins, so a store without its source files needs
+  `[context] freshness_basis = "source"`. Documents, order and text never change.
+- Numbers: `docs/benchmarks/2026-12-26-know-self-calibration.md`, `-round-2.md`,
+  `-marks.md` and `-no-marks.md`.
+
+### `[know] require_marks`: people say which answers were right (from 0.16.0, off)
+
+- With `require_marks = true` a store says `know` only because of answers somebody marked, from 30 marks on, and the
+  `know` says `"basis": "checked"`. Before
+  that it never does, whatever the other `[know]` settings are. It includes the calibration of `self_calibrate`, so it
+  needs the same 200 questions and the full-text index.
+- It aims at 85% right, with a probability of 90%. In a test on 12 stores it had not seen, with the benchmark's
+  labels as marks, 97% of what it called known was right after 30 marks and 92% after 100. A store
+  whose answers are mostly wrong stays silent for good. Marks that are wrong themselves make it quieter.
+- **Thirty marks are the least.** In five live servers three cases of ten said `know` after 30 and four after 100.
+  Numbers: `docs/benchmarks/2026-12-26-know-marks.md`.
+- **Mark with** `cymatix marks draw`, then `cymatix marks right <question> <document>...`, `wrong <question>` or
+  `unsure <question>`; `undo` takes one back and `status` shows how far you are. They ask the running server, which
+  does it at `/admin/know/marks` ([HTTP API](HTTP-API)). A person should judge, not the agent that got the answer.
+- `draw` picks up to 10 questions from the question log at random, with the documents of both kinds of
+  answers. The next ones come when these are all marked, and a draw counts only then: leaving out the hard ones
+  would make the store look good. `unsure` counts as wrong.
+- Over HTTP you can also mark a question you choose. Such marks are kept apart and do not count, because chosen questions
+  say nothing about the others. One that is drawn later counts from then on.
+- Marks lie in the store, in the table `know_marks`, which is made with the first draw. They hold the question, the
+  ids of the documents and the verdict. The newest 200 count.
+- **When answers change,** an answer stays right while it holds a document you named, and wrong while it holds only documents
+  you were shown. An id is made from the text, so a changed text is a new document. What the store learned from questions is left out
+  here, so documents it brings along because of that open nothing. Otherwise the question is open again,
+  counts as wrong until you mark it, and `draw` shows it first. The store checks this when it calibrates itself again
+  (see above), when a mark changes, and when a document you named is gone.
+- A frozen or read-only store takes no marks but uses those it has. Who may see only a part of the store can
+  neither mark nor read marks.
 
 ### New in 0.11.4 (first published in 0.12.0)
 
@@ -695,7 +835,8 @@ description = "when to use it"
     `rerank_cascade_depths`, `rerank_cascade_tau`, `rerank_combinator`,
     `rerank_band_delta`, `rerank_tier_weight`, `rerank_enabled_by_class`,
     `rerank_combinator_by_class`, `tantivy_exact_boost`,
-    `tantivy_stem_boost`, `tantivy_meta_boost`.
+    `tantivy_stem_boost`, `tantivy_meta_boost`, and from 0.16.0
+    `packet_combinator`.
   - `[budget]`: `max_genes_per_turn`, `expression_tokens`,
     `min_delivered_docs`, `tier_seat_floor_enabled`, `tight_packet_enabled`.
 - Anything else fails the config load: unknown keys, `[ingestion]` keys,

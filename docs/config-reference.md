@@ -49,6 +49,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `ribosome_tokens` | whole number | `3000` | Tokens set aside for the instructions that come with the context. |
 | `expression_tokens` | whole number | `7000` | Tokens the documents of one answer may take. |
 | `full_text_delivery` | on or off | `false` | Give whole documents and neighbouring parts of the same file instead of trimmed ones. |
+| `matching_parts` | on or off | `false` | Put each file together again and give the parts of it that match the question. |
 | `companion_chunks` | whole number | `4` | With `full_text_delivery`: how many more parts of the same file to add. |
 | `context_max_chars` | whole number | `100000` | With `full_text_delivery`: the most characters of one answer. |
 | `max_genes_per_turn` | whole number | `12` | The most documents of one answer. |
@@ -139,6 +140,9 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `query_title_weight` | number | `3.0` | How much the first line of a long text counts on top. 0 is off. |
 | `query_title_min_terms` | whole number | `24` | From how many different words a text is long for `query_title_weight`. |
 | `fiscal_year_terms` | on or off | `false` | Also search for `2018` when a question says `FY2018`, `FY'18` or `FY18`. |
+| `packet_combinator` | text | `"eps_band"` | How packets are ranked: `eps_band`, `additive` (the order up to 0.15.0), or empty for that of `rerank_combinator`. |
+| `filing_search_enabled` | on or off | `false` | Look inside the report a question names by owner and year. |
+| `learn_from_questions` | on or off | `false` | A question marks the documents it found as used and links them, which changes later answers. |
 | `tantivy_schema` | text | `"v2"` | Form of the search index: `v2`, or `v1` for that of older versions. Counts when it is built. |
 | `tantivy_exact_boost` | number | `1.0` | How much a word counts as it is written. |
 | `tantivy_stem_boost` | number | `1.0` | How much another form of the word counts. |
@@ -242,6 +246,8 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `neutral` | list | unset | Five values to use for what is not known about an answer. |
 | `fitted_inputs` | list | unset | What was known when the numbers were fitted. |
 | `model` | text | `"legacy"` | `legacy`. The other one, `lanes`, is not in this version and refused. |
+| `self_calibrate` | on or off | `false` | The store estimates from its own questions when an answer can say "know". Check that before you trust it. |
+| `require_marks` | on or off | `false` | "know" only after people marked enough answers with `cymatix marks`. |
 
 ## `[trace]`
 

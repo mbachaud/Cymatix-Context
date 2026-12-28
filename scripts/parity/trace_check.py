@@ -27,7 +27,7 @@ import jsonschema
 
 from scripts.parity import recorded
 from scripts.parity.fixture import ENV, REPO
-from scripts.parity.client import request, start_rust_server
+from scripts.parity.client import python_ranking, request, shipped_settings, start_rust_server
 from scripts.parity.goldens import Difference, _first_difference
 from scripts.parity.write_check import load_sequence
 
@@ -46,7 +46,7 @@ def run(level: str, folder: Path, work: Path, binary: Path) -> List[dict]:
     store = work / "store.db"
     recorded.start_store("store.db", store)
     config = work / "cymatix.toml"
-    config.write_text((REPO / "cymatix.toml").read_text(encoding="utf-8")
+    config.write_text(python_ranking(shipped_settings())
                       + f"\n[trace]\nlevel = '{level}'\npath = '{folder.as_posix()}'\nhash_chain = true\n",
                       encoding="utf-8")
     env = {k: v for k, v in ENV.items() if k != "CYMATIX_DISABLE_LEARN"}

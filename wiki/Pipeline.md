@@ -93,7 +93,8 @@
      0.14.0, #593) that combine with the fused
      score through a per-class combinator. `eps_band` lets them break ties only
      inside a relative band of the leader's fused score, so they cannot
-     overturn a decisive fusion result.
+     overturn a decisive fusion result. Packets (`/context/packet`) follow the same rule from
+     0.16.0 (`packet_combinator`); before, their boosts were added to the score.
 - **Wave-1 combinator default (0.9.1,
   [#407](https://github.com/mbachaud/Cymatix-Context/pull/407)):**
   `rerank_combinator_by_class` extends from `{multi_hop, default}` to **all
@@ -184,7 +185,9 @@
   find it. Exchanges saved up to 0.14.2 have no owner and stay visible to every
   party.
 - This is what makes the store grow with use, and why co-activation edges
-  strengthen between documents that keep getting retrieved together.
+  strengthen between documents that keep getting retrieved together. The links
+  come from every question, not only from chats. From 0.16.0 they are made only
+  with `[retrieval] learn_from_questions = true`.
 - **Not on the per-turn path:** `[sync]` (0.11.0, default off) runs its own
   in-process pass over tracked folders, re-ingesting changed files and
   tombstoning the stale chunks of changed or deleted ones. A store marked

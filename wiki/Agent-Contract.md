@@ -45,6 +45,7 @@
 | `lexical_dense_agree` | `true` when the lexical and dense top-3 clusters share a document. Structurally `false` on the neural-free default path |
 | `gene_id_match` | Beacon: a query token that matches a top-1 filename or path token exactly and case-insensitively. `null` when there is no match |
 | `coordinate_confidence` | Folder-grain and file-grain agreement between query and source |
+| `basis` | From 0.16.0, and only when the store rates its own answers (`[know] self_calibrate` or `require_marks`): `"estimated"` when only the store vouches for it, `"checked"` when people marked enough answers like it. Answer from an estimated one, but name the source and verify what matters: on 7 of 34 benchmark stores such estimates were right less than 80% of the time in packets, on one of them 5%. `agent.recommendation` is then never `trust` |
 | `soft_stale` | Stage 7. `true` when top-1 is fresh enough to act on but lower-ranked supporting documents are stale — answer, *and* plan a refresh |
 
 - The **beacon is deliberately strict**: filename match beats path match, a path

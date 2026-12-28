@@ -2,7 +2,8 @@
 
 Up to 0.15.0 Cymatix was a Python package. From 0.16.0 it is one program,
 `cymatix`, written in Rust. Your stores and your `cymatix.toml` stay as they are,
-and the program gave the same answer as Python to all 13,095 test questions.
+and with the settings of 0.15.0 the program gave the same answer as Python to all
+13,095 test questions. Two defaults are different now: [see below](#answers-that-differ).
 
 ## What to do, once
 
@@ -41,6 +42,15 @@ start does no harm: it is one file, `genomes/main/genome.db`, plus those beside 
 | `python -m cymatix_context.mcp_server` | `cymatix mcp serve` |
 | `pip install "cymatix-context[mcp,launcher,…]"` | `pip install cymatix-context`; there are no extras |
 
+## Answers that differ
+
+| What | From 0.16.0 | As before |
+|---|---|---|
+| Learning from questions | Asking no longer changes later answers. Python noted which documents a question found and ranked them differently next time. What a store learned before still counts | `[retrieval] learn_from_questions = true` |
+| The order in packets (`/context/packet`) | Boosts for a word in the path, for tags and for recent use only decide between nearly equal matches, as in `/context` | `[retrieval] packet_combinator = "additive"` |
+
+More about both: [Configuration](Configuration).
+
 ## What is gone
 
 | Gone | What you can do |
@@ -58,7 +68,7 @@ start does no harm: it is one file, `genomes/main/genome.db`, plus those beside 
 | `scripts/setup-grafana-telem`, traces and logs over OpenTelemetry | Metrics, with Docker: [Observability](Observability) |
 | `cymatix-status --host` | `cymatix status` asks the servers your settings name. For another computer: its `/health` |
 | Parquet files from `cymatix trace export` | The JSONL file |
-| A tool that fits `[know]` to your store | None in this version: [Agent Contract](Agent-Contract) |
+| The scripts that fit `[know]` to your store | `cymatix marks` and `[know] require_marks`, or `self_calibrate`: [Configuration](Configuration) |
 
 The complete list, also of what is stricter now, is in
 [`rust/ACCEPTED_DIFFERENCES.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/rust/ACCEPTED_DIFFERENCES.md).

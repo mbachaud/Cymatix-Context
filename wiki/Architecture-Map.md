@@ -40,8 +40,8 @@ Where to look in `cymatix-core/src`:
   `wire.rs`.
 
 The desktop app is in [`desktop/`](https://github.com/mbachaud/Cymatix-Context/tree/master/desktop) and runs the launcher. The
-engine gives the same answers as the Python version before it, which is checked
-against recorded answers in [`tests/parity`](https://github.com/mbachaud/Cymatix-Context/tree/master/tests/parity).
+engine gives the same answers as the Python version before it when it is set to
+[learn and rank like it](Coming-from-Python#answers-that-differ), which is checked against recorded answers in [`tests/parity`](https://github.com/mbachaud/Cymatix-Context/tree/master/tests/parity).
 
 ## The knowledge store
 

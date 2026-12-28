@@ -21,14 +21,15 @@
 ## 0.16.0 — release contents
 
 **Cymatix without Python.** The engine, the server, the launcher and the command
-line are one program written in Rust. Stores, settings, HTTP, MCP and answers stay
-as they were; `import cymatix_context` and Python plugins go. What to do, once:
+line are one program written in Rust. Stores, settings, HTTP and MCP stay
+as they were, and some answers differ on purpose; `import cymatix_context` and Python
+plugins go. What to do, once:
 [Coming from Python](Coming-from-Python).
 
 | Thread | What it is | Default impact |
 |---|---|---|
 | The program | `cymatix`, for Windows, macOS and Linux, from a script, a download or pip. It needs no Python, also when pip installs it | The commands `cymatix-server`, `cymatix-launcher` and `cymatix-status` are `cymatix serve`, `cymatix launcher` and `cymatix status` |
-| Same answers | 13,095 of 13,095 questions on 24 stores gave the same documents, order and text as Python. BASELINES row `2026-12-25-rust-machine` | None |
+| Same answers | 13,095 of 13,095 questions on 24 stores gave the same documents, order and text as Python. BASELINES row `2026-12-25-rust-machine`. Two defaults have changed since: asking no longer changes later answers, and packets rank as `/context` does ([what differs](Coming-from-Python#answers-that-differ)) | Another order or choice in some packets, and in stores that kept learning |
 | What is gone | Models inside Cymatix, the spaCy tagger, sharded stores, the Obsidian vault, traces and logs over OpenTelemetry, OKF import. Each with what to do instead: [Coming from Python](Coming-from-Python#what-is-gone) | None at shipped defaults |
 | Stricter | A broken `cymatix.toml` stops the start. Other computers reach the server only with sign-in on | Files with mistakes in them must be put right |
 | `cymatix update` | Checks the signature of a release, replaces the program and starts running servers again | New command |

@@ -10,7 +10,9 @@
 
 Cymatix keeps your code and documents in one SQLite file on your own machine. Ask it a question and it finds the relevant pieces, trims them to a token budget and hands them to your agent, with a note on how far to trust them. At the default settings no model runs: no LLM, no embeddings, no GPU.
 
-> **Cymatix is one program now, without Python.** Your stores, settings and answers stay as they were. If you used a version up to 0.15.0, read [Coming from Python](https://github.com/mbachaud/Cymatix-Context/wiki/Coming-from-Python).
+The same answer needs the same store: [what can change it](#same-answer).
+
+> **Cymatix is one program now, without Python.** Your stores and settings keep working, but some answers differ. If you used a version up to 0.15.0, read [Coming from Python](https://github.com/mbachaud/Cymatix-Context/wiki/Coming-from-Python).
 
 ## Get started
 
@@ -56,7 +58,7 @@ You can ask in two ways:
 - **Context** (`cymatix query`, `/context`, the MCP tool `cymatix_context`) returns the text of the documents, trimmed to about 7,000 tokens by default. Use it to **answer a question**.
 - **A packet** (`cymatix packet`, `/context/packet`, `cymatix_context_packet`) returns a list of sources with a 280-character excerpt each, and says which may be out of date. Use it to **decide which files to open** before an edit. It isn't enough to answer from: in a [small test](docs/benchmarks/2026-12-24-packet-shape-answer-test.md), Claude Sonnet answered 20 of 32 questions correctly from context and 6 from packets.
 
-Both carry one verdict:
+Both carry one verdict, except `cymatix query`, which always prints `verdict: unknown`. On the command line, use `cymatix packet`:
 
 - **`know { found, confidence }`**: the store holds an answer.
 - **`miss { reason, escalate_to }`**: don't answer from the store alone. Read the files it names, or search elsewhere.
@@ -102,7 +104,7 @@ For how many questions does the context hold a right document? Measured on v0.15
 | FinanceBench | financial filings | 150 | **16.0%** | 58 / 120 ms | 24 / 49 ms |
 | BRIGHT, 12 subjects | questions that need reasoning | 1,384 | **30.8%** (12% to 45%) | 23 to 74 ms p50 | 7 to 38 ms p50 |
 
-- **The Rust program gave the same answer as the Python version it replaced to every question**, 1.4 to 5.7 times as fast at the median.
+- **The Rust program gave the same answer as the Python version it replaced to every question**, with that version's settings, 1.4 to 5.7 times as fast at the median.
 - **This measures search, not answers.** Finding the right document doesn't mean a model will answer correctly, and where an answer needs several documents, one of them counts. The public leaderboards for these datasets score something else, so don't compare the numbers.
 - **The settings were tuned on some of these questions**, SWE-bench and MULoc most directly. Expect less on your own data. The weight that helps those two costs a little on BRIGHT.
 - **The stores were built with the older spaCy tagger**, so that releases stay comparable. Six of them rebuilt with today's default ingest found a right document for 6,229 of 8,409 questions instead of 6,264: slightly fewer.
@@ -121,6 +123,9 @@ For how many questions does the context hold a right document? Measured on v0.15
 - **A store that never changes goes "stale" after about 15 days.** Freshness goes by age by default. Set `[context] freshness_basis = "source"` to compare each document with its file on disk instead.
 - **"No relevant context" often means different words.** If your question says "cache" and your code says "redis", add the pair under `[synonyms]`.
 - **Documents already sent in a session are left out of later packets.** Pass `ignore_delivered: true` to `/context` when you want everything, for example in a benchmark.
+- <a id="same-answer"></a>**What can change an answer.** New or changed documents (chats that the proxy saves count too), what a session was already sent and asked about, and time: documents of the last two days rank a little higher, and labels show how old a document is.
+  - **Asking changes nothing,** unless `[retrieval] learn_from_questions` is on.
+  - **A store that already learned from questions** keeps that when you switch learning off. Its answers then stay the same from one time to the next, but they can differ from those of a new store with the same documents. In the first hour they can still change, as the boost for recent use runs out.
 - **The first start on a large store is busy.** From 50,000 chunks up, the server builds two indexes in the background and blocks writes meanwhile: about 2.5 minutes at 947k chunks.
 - **Tell your agent what a `miss` means.** Without instructions, models tend to answer anyway. Put [this text](docs/agent-sdk-fragment.md) into its system prompt. The skill from `--with-skill` doesn't explain `miss`; it tells the agent to check what it gets against your files.
 - **Continue IDE:** use Chat mode. The proxy does not route tool calls.
@@ -150,8 +155,8 @@ Metrics for a local Grafana with dashboards: `docker compose up -d` in [deploy/o
 Cymatix is **beta** software. The open problems:
 
 - **Finding the right document is still hard on some material.** Financial filings, library documentation and questions that need reasoning are the weakest; see the table above.
-- **`know` / `miss` is not calibrated**, and there is no tool for it yet.
-- **The cymatics stage is unproven.** The 256-bin word spectrum that gave the project its name is a cheap re-ordering signal. It has not been tested on its own against simple controls.
+- **`know` / `miss` needs calibration** on each store. A store can [estimate it by itself](https://github.com/mbachaud/Cymatix-Context/wiki/Configuration), but such estimates were wrong too often on some benchmarks; [your marks](https://github.com/mbachaud/Cymatix-Context/wiki/CLI) make them reliable.
+- **The cymatics stage is unproven.** The 256-bin word spectrum that gave the project its name is a cheap re-ordering signal. In a [test on 18 questions](docs/benchmarks/2026-07-29-cymatics-ablation-verdict.md) it did no better than plain word hashing, and leaving it out did not lower the average result.
 
 ## Learn more
 
