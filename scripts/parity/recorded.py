@@ -41,6 +41,10 @@ def save(name: str, data: bytes) -> None:
     print(f"recorded {path.relative_to(OUT.parent.parent).as_posix()}: {path.stat().st_size:,} bytes")
 
 
+def has(name: str) -> bool:
+    return (FOLDER / f"{name}.xz").is_file()
+
+
 def load(name: str) -> bytes:
     path = FOLDER / f"{name}.xz"
     if not path.is_file():

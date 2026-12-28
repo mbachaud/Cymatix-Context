@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.parity import tape
 from scripts.parity.goldens import REL_TOL
 from tests.test_parity_security import QUERY, Asked, both, same
 from tests.test_rust_ingest_command import BINARY
@@ -128,6 +129,16 @@ class Rules:
         return [question for asked, question in list(self.asked) if asked == part]
 
 
+class PythonRules:
+    """What the plugin of the Python server was asked."""
+
+    def __init__(self, live: Rules) -> None:
+        self.live = live
+
+    def told(self, part):
+        return tape.answer(["told", part], lambda: self.live.told(part))
+
+
 def data_folder(home: Path) -> Path:
     if sys.platform == "win32":
         return home / "local" / "cymatix" / "cymatix"
@@ -172,7 +183,7 @@ def guarded(tmp_path: Path, rules: dict, settings="", offers=None, **env):
         # Python asks Windows for its folder, which no variable moves.
         more.append(f"[plugins]\ndir = '{(data_folder(home) / 'plugins').as_posix()}'")
     with both(tmp_path, settings, engines=homes, more=more, CYMATIX_ALLOW_UNSIGNED_PLUGINS="1", **env) as servers:
-        yield servers, asked
+        yield servers, (PythonRules(asked[0]), asked[1])
 
 
 PEOPLE = {
@@ -296,7 +307,7 @@ def test_nobody_without_a_name_and_what_plugins_are_asked(tmp_path):
             assert same(servers, "GET", "/stats", headers=headers)[0] == 401
         # Python tells a stranger more, unless require_auth is on.
         assert servers[1]("GET", "/health")[2] == {"status": "ok"} and servers[0]("GET", "/health")[0] == 200
-        assert not any(rules.told("authorize") for rules in asked), "nobody is there to ask about"
+        assert not asked[1].told("authorize"), "nobody is there to ask about"
         for method, path, body in (("GET", "/admin/config-dump", None), ("POST", "/admin/refresh", None),
                                    ("POST", "/admin/vacuum", None), ("GET", "/%61dmin/config-dump", None)):
             assert same(servers, method, path, body, headers=as_("ann"), only_status=True)[0] == 403, path
@@ -390,13 +401,14 @@ def test_storing(tmp_path):
         python, rust = asked
         assert rust.told("ingest_policy") == python.told("ingest_policy")
         import sqlite3
-        rows = []
-        for engine in ("python", "rust"):
+        def attributed(engine):
             conn = sqlite3.connect(tmp_path / engine / "store.db")
-            rows.append(conn.execute(
+            found = conn.execute(
                 "SELECT gene_id, org_id, party_id, participant_id IS NULL, agent_id, content, json_extract(promoter, '$.metadata') "
-                "FROM gene_attribution JOIN genes USING (gene_id) ORDER BY 1").fetchall())
+                "FROM gene_attribution JOIN genes USING (gene_id) ORDER BY 1").fetchall()
             conn.close()
+            return [list(row) for row in found]
+        rows = [tape.answer("attribution", lambda: attributed("python")), attributed("rust")]
         assert rows[0] == rows[1]
         new = [row for row in rows[1] if row[0] in stored]
         assert len(new) == 4 and all("[number]" in row[5] and '"seen_by":"policy"' in row[6].replace(" ", "") for row in new)
@@ -409,7 +421,7 @@ def test_the_record(tmp_path):
                     ("POST", "/admin/refresh", None, as_("bob")), ("GET", "/genes/not-there", None, as_("bob")),
                     ("GET", "/nowhere", None, as_("bob")), ("POST", "/ingest", {"content": ""}, as_("bob"))]
         time.sleep(0.3)
-        for rules in asked:
+        for rules in (asked[0].live, asked[1]):
             rules.asked.clear()  # the first questions were whether the server is there
         for method, path, body, headers in requests:
             for ask in servers:

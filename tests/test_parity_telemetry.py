@@ -10,6 +10,7 @@ from contextlib import contextmanager
 
 import pytest
 
+from scripts.parity import tape
 from scripts.parity.build_fixture import REPO
 from scripts.parity.write_check import StubUpstream
 from tests.test_parity_security import BINARY, QUERY, both
@@ -101,7 +102,8 @@ def exercise(ask) -> None:
     assert ask("POST", "/v1/chat/completions", {**chat, "stream": True})[0] == 200
     assert ask("GET", "/stats")[0] == 200
     assert ask("POST", "/admin/shutdown", {})[0] == 200
-    ask.server.process.wait(timeout=30)
+    if ask.server:
+        ask.server.process.wait(timeout=30)
 
 
 #: As ``tests/parity/config-tight.toml``: some answers are sure, and some questions refused.
@@ -130,12 +132,13 @@ ONLY_PYTHON = {("signal", name) for name in
                ("fusion_prep", "lex_anchor", "publish_scores", "rrf_telemetry", "tag_prefix", "tier_telemetry")} | {
     ("stage", name) for name in ("cwola", "delivery_log", "delivery_lookup")}
 #: Sent every half minute, and only when something goes wrong.
+RESOURCE = ("service.name", "service.instance.id", "cymatix.lane", "deployment.host")
 NOT_SEEN = {"cymatix_genome_wal_size_bytes", "cymatix_genome_checkpoint_blocked_total"}
 
 
 @needs_rust
 def test_both_servers_send_the_same_numbers(tmp_path):
-    python, rust = sent_by(tmp_path)
+    received, rust = sent_by(tmp_path)
     names = set(json.loads(LISTED.read_text(encoding="utf-8"))["sent"].values())
 
     def comparable(received):
@@ -146,11 +149,14 @@ def test_both_servers_send_the_same_numbers(tmp_path):
                     del value[1]  # how long it took
                 out[name, labels] = (kind, unit, *value)
         return out
-    assert comparable(rust) == comparable(python)
+    def listed(series):
+        return sorted([name, [list(label) for label in labels], *(list(v) if isinstance(v, tuple) else v for v in value)]
+                      for (name, labels), value in series.items())
+    assert listed(comparable(rust)) == tape.answer("metrics", lambda: listed(comparable(received)))
     assert {name for name, _ in comparable(rust)} == names - NOT_SEEN
     assert {name for name, _ in rust.series} <= names
-    for name in ("service.name", "service.instance.id", "cymatix.lane", "deployment.host"):
-        assert rust.resource[name] == python.resource[name]
+    python = tape.answer("resource", lambda: {name: received.resource[name].replace(socket.gethostname(), "HOST") for name in RESOURCE})
+    assert {name: rust.resource[name].replace(socket.gethostname(), "HOST") for name in RESOURCE} == python
 
 
 @needs_rust
@@ -174,8 +180,9 @@ def test_a_dead_collector_holds_nothing_up(tmp_path, listens):
 
 
 def test_both_know_the_same_prices():
-    from cymatix_context.telemetry.genai_telemetry import PRICE_TABLE
+    def prices():
+        from cymatix_context.telemetry.genai_telemetry import PRICE_TABLE
+        return {model: [row["input"], row["output"], row["cached"]] for model, row in PRICE_TABLE.items()}
     text = (REPO / "rust/cymatix-server/src/model_calls.rs").read_text(encoding="utf-8")
     rows = re.findall(r'price\("([^"]+)", ([\d.]+), ([\d.]+), ([\d.]+)\)', text)
-    assert {model: tuple(map(float, prices)) for model, *prices in rows} == {
-        model: (row["input"], row["output"], row["cached"]) for model, row in PRICE_TABLE.items()}
+    assert {model: list(map(float, all_three)) for model, *all_three in rows} == tape.answer("prices", prices)
