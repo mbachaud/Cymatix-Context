@@ -145,6 +145,7 @@ Other:
   `trace` whether the server records.
 - Only Rust has `[retrieval] fiscal_year_terms`, `[retrieval] filing_search_enabled` and `[budget] matching_parts`. They are off,
   and off gives Python's answers.
+- Only Rust has `[retrieval] learn_from_questions`. It is on, and on gives Python's answers.
 - Only Rust has `[know] self_calibrate` and `require_marks`. They are off, and off gives Python's verdicts.
 - Only Rust says in a `know` what it rests on (`basis`), and only with one of these two on; the advice for agents and the notes of a packet
   then differ too.
