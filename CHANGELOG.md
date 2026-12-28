@@ -29,6 +29,18 @@
   `[retrieval] learn_from_questions = true` brings that back, and `cymatix query
   --learn` still learns. Without it, `GET /context/expand` has no links to follow
   on a new store. See `docs/benchmarks/2026-12-28-learning-opt-in.md`.
+- `[know] self_calibrate = true` (Rust version only, off by default): each store
+  estimates from its own questions, without right answers, when it can say `know`.
+  It aims at 85% right and does not reach that everywhere: on 34 unseen stores 6
+  fell below it on `/context`, one to 5% right. Check a store before turning it on.
+  Documents, order and text stay the same. With `rephrasings` the question's own
+  search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
+  `-round-2.md`, `-marks.md` and `-no-marks.md`.
+- `[know] require_marks = true` (Rust version only, off by default): a store says `know`
+  only after people marked at least 30 of its answers. `cymatix marks` and
+  `/admin/know/marks` draw the questions at random and take the marks, which stay in
+  the store. It aims at 85% right. Many stores need 100 marks or more, and some never
+  say it. See `docs/benchmarks/2026-12-26-know-marks.md`.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page

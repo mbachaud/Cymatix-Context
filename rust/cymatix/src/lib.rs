@@ -13,8 +13,8 @@ use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use commands::{
-    compare, config, diag, document, packet, plugins, query, report, status, trace, uninstall,
-    update,
+    compare, config, diag, document, marks, packet, plugins, query, report, status, trace,
+    uninstall, update,
 };
 use cymatix_core::config::Config;
 use cymatix_server::{mcp, Options, Server, ServerError};
@@ -62,6 +62,11 @@ enum Command {
     Document {
         #[command(subcommand)]
         action: document::Action,
+    },
+    /// Say which answers were right, so that the store learns when it knows.
+    Marks {
+        #[command(subcommand)]
+        action: marks::Action,
     },
     /// Look at the store itself.
     Diag {
@@ -207,6 +212,7 @@ pub fn main() -> ExitCode {
         Command::Packet(options) => return packet::run(&options, &env),
         Command::RefreshTargets(options) => return packet::targets(&options, &env),
         Command::Document { action } => return document::run(&action, &env),
+        Command::Marks { action } => return marks::run(&action, &env),
         Command::Diag { target } => return diag::run(&target, &env),
         Command::Config { action } => return config::run(&action, &env),
         Command::Status(options) => return status::run(&options, &env),

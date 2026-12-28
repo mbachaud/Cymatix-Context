@@ -147,6 +147,8 @@ Other:
   and off gives Python's answers.
 - Only Rust has `[retrieval] learn_from_questions`. It is off, so a question does not change later answers. On gives Python's
   answers, and the checks that write to a store switch it on.
+- Only Rust has `[know] self_calibrate` and `require_marks`. They are off, and off gives Python's verdicts.
+- Only Rust has `/admin/know/marks` and the command `marks`. The first draw adds the table `know_marks` to the store, which Python leaves alone.
 - Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
