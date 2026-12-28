@@ -323,3 +323,22 @@ fn both_ways_to_deliver_more_text_at_once_are_refused() {
     let refused = Config::parse(Some(text), &|_| None).err().unwrap();
     assert!(refused.to_string().contains("matching_parts"));
 }
+
+#[test]
+fn it_is_on_as_shipped() {
+    let shipped = std::fs::read_to_string(common::parity_dir().join("../../cymatix.toml")).unwrap();
+    for text in [None, Some(""), Some(shipped.as_str())] {
+        let (config, _) = Config::parse(text, &|_| None).unwrap();
+        assert!(config.budget.matching_parts);
+        assert!(!config.budget.full_text_delivery);
+    }
+}
+
+/// Settings written before parts were the default still start the server.
+#[test]
+fn asking_for_full_text_alone_turns_it_off() {
+    let text = "[budget]\nfull_text_delivery = true\n";
+    let (config, _) = Config::parse(Some(text), &|_| None).unwrap();
+    assert!(config.budget.full_text_delivery);
+    assert!(!config.budget.matching_parts);
+}

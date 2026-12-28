@@ -217,7 +217,7 @@ def extract_candidate_keys(cell_text: str) -> Set[str]:
 
 
 #: Settings that came after the Python version, by section.
-RUST_ONLY = {"retrieval": {"packet_combinator"}}
+RUST_ONLY = {"retrieval": {"packet_combinator"}, "budget": {"matching_parts"}}
 
 
 def check_claude_md_config_table(gen_module) -> Tuple[List[str], List[str]]:
