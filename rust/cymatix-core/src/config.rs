@@ -263,7 +263,7 @@ section!(Budget {
     ribosome_tokens: i64 = 3000,
     expression_tokens: i64 = 7000,
     full_text_delivery: bool = false,
-    matching_parts: bool = false,
+    matching_parts: bool = true,
     companion_chunks: i64 = 4,
     context_max_chars: i64 = 100_000,
     max_genes_per_turn: i64 = 12,
@@ -1279,6 +1279,10 @@ impl Config {
         ];
         drop_unless_positive("budget", &mut budget, &ratios, warnings);
         self.budget = Budget::read("budget", &budget, warnings)?;
+        if self.budget.full_text_delivery && !budget.contains_key("matching_parts") {
+            // On by default, but whoever asks for whole documents gets those.
+            self.budget.matching_parts = false;
+        }
         self.budget.validate()?;
 
         self.genome = Genome::read("genome", table("genome"), warnings)?;
