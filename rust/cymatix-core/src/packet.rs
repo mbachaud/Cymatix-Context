@@ -20,8 +20,9 @@ use crate::know::{
     KnowBlock, KnowInput, MissBlock, MtimeCache, ScoreGap, Verdict,
 };
 use crate::know_own::{known, Matched, Way};
+use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, char_prefix, estimate_tokens, fmt_fixed};
-use crate::retrieve::{retrieve, RetrieveRequest};
+use crate::retrieve::{retrieve_merged, RetrieveRequest, Wording};
 use crate::signals;
 use crate::store::Reader;
 use crate::tiers::Links;
@@ -40,6 +41,8 @@ const MEDIA_KINDS: [&str; 3] = ["image", "audio", "video"];
 
 pub struct PacketRequest<'a> {
     pub query: &'a str,
+    /// Other wordings of it, searched for as well.
+    pub rephrasings: &'a [String],
     pub party: Option<&'a str>,
     /// What the caller will do with the answer: `explain`, `edit`, ...
     pub task: &'a str,
@@ -407,18 +410,33 @@ pub fn build_packet(
         let value = json!({"domains": domains, "entities": entities});
         dump.put("signals", value);
     }
-    let search = RetrieveRequest {
-        // No query text here, so there is no rerank and no title weight.
-        query: None,
-        domains: &domains,
-        entities: &entities,
-        max_genes: request.max_genes,
-        party: request.party,
-        combinator: None,
-        rerank: None,
-        links: Links::Direct,
-    };
-    let found = retrieve(reader, &search, config, now, dump.as_deref_mut())?;
+    let mut texts = vec![request.query];
+    texts.extend(new_wordings(request.query, request.rephrasings));
+    // The few keywords a packet searches for are not what a rephrasing was
+    // written for: with one, all are searched for as for an answer.
+    let as_answer: Vec<Wording<'_>> = texts
+        .iter()
+        .filter(|_| texts.len() > 1)
+        .map(|text| Wording::new(text, None, config))
+        .collect();
+    let mut wordings: Vec<_> = as_answer
+        .iter()
+        .map(|wording| wording.request(request.max_genes, request.party, config))
+        .collect();
+    if wordings.is_empty() {
+        wordings.push(RetrieveRequest {
+            // No query text here, so there is no rerank and no title weight.
+            query: None,
+            domains: &domains,
+            entities: &entities,
+            max_genes: request.max_genes,
+            party: request.party,
+            combinator: None,
+            rerank: None,
+            links: Links::Direct,
+        });
+    }
+    let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
     let (documents, scores) = (found.documents, found.scores);
 
     let seeds: Vec<&Document> = documents.iter().collect();

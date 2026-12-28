@@ -238,6 +238,10 @@ fn a_routine_checkpoint_empties_a_long_log_between_overlapping_readers() {
     let dir = TempDir::new("writer");
     let path = dir.copy_fixture("store");
     let writer = Writer::open(&path, &config(), NOW).unwrap();
+    // With something in the log, a reader that stays keeps SQLite from starting
+    // it over while it grows.
+    writer.write(|tx| note(tx, "first")).unwrap();
+    let (grown, long) = mpsc::channel::<()>();
     let (stop, stopped) = mpsc::channel::<()>();
     let (started, reading) = mpsc::channel();
     let readers = {
@@ -250,6 +254,7 @@ fn a_routine_checkpoint_empties_a_long_log_between_overlapping_readers() {
             let pair = [(); 2].map(|()| Connection::open(&path).unwrap());
             read(&pair[0]);
             started.send(()).unwrap();
+            long.recv().unwrap();
             for turn in 0..3_000 {
                 let (old, new) = (&pair[turn % 2], &pair[(turn + 1) % 2]);
                 read(new);
@@ -269,6 +274,7 @@ fn a_routine_checkpoint_empties_a_long_log_between_overlapping_readers() {
     }
     let log = dir.path("store.db-wal");
     assert!(std::fs::metadata(&log).unwrap().len() > 70 << 20);
+    grown.send(()).unwrap();
     writer.checkpoint(Checkpoint::Routine).unwrap();
     let left = std::fs::metadata(&log).unwrap().len();
     stop.send(()).unwrap();

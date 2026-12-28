@@ -65,6 +65,7 @@ fn row(store: &Store, config: &Config, index: &str, question: &Value, is_packet:
     let (delivered, status, coordinate) = if is_packet {
         let request = PacketRequest {
             query,
+            rephrasings: &[],
             party: None,
             task: "explain",
             max_genes: 8,

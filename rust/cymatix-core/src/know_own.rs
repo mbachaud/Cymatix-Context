@@ -718,6 +718,7 @@ pub fn look_at(
         Way::Packet => {
             let request = PacketRequest {
                 query: question,
+                rephrasings: &[],
                 party: None,
                 task: "explain",
                 max_genes: 8,

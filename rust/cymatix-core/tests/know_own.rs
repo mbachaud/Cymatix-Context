@@ -248,6 +248,7 @@ fn window_verdict(path: &Path, config: &Config) -> (Verdict, String) {
 fn packet(path: &Path, config: &Config) -> Value {
     let store = Store::open(path, config).unwrap();
     let request = PacketRequest {
+        rephrasings: &[],
         query: QUESTION,
         party: None,
         task: "explain",

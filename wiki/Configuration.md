@@ -536,6 +536,14 @@ the repo yet.
   question for `FY2018`, `FY'18` or `FY18` also searches for `2018`, which is what
   filings print. On FinanceBench 35 instead of 25 of 150 questions got a right page.
   Only capital `FY` counts. The Python version does not know the key.
+- **The filing a question names (Rust version only, off).** With
+  `filing_search_enabled = true`, a question that gives both the owner and the year of a
+  folder (`Best Buy` and `FY2024` for `BESTBUY_2024Q2_10Q/`) also ranks the pieces of
+  that folder among themselves, and they join the result. The names are those of the
+  folders in the store; no list of companies is kept. A question that fits no folder, or
+  more than eight, is answered as before. FinanceBench: 53 instead of 24 of 150
+  questions got a right page, and 134 instead of 119 with `rephrasings`. This is not
+  the Python version's `filing_scope_enabled`, which leaves out all other folders.
 - **A long query's title counts extra (from 0.14.2, #620).** For a multi-line
   query with at least `query_title_min_terms = 24` distinct search terms, such
   as a pasted bug report, the first line's BM25 score is added again, times
