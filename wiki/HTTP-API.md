@@ -62,6 +62,14 @@
 - Pass `ignore_delivered: true` to bypass the session working-set elision so
   already-delivered documents can re-fire. Benchmarks need this; production
   callers do not.
+- `rephrasings` (Rust version only, on `/context`, its packet shortcut,
+  `/context/packet` and `/context/refresh-plan`): a list of up to eight other wordings
+  of the question, written by the caller. Each is searched for as well, and the results
+  are merged by rank; the answer is still about `query`. It helps when documents use
+  other words than people do. Useful are: the question in the terms such a document
+  would use, a line of keywords and names, and a sentence as it could stand in the
+  document. Blank ones and repeats are skipped. Anything but a list of texts, or more
+  than eight, returns **400**. The Python version ignores the field.
 - `retrieval_profile` (experimental, on `/context`, its packet shortcut and
   `/context/packet`) runs this one request with a named
   `[retrieval_profiles.<name>]` bundle of query-time knobs (see
@@ -88,6 +96,8 @@
 | `GET /admin/config-dump` | The configuration this process actually loaded (not the file on disk), with `admin_token` redacted, plus `lane`, `engine` (`version`, `commit`), `genome` (`path`, `total_genes`) and `config_source` (`path`, `via`, `status`: `file`, or `missing` / `malformed` when the built-in defaults are in use). From 0.15.0: `test_settings` (`test_now`, `math`, `hash_seed`) shows whether the test-only clock and arithmetic are on. What a benchmark or `cymatix compare` receipt cites (0.11.0) |
 | `GET /admin/genome` · `POST /admin/genes/tombstone` | The store file the process opened (path, size, document count) · soft-tombstone every live document for a `source_id` (content kept, demoted out of default retrieval) |
 | `POST /admin/documents/delete` | Erases documents for good (Rust server, not released yet). Body: one or more of `gene_ids`, `org_id`, `participant_id`, `source_id`, `before` (seconds since 1970); all must match. `"dry_run": true` only counts. Unknown fields are refused |
+| `GET /admin/know/marks` | How far the marks for `[know] require_marks` are (Rust server, not released yet): `needed`, `drawn`, `open`, `picked`, and for `context` and `packet` how many count, how many of these are right and which `share` of questions is called known, how many answers were `checked` and whether that made the estimate silent (`is_silent`). `check` counts the draws for that |
+| `POST /admin/know/marks` | `{"draw": 10}` returns open questions with their documents, or draws up to 10 at random. With `"of": "known"` they come from answers that the store calls known by its own estimate, to check that; it needs a store that has calibrated itself. `{"id": 3, "verdict": "right", "gene_ids": ["..."]}` marks one; `verdict` is `right`, `wrong`, `unsure` or `null` to take it back. `question` instead of `id` marks a question from the log that you chose, which does not count. **403** on a frozen or read-only store and for callers who see a part of it |
 | `POST /sync/rescan` | Run one delta-sync pass now and return its report. Body `{"allow_mass_delete": true}` confirms a bulk delete the mass-delete guard held back. `{"enabled": false}` when `[sync]` is off (0.11.0) |
 
 - Every route in this group is behind the admin dependency: with
@@ -184,6 +194,8 @@ curl -s http://127.0.0.1:11437/context/packet \
   under `edit` than under `explain`.
 - `include_raw: true` swaps each item's compressed thumbnail for the full
   document body; `max_item_chars` caps it.
+- `read_only: true` keeps the question from changing later answers. The Rust version
+  does not learn from questions unless `[retrieval] learn_from_questions` is on.
 - `clean: true` implies `read_only: true` and resets per-session caches before
   the request runs.
 

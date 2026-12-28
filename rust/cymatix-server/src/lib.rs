@@ -48,6 +48,8 @@ const ABANDON_WITHIN: Duration = Duration::from_secs(1);
 const SYNC_AFTER: Duration = Duration::from_secs(5);
 
 const MEASURE_EVERY: Duration = Duration::from_secs(30);
+/// How often to look whether the store should calibrate itself.
+const CALIBRATE_EVERY: Duration = Duration::from_secs(60);
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -227,6 +229,7 @@ impl Server {
         let refreshing = refresh_indexes(&self.shared);
         let syncing = sync_folders(&self.shared);
         let checking = check_sources(&self.shared);
+        let calibrating = calibrate(&self.shared);
         let measuring = self.telemetry.as_ref().map(|_| measure_log(&self.shared));
         let telemetry = self.telemetry;
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -270,7 +273,7 @@ impl Server {
         });
         shared.tokens.flush();
         // A build that has begun may go on; it ends with the program.
-        drop((refreshing, syncing, checking, measuring));
+        drop((refreshing, syncing, checking, calibrating, measuring));
         shared.whole_engine().close();
         shared.protections.stop();
         if let Some(telemetry) = telemetry {
@@ -336,6 +339,28 @@ fn check_sources(shared: &Arc<Shared>) -> mpsc::Sender<()> {
         }
     };
     in_background("cymatix-sources", check);
+    stop
+}
+
+/// Lets the store find out when its matches can be trusted, whenever that is
+/// due. One thread does it, and rests longer than it works.
+fn calibrate(shared: &Arc<Shared>) -> mpsc::Sender<()> {
+    let (stop, stopped) = mpsc::channel::<()>();
+    let shared = shared.clone();
+    let work = move || {
+        let goes_on = |pause| stopped.recv_timeout(pause) == Err(RecvTimeoutError::Timeout);
+        while goes_on(CALIBRATE_EVERY) {
+            // The settings and the store can change while the server runs. A
+            // store that is left must not stay open for this.
+            let engine = shared.whole_engine();
+            let is_served = || Arc::ptr_eq(&engine, &shared.whole_engine());
+            let rest = |took| goes_on(2 * took) && is_served();
+            if let Err(e) = engine.calibrate_know(&rest) {
+                log::warn!("the store could not calibrate itself: {e}");
+            }
+        }
+    };
+    in_background("cymatix-calibrate", work);
     stop
 }
 

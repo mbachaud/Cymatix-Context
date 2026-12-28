@@ -373,11 +373,12 @@ pub fn in_units(bytes: u64) -> String {
 
 /// The files and folders that belong to a store (`store_companions`).
 pub fn beside(store: &Path) -> Vec<PathBuf> {
-    const ENDINGS: [&str; 8] = [
+    const ENDINGS: [&str; 9] = [
         "-wal",
         "-shm",
         "-journal",
         ".cymatix.json",
+        ".know.json",
         ".tagidx",
         ".tantivy",
         ".tag_index",

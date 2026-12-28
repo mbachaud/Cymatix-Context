@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use toml::{Table, Value};
 
+use crate::know_own::Own;
 use crate::{pytext, schema, signals};
 
 pub mod reference;
@@ -307,6 +308,8 @@ section!(Budget {
     expression_tokens: i64 = 7000,
     /// Give whole documents and neighbouring parts of the same file instead of trimmed ones.
     full_text_delivery: bool = false,
+    /// Put each file together again and give the parts of it that match the question.
+    matching_parts: bool = false,
     /// With `full_text_delivery`: how many more parts of the same file to add.
     companion_chunks: i64 = 4,
     /// With `full_text_delivery`: the most characters of one answer.
@@ -613,6 +616,12 @@ section!(Retrieval {
     query_title_min_terms: i64 = 24,
     /// Also search for `2018` when a question says `FY2018`, `FY'18` or `FY18`.
     fiscal_year_terms: bool = false,
+    /// How packets are ranked: `eps_band`, `additive` (the order up to 0.15.0), or empty for that of `rerank_combinator`.
+    packet_combinator: String = "eps_band".into(),
+    /// Look inside the report a question names by owner and year.
+    filing_search_enabled: bool = false,
+    /// A question marks the documents it found as used and links them, which changes later answers.
+    learn_from_questions: bool = false,
     /// Form of the search index: `v2`, or `v1` for that of older versions. Counts when it is built.
     tantivy_schema: String = "v2".into(),
     /// How much a word counts as it is written.
@@ -811,6 +820,20 @@ pub struct Know {
     pub neutral: Option<Vec<f64>>,
     pub fitted_inputs: Option<Vec<String>>,
     pub model: String,
+    /// The store finds out by itself when a match can be trusted.
+    pub self_calibrate: bool,
+    /// Only answers that people marked decide when it can be ([`crate::marks`]).
+    pub require_marks: bool,
+    /// What it found out.
+    #[serde(skip)]
+    pub own: Own,
+}
+
+impl Know {
+    /// Whether the store itself rates its answers.
+    pub fn judges_itself(&self) -> bool {
+        self.self_calibrate || self.require_marks
+    }
 }
 
 impl Know {
@@ -849,6 +872,16 @@ impl Know {
             "text",
             "`legacy`. The other one, `lanes`, is not in this version and refused.",
         ),
+        (
+            "self_calibrate",
+            "on or off",
+            "The store estimates from its own questions when an answer can say \"know\". Check that before you trust it.",
+        ),
+        (
+            "require_marks",
+            "on or off",
+            "\"know\" only after people marked enough answers with `cymatix marks`.",
+        ),
     ];
 }
 
@@ -865,6 +898,9 @@ impl Default for Know {
             neutral: None,
             fitted_inputs: None,
             model: "legacy".into(),
+            self_calibrate: false,
+            require_marks: false,
+            own: Own::default(),
         }
     }
 }
@@ -1024,7 +1060,7 @@ const BUDGET_ALIASES: [(&str, &str); 2] = [
 ];
 
 /// `profiles.QUERY_TIME_RETRIEVAL_KEYS`
-const PROFILE_RETRIEVAL_KEYS: [&str; 27] = [
+const PROFILE_RETRIEVAL_KEYS: [&str; 28] = [
     "rrf_k",
     "fts5_weight",
     "tag_exact_weight",
@@ -1052,6 +1088,8 @@ const PROFILE_RETRIEVAL_KEYS: [&str; 27] = [
     "tantivy_meta_boost",
     "rerank_enabled_by_class",
     "rerank_combinator_by_class",
+    // Not in Python.
+    "packet_combinator",
 ];
 
 /// `profiles.QUERY_TIME_BUDGET_KEYS`
@@ -1115,6 +1153,9 @@ impl Budget {
         check((0..=32).contains(&self.companion_chunks), || {
             "[budget] companion_chunks must be between 0 and 32".into()
         })?;
+        check(!(self.matching_parts && self.full_text_delivery), || {
+            "[budget] matching_parts and full_text_delivery cannot both be on".into()
+        })?;
         check(self.context_max_chars >= 1, || {
             "[budget] context_max_chars must be positive".into()
         })?;
@@ -1151,6 +1192,9 @@ impl Retrieval {
             &self.doc_type_boost_mode,
             &["additive", "rank", "off"],
         )?;
+        if !self.packet_combinator.is_empty() {
+            one_of("packet_combinator", &self.packet_combinator, &COMBINATORS)?;
+        }
         for (class, combinator) in &self.rerank_combinator_by_class {
             one_of("rerank_combinator_by_class", class, &QUERY_CLASSES)?;
             one_of("rerank_combinator_by_class", combinator, &COMBINATORS)?;
@@ -1306,7 +1350,9 @@ impl Know {
     /// A malformed value falls back to its default: a bad calibration must
     /// never stop the server.
     fn read(table: &Table, warnings: &mut Vec<String>) -> Result<Self, ConfigError> {
-        const KEYS: [&str; 15] = [
+        const KEYS: [&str; 17] = [
+            "self_calibrate",
+            "require_marks",
             "emit_floor",
             "s_ref",
             "g_ref",
@@ -1361,6 +1407,16 @@ impl Know {
             }
             Some(_) => bad("fitted_inputs"),
             None => {}
+        }
+        for (name, switch) in [
+            ("self_calibrate", &mut out.self_calibrate),
+            ("require_marks", &mut out.require_marks),
+        ] {
+            match table.get(name).map(bool::convert) {
+                Some(Ok(on)) => *switch = on,
+                Some(Err(_)) => bad(name),
+                None => {}
+            }
         }
         if let Some(model) = table.get("model") {
             let model = String::convert(model).map_err(ConfigError::Invalid)?;
