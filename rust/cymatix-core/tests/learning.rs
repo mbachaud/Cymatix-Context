@@ -17,7 +17,14 @@ use cymatix_core::writer::Checkpoint;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use common::{config, first_difference, fixture, TempDir, NOW};
+use common::{first_difference, fixture, TempDir, NOW};
+
+/// The settings of the other tests, with a store that learns.
+fn config() -> Config {
+    let mut config = common::config();
+    config.retrieval.learn_from_questions = true;
+    config
+}
 
 fn vectors() -> Value {
     serde_json::from_str(include_str!("data/learning_vectors.json")).unwrap()
@@ -152,15 +159,14 @@ fn read_only_still_logs_health_and_cwola() {
     }
 }
 
-/// Then asking again gives the same answer, and the logs, which the store
+/// So asking again gives the same answer. The logs, which the store
 /// calibrates itself with, go on.
 #[test]
-fn with_learning_off_questions_are_logged_and_teach_nothing() {
+fn unless_told_to_learn_questions_are_logged_and_teach_nothing() {
     let dir = TempDir::new("learning");
     let path = dir.copy_fixture("store");
-    let mut config = config();
-    config.retrieval.learn_from_questions = false;
-    let engine = open(&path, config);
+    // Off is the default.
+    let engine = open(&path, common::config());
     let before = learned(&path);
     let query = "cache eviction policy";
     // The setting wins: a request can refuse to teach, not insist on it.

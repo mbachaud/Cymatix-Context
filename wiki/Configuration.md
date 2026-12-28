@@ -558,8 +558,8 @@ the repo yet.
   use decide only between nearly equal matches in `/context/packet`, as in
   `/context`. Before, they were added to the match and outweighed it. On 24
   benchmarks 57.7% instead of 54.4% of the packets hold a right piece; SWE-bench,
-  FinanceBench and CodeRAG docs lose a few, and stores where a few documents answer
-  most questions can lose after heavy use. **The way back:**
+  FinanceBench and CodeRAG docs lose a few. With `learn_from_questions = true`, stores
+  where a few documents answer most questions can also lose after heavy use. **The way back:**
 
   ```toml
   [retrieval]
@@ -582,14 +582,17 @@ the repo yet.
   more than eight, is answered as before. FinanceBench: 53 instead of 24 of 150
   questions got a right page, and 134 instead of 119 with `rephrasings`. This is not
   the Python version's `filing_scope_enabled`, which leaves out all other folders.
-- **Learning from questions (Rust version only, on).** Each question marks the
-  documents it found as used and links them with each other. Recent use and links
-  count when the next question is ranked, so the same question can get another
-  answer later. With `learn_from_questions = false` questions teach nothing. They
-  are still logged, and what the store learned before still counts.
-  `cymatix query --learn` learns whatever the setting says; a request with
-  `read_only: true` never does. Saving chats is another matter: the environment
-  variable `CYMATIX_DISABLE_LEARN=1` stops that.
+- **Learning from questions (Rust version only, off).** With
+  `learn_from_questions = true` each question marks the documents it found as used
+  and links them with each other. Recent use and links count when the next question
+  is ranked, so the same question can get another answer later. The Python version
+  always does this. Off, questions are still logged, and what the store learned
+  before still counts. `cymatix query --learn` learns whatever the setting says; a
+  request with `read_only: true` never does. Saving chats is another matter: the
+  environment variable `CYMATIX_DISABLE_LEARN=1` stops that. Answers can still
+  change when documents do, with a session, which leaves out what it was sent and
+  follows its topic, and with time: documents of the last two days rank a little
+  higher.
 - **A long query's title counts extra (from 0.14.2, #620).** For a multi-line
   query with at least `query_title_min_terms = 24` distinct search terms, such
   as a pasted bug report, the first line's BM25 score is added again, times

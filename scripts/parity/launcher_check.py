@@ -49,6 +49,9 @@ upstream = "http://127.0.0.1:9"
 enabled = false
 [trace]
 enabled = false
+[retrieval]
+learn_from_questions = true
+packet_combinator = ""
 [sync]
 roots = ["docs"]
 interval_s = 3600

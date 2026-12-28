@@ -15,6 +15,10 @@ To rank packets as before:
 packet_combinator = "additive"
 ```
 
+**"After use" below needs `[retrieval] learn_from_questions = true`.** These runs were made when every store learned from
+questions. Since 2026-12-28 it does not by default (`2026-12-28-learning-opt-in.md`), so for a store with the shipped
+settings the figures marked "fresh" count. Nothing was measured again for this note.
+
 ## What was wrong
 
 A packet added boosts to the match score: 2.0 points for a word of the question in the file
@@ -27,7 +31,7 @@ took the rule for everything else, `additive`.
 
 4,004 questions on 24 stores. **All of them had been used before,** 1,000 in the check of the
 rephrasings. A question counts when the packet holds a piece the benchmark marks as right.
-"After use" means after a server answered 500 other questions, all within the last hour.
+"After use" means after a server that learns from questions answered 500 others, all within the last hour.
 
 | Packets | Before | `eps_band` | Won / lost | p |
 |---|---:|---:|---:|---:|

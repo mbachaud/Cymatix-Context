@@ -120,6 +120,7 @@ For how many questions does the context hold a right document? Measured on v0.15
 - **A store that never changes goes "stale" after about 15 days.** Freshness goes by age by default. Set `[context] freshness_basis = "source"` to compare each document with its file on disk instead.
 - **"No relevant context" often means different words.** If your question says "cache" and your code says "redis", add the pair under `[synonyms]`.
 - **Documents already sent in a session are left out of later packets.** Pass `ignore_delivered: true` to `/context` when you want everything, for example in a benchmark.
+- **Asking changes later answers.** The Python version notes which documents a question found and ranks them differently next time. Send `read_only: true` to `/context` or `/context/packet` to get the same answer again. The Rust version learns only when `[retrieval] learn_from_questions` is on.
 - **Don't mix taggers.** The default `rules` tagger and the older `spacy` one write different tags. Re-ingest after switching.
 - **The first start on a large store is busy.** From 50,000 chunks up, the server builds two indexes in the background and blocks writes meanwhile: about 2.5 minutes at 947k chunks.
 - **Tell your agent what a `miss` means.** Without instructions, models tend to answer anyway. `cymatix_context.agent_prompt.full_fragment()` returns a text for your system prompt. The skill from `--with-skill` doesn't explain `miss`; it tells the agent to check what it gets against your files.
