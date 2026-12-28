@@ -1,0 +1,156 @@
+{
+ "what": "PR 722 checked once on 1,000 questions that were not used for ranking or rephrasing; plan written before the first search",
+ "pass_rule": "gain of at least 8 points with p < 0.01, and no benchmark with a net loss at p < 0.05",
+ "passed": true,
+ "code": "b3e7a68e0266fb2b3625a2d2e799ca28e81b25a5",
+ "program_sha256": "491ac74cb4f51e1438b4de53d2799f67feaa212bb68917a17e81f5d7cb3b2492",
+ "cymatix_toml_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "filing_search_enabled": false,
+ "question_set_sha256": "6ba14948b94e678b2869dcfbbb5a264afc2b34f91e8fd9bbaa8239e3a307b707",
+ "question_set_seed": "ranking-round-2026-12-26",
+ "plan_sha256": "74c8f270e01e4e1e011a61ece4d762bb948c979aa83a0a3f8d48fe1ecd89900d",
+ "rephrasings": {
+  "writer": "claude-sonnet",
+  "per_question": 3,
+  "asked_twice": 6,
+  "missing": 0,
+  "sha256": {
+   "locomo": "edfc43818e03051206edb7d77ed644a583a88ab3995041cfba8652d8eadb6ba4",
+   "coderag_solutions": "e026f7d33e6b33a1938393a55ba248958a7bafef5c886f36cf06b7a783311b40",
+   "cosqa": "9d73eb832bec696867886fddeb922d6c0d1457012d779ea1bc7dc58a24866e55",
+   "coderag_docs": "79a09dbc20fff8d7b0537a05a541b64466b03f496f96f000997ae37cbe6ff492",
+   "enronqa_v2": "eb3b8ad64dcd44f889a78d5457e1ffc94990ce1f13eff384428e98627613dc8e",
+   "swebench": "b6a9865a7924a680cf60e87879f140a6a98cd74a414535e9bcd56fa15ea109fe",
+   "muloc": "c20181e467aed41c2fb54f721a5dd9fcb7238b3f5dbdec93395b48fda78345b5",
+   "enronqa_padded": "3d6a6414abd198091522d891e340e05b0f51d45c5773535ba3810cad4bf879e6",
+   "multihoprag": "d837a373c7ff7b6ca1d58bc38eabb7360bd62c7c8d19f34bcf48f5e20898018a",
+   "musique": "31854ef490c6cf5bc626a5e22987466cf556ea240f9a51dc69664aa4839a97e1"
+  }
+ },
+ "context_first_12": {
+  "all": {
+   "questions": 1000,
+   "question_only": 741,
+   "rephrasings": 883,
+   "won": 149,
+   "lost": 7,
+   "p": 8.935182693751113e-36
+  },
+  "without_enronqa_padded": {
+   "questions": 900,
+   "question_only": 649,
+   "rephrasings": 790,
+   "won": 148,
+   "lost": 7,
+   "p": 1.7074014022960796e-35
+  },
+  "locomo": {
+   "questions": 100,
+   "question_only": 51,
+   "rephrasings": 78,
+   "won": 27,
+   "lost": 0,
+   "p": 1.4901161193847656e-08
+  },
+  "coderag_solutions": {
+   "questions": 100,
+   "question_only": 100,
+   "rephrasings": 100,
+   "won": 0,
+   "lost": 0,
+   "p": 1.0
+  },
+  "cosqa": {
+   "questions": 100,
+   "question_only": 55,
+   "rephrasings": 67,
+   "won": 17,
+   "lost": 5,
+   "p": 0.01690053939819336
+  },
+  "coderag_docs": {
+   "questions": 100,
+   "question_only": 29,
+   "rephrasings": 72,
+   "won": 45,
+   "lost": 2,
+   "p": 1.6044054973463062e-11
+  },
+  "enronqa_v2": {
+   "questions": 100,
+   "question_only": 95,
+   "rephrasings": 96,
+   "won": 1,
+   "lost": 0,
+   "p": 1.0
+  },
+  "swebench": {
+   "questions": 100,
+   "question_only": 75,
+   "rephrasings": 94,
+   "won": 19,
+   "lost": 0,
+   "p": 3.814697265625e-06
+  },
+  "muloc": {
+   "questions": 100,
+   "question_only": 49,
+   "rephrasings": 84,
+   "won": 35,
+   "lost": 0,
+   "p": 5.820766091346741e-11
+  },
+  "enronqa_padded": {
+   "questions": 100,
+   "question_only": 92,
+   "rephrasings": 93,
+   "won": 1,
+   "lost": 0,
+   "p": 1.0
+  },
+  "multihoprag": {
+   "questions": 100,
+   "question_only": 100,
+   "rephrasings": 100,
+   "won": 0,
+   "lost": 0,
+   "p": 1.0
+  },
+  "musique": {
+   "questions": 100,
+   "question_only": 95,
+   "rephrasings": 99,
+   "won": 4,
+   "lost": 0,
+   "p": 0.125
+  }
+ },
+ "packet_all_24": {
+  "questions": 1000,
+  "question_only": 755,
+  "rephrasings": 912,
+  "won": 169,
+  "lost": 12,
+  "p": 1.2478252186982293e-36
+ },
+ "printed_report": [
+  "ALL, right file in first 12        n 1000  74.1% ->  88.3% (+14.2) won 149 lost 7 p 8.9e-36",
+  "  locomo                           n  100  51.0% ->  78.0% (+27.0) won 27 lost 0 p 1.5e-08",
+  "  coderag_solutions                n  100 100.0% -> 100.0% (+0.0) won 0 lost 0 p 1",
+  "  cosqa                            n  100  55.0% ->  67.0% (+12.0) won 17 lost 5 p 0.017",
+  "  coderag_docs                     n  100  29.0% ->  72.0% (+43.0) won 45 lost 2 p 1.6e-11",
+  "  enronqa_v2                       n  100  95.0% ->  96.0% (+1.0) won 1 lost 0 p 1",
+  "  swebench                         n  100  75.0% ->  94.0% (+19.0) won 19 lost 0 p 3.8e-06",
+  "  muloc                            n  100  49.0% ->  84.0% (+35.0) won 35 lost 0 p 5.8e-11",
+  "  enronqa_padded                   n  100  92.0% ->  93.0% (+1.0) won 1 lost 0 p 1",
+  "  multihoprag                      n  100 100.0% -> 100.0% (+0.0) won 0 lost 0 p 1",
+  "  musique                          n  100  95.0% ->  99.0% (+4.0) won 4 lost 0 p 0.12",
+  "HOLDS clearly worse: []",
+  "without enronqa_padded             n  900  72.1% ->  87.8% (+15.7) won 148 lost 7 p 1.7e-35",
+  "every right file                   n 1000  58.0% ->  74.9% (+16.9) won 179 lost 10 p 3.4e-41",
+  "packets                            n 1000  75.5% ->  91.2% (+15.7) won 169 lost 12 p 1.2e-36",
+  "searched without rephrasings 0",
+  "rephrasings naming a right file that the question does not 45",
+  "without those questions            n  955  75.7% ->  88.2% (+12.5) won 126 lost 7 p 2.4e-29"
+ ]
+}
