@@ -143,7 +143,8 @@ Other:
   Rust goes on with the settings it has.
 - Only the Rust program has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
   `trace` whether the server records.
-- Only Rust has `[retrieval] fiscal_year_terms`. It is off, and off gives Python's answers.
+- Only Rust has `[retrieval] fiscal_year_terms` and `filing_search_enabled`. They are off, and off gives Python's answers.
+- Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
 - **Packets rank differently on purpose since 2026-12-27** (`[retrieval] packet_combinator = "eps_band"`, only in Rust; Max's decision).
   Answers to `/context/packet` and to `response_mode: "packet"` hold other documents in another order, with smaller
   `relevance_score`, and `/context/refresh-plan` can name other sources. `packet_combinator = ""` gives Python's answers; the checks

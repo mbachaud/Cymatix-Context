@@ -96,6 +96,7 @@ fresh, 56.4% and 56.5% after use. It is not in the program.
 
 - **Nothing outside packets.** `/context`, `/fingerprint` and `/debug/preview` answer as before. The
   global `rerank_combinator` would have changed the last two, and the size of their scores.
+- **Packets with `rephrasings`** are the same as before: they already ranked by the kind of question, as `/context` does.
 - **Recent use hardly matters any more:** 500 questions of use lost packets 49 answers and won 36
   before, now 11 and 11.
 - **Order inside a packet:** no difference. It is sorted by trust. The first right piece stands at 8.5 on

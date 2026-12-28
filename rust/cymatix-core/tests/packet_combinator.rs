@@ -17,8 +17,13 @@ use common::{config, stages_of, Stores, NOW};
 const QUERY: &str = "how does the cache eviction policy work";
 
 fn packet(reader: &Reader<'_>, config: &Config) -> Value {
+    rephrased(reader, config, &[])
+}
+
+fn rephrased(reader: &Reader<'_>, config: &Config, rephrasings: &[String]) -> Value {
     let request = PacketRequest {
         query: QUERY,
+        rephrasings,
         party: None,
         task: "explain",
         max_genes: 8,
@@ -80,6 +85,21 @@ fn it_ranks_packets_and_nothing_else() {
             others(&reader, &shipped),
             "{variant}"
         );
+    }
+}
+
+/// With rephrasings a packet searches as an answer does, and ranks by the
+/// kind of question.
+#[test]
+fn packets_with_rephrasings_do_not_ask_it() {
+    let shipped = config();
+    let texts = ["least recently used entries are dropped".to_string()];
+    for variant in ["fts", "tantivy"] {
+        let stores = Stores::for_variant(variant, &shipped);
+        let reader = stores.get("store").reader().unwrap();
+        let banded = rephrased(&reader, &with("eps_band", "additive"), &texts);
+        let added = rephrased(&reader, &with("additive", "additive"), &texts);
+        assert_eq!(banded, added, "{variant}");
     }
 }
 
