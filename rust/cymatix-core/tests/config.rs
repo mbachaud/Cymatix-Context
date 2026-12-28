@@ -56,7 +56,7 @@ fn belongs_to_lanes(key: &str) -> bool {
 }
 
 /// Settings that came after the Python version.
-const NEW: [&str; 7] = [
+const NEW: [&str; 8] = [
     "fiscal_year_terms",
     "filing_search_enabled",
     "packet_combinator",
@@ -64,6 +64,7 @@ const NEW: [&str; 7] = [
     "require_marks",
     "matching_parts",
     "learn_from_questions",
+    "squeeze_tables",
 ];
 
 fn assert_section(case: &str, section: &str, rust: &Value, python: &Value) {
