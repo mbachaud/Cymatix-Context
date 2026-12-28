@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use toml::{Table, Value};
 
+use crate::know_own::Own;
 use crate::{pytext, schema, signals};
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -262,6 +263,7 @@ section!(Budget {
     ribosome_tokens: i64 = 3000,
     expression_tokens: i64 = 7000,
     full_text_delivery: bool = false,
+    matching_parts: bool = false,
     companion_chunks: i64 = 4,
     context_max_chars: i64 = 100_000,
     max_genes_per_turn: i64 = 12,
@@ -550,6 +552,20 @@ pub struct Know {
     pub neutral: Option<Vec<f64>>,
     pub fitted_inputs: Option<Vec<String>>,
     pub model: String,
+    /// The store finds out by itself when a match can be trusted.
+    pub self_calibrate: bool,
+    /// Only answers that people marked decide when it can be ([`crate::marks`]).
+    pub require_marks: bool,
+    /// What it found out.
+    #[serde(skip)]
+    pub own: Own,
+}
+
+impl Know {
+    /// Whether the store itself rates its answers.
+    pub fn judges_itself(&self) -> bool {
+        self.self_calibrate || self.require_marks
+    }
 }
 
 impl Default for Know {
@@ -565,6 +581,9 @@ impl Default for Know {
             neutral: None,
             fitted_inputs: None,
             model: "legacy".into(),
+            self_calibrate: false,
+            require_marks: false,
+            own: Own::default(),
         }
     }
 }
@@ -815,6 +834,9 @@ impl Budget {
         check((0..=32).contains(&self.companion_chunks), || {
             "[budget] companion_chunks must be between 0 and 32".into()
         })?;
+        check(!(self.matching_parts && self.full_text_delivery), || {
+            "[budget] matching_parts and full_text_delivery cannot both be on".into()
+        })?;
         check(self.context_max_chars >= 1, || {
             "[budget] context_max_chars must be positive".into()
         })?;
@@ -1006,7 +1028,9 @@ impl Know {
     /// A malformed value falls back to its default: a bad calibration must
     /// never stop the server.
     fn read(table: &Table, warnings: &mut Vec<String>) -> Result<Self, ConfigError> {
-        const KEYS: [&str; 15] = [
+        const KEYS: [&str; 17] = [
+            "self_calibrate",
+            "require_marks",
             "emit_floor",
             "s_ref",
             "g_ref",
@@ -1061,6 +1085,16 @@ impl Know {
             }
             Some(_) => bad("fitted_inputs"),
             None => {}
+        }
+        for (name, switch) in [
+            ("self_calibrate", &mut out.self_calibrate),
+            ("require_marks", &mut out.require_marks),
+        ] {
+            match table.get(name).map(bool::convert) {
+                Some(Ok(on)) => *switch = on,
+                Some(Err(_)) => bad(name),
+                None => {}
+            }
         }
         if let Some(model) = table.get("model") {
             let model = String::convert(model).map_err(ConfigError::Invalid)?;

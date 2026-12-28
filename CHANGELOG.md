@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `[budget] matching_parts = true` (Rust version only, off by default) puts each file
+  that was found together again and sends the parts of it that match the question,
+  instead of the first part of every piece. A file of one piece or less, such as a page
+  of a filing, comes whole when it fits, and rows of a table keep its head. On 40
+  EnterpriseRAG questions a model answered 30 right instead of 20, for the same tokens.
+  FinanceBench and MultiHop-RAG gained nothing from it. See
+  `docs/benchmarks/2026-12-26-matching-parts.md`.
 - **A question can bring its own rephrasings** (Rust version only). `POST /context`,
   `/context/packet` and `/context/refresh-plan` take `rephrasings`, up to eight other
   wordings the caller wrote. Each is searched for, and the results are merged by
@@ -16,6 +23,23 @@
   `BESTBUY_2024Q2_10Q` are both in the question, the pieces of that folder are ranked
   among themselves and join the result. FinanceBench with rephrasings: 134 instead of
   119 of 150.
+- `[know] self_calibrate = true` (Rust version only, off by default): each store
+  estimates from its own questions, without right answers, when it can say `know`.
+  It aims at 85% right and does not reach that everywhere: on 34 unseen stores 6
+  fell below it on `/context`, one to 5% right. Check a store before turning it on.
+  Documents, order and text stay the same. With `rephrasings` the question's own
+  search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
+  `-round-2.md`, `-marks.md` and `-no-marks.md`.
+- A `know` says what it rests on (Rust version only): `"basis": "estimated"` when the
+  store alone vouches for it with `[know] self_calibrate`, `"checked"` when people marked
+  enough answers. Agents are told not to trust an estimate unseen. `cymatix marks check`
+  draws answers the store called known, and too many wrong ones silence the estimate. See
+  `docs/benchmarks/2026-12-26-know-estimated.md`.
+- `[know] require_marks = true` (Rust version only, off by default): a store says `know`
+  only after people marked at least 30 of its answers. `cymatix marks` and
+  `/admin/know/marks` draw the questions at random and take the marks, which stay in
+  the store. It aims at 85% right. Many stores need 100 marks or more, and some never
+  say it. See `docs/benchmarks/2026-12-26-know-marks.md`.
 - `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
