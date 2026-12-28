@@ -152,6 +152,7 @@ Other:
   then differ too.
 - Only Rust has `/admin/know/marks` and the command `marks`. The first draw adds the table `know_marks` to the store, which Python leaves alone.
 - Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
+  The MCP tools `cymatix_context` and `cymatix_context_packet` offer it, and only they differ from Python's list.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
 - After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.
