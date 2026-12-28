@@ -357,6 +357,27 @@ expression_tokens = 7000     # set 25000 for the full-text companion profile
   companion profile averaged **15,917** tokens per packet against **8,345**
   for compressed delivery (1.9x).
 
+### Matching parts (Rust version only)
+
+```toml
+[budget]
+matching_parts = false   # true = each found file once, with the parts that match the question
+```
+
+- By default `/context` cuts every piece at the same length to fit
+  `expression_tokens`. With `matching_parts = true` it joins the stored pieces of
+  each found file and fills the same budget with the parts that match the
+  question. Text left out is marked `[...]`. A file of at most 4,000 characters
+  comes whole when it fits, and rows of a table keep its head.
+- It helps where files are long. On 40 EnterpriseRAG questions a model answered 30
+  right instead of 20, for the same tokens. FinanceBench, whose files are single
+  pages, and MultiHop-RAG gained nothing. See
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md).
+- `delivered_gene_ids` also lists neighbours whose text went along, so there can
+  be more than `max_docs_per_turn`.
+- It cannot be on together with `full_text_delivery`, and `/context/packet` does
+  not use it. The Python version does not know the key.
+
 ### Experimental migrations (0.10.0)
 
 | Knob | Default | What `true` / the non-default does |
