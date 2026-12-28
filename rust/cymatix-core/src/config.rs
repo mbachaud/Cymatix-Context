@@ -329,6 +329,7 @@ section!(Ingestion {
     build_sidecars_on_ingest: bool = true,
     sidecar_refresh_quiet_s: f64 = 30.0,
     ingest_workers: i64 = 0,
+    squeeze_tables: bool = false,
     splade_enabled: bool = false,
     rerank_model: String = "cross-encoder/ms-marco-MiniLM-L-6-v2".into(),
     entity_graph: bool = true,

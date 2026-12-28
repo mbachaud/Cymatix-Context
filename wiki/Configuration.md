@@ -518,6 +518,15 @@ Database panel.
   builds and never creates a sidecar a store does not have. `0` turns it off,
   and so does `build_sidecars_on_ingest = false`. Turn it off when
   benchmarking a server you also write to.
+- **`squeeze_tables = false`** (Rust version only). With `true`, a markdown table is
+  stored with one space beside each cell instead of columns lined up with spaces.
+  Turn it on for text that a PDF tool wrote, such as Docling. A table counts as one
+  when it has a line of dashes below its head and every line begins with `|`. Code
+  blocks, source code and all other text stay as they are. It works for
+  `cymatix ingest`, `/ingest`, MCP ingest and `[sync]`.
+  What is stored already does not change, and loading files again into the same store
+  adds the new pieces beside the old ones: build a new store. `[sync]` replaces a
+  file's pieces only once the file changes.
 - `ingest_workers`, `defer_indexes` and the build after ingest apply only to
   the `cymatix ingest` CLI, once per run.
   Server `/ingest`, MCP ingest and `[sync]` use `tagger_impl` only.
