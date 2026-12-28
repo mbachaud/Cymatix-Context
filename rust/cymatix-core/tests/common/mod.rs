@@ -32,7 +32,7 @@ pub fn fixture(name: &str) -> PathBuf {
     parity_dir().join(format!("{name}.db"))
 }
 
-/// The shipped settings.
+/// The shipped settings, but packets ranked as Python ranked them.
 pub fn config() -> Config {
     config_for("fts")
 }
@@ -44,7 +44,9 @@ pub fn config_for(variant: &str) -> Config {
         other => parity_dir().join(format!("config-{other}.toml")),
     };
     let text = std::fs::read_to_string(path).unwrap();
-    Config::parse(Some(&text), &|_| None).unwrap().0
+    let mut config = Config::parse(Some(&text), &|_| None).unwrap().0;
+    config.retrieval.packet_combinator.clear();
+    config
 }
 
 pub fn sha256(bytes: &[u8]) -> String {

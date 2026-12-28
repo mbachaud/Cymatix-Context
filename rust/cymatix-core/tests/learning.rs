@@ -10,14 +10,21 @@ use std::time::Duration;
 use cymatix_core::clock::FixedClock;
 use cymatix_core::config::Config;
 use cymatix_core::document::{Signals, Tags};
-use cymatix_core::engine::{Access, Engine};
+use cymatix_core::engine::{Access, Engine, Look};
 use cymatix_core::learning::{harmonic_weights, learn, synthetic_session};
 use cymatix_core::store::Store;
 use cymatix_core::writer::Checkpoint;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use common::{config, first_difference, fixture, TempDir, NOW};
+use common::{first_difference, fixture, TempDir, NOW};
+
+/// The settings of the other tests, with a store that learns.
+fn config() -> Config {
+    let mut config = common::config();
+    config.retrieval.learn_from_questions = true;
+    config
+}
 
 fn vectors() -> Value {
     serde_json::from_str(include_str!("data/learning_vectors.json")).unwrap()
@@ -150,6 +157,38 @@ fn read_only_still_logs_health_and_cwola() {
         ask(&engine, more);
         assert_ne!(before, learned(&path));
     }
+}
+
+/// So asking again gives the same answer. The logs, which the store
+/// calibrates itself with, go on.
+#[test]
+fn unless_told_to_learn_questions_are_logged_and_teach_nothing() {
+    let dir = TempDir::new("learning");
+    let path = dir.copy_fixture("store");
+    // Off is the default.
+    let engine = open(&path, common::config());
+    let before = learned(&path);
+    let query = "cache eviction policy";
+    // The setting wins: a request can refuse to teach, not insist on it.
+    let request = json!({"query": query, "read_only": false, "ignore_delivered": true});
+    let first = ask(&engine, request.clone());
+    engine.context_window(query, "", None, None).unwrap();
+    let again = ask(&engine, request);
+    assert_eq!(first["content"], again["content"]);
+    assert_eq!(before, learned(&path));
+    // The chat proxy writes only one of the two.
+    assert_eq!(one::<i64>(&path, "SELECT COUNT(*) FROM cwola_log"), 2);
+    assert_eq!(one::<i64>(&path, "SELECT COUNT(*) FROM health_log"), 3);
+
+    // `cymatix query --learn` asks for it.
+    let look = Look {
+        query,
+        k: None,
+        decoder: None,
+        learns: true,
+    };
+    engine.look(&look).unwrap();
+    assert_ne!(before, learned(&path));
 }
 
 #[test]

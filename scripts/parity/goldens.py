@@ -38,7 +38,7 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
 
 from scripts.parity import recorded
 from scripts.parity.build_fixture import ENV, OUT, REPO
-from scripts.parity.client import Server, ask, start_python_server, start_rust_server
+from scripts.parity.client import Server, ask, python_ranking, start_python_server, start_rust_server
 
 STORES = ("store", "store-parties")
 VARIANTS = ("fts", "tantivy", "tight", "canonical", "fulltext")
@@ -202,9 +202,12 @@ def answers_from_rust(binary: Path, variant: str, workdir: Path) -> List[dict]:
 def _answers_from(start: Callable[..., Server], variant: str, workdir: Path,
                   extra_env: Optional[dict] = None) -> List[dict]:
     """Every question, one server per store, in ``queries.jsonl`` order."""
+    config = workdir / f"{variant}.toml"
+    config.write_text(python_ranking(config_for(variant).read_text(encoding="utf-8")), encoding="utf-8")
+
     def run(store: str) -> List[dict]:
         copy = prepare(store, variant, workdir)
-        with start(copy, config_for(variant), {**ENV, **(extra_env or {})},
+        with start(copy, config, {**ENV, **(extra_env or {})},
                    log=workdir / f"{store}-{variant}.log") as server:
             return answers_from_url(server.url, store, variant)
 

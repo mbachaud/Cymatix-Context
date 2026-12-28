@@ -86,6 +86,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/admin/kv-backfill", post(admin::backfill_facts))
         .route("/admin/swap-db", post(admin::swap))
         .route("/admin/documents/delete", post(admin::erase))
+        .route("/admin/know/marks", get(admin::marks).post(admin::mark))
         .route("/plugins/{name}", any(pages::root))
         .route("/plugins/{name}/{*path}", any(pages::page))
         .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
