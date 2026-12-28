@@ -153,6 +153,11 @@ Other:
 - Only Rust has `/admin/know/marks` and the command `marks`. The first draw adds the table `know_marks` to the store, which Python leaves alone.
 - Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
   The MCP tools `cymatix_context` and `cymatix_context_packet` offer it, and only they differ from Python's list.
+- **Packets rank differently on purpose since 2026-12-27** (`[retrieval] packet_combinator = "eps_band"`, only in Rust; Max's decision).
+  Answers to `/context/packet` and to `response_mode: "packet"` hold other documents in another order, with smaller
+  `relevance_score`, and `/context/refresh-plan` can name other sources. `packet_combinator = ""` gives Python's answers; the checks
+  run with it. Python gives the new ones with `rerank_combinator = "eps_band"`. All other answers are the same. A profile that sets
+  `rerank_combinator` no longer reaches packets; it sets `packet_combinator`.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
 - After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.

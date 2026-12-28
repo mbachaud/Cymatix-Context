@@ -431,7 +431,8 @@ pub fn build_packet(
             entities: &entities,
             max_genes: request.max_genes,
             party: request.party,
-            combinator: None,
+            // Empty: as `rerank_combinator` says.
+            combinator: Some(config.retrieval.packet_combinator.as_str()).filter(|c| !c.is_empty()),
             rerank: None,
             links: Links::Direct,
         });

@@ -59,6 +59,14 @@ def request(url: str, body: Optional[dict] = None, timeout: float = 60.0,
         return {"status": status, "body": text}
 
 
+def python_ranking(settings: str) -> str:
+    """These settings with packets ranked as Python ranked them. Since 2026-12-27 the Rust version ranks them differently."""
+    settings, changed = re.subn(r"(?m)^\[retrieval\][ \t]*$", '[retrieval]\npacket_combinator = ""', settings, count=1)
+    if changed != 1:
+        raise RuntimeError("no [retrieval] in the settings")
+    return settings
+
+
 def ask(url: str, query: Mapping[str, Any], timeout: float = 60.0) -> Dict[str, Any]:
     """One question from ``queries.jsonl``: ``{"id", "status", "body"}``."""
     return {"id": query["id"], **request(url + query["endpoint"], query["body"], timeout)}

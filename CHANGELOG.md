@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Packets of the Rust version rank as `/context` does.** What a document gets for a word
+  of the question in its path or tags, or for recent use, now decides only between nearly
+  equal matches; it used to outweigh every match. On 24 benchmarks 57.7% of the packets
+  hold a right piece instead of 54.4%. SWE-bench, FinanceBench and CodeRAG docs lose a
+  few. BRIGHT pony loses some after heavy use, but only with `learn_from_questions = true`,
+  which is off by default now. `[retrieval] packet_combinator = "additive"`
+  (a new setting, for packets only) brings the old order back. `/context`,
+  `/fingerprint` and `/debug/preview` answer as before. See
+  `docs/benchmarks/2026-12-27-packet-ranking.md`.
+- The install script for Windows tries for up to five seconds to put the program in its
+  place when Windows or a virus scanner still holds it. It used to give up at once.
 - `[budget] matching_parts = true` (Rust version only, off by default) puts each file
   that was found together again and sends the parts of it that match the question,
   instead of the first part of every piece. A file of one piece or less, such as a page

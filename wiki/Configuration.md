@@ -553,6 +553,23 @@ the repo yet.
   needles (+7/−10). It only matters on stores that have
   the sidecar. `CYMATIX_SHORTLIST_RESCUE_MIN_TERMS` and
   `CYMATIX_SHORTLIST_RESCUE_FTS5_FALLBACK` override the two keys.
+- **How packets rank (Rust version only).** `packet_combinator = "eps_band"`, the default
+  since 2026-12-27, lets boosts for a word in the file path, for tags and for recent
+  use decide only between nearly equal matches in `/context/packet`, as in
+  `/context`. Before, they were added to the match and outweighed it. On 24
+  benchmarks 57.7% instead of 54.4% of the packets hold a right piece; SWE-bench,
+  FinanceBench and CodeRAG docs lose a few. With `learn_from_questions = true`, stores
+  where a few documents answer most questions can also lose after heavy use. **The way back:**
+
+  ```toml
+  [retrieval]
+  packet_combinator = "additive"
+  ```
+
+  It takes the names `rerank_combinator` takes; `""` follows that setting. A profile
+  can set it. `/context`, `/fingerprint` and `/debug/preview` do not read it. The Python
+  version does not know the key. See
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-27-packet-ranking.md).
 - **Fiscal years (Rust version only, off).** With `fiscal_year_terms = true` a
   question for `FY2018`, `FY'18` or `FY18` also searches for `2018`, which is what
   filings print. On FinanceBench 35 instead of 25 of 150 questions got a right page.
@@ -882,7 +899,8 @@ description = "when to use it"
     `rerank_cascade_depths`, `rerank_cascade_tau`, `rerank_combinator`,
     `rerank_band_delta`, `rerank_tier_weight`, `rerank_enabled_by_class`,
     `rerank_combinator_by_class`, `tantivy_exact_boost`,
-    `tantivy_stem_boost`, `tantivy_meta_boost`.
+    `tantivy_stem_boost`, `tantivy_meta_boost`, and in the Rust version
+    `packet_combinator`.
   - `[budget]`: `max_genes_per_turn`, `expression_tokens`,
     `min_delivered_docs`, `tier_seat_floor_enabled`, `tight_packet_enabled`.
 - Anything else fails the config load: unknown keys, `[ingestion]` keys,

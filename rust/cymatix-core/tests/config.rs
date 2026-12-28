@@ -56,9 +56,10 @@ fn belongs_to_lanes(key: &str) -> bool {
 }
 
 /// Settings that came after the Python version.
-const NEW: [&str; 6] = [
+const NEW: [&str; 7] = [
     "fiscal_year_terms",
     "filing_search_enabled",
+    "packet_combinator",
     "self_calibrate",
     "require_marks",
     "matching_parts",

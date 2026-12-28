@@ -126,7 +126,9 @@
      0.14.0, #593) that combine with the fused
      score through a per-class combinator. `eps_band` lets them break ties only
      inside a relative band of the leader's fused score, so they cannot
-     overturn a decisive fusion result.
+     overturn a decisive fusion result. Packets (`/context/packet`) follow the same rule in
+     the Rust version since 2026-12-27 (`packet_combinator`); before, and in Python, their
+     boosts are added to the score.
 - **Wave-1 combinator default (0.9.1,
   [#407](https://github.com/mbachaud/Cymatix-Context/pull/407)):**
   `rerank_combinator_by_class` extends from `{multi_hop, default}` to **all

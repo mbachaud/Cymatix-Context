@@ -31,14 +31,14 @@ if __package__ in (None, ""):
 
 from scripts.parity import recorded
 from scripts.parity.build_fixture import ENV, OUT, REPO
-from scripts.parity.client import NO_WINDOW, clean_env
+from scripts.parity.client import NO_WINDOW, clean_env, python_ranking
 from scripts.parity.goldens import REL_TOL
 from scripts.parity.write_check import compare_stores, settle
 
 #: Sections of features the Rust version does not have.
 DROPPED_SECTIONS = {"headroom", "hardware", "plr", "vault"}
-#: Settings that came after the Python version, by section, and what they have to be so that answers are Python's.
-NEW_SETTINGS = {"retrieval": {"fiscal_year_terms": False, "filing_search_enabled": False, "learn_from_questions": False}, "budget": {"matching_parts": False}, "know": {"self_calibrate": False, "require_marks": False}}
+#: Settings that came after the Python version, by section, and what they may be. The second is the default, shown without a file.
+NEW_SETTINGS = {"retrieval": {"fiscal_year_terms": (False,), "filing_search_enabled": (False,), "learn_from_questions": (False,), "packet_combinator": ("", "eps_band")}, "budget": {"matching_parts": (False,)}, "know": {"self_calibrate": (False,), "require_marks": (False,)}}
 #: Where Claude Desktop keeps its settings, below the home folder.
 CLAUDE_DESKTOP = {"win32": "AppData/Roaming/Claude/claude_desktop_config.json", "darwin": "Library/Application Support/Claude/claude_desktop_config.json"}.get(
     sys.platform, ".config/Claude/claude_desktop_config.json")
@@ -247,13 +247,15 @@ def lanes() -> Iterator[Dict[str, int]]:
 
 
 def _configs(out: Path, ports: Mapping[str, int]) -> Dict[str, Path]:
-    shipped = (REPO / "cymatix.toml").read_text(encoding="utf-8")
+    shipped = python_ranking((REPO / "cymatix.toml").read_text(encoding="utf-8"))
     declared = "".join(f'\n[[lanes]]\nname = "{name}"\nport = {port}\ngenome_path = "{name}/store.db"\n' for name, port in ports.items())
     broken = '\n[[lanes]]\nname = "half"\n\n[[lanes]]\nname = "odd"\nport = "many"\ngenome_path = "x"\n'
     (out / "shipped.toml").write_text(shipped, encoding="utf-8")
     (out / "lanes.toml").write_text(shipped + declared + broken, encoding="utf-8")
-    found = {name: out / f"{name}.toml" for name in ("shipped", "lanes")}
-    return found | {name: OUT / f"config-{name}.toml" for name in ("canonical", "tight", "fulltext")}
+    recorded_with = ("canonical", "tight", "fulltext")
+    for name in recorded_with:
+        (out / f"{name}.toml").write_text(python_ranking((OUT / f"config-{name}.toml").read_text(encoding="utf-8")), encoding="utf-8")
+    return {name: out / f"{name}.toml" for name in ("shipped", "lanes", *recorded_with)}
 
 
 def _record(n: int, **more: Any) -> dict:
@@ -349,7 +351,7 @@ def _files(ran: Ran) -> Dict[str, Any]:
 
 def _shown_config(text: str, as_text: bool) -> Any:
     if as_text:
-        new = {f"{section}.{key} = {json.dumps(value)}" for section, keys in NEW_SETTINGS.items() for key, value in keys.items()}
+        new = {f"{section}.{key} = {json.dumps(value)}" for section, keys in NEW_SETTINGS.items() for key, values in keys.items() for value in values}
         return sorted(line for line in text.splitlines()
                       if line not in new and line.split(".")[0] not in DROPPED_SECTIONS and not line.startswith("know.lanes_"))
     text = re.sub(r"(?<=: )(PORT_\w+)(?=,?$)", r'"\1"', text, flags=re.M)  # a number until it got a name
@@ -357,7 +359,7 @@ def _shown_config(text: str, as_text: bool) -> Any:
     # The model these belong to is refused by the Rust version.
     shown["know"] = {k: v for k, v in shown["know"].items() if not k.startswith("lanes_")}
     for section, keys in NEW_SETTINGS.items():
-        shown[section] = {k: v for k, v in shown[section].items() if k not in keys or v is not keys[k]}
+        shown[section] = {k: v for k, v in shown[section].items() if v not in keys.get(k, ())}
     return shown
 
 

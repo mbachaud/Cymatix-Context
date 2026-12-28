@@ -45,7 +45,7 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
 
 from scripts.parity import recorded
 from scripts.parity.build_fixture import ENV, NOW, OUT, REPO
-from scripts.parity.client import request, shipped_settings, start_python_server, start_rust_server
+from scripts.parity.client import python_ranking, request, shipped_settings, start_python_server, start_rust_server
 from scripts.parity.goldens import _MISSING as MISSING
 from scripts.parity.goldens import Difference, _first_difference, compare
 from scripts.parity.stub_upstream import StubUpstream
@@ -103,7 +103,7 @@ def _set_clock(path: Path, at: float) -> None:
 
 def _config(out: Path) -> Path:
     """The shipped settings, with no compaction when the clock jumps an hour."""
-    text = shipped_settings()
+    text = python_ranking(shipped_settings())
     text, changed = re.subn(r"(?m)^compact_interval = \d+", "compact_interval = 1000000000", text)
     if changed != 1:
         raise RuntimeError("cymatix.toml has no compact_interval to replace")

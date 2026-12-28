@@ -51,6 +51,7 @@ enabled = false
 enabled = false
 [retrieval]
 learn_from_questions = true
+packet_combinator = ""
 [sync]
 roots = ["docs"]
 interval_s = 3600

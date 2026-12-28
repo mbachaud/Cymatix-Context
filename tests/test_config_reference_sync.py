@@ -216,6 +216,10 @@ def extract_candidate_keys(cell_text: str) -> Set[str]:
     return candidates
 
 
+#: Settings that came after the Python version, by section.
+RUST_ONLY = {"retrieval": {"packet_combinator"}}
+
+
 def check_claude_md_config_table(gen_module) -> Tuple[List[str], List[str]]:
     """Return (failures, skipped) for every row of CLAUDE.md's config table.
 
@@ -244,7 +248,7 @@ def check_claude_md_config_table(gen_module) -> Tuple[List[str], List[str]]:
         cls = getattr(module, class_name)
         field_names = {f.name for f in dataclasses.fields(cls)}
         for key in sorted(extract_candidate_keys(cell)):
-            if key not in field_names:
+            if key not in field_names | RUST_ONLY.get(section, set()):
                 failures.append(f"[{section}] {key}")
 
     return failures, skipped
