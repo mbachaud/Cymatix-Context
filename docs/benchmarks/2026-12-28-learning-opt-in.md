@@ -36,8 +36,8 @@ character. For packets only the documents and their order were compared. Learnin
 ## Does that cost right answers?
 
 Not measured here: neither store has labels. A larger run did measure what learning does
-to answers, for the calibration of `know` (pull requests 724 to 727,
-`docs/benchmarks/2026-12-26-know-and-learning.md` there). On twelve stores and 12,117
+to answers, for the calibration of `know`
+(`docs/benchmarks/2026-12-26-know-and-learning.md`). On twelve stores and 12,117
 questions never asked before, right after 500 other questions `/context` lost 46 right
 answers and won 8, and packets lost 229 and won 23. Benchmark questions have little to do
 with each other, so that run cannot show a gain for somebody who stays on one topic.

@@ -44,6 +44,10 @@ fn a_question_is_drawn_marked_and_taken_back() {
     assert_eq!(status()["open"], 0);
     assert!(marks(&["draw"]).contains("no more questions"));
 
+    let done = place.run(&["marks", "check", "--url", &server.url]);
+    assert!(!done.status.success());
+    assert!(text(&done.stderr).contains("has not calibrated itself"));
+
     let url = server.url.clone();
     let done = place.run(&["marks", "wrong", "77", "--url", &url]);
     assert!(!done.status.success());

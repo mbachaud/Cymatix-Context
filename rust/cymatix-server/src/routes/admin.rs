@@ -294,10 +294,25 @@ pub async fn mark(State(shared): App, who: Caller, headers: HeaderMap, body: Bod
         return marked(shared, who, &headers, move |engine| engine.mark(&fields)).await;
     };
     let number = number.as_u64().and_then(|n| usize::try_from(n).ok());
-    match number.filter(|n| (1..=MOST_DRAWN).contains(n) && fields.len() == 1) {
-        Some(n) => marked(shared, who, &headers, move |engine| engine.draw_marks(n)).await,
+    let number = number.filter(|n| (1..=MOST_DRAWN).contains(n));
+    // Of all questions, or of those whose answers the store calls known.
+    let is_check = match (fields.get("of").and_then(Value::as_str), fields.len()) {
+        (None, 1) | (Some("all"), 2) => Some(false),
+        (Some("known"), 2) => Some(true),
+        _ => None,
+    };
+    match number.zip(is_check) {
+        Some((n, is_check)) => {
+            let draw = move |engine: &Engine| match is_check {
+                true => engine.draw_check(n),
+                false => engine.draw_marks(n),
+            };
+            marked(shared, who, &headers, draw).await
+        }
         None => {
-            let text = format!("draw must be a number from 1 to {MOST_DRAWN}, and alone");
+            let text = format!(
+                "draw must be a number from 1 to {MOST_DRAWN}, alone or with \"of\": all or known"
+            );
             error(StatusCode::BAD_REQUEST, &text)
         }
     }
