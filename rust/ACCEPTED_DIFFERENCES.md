@@ -143,7 +143,21 @@ Other:
   Rust goes on with the settings it has.
 - Only the Rust program has the commands `report` and `trace on|off|full|status`, and only its `/admin/config-dump` says under
   `trace` whether the server records.
-- Only Rust has `[retrieval] fiscal_year_terms`. It is off, and off gives Python's answers.
+- Only Rust has `[retrieval] fiscal_year_terms`, `[retrieval] filing_search_enabled` and `[budget] matching_parts`. They are off,
+  and off gives Python's answers.
+- Only Rust has `[retrieval] learn_from_questions`. It is off, so a question does not change later answers. On gives Python's
+  answers, and the checks that write to a store switch it on.
+- Only Rust has `[know] self_calibrate` and `require_marks`. They are off, and off gives Python's verdicts.
+- Only Rust says in a `know` what it rests on (`basis`), and only with one of these two on; the advice for agents and the notes of a packet
+  then differ too.
+- Only Rust has `/admin/know/marks` and the command `marks`. The first draw adds the table `know_marks` to the store, which Python leaves alone.
+- Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
+  The MCP tools `cymatix_context` and `cymatix_context_packet` offer it, and only they differ from Python's list.
+- **Packets rank differently on purpose since 2026-12-27** (`[retrieval] packet_combinator = "eps_band"`, only in Rust; Max's decision).
+  Answers to `/context/packet` and to `response_mode: "packet"` hold other documents in another order, with smaller
+  `relevance_score`, and `/context/refresh-plan` can name other sources. `packet_combinator = ""` gives Python's answers; the checks
+  run with it. Python gives the new ones with `rerank_combinator = "eps_band"`. All other answers are the same. A profile that sets
+  `rerank_combinator` no longer reaches packets; it sets `packet_combinator`.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.
 - After `/admin/swap-db` no folder is synced: the folders belong to the store the server was started with.

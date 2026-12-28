@@ -241,6 +241,9 @@ pub fn access_boosts(
     let used = "AND epigenetics IS NOT NULL \
                 AND epigenetics NOT LIKE '%\"recent_accesses\":[]%'";
     let mut found = Vec::new();
+    if reader.is_unlearned() {
+        return Ok(found);
+    }
     for_each_row(reader, "epigenetics", used, ids, |row| {
         let accesses = text(row, 1)?.and_then(|s| document::recent_accesses(s, now));
         let recent = accesses.unwrap_or_default();

@@ -15,10 +15,14 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
+
+if sys.platform == "win32":
+    import _winapi
 
 from scripts import rust_release
 from tests.test_rust_ingest_command import BINARY
@@ -92,6 +96,98 @@ def test_it_installs_and_installs_again(world):
     assert version.startswith("cymatix ") and version.strip() in said
     if not WINDOWS:
         assert (home / ".local/bin/cymatix").resolve() == (target / NAME).resolve()
+
+
+class Held:
+    """Holds a file open so that nobody can rename it, as a virus scanner may, from the moment it is there."""
+
+    def __init__(self, find, release):
+        self.find, self.release, self.handle, self.ended = find, release, None, threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        while not self.ended.is_set():
+            for path in self.find():
+                try:
+                    # Others may read and run it (1), not rename it (4 would allow that).
+                    self.handle = open_unmovable(path, 1)
+                except OSError:
+                    continue  # still being written
+                self.release(self.ended)
+                _winapi.CloseHandle(self.handle)
+                return
+            time.sleep(0.005)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.ended.set()
+        self.thread.join(30)
+
+
+def open_unmovable(path, share):
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0x80000000, share, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
+
+
+def is_written(path):
+    """Whoever writes it still lets nobody else open it this way."""
+    try:
+        _winapi.CloseHandle(open_unmovable(path, 1))
+    except OSError:
+        return False
+    return True
+
+@pytest.mark.skipif(not WINDOWS, reason="elsewhere an open file can be renamed")
+@pytest.mark.parametrize("which", ["new", "old"])
+def test_a_program_that_is_held_for_a_moment_is_moved_later(world, which):
+    """Windows or a virus scanner looks at a program that has just run."""
+    install, target, _, _ = world
+    code, said = install()
+    assert code == 0, said
+
+    def moment(ended):
+        if which == "new":  # the old one is out of the way: now it is the turn of the new one
+            while not ended.is_set() and not list(target.glob("cymatix.old-*")):
+                time.sleep(0.005)
+        else:  # the new one is unpacked: after its test run, well under a second, it is the turn of the old one
+            while not ended.is_set() and not any(map(is_written, target.glob(".install-*/*/cymatix.exe"))):
+                time.sleep(0.005)
+            ended.wait(1.5)
+        ended.wait(1)
+
+    find = {"new": lambda: target.glob(".install-*/*/cymatix.exe"), "old": lambda: [target / NAME]}[which]
+    with Held(find, moment) as held:
+        code, said = install()
+    assert held.handle, "nothing was held"
+    assert code == 0, said
+    assert there(target) == [".cymatix-install.json", NAME]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="elsewhere an open file can be renamed")
+def test_a_program_that_stays_held_leaves_the_old_one(world):
+    install, target, _, _ = world
+    code, said = install()
+    assert code == 0, said
+    old = target / NAME
+    with open(old, "ab") as program:
+        program.write(b"the old one")
+    before = old.read_bytes()
+    with Held(lambda: target.glob(".install-*/*/cymatix.exe"), lambda ended: ended.wait()) as held:
+        code, said = install()
+    assert held.handle, "nothing was held"
+    assert code != 0 and "Move-Item" in said and "being used by another process" in " ".join(said.split()), said
+    assert old.read_bytes() == before
+    assert not list(target.glob("cymatix.old-*"))
 
 
 def test_what_is_wrong_installs_nothing(world):

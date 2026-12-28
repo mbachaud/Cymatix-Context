@@ -633,6 +633,30 @@ fn tokenize_with(analyzer: &mut TextAnalyzer, raw: &str) -> Vec<String> {
     toks
 }
 
+/// The words of a text as the `body_stem` field holds them, in order.
+pub fn stems(text: &str) -> Vec<String> {
+    let mut analyzer = TextAnalyzer::builder(SimpleTokenizer::default())
+        .filter(LowerCaser)
+        .filter(Stemmer::new(Language::English))
+        .build();
+    tokenize_with(&mut analyzer, text)
+}
+
+/// How many documents hold each of these [`stems`], and how many documents
+/// there are. `None` for an index without stems.
+pub fn doc_freqs(index_dir: &str, stems: &[String]) -> Result<Option<(Vec<u64>, u64)>, String> {
+    let _gate = SWAP_GATE.read().unwrap_or_else(|e| e.into_inner());
+    let ci = open_cached(index_dir)?;
+    let Some(field) = ci.body_stem_field else {
+        return Ok(None);
+    };
+    let searcher = ci.reader.searcher();
+    let count = |stem: &String| searcher.doc_freq(&Term::from_field_text(field, stem));
+    let counts = stems.iter().map(count).collect::<Result<Vec<u64>, _>>();
+    let counts = counts.map_err(|e| format!("count documents: {e}"))?;
+    Ok(Some((counts, searcher.num_docs())))
+}
+
 fn maybe_boost(q: Box<dyn Query>, boost: f32) -> Box<dyn Query> {
     if (boost - 1.0).abs() < 1e-6 {
         q
