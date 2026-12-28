@@ -145,7 +145,8 @@ Other:
   `trace` whether the server records.
 - Only Rust has `[retrieval] fiscal_year_terms`, `[retrieval] filing_search_enabled` and `[budget] matching_parts`. They are off,
   and off gives Python's answers.
-- Only Rust has `[know] self_calibrate`. It is off, and off gives Python's verdicts.
+- Only Rust has `[know] self_calibrate` and `require_marks`. They are off, and off gives Python's verdicts.
+- Only Rust has `/admin/know/marks` and the command `marks`. The first draw adds the table `know_marks` to the store, which Python leaves alone.
 - Only Rust reads `rephrasings` in a request, and refuses it when it is no list of at most eight texts. Python ignores it.
 - Changed source files are looked for in the background every `[genome] compact_interval` seconds. Python does it within
   the first question after that time, which then waits for it.

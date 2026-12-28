@@ -14,7 +14,8 @@ document the benchmark marks as right was delivered.
 - **The worst is CoIR apps:** `know` for 11% of the questions, and 5% of those right.
 - **It stays off by default, and should not be turned on for a store nobody has checked.**
 - **A threshold learned from marked answers was safe but did not pass** the test fixed beforehand, so nothing
-  of it is built. With 50 or 100 marks it says `know` less often than without marks.
+  of it was built then. With 50 or 100 marks it says `know` less often than without marks. Max later chose to require
+  marks all the same: [2026-12-26-know-marks.md](2026-12-26-know-marks.md).
 
 ## The twelve stores
 

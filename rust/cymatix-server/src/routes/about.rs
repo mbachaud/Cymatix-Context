@@ -93,9 +93,9 @@ pub async fn config_dump(
         },
         "test_settings": {"test_now": shared.frozen_at, "math": "loops"},
     });
-    if config.know.self_calibrate {
+    if config.know.judges_itself() {
         // `null` until there were enough questions.
-        body["know_calibration"] = json!(config.know.own.get().as_deref());
+        body["know_calibration"] = json!(config.know.own.get().map(|made| made.as_json()));
     }
     Json(body).into_response()
 }

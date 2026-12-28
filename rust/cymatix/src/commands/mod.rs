@@ -5,6 +5,7 @@ pub mod compare;
 pub mod config;
 pub mod diag;
 pub mod document;
+pub mod marks;
 pub mod mcp;
 pub mod packet;
 pub mod plugins;

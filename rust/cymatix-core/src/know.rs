@@ -174,7 +174,9 @@ fn judge(input: &KnowInput<'_>, calibration: &Know, known: Option<f64>) -> Verdi
         return unverified(source);
     }
     let confidence = known.unwrap_or_else(|| confidence(input, calibration));
-    if known.is_none() && confidence < calibration.emit_floor {
+    // Where marks are required, no number in the settings replaces them.
+    let is_known = confidence >= calibration.emit_floor && !calibration.require_marks;
+    if known.is_none() && !is_known {
         return escalate("sparse");
     }
     if let Some(source) = gone {
