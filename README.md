@@ -11,6 +11,8 @@
 
 Cymatix keeps your code and documents in one SQLite file on your own machine. Ask it a question and it finds the relevant pieces, trims them to a token budget and hands them to your agent, with a note on how far to trust them. At the default settings no model runs: no LLM, no embeddings, no GPU.
 
+The same answer needs the same store: [what can change it](#same-answer). In the Python version, asking questions does too, unless you send `read_only: true`.
+
 > **The Python engine is pending deprecation.** A Rust program is to replace it. Nothing changes for now: the Python package stays supported and gets fixes, no removal date is set, and your stores stay usable. [What this means](https://github.com/mbachaud/Cymatix-Context/wiki/Home#the-move-to-rust)
 
 ## Get started
@@ -54,7 +56,7 @@ You can ask in two ways:
 - **Context** (`cymatix query`, `/context`, the MCP tool `cymatix_context`) returns the text of the documents, trimmed to about 7,000 tokens by default. Use it to **answer a question**.
 - **A packet** (`cymatix packet`, `/context/packet`, `cymatix_context_packet`) returns a list of sources with a 280-character excerpt each, and says which may be out of date. Use it to **decide which files to open** before an edit. It isn't enough to answer from: in a [small test](docs/benchmarks/2026-12-24-packet-shape-answer-test.md), Claude Sonnet answered 20 of 32 questions correctly from context and 6 from packets.
 
-Both carry one verdict:
+Both carry one verdict, except `cymatix query`, which always prints `verdict: unknown`. On the command line, use `cymatix packet`:
 
 - **`know { found, confidence }`**: the store holds an answer.
 - **`miss { reason, escalate_to }`**: don't answer from the store alone. Read the files it names, or search elsewhere.
@@ -120,7 +122,10 @@ For how many questions does the context hold a right document? Measured on v0.15
 - **A store that never changes goes "stale" after about 15 days.** Freshness goes by age by default. Set `[context] freshness_basis = "source"` to compare each document with its file on disk instead.
 - **"No relevant context" often means different words.** If your question says "cache" and your code says "redis", add the pair under `[synonyms]`.
 - **Documents already sent in a session are left out of later packets.** Pass `ignore_delivered: true` to `/context` when you want everything, for example in a benchmark.
-- **Asking changes later answers.** The Python version notes which documents a question found and ranks them differently next time. Send `read_only: true` to `/context` or `/context/packet` to get the same answer again. The Rust version learns only when `[retrieval] learn_from_questions` is on.
+- <a id="same-answer"></a>**What can change an answer.** New or changed documents (chats that the proxy saves count too), what a session was already sent and asked about, and time: documents of the last two days rank a little higher, and labels show how old a document is.
+  - **Python version:** asking does too. It notes which documents a question found and ranks them differently next time. Send `read_only: true` to `/context` or `/context/packet` to avoid that.
+  - **Rust version:** asking changes nothing, unless `[retrieval] learn_from_questions` is on.
+  - **A store that already learned from questions** keeps that when you switch learning off. Its answers then stay the same from one time to the next, but they can differ from those of a new store with the same documents. In the first hour they can still change, as the boost for recent use runs out.
 - **Don't mix taggers.** The default `rules` tagger and the older `spacy` one write different tags. Re-ingest after switching.
 - **The first start on a large store is busy.** From 50,000 chunks up, the server builds two indexes in the background and blocks writes meanwhile: about 2.5 minutes at 947k chunks.
 - **Tell your agent what a `miss` means.** Without instructions, models tend to answer anyway. `cymatix_context.agent_prompt.full_fragment()` returns a text for your system prompt. The skill from `--with-skill` doesn't explain `miss`; it tells the agent to check what it gets against your files.
@@ -185,9 +190,9 @@ Cymatix is **beta** software. The open problems:
 
 - **Finding the right document is still hard on some material.** Financial filings, library documentation and questions that need reasoning are the weakest; see the table above.
 - **`know` / `miss` needs calibration** on each store.
-- **The Rust engine is experimental.** It serves questions but cannot ingest yet, and there are no ready-made builds.
+- **The Rust engine is experimental.** After v0.15.0 it can ingest and answer without Python, but it is not released: you have to build it from source.
 - **Split ("sharded") stores** deliver about as much as a single store but answer several times slower.
-- **The cymatics stage is unproven.** The 256-bin word spectrum that gave the project its name is a cheap re-ordering signal. It has not been tested on its own against simple controls.
+- **The cymatics stage is unproven.** The 256-bin word spectrum that gave the project its name is a cheap re-ordering signal. In a [test on 18 questions](docs/benchmarks/2026-07-29-cymatics-ablation-verdict.md) it did no better than plain word hashing, and leaving it out did not lower the average result.
 
 ## Learn more
 
