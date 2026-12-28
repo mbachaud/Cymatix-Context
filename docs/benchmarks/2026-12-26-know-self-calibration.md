@@ -4,6 +4,10 @@ Written by Claude (Opus 5.6) from runs it launched. Receipt:
 `benchmarks/native/receipts/know_self_calibration_2026-12-26.json`. Rust version only, off by
 default.
 
+> **Correction, same day:** on twelve further unseen stores this did not keep 85%. What it called known was 83%
+> right on `/context` and 81% on packets, and on CoIR apps 5%. Read [2026-12-26-know-self-calibration-marks.md](2026-12-26-know-self-calibration-marks.md)
+> before turning it on.
+
 ## Result
 
 Each store can now set its own threshold from the questions it was asked, without right

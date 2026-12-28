@@ -106,9 +106,9 @@ pub struct Packet {
     pub miss: Option<MissBlock>,
     coordinate_confidence: f64,
     file_coverage: f64,
-    pub(crate) delivery: Option<Delivery>,
+    pub delivery: Option<Delivery>,
     #[serde(skip)]
-    pub(crate) matched: Matched,
+    pub matched: Matched,
 }
 
 impl Packet {
@@ -438,6 +438,13 @@ pub fn build_packet(
     }
     let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
     let (documents, scores) = (found.documents, found.scores);
+    // Judged by the rule for the kind of search it was.
+    let way = match as_answer.is_empty() {
+        true => Way::Packet,
+        false => Way::Context,
+    };
+    let mut matched = found.matched;
+    matched.read_own(reader, &config.sought(request.query), config, way, now)?;
 
     let seeds: Vec<&Document> = documents.iter().collect();
     let (folder, file) = coordinate_signals(request.query, &seeds);
@@ -464,7 +471,7 @@ pub fn build_packet(
         coordinate_confidence: coordinate,
         file_coverage: file,
         delivery: None,
-        matched: found.matched,
+        matched,
     };
     let label = |document: &Document, relevance: f64| {
         let labels = judging.labels(document, cache);
@@ -513,7 +520,7 @@ pub fn build_packet(
         sort_targets(&mut packet.refresh_targets);
     }
 
-    let known = known(reader, config, Way::Packet, &packet.matched, &seeds);
+    let known = known(reader, config, way, &packet.matched, &seeds);
     let verdict = decide_for_packet(&packet, request.query, &seeds, &scores, config, known);
     packet.set_verdict(verdict);
     let ids = packet.item_ids();

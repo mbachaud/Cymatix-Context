@@ -11,7 +11,7 @@ use crate::delivery;
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::Health;
-use crate::know_own::Matched;
+use crate::know_own::{Matched, Way};
 use crate::learning::{harmonic_weights, Weight};
 use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, estimate_tokens};
@@ -273,10 +273,11 @@ fn build(
         "frontier" => false,
         _ => server_wants_slate(config) || request.model.is_some_and(wants_slate),
     };
-    let matched = Matched {
+    let mut matched = Matched {
         chosen: kept.documents.iter().map(|d| d.gene_id.clone()).collect(),
         ..found.matched
     };
+    matched.read_own(reader, &config.sought(query), config, Way::Context, now)?;
     let input = AssembleInput {
         documents: kept.documents,
         query,

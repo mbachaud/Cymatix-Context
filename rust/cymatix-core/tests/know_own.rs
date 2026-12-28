@@ -248,8 +248,8 @@ fn window_verdict(path: &Path, config: &Config) -> (Verdict, String) {
 fn packet(path: &Path, config: &Config) -> Value {
     let store = Store::open(path, config).unwrap();
     let request = PacketRequest {
-        rephrasings: &[],
         query: QUESTION,
+        rephrasings: &[],
         party: None,
         task: "explain",
         max_genes: 8,
@@ -433,7 +433,7 @@ fn only_which_questions_there_were_counts() {
         "sqlite index",
         "retention logs",
     ];
-    let asked: Vec<String> = (0..120)
+    let asked: Vec<String> = (0..240)
         .map(|i| format!("{} {} {i}", words[i % 4], words[i / 7 % 4]))
         .collect();
     let calibrated = |questions: Vec<&String>| {
@@ -446,10 +446,25 @@ fn only_which_questions_there_were_counts() {
         (made.questions, made.rule(Way::Context).clone())
     };
     let once = calibrated(asked.iter().collect());
-    assert_eq!(once.0, 120);
+    assert_eq!(once.0, 240);
     // One question a thousand times must not push the others out.
     let again = asked.iter().rev().chain((0..1000).map(|_| &asked[3]));
     assert_eq!(calibrated(again.collect()), once);
+}
+
+/// Of the sets of 100 questions that said know in stores where that is hard,
+/// half promised too much (2026-12-26-know-self-calibration-round-2.md).
+#[test]
+fn a_hundred_questions_are_too_few() {
+    let dir = TempDir::new("know-own-few");
+    let path = prepared(&dir);
+    log_questions(&path, 0, 199);
+    let mut config = config();
+    config.know.self_calibrate = true;
+    let engine = open(&path, &config, Access::ReadOnly);
+    assert!(!engine.calibrate_know(&|_| true).unwrap());
+    log_questions(&path, 199, 200);
+    assert!(engine.calibrate_know(&|_| true).unwrap());
 }
 
 /// A store learns which documents a question used, and brings them again. Asked

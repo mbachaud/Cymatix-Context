@@ -188,9 +188,10 @@ pub fn retrieve_merged(
         .iter()
         .map(|terms| index_for(reader, terms, &deep));
     let indexes = indexes.collect::<Result<Vec<_>, _>>()?;
-    let searches = std::thread::scope(|scope| {
+    let (searches, own) = std::thread::scope(|scope| {
         // The index is searched for all of them at once, while this thread
         // reads the database.
+        let mut own = None;
         let mut pending: Vec<Option<Pending<'_>>> = Vec::new();
         for (index, terms) in indexes.iter().zip(&all_terms) {
             let deep = &deep;
@@ -206,12 +207,18 @@ pub fn retrieve_merged(
             // The stages of a dump are those of the question.
             let dump = dump.as_deref_mut().filter(|_| at == 0);
             let terms = terms.clone();
-            searches.extend(search(
-                reader, wording, terms, pending, &party, &deep, now, dump,
-            )?);
+            let found = search(reader, wording, terms, pending, &party, &deep, now, dump)?;
+            if at == 0 {
+                own = found.as_ref().map(Search::matched);
+            }
+            searches.extend(found);
         }
-        Ok::<_, StoreError>(searches)
+        Ok::<_, StoreError>((searches, own.unwrap_or_default()))
     })?;
+    let matched = Matched {
+        is_merged: true,
+        ..own
+    };
     if searches.is_empty() && filing.is_empty() {
         return Ok(Retrieved::default());
     }
@@ -224,9 +231,13 @@ pub fn retrieve_merged(
     }
     let limit = first.max_genes * 2;
     let ranked = scores.keys().take(limit).cloned().collect();
-    deliver(
+    let retrieved = deliver(
         reader, searches, ranked, scores, limit, &party, &deep, now, dump,
-    )
+    )?;
+    Ok(Retrieved {
+        matched,
+        ..retrieved
+    })
 }
 
 /// What one search found, before any text is read for the answer.
@@ -243,6 +254,18 @@ struct Search {
 }
 
 impl Search {
+    /// What a verdict on this search alone goes by.
+    fn matched(&self) -> Matched {
+        let score = |id: &String| self.scores.get(id).copied().unwrap_or(0.0);
+        let found = self.ranked.iter().map(|id| (id.clone(), score(id)));
+        Matched {
+            words: self.terms.text.clone(),
+            scores: self.pool.text_scores.clone(),
+            found: found.collect(),
+            ..Matched::default()
+        }
+    }
+
     /// The final order, then the rest by score.
     fn order(&self) -> Vec<String> {
         let first: HashSet<&String> = self.ranked.iter().collect();
