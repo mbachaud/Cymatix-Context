@@ -246,8 +246,8 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `neutral` | list | unset | Five values to use for what is not known about an answer. |
 | `fitted_inputs` | list | unset | What was known when the numbers were fitted. |
 | `model` | text | `"legacy"` | `legacy`. The other one, `lanes`, is not in this version and refused. |
-| `self_calibrate` | true/false | `false` | The store estimates from its own questions when an answer can say "know". Check that before you trust it. |
-| `require_marks` | true/false | `false` | "know" only after people marked enough answers with `cymatix marks`. |
+| `self_calibrate` | on or off | `false` | The store estimates from its own questions when an answer can say "know". Check that before you trust it. |
+| `require_marks` | on or off | `false` | "know" only after people marked enough answers with `cymatix marks`. |
 
 ## `[trace]`
 

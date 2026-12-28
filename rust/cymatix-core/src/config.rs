@@ -874,12 +874,12 @@ impl Know {
         ),
         (
             "self_calibrate",
-            "true/false",
+            "on or off",
             "The store estimates from its own questions when an answer can say \"know\". Check that before you trust it.",
         ),
         (
             "require_marks",
-            "true/false",
+            "on or off",
             "\"know\" only after people marked enough answers with `cymatix marks`.",
         ),
     ];
