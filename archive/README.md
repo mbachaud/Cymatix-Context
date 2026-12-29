@@ -34,6 +34,10 @@ fixture builder, the matrix runner, store migrations, calibration). They run
 from a checkout of the tag `tombstone/python-engine`, where they are at their
 old paths. What to use instead is in `docs/benchmarks/INDEX.md`.
 
+Another 32 followed later that month: one-off probes, bench runners and store
+repairs that did not import the package, but that no code, test or current guide
+used any more.
+
 ## Running something from here
 
 Scripts compute repo-relative paths from their own location, so most will not
