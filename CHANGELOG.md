@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.16.0 (2026-12-29)
+
 - **The Python version is gone. Cymatix is one program, `cymatix`, written in
   Rust.** It opens the stores of 0.14 and 0.15 as they are. With the same settings
   it gave the same answers (13,095 questions, `docs/benchmarks/BASELINES.md`); the
