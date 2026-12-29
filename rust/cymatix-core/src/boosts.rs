@@ -23,6 +23,8 @@ use crate::tiers::{harmonic_tier, Links, PartyScope, Pool, QueryTerms};
 /// A document this young gets the recency boost.
 pub const RECENT_S: f64 = 48.0 * 3600.0;
 const HOUR_S: f64 = 3600.0;
+/// What a document of the asker's own gets.
+pub(crate) const OWN_BOOST: f64 = 0.5;
 const BATCH: usize = 500;
 
 /// The boosts by kind, and added up.
@@ -75,7 +77,7 @@ pub fn add_boosts(
     if let Some(party) = &party.party {
         let everyone: Vec<String> = pool.scores.keys().cloned().collect();
         for id in owned_by(reader, party, &everyone)? {
-            boosts.add(pool, "party_attr", &id, 0.5);
+            boosts.add(pool, "party_attr", &id, OWN_BOOST);
         }
     }
     let ids = rankable(pool);
@@ -209,7 +211,7 @@ fn is_main_subject(promoter: &str, terms: &[String]) -> bool {
 // -- Party ------------------------------------------------------------------
 
 /// Which of these documents the party owns.
-fn owned_by(
+pub(crate) fn owned_by(
     reader: &Reader<'_>,
     party: &str,
     ids: &[String],

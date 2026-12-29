@@ -9,7 +9,7 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value as Sql;
 use serde_json::json;
 
-use crate::boosts::{access_boosts, add_boosts, authority_boosts};
+use crate::boosts::{access_boosts, add_boosts, authority_boosts, owned_by, OWN_BOOST};
 use crate::config::Config;
 use crate::document::Document;
 use crate::dump::StageDump;
@@ -434,7 +434,8 @@ fn deliver(
             late.retain(|id| !shortlist.contains(id));
             pool.copy_contributions(&late);
             late.retain(|id| pool.contains(id));
-            add_late_boosts(reader, &mut pool.contrib, &late, &search.terms.tags, now)?;
+            let terms = &search.terms.tags;
+            add_late_boosts(reader, &mut pool.contrib, &late, terms, party, now)?;
         }
         if at == 0 {
             contrib = pool.contrib;
@@ -622,13 +623,14 @@ fn referenced_definitions(
     Ok(definitions)
 }
 
-/// `_backfill_scoped_contribs`: authority and recent use, put where the full
-/// pipeline would have noted them.
+/// `_backfill_scoped_contribs`: authority, the asker's own and recent use, put
+/// where the full pipeline would have noted them.
 fn add_late_boosts(
     reader: &Reader<'_>,
     contrib: &mut Contributions,
     ids: &[String],
     terms: &[String],
+    party: &PartyScope,
     now: f64,
 ) -> Result<(), StoreError> {
     if ids.is_empty() {
@@ -641,6 +643,15 @@ fn add_late_boosts(
             .position(|tier| ["harmonic", "party_attr"].contains(tier))
             .unwrap_or(tiers.len());
         tiers.shift_insert(after, "authority", boost);
+    }
+    if let Some(party) = &party.party {
+        // A document of the pool that was not copied has not got it yet.
+        for id in owned_by(reader, party, ids)? {
+            let tiers = contrib.entry(id).or_default();
+            if !tiers.contains_key("party_attr") {
+                tiers.insert("party_attr", OWN_BOOST);
+            }
+        }
     }
     for (id, boost) in access_boosts(reader, ids, now)? {
         contrib.entry(id).or_default().insert("access_rate", boost);
