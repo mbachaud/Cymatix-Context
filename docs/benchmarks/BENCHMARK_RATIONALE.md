@@ -290,7 +290,7 @@ for the full results table.
   octave-gate periodicity that creates the multi-axis structure
 - [`FEDERATION_LOCAL.md`](../architecture/FEDERATION_LOCAL.md) — the 4-layer attribution
   axes (org / device / user / agent / tz)
-- [`PIPELINE_LANES.md`](../architecture/PIPELINE_LANES.md) — full ingest + query data flow
+- [`PIPELINE_LANES.md`](../archive/python/architecture/PIPELINE_LANES.md) — full ingest + query data flow
 - [`BENCHMARKS.md`](BENCHMARKS.md) — practical bench harness reference
 - [`GENOME_FIXTURE_MATRIX.md`](GENOME_FIXTURE_MATRIX.md) — fixture roots,
   including the EnterpriseRAG-Bench family that backs Layer 3

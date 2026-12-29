@@ -490,7 +490,6 @@ section!(Context {
 
 section!(Cymatics {
     /// Compare documents by their spectrum.
-    /// Sort questions into classes, which decide how many documents are given.
     enabled: bool = true,
     /// Width of a peak in the spectrum. Unset goes by `[budget] splice_aggressiveness`.
     peak_width: Option<f64> = None,
@@ -727,7 +726,6 @@ section!(
 
 section!(Trace {
     /// Write down for each answer how it came about, on this computer only.
-    /// Sort questions into classes, which decide how many documents are given.
     enabled: bool = true,
     /// `metadata` keeps hashes and ids, `full` also texts, `off` nothing.
     level: String = "metadata".into(),
@@ -743,7 +741,6 @@ section!(Trace {
 
 section!(Plugins {
     /// Load plugins.
-    /// Sort questions into classes, which decide how many documents are given.
     enabled: bool = true,
     /// Names of plugins to leave out.
     disabled: Vec<String> = Vec::new(),

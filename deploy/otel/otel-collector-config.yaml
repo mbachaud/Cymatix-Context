@@ -1,5 +1,5 @@
 # OpenTelemetry Collector pipeline for cymatix-context.
-# Receives OTLP gRPC on :4317 from cymatix's FastAPI server and routes:
+# Receives OTLP gRPC on :4317 from the Cymatix server and routes:
 #   traces  -> Tempo   (http://tempo:4317)
 #   metrics -> Prometheus remote-write (http://prometheus:9090/api/v1/write)
 #   logs    -> Loki    (http://loki:3100/otlp/v1/logs)
@@ -13,11 +13,7 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 extensions:
-  # health_check exposes a JSON status endpoint at :13133/ for supervisor
-  # readiness gating (cymatix_context.launcher.observability_health probes
-  # this URL during the spawn-order sequence). Same port + path on Docker
-  # and native runtimes; collector-only — other services have built-in
-  # health endpoints (/-/healthy, /ready, /api/health).
+  # Says at :13133/ whether the collector is ready.
   health_check:
     endpoint: 0.0.0.0:13133
 

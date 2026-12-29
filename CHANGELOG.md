@@ -18,6 +18,15 @@
     Docker in `deploy/otel` stays.
   - `import cymatix_context` no longer works: programs ask the server over HTTP
     or MCP.
+  - **Known issue that stays in the Python version (0.14.1 to 0.15.0):** in a store
+    with documents of several parties, a question can find another party's
+    documents if SQLite reports an error such as "database is locked" while the
+    owners are looked up. This version answers with an error there. See the wiki
+    page Coming from Python.
+- **Setup guide, wiki, README and the guides for chat programs describe the Rust
+  program.** New wiki page: Coming from Python. The guides of the Python version
+  are in `docs/archive/python`. The shipped `cymatix.toml` is much shorter and has
+  the same effect; `docs/config-reference.md` lists every setting.
 - **`pip install cymatix-context` installs the program and nothing else.** Wheels
   are there for Windows, macOS and Linux on x64 and ARM (not Windows on ARM), and
   there is no source package. `pip install -U` over 0.15.0 keeps the store. The
@@ -33,14 +42,14 @@
   does. `docs/config-reference.md` is that output.
 - Benchmark and migration scripts that imported the Python package are in
   `archive/`.
-- `[ingestion] squeeze_tables = true` (Rust version only, off by default) takes out the
+- `[ingestion] squeeze_tables = true` (off by default) takes out the
   spaces that line up the columns of a markdown table when a text is stored. PDF tools
   such as Docling add them: in 100 papers its tables had 1.23 million characters, 0.44
   million without. The spaces used up the room for answers. With them gone, the packets
   held the value asked for in 52 of 58 questions about tables instead of 45. A store
   built before has to be built anew to gain from it. See
   `docs/benchmarks/2026-12-28-squeeze-tables.md`.
-- **Packets of the Rust version rank as `/context` does.** What a document gets for a word
+- **Packets rank as `/context` does.** What a document gets for a word
   of the question in its path or tags, or for recent use, now decides only between nearly
   equal matches; it used to outweigh every match. On 24 benchmarks 57.7% of the packets
   hold a right piece instead of 54.4%. SWE-bench, FinanceBench and CodeRAG docs lose a
@@ -51,21 +60,21 @@
   `docs/benchmarks/2026-12-27-packet-ranking.md`.
 - The install script for Windows tries for up to five seconds to put the program in its
   place when Windows or a virus scanner still holds it. It used to give up at once.
-- **`/context` of the Rust version sends the matching parts of each file by default**
+- **`/context` sends the matching parts of each file by default**
   (`[budget] matching_parts`, below). On 59 further EnterpriseRAG questions a model
   answered 33 right instead of 25 (+11 / -3, p = 0.057), for the same tokens. Every
   piece found before is still delivered. Answers get up to 60% longer where budget was
   left unused, 7% on average over 24 benchmarks. `matching_parts = false` brings the old
   text back. Settings with `full_text_delivery = true` keep whole documents.
   `/context/packet` is unchanged. See `docs/benchmarks/2026-12-27-matching-parts-default.md`.
-- `[budget] matching_parts = true` (Rust version only) puts each file
+- `[budget] matching_parts = true` puts each file
   that was found together again and sends the parts of it that match the question,
   instead of the first part of every piece. A file of one piece or less, such as a page
   of a filing, comes whole when it fits, and rows of a table keep its head. On 40
   EnterpriseRAG questions a model answered 30 right instead of 20, for the same tokens.
   FinanceBench and MultiHop-RAG gained nothing from it. See
   `docs/benchmarks/2026-12-26-matching-parts.md`.
-- **A question can bring its own rephrasings** (Rust version only). `POST /context`,
+- **A question can bring its own rephrasings.** `POST /context`,
   `/context/packet` and `/context/refresh-plan` take `rephrasings`, up to eight other
   wordings the caller wrote. Each is searched for, and the results are merged by
   rank. With three per question, answers on the ten release benchmarks held a right
@@ -74,31 +83,31 @@
   without the field is answered as before. The MCP tools `cymatix_context` and
   `cymatix_context_packet` take it too. See
   `docs/benchmarks/2026-12-26-rephrasings.md`.
-- `[retrieval] filing_search_enabled = true` (Rust version only, off by default) looks
+- `[retrieval] filing_search_enabled = true` (off by default) looks
   inside the report a question names: when the owner and the year of a folder such as
   `BESTBUY_2024Q2_10Q` are both in the question, the pieces of that folder are ranked
   among themselves and join the result. FinanceBench with rephrasings: 134 instead of
   119 of 150.
-- **The same question gets the same answer again and again** (Rust version only). A
+- **The same question gets the same answer again and again.** A
   question no longer changes how later ones are ranked. Before, each one marked its
   documents as used and linked them with each other: asked five times, 28 of 92 test
   questions got other documents than at first, and 38 of 92 packets did.
   `[retrieval] learn_from_questions = true` brings that back, and `cymatix query
   --learn` still learns. Without it, `GET /context/expand` has no links to follow
   on a new store. See `docs/benchmarks/2026-12-28-learning-opt-in.md`.
-- `[know] self_calibrate = true` (Rust version only, off by default): each store
+- `[know] self_calibrate = true` (off by default): each store
   estimates from its own questions, without right answers, when it can say `know`.
   It aims at 85% right and does not reach that everywhere: on 34 unseen stores 6
   fell below it on `/context`, one to 5% right. Check a store before turning it on.
   Documents, order and text stay the same. With `rephrasings` the question's own
   search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
   `-round-2.md`, `-marks.md` and `-no-marks.md`.
-- A `know` says what it rests on (Rust version only): `"basis": "estimated"` when the
+- A `know` says what it rests on: `"basis": "estimated"` when the
   store alone vouches for it with `[know] self_calibrate`, `"checked"` when people marked
   enough answers. Agents are told not to trust an estimate unseen. `cymatix marks check`
   draws answers the store called known, and too many wrong ones silence the estimate. See
   `docs/benchmarks/2026-12-26-know-estimated.md`.
-- `[know] require_marks = true` (Rust version only, off by default): a store says `know`
+- `[know] require_marks = true` (off by default): a store says `know`
   only after people marked at least 30 of its answers. `cymatix marks` and
   `/admin/know/marks` draw the questions at random and take the marks, which stay in
   the store. It aims at 85% right. Many stores need 100 marks or more, and some never
@@ -120,14 +129,14 @@
   serve` takes the port of the settings, else 11437. `cymatix status` says when the
   Python version still comes first on the `PATH`, and which chats start it, with
   the command that connects them anew. The install script leaves a `cymatix` link
-  of pipx or uv alone. Not released yet.
+  of pipx or uv alone.
 - **Plugins can control access to the Rust server:** who somebody is, what they
   may do, which documents exist for them, what may be stored, and the record of
   it all. If one does not answer, nobody passes. Scopes were compared with
   Python on 289 combinations and on whole answers. Organisations are kept
   apart also when a plugin only signs people in. See `docs/plugins.md`.
 - `[plugins] required = ["name"]` names plugins the server does not start
-  without, in both versions.
+  without.
 - `POST /admin/documents/delete` of the Rust server erases documents by id,
   organisation, participant, source or age, with a dry run.
 - `cymatix mcp serve --http` hands each caller's own sign-in on with
@@ -137,7 +146,6 @@
   signature and the hash, starts servers again that ran, and brings the old
   version back if one does not come up. `scripts/install.sh` and
   `scripts/install.ps1` install the program for one user, without admin rights.
-  Neither is of use before the first release of the Rust version.
 - **The desktop app runs on `cymatix`, without Python.** Chats it connects
   start the same program. It downloads updates in the background, checks that we
   signed them, and installs them when you agree. It can be removed completely: by

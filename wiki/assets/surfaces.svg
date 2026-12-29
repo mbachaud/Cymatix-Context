@@ -59,8 +59,8 @@
       <text x="376" y="190">0 Classify</text>
       <text x="376" y="204">1 Extract</text>
       <text x="376" y="218">2 Retrieve</text>
-      <text x="376" y="232">3 Re-rank (optional)</text>
-      <text x="376" y="246">4 Splice (optional)</text>
+      <text x="376" y="232">3 Re-rank</text>
+      <text x="376" y="246">4 Splice</text>
       <text x="376" y="260">5 Assemble + gate</text>
       <text x="376" y="274">6 Persist</text>
     </g>
@@ -90,8 +90,8 @@
       <text x="616" y="366">Grafana stack</text>
     </g>
     <g font-size="11" fill="#8b949e">
-      <text x="376" y="383">traces &#183; metrics &#183; logs</text>
-      <text x="616" y="383">Prometheus &#183; Tempo &#183; Loki</text>
+      <text x="376" y="383">metrics</text>
+      <text x="616" y="383">Prometheus</text>
     </g>
     <line x1="550" y1="368" x2="596" y2="368" stroke="#7d8590" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#sf-ar)"/>
 
