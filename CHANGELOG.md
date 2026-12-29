@@ -126,14 +126,14 @@
   serve` takes the port of the settings, else 11437. `cymatix status` says when the
   Python version still comes first on the `PATH`, and which chats start it, with
   the command that connects them anew. The install script leaves a `cymatix` link
-  of pipx or uv alone. Not released yet.
+  of pipx or uv alone.
 - **Plugins can control access to the Rust server:** who somebody is, what they
   may do, which documents exist for them, what may be stored, and the record of
   it all. If one does not answer, nobody passes. Scopes were compared with
   Python on 289 combinations and on whole answers. Organisations are kept
   apart also when a plugin only signs people in. See `docs/plugins.md`.
 - `[plugins] required = ["name"]` names plugins the server does not start
-  without, in both versions.
+  without.
 - `POST /admin/documents/delete` of the Rust server erases documents by id,
   organisation, participant, source or age, with a dry run.
 - `cymatix mcp serve --http` hands each caller's own sign-in on with
@@ -143,7 +143,6 @@
   signature and the hash, starts servers again that ran, and brings the old
   version back if one does not come up. `scripts/install.sh` and
   `scripts/install.ps1` install the program for one user, without admin rights.
-  Neither is of use before the first release of the Rust version.
 - **The desktop app runs on `cymatix`, without Python.** Chats it connects
   start the same program. It downloads updates in the background, checks that we
   signed them, and installs them when you agree. It can be removed completely: by

@@ -285,7 +285,7 @@ The shapes:
 Two things to branch on, in order:
 
 1. **`verdict` / the `miss` block.** `do_not_answer_from_genome: true` is
-   load-bearing: do not answer from the store. `false` (after 0.15.0) means that
+   load-bearing: do not answer from the store. `false` (from 0.16.0) means that
    nothing rated the match or its source is gone: answer only what the text
    states. `next_action` is the pre-composed hint: `answer_from_evidence` on a
    know, `answer_if_stated_…` on such a miss, else the escalate or refresh plan.

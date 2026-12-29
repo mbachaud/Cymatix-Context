@@ -321,7 +321,7 @@ entity_autolink_hub_cutoff = 200  # default since 0.9.2 (#425, closes #411); 0 =
   and [`docs/benchmarks/BASELINES.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/BASELINES.md)
   requires matching versions for a cross-bed claim. See
   [Benchmarks and Receipts](Benchmarks-and-Receipts).
-- **Tagger v3 (after 0.15.0): the same files give the same tags.** Topic tags
+- **Tagger v3 (from 0.16.0): the same files give the same tags.** Topic tags
   that are equally frequent in a text keep the order in which they appear.
   In 0.15.0 and earlier their order was random for each process, and it also
   decided which tags were kept when a text had more than ten. Existing stores
@@ -758,7 +758,7 @@ are not a default-flip receipt, are on
 [plugins]
 enabled = true     # false = no discovery at all; nothing is imported
 disabled = []      # plugin names to skip (reported as skipped)
-required = []      # after 0.15.0: the server does not start without these
+required = []      # from 0.16.0: the server does not start without these
 dir = ""           # "" = <user data dir>/cymatix/plugins
 account_base = "https://cymatix.tech"   # from 0.14.1: Plugins page account service
 ```

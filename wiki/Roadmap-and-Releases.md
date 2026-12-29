@@ -34,6 +34,7 @@ plugins go. What to do, once:
 | Stricter | A broken `cymatix.toml` stops the start. Other computers reach the server only with sign-in on | Files with mistakes in them must be put right |
 | `cymatix update` | Checks the signature of a release, replaces the program and starts running servers again | New command |
 | Bug report and trace | `cymatix report`, and `cymatix trace on`, `off`, `full` | New commands |
+| Rephrasings | A caller can send up to eight other wordings with a question. With three, answers on the ten release benchmarks held a right file for 83.5% of questions instead of 65.1%; BRIGHT AoPS and LeetCode got worse. See `docs/benchmarks/2026-12-26-rephrasings.md` | None without them |
 | Fiscal years ([#715](https://github.com/mbachaud/Cymatix-Context/pull/715)) | A question for `FY2018` also searches for `2018` | Off: `[retrieval] fiscal_year_terms` |
 
 ## 0.15.0 (2026-12-24) — release contents
