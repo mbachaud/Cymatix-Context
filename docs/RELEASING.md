@@ -461,12 +461,17 @@ key is made once, on your computer, before the first release.
 python scripts/rust_release.py keypair          # prints the public and the private half
 ```
 
+It was made on 2026-12-28 and tried with a run of `rust-release` the same day. A new
+one is only for the case that it is lost or known to somebody else: installed
+programs do not take a release signed with another key.
+
 1. Repository settings, Environments: a new environment `release`. Required
    reviewer: you. Deployment branches and tags: `master`, `release/**`, `v*`.
 2. In that environment, the secret `CYMATIX_RELEASE_SIGNING_KEY`: the private half.
    Not in the secrets of the repository, where every workflow could read it.
 3. In the variables of the repository, `CYMATIX_RELEASE_PUBLIC_KEY`: the public
-   half. It is built into each program. Without it a release build stops.
+   half. It is built into each program. Without it a release build stops, so look
+   with `gh variable list` that it has a value.
 4. Keep the private half somewhere else too, such as a password manager. If it is
    lost, installed programs cannot update: people have to install again, by hand.
 
