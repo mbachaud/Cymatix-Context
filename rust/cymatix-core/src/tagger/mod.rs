@@ -36,6 +36,10 @@ pub(crate) fn python(pattern: &str) -> Regex {
     Regex::new(&pattern).expect("a valid pattern")
 }
 
+/// Raise it when the same text gets other tags than before: stores built
+/// before and after then do not compare. `scripts/build_bed.py` notes it.
+pub const TAGGER_VERSION: i64 = 3;
+
 /// `\w+`
 static WORD: LazyLock<Regex> = LazyLock::new(|| python(r"\w+"));
 
