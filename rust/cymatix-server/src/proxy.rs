@@ -3,7 +3,7 @@
 //! (`chat_proxy` and its helpers in `server/helpers.py`).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body as Reply;
 use axum::extract::State;
@@ -17,7 +17,9 @@ use cymatix_core::signals::is_true;
 use futures_util::stream;
 use serde_json::{Map, Value};
 
-use crate::routes::{detail, error, fields_of, seated, Body};
+use crate::caller::{Caller, Note};
+use crate::model_calls::{self, label, Call};
+use crate::routes::{detail, error, fields_of, noted, seated, Body};
 use crate::Shared;
 
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
@@ -26,19 +28,35 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 pub struct Upstream {
     client: reqwest::Client,
     url: String,
+    provider: &'static str,
 }
 
 impl Upstream {
     pub fn new(config: &Config) -> Result<Self, reqwest::Error> {
         let patience = config.server.upstream_timeout;
         let patience = Duration::try_from_secs_f64(patience).unwrap_or(Duration::MAX);
-        let client = reqwest::Client::builder()
-            .connect_timeout(CONNECT_WITHIN)
-            .read_timeout(patience)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let plain = || {
+            reqwest::Client::builder()
+                .connect_timeout(CONNECT_WITHIN)
+                .read_timeout(patience)
+                .redirect(reqwest::redirect::Policy::none())
+        };
+        // A system without certificates cannot check an `https` upstream, and
+        // the call to it says so. All else works.
+        let client = plain().build();
+        let client = client.or_else(|_| plain().tls_certs_only([]).build())?;
         let url = format!("{}/v1/chat/completions", config.server.upstream);
-        Ok(Self { client, url })
+        let provider = model_calls::provider(&config.server.upstream);
+        Ok(Self {
+            client,
+            url,
+            provider,
+        })
+    }
+
+    /// Who answers there, as far as the address tells.
+    pub fn provider(&self) -> &'static str {
+        self.provider
     }
 
     /// The reply once it begins, or what to tell the client instead.
@@ -83,6 +101,7 @@ fn unreachable(e: reqwest::Error) -> Response {
 /// What is left to do after the answer: save it and count its tokens.
 struct Exchange {
     shared: Arc<Shared>,
+    who: Caller,
     question: String,
     party: Option<String>,
 }
@@ -94,7 +113,7 @@ impl Exchange {
             tokens.add(estimate(&self.question), estimate(&answer), true);
         }
         if self.shared.learns && !answer.is_empty() {
-            let engine = &self.shared.engine;
+            let engine = self.who.engine(&self.shared);
             engine.learn(self.question, answer, self.party);
         }
     }
@@ -108,14 +127,14 @@ fn estimate(text: &str) -> i64 {
     }
 }
 
-pub async fn chat(State(shared): State<Arc<Shared>>, body: Body) -> Response {
-    match answered(shared, body).await {
+pub async fn chat(State(shared): State<Arc<Shared>>, who: Caller, body: Body) -> Response {
+    match answered(shared, who, body).await {
         Ok(reply) | Err(reply) => reply,
     }
 }
 
 #[allow(clippy::result_large_err)]
-async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response> {
+async fn answered(shared: Arc<Shared>, who: Caller, body: Body) -> Result<Response, Response> {
     let bad = |problem: &str| error(StatusCode::BAD_REQUEST, problem);
     let mut chat = fields_of(body)?;
     // Ours, not the model server's.
@@ -130,18 +149,19 @@ async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response>
         chat.insert("messages".into(), messages.into());
         let reply = shared.upstream.ask(&chat).await?;
         shared.tokens.add_usage(&reply["usage"]);
+        Call::new(&shared, &chat).answered(&reply);
         return Ok(Json(reply).into_response());
     };
 
     let model = chat.get("model").and_then(Value::as_str);
     let model = model.unwrap_or_default().to_string();
     let found = {
-        let (shared, question) = (shared.clone(), question.clone());
+        let (shared, who, question) = (shared.clone(), who.clone(), question.clone());
         let class = chat.get("caller_model_class").cloned();
         let model = model.clone();
         let seat = shared.seats.questions.clone();
         let look = move || {
-            let engine = &shared.engine;
+            let engine = who.engine(&shared);
             engine.context_window(&question, &model, class.as_ref(), party.as_ref())
         };
         seated(&seat, look).await
@@ -162,17 +182,24 @@ async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response>
 
     let exchange = Exchange {
         shared: shared.clone(),
+        who,
         question,
         party: found.party,
     };
+    let note = Some(Note {
+        resource_ids: found.gene_ids,
+        ..Note::default()
+    });
+    let call = Call::new(&shared, &chat);
     if chat.get("stream").is_some_and(is_true) {
         let reply = shared.upstream.send(&chat).await?;
-        return Ok(passed_on(reply, exchange));
+        return Ok(noted(passed_on(reply, exchange, call), note));
     }
     let reply = shared.upstream.ask(&chat).await?;
+    call.answered(&reply);
     let answer = reply["choices"][0]["message"]["content"].as_str();
     exchange.finish(answer.unwrap_or_default().to_string(), reply.get("usage"));
-    Ok(Json(reply).into_response())
+    Ok(noted(Json(reply).into_response(), note))
 }
 
 // -- Streams -----------------------------------------------------------------
@@ -180,10 +207,14 @@ async fn answered(shared: Arc<Shared>, body: Body) -> Result<Response, Response>
 /// Sends the reply on as it comes in, and listens along. When the client
 /// leaves, all of this is dropped, which ends the reply of the model server
 /// too, and nothing is saved.
-fn passed_on(reply: reqwest::Response, exchange: Exchange) -> Response {
-    let start = Some((reply, Listener::default(), exchange));
+fn passed_on(reply: reqwest::Response, exchange: Exchange, call: Call) -> Response {
+    let listener = Listener {
+        since: Some(Instant::now()),
+        ..Listener::default()
+    };
+    let start = Some((reply, listener, (exchange, call)));
     let pieces = stream::try_unfold(start, |state| async {
-        let Some((mut reply, mut listener, exchange)) = state else {
+        let Some((mut reply, mut listener, (exchange, call))) = state else {
             return Ok(None);
         };
         loop {
@@ -191,11 +222,12 @@ fn passed_on(reply: reqwest::Response, exchange: Exchange) -> Response {
                 Ok(Some(piece)) => {
                     let lines = listener.hear(&piece);
                     if !lines.is_empty() {
-                        return Ok(Some((lines, Some((reply, listener, exchange)))));
+                        return Ok(Some((lines, Some((reply, listener, (exchange, call))))));
                     }
                 }
                 Ok(None) => {
                     let rest = listener.hear_end();
+                    call.streamed(&listener);
                     exchange.finish(listener.answer, listener.usage.as_ref());
                     // An empty piece would end the reply early.
                     return Ok(Some((rest, None)).filter(|(rest, _)| !rest.is_empty()));
@@ -203,6 +235,9 @@ fn passed_on(reply: reqwest::Response, exchange: Exchange) -> Response {
                 Err(e) => {
                     let e = e.without_url();
                     log::warn!("the model server broke off its reply: {e}");
+                    // An error ends the connection at once. Until something is
+                    // awaited, what came before it may not have been sent.
+                    tokio::task::yield_now().await;
                     return Err(e);
                 }
             }
@@ -214,11 +249,18 @@ fn passed_on(reply: reqwest::Response, exchange: Exchange) -> Response {
 
 /// Splits a stream of events into lines and collects the answer in them.
 #[derive(Default)]
-struct Listener {
+pub struct Listener {
     /// The start of a line whose end has not come yet.
     rest: Vec<u8>,
     answer: String,
-    usage: Option<Value>,
+    pub usage: Option<Value>,
+    since: Option<Instant>,
+    /// Until the first words came.
+    pub first_after: Option<Duration>,
+    /// Which model answers.
+    pub model: Option<String>,
+    /// Why it stopped.
+    pub finish: Option<String>,
 }
 
 impl Listener {
@@ -263,6 +305,15 @@ impl Listener {
         };
         if let Some(text) = event["choices"][0]["delta"]["content"].as_str() {
             self.answer.push_str(text);
+            if self.first_after.is_none() && !text.is_empty() {
+                self.first_after = self.since.map(|since| since.elapsed());
+            }
+        }
+        if let Some(finish) = label(&event["choices"][0]["finish_reason"]) {
+            self.finish = Some(finish);
+        }
+        if self.model.is_none() {
+            self.model = label(&event["model"]);
         }
         if event["usage"].is_object() {
             self.usage = Some(event["usage"].take());

@@ -63,8 +63,9 @@ pub fn open_as(
         config: Some(config),
         store: Some(store),
         host: host.into(),
-        port: 0,
+        port: Some(0),
         read_only,
+        plugin_data: dir.join("plugin-data"),
     };
     let env = |name: &str| {
         let found = env.iter().find(|(n, _)| *n == name);
@@ -95,6 +96,12 @@ pub fn running(server: Server, dir: PathBuf) -> Running {
         thread: Some(thread),
         dir,
     }
+}
+
+pub fn start_read_only() -> Running {
+    let dir = scratch();
+    let server = open_as(true, &dir, "127.0.0.1", "", &ENV).unwrap();
+    running(server, dir)
 }
 
 pub fn start() -> Running {

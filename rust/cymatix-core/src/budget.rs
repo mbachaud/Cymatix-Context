@@ -8,6 +8,7 @@ use indexmap::IndexMap;
 
 use crate::config::Config;
 use crate::document::Document;
+use crate::metrics;
 use crate::pytext;
 use crate::signals::Classified;
 
@@ -40,9 +41,16 @@ pub fn apply_budget(
     config: &Config,
 ) -> Budgeted {
     let (mut documents, tier, tokens_est) = match by_confidence(documents, scores, config) {
-        Tiered::Abstain { top_score, ratio } => return Budgeted::Abstain { top_score, ratio },
+        Tiered::Abstain { top_score, ratio } => {
+            metrics::count("cymatix_budget_tier_total", 1, &[("tier", "abstain")]);
+            // Only the ratio decides, as fused scores have no scale.
+            let gate = [("gate", "ratio_only"), ("fusion_mode", "rrf")];
+            metrics::count("cymatix_abstain_total", 1, &gate);
+            return Budgeted::Abstain { top_score, ratio };
+        }
         Tiered::Keep(documents, tier, tokens_est) => (documents, tier, tokens_est),
     };
+    metrics::count("cymatix_budget_tier_total", 1, &[("tier", tier)]);
     let pool_size = documents.len();
 
     let b = &config.budget;

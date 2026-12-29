@@ -1,30 +1,15 @@
 # Pipeline
 
-- Seven stages run per turn. Stages 0–2 and 5–6 are algorithmic — deterministic
-  CPU math, no model call. Stages 3 and 4 are the only model-capable steps, and
-  both ship **off**.
-- So the default retrieval path makes **zero model calls** on the way to an
-  answer. The one LLM in the system is the downstream model that consumes the
-  assembled window — reached through `POST /v1/chat/completions`, or through
-  whatever agent called `/context` in the first place.
+- Seven stages run per turn. All of them are algorithmic: deterministic CPU math,
+  no model call.
+- So the way to an answer makes **zero model calls**. The one LLM in the system
+  is the downstream model that consumes the assembled window, reached through
+  `POST /v1/chat/completions`, or through whatever agent called `/context` in
+  the first place.
 - Every turn ends at the same fork: `know { found, confidence, gene_id_match }`
   or `miss { reason, escalate_to }`. See [Agent Contract](Agent-Contract).
-- This page documents **v0.12.0**. The wave-1 ranking flip
-  ([#407](https://github.com/mbachaud/Cymatix-Context/pull/407)) and the
-  `min_delivered_docs` seat floor
-  ([#409](https://github.com/mbachaud/Cymatix-Context/pull/409)) shipped in
-  v0.9.1 (2026-08-30) and are marked where they appear. No release from
-  0.10.0 through 0.12.0 changed a shipped retrieval or delivery default.
-  Every 947k release witness from 0.10.0 through the 0.11.4 merge reproduced
-  the one before it exactly (314/470 delivered, 0/470 per-needle
-  differences; 0.11.0 shipped without a witness by owner decision).
-  **0.12.0 shipped without a 947k witness, by owner waiver.** Three of its
-  fixes touch this path: per-thread score read-back (#537), the serialized
-  `:memory:` connection (#536) and `corpus_size()` memo invalidation
-  (#533). Each merged on its own test-first receipt, and #537 and #536 leave
-  single-threaded and file-backed results unchanged, but 0.12.0 retrieval
-  numbers are unwitnessed. Everything those releases added to this path is
-  opt-in and marked as such below.
+- The Rust program gives the same documents, order and text as the Python
+  version did, on all 13,095 questions of 24 stores.
 
 ![The seven-stage pipeline](assets/pipeline-flow.svg)
 
@@ -50,22 +35,14 @@
 
 ## Stage 1 — Extract
 
-- Heuristic keyword, domain, and entity extraction from the query — the same
-  CPU tagger that runs at ingest: rules-based by default from 0.13.2
-  (regex and word lists); spaCy NER + EntityRuler + regex with
-  `[ingestion] tagger_impl = "spacy"`, the only tagger on 0.13.1 and earlier.
+- Heuristic keyword, domain, and entity extraction from the query, by the same
+  rules tagger that runs at ingest (regular expressions and word lists).
   **Algorithmic.**
 - A caller-supplied `session_context` contributes path tokens, which are
   injected into the entity set. Those tokens are what later give
   `/context/packet` its coordinate-confidence signal, so supplying them
   materially changes retrieval — an HTTP A/B that varies `session_context` is
   not a clean ablation of anything else.
-- **The one optional model call on this path:** query-intent expansion, gated
-  by `[compressor] query_expansion_enabled` (legacy: `[ribosome]`). It fires
-  once per novel query string, is LRU-cached, and falls back to the raw query
-  on any failure. Set it to `false` for a strictly model-free `/context`.
-  `/context/packet` never invokes it — the agent-safe surface is model-free
-  end to end.
 
 ## Stage 2 — Retrieve
 
@@ -86,12 +63,7 @@
   [Benchmarks and Receipts](Benchmarks-and-Receipts).
 - **Harmonic tier on large pools.** When a candidate pool would bind more
   parameters than SQLite allows, the harmonic co-activation tier is skipped
-  (one warning per store) rather than failing the query. The experimental
-  `[retrieval] harmonic_batching_enabled` (0.10.0,
-  [#431](https://github.com/mbachaud/Cymatix-Context/issues/431), default
-  `false`) stages the full pool in a connection-local temporary table so the
-  tier runs at any size; its default flip waits on the paired gate in
-  [#469](https://github.com/mbachaud/Cymatix-Context/issues/469).
+  (one warning per store) rather than failing the query.
 - **0.11.2 fix:** the prefix tag tier no longer fails on queries with more
   than 500 terms (SQLite's compound-SELECT limit,
   [#483](https://github.com/mbachaud/Cymatix-Context/pull/483)). At 500 terms
@@ -104,9 +76,7 @@
 - **Wave-1 ranking default (0.9.1,
   [#407](https://github.com/mbachaud/Cymatix-Context/pull/407)):** `[retrieval]
   rrf_k` moves **60 → 20**, tightening the rank-position discount so
-  high-ranked candidates from any one signal survive fusion. The cross-shard
-  merge constant deliberately stays at 60 — that surface is unmeasured and is
-  annotated as such in the code.
+  high-ranked candidates from any one signal survive fusion.
 
 ## Stage 3 — Re-rank
 
@@ -115,18 +85,16 @@
      — rescores the head of the fused list before the cap. From 0.13.2 it
      ships on (`[retrieval] rerank_enabled = true`) with the model-free,
      experimental `rerank_model = "coverage"` scorer: IDF-weighted query
-     coverage over each candidate's full text plus its fused position, in
-     Rust when `cymatix_native` has the kernel. On 0.13.1 and earlier the
-     stage was off. Naming a cross-encoder in `rerank_model` (for example
-     `cross-encoder/ms-marco-MiniLM-L-6-v2`) makes this the pipeline's only
-     retrieval-path model stage; `[encoder_daemon] url` can move that model to
-     a separate server such as `native/rerank-daemon`.
+     coverage over each candidate's full text plus its fused position. On
+     0.13.1 and earlier the stage was off. Up to 0.15.0 a cross-encoder could
+     take its place.
   2. **Post-fusion rerank classes** — algorithmic signals (authority, party
      attribution, access rate; the SEMA `sema_boost` class was removed in
      0.14.0, #593) that combine with the fused
      score through a per-class combinator. `eps_band` lets them break ties only
      inside a relative band of the leader's fused score, so they cannot
-     overturn a decisive fusion result.
+     overturn a decisive fusion result. Packets (`/context/packet`) follow the same rule from
+     0.16.0 (`packet_combinator`); before, their boosts were added to the score.
 - **Wave-1 combinator default (0.9.1,
   [#407](https://github.com/mbachaud/Cymatix-Context/pull/407)):**
   `rerank_combinator_by_class` extends from `{multi_hop, default}` to **all
@@ -139,22 +107,13 @@
 
 ## Stage 4 — Splice
 
-- **A model-free trim, with model compression off at shipped defaults.**
-  Each surviving candidate is cut to the splice target by a query-aware
-  trim (`encoding/splice_trim.py`): a prefix cut that rescues lines holding
-  query terms instead of losing them past the cut. An LLM compressor runs
-  instead only when one is configured. The Headroom Kompress compressors,
-  which used to run here whenever `headroom-ai` was installed, were removed;
-  every published board ran the trim.
-- `[compressor] enabled` (legacy: `[ribosome]`) defaults `false`, and the
-  backend string is ignored entirely while it is false. When enabled, only
-  `"litellm"` and `"deberta"` are honored; any other value — including the
-  legacy `"ollama"` and `"claude"` — dispatches the no-op DisabledBackend.
-- Splice is where latency concentrates when it is on: the 2026-08-06
-  retrieval-layer ledger attributed the p95 tail to this stage in every arm it
-  measured, superlinear in candidate count. That is a dated finding on a 100k
-  bed, not a current shipped-defaults measurement — with splice off there is no
-  such stage to pay for.
+- **The matching parts of each file.** For `/context` the stored pieces of a found file
+  are joined, and the parts that match the question fill the token budget
+  ([Configuration](Configuration#matching-parts-from-0160)).
+- **With `matching_parts = false`,** each surviving candidate is cut to the splice target by
+  a query-aware trim: a prefix cut that rescues lines holding query terms
+  instead of losing them past the cut. Every published board up to 0.15.0 ran it.
+- No model is used. Up to 0.15.0 a language model could do this instead; that is gone.
 
 ## Stage 5 — Assemble (and the Stage 7 freshness gate)
 
@@ -210,6 +169,10 @@
   gained on four beds with zero losses (+6/−0 to +11/−0), recall@12
   unchanged, about 5% more characters per packet. Set `false` for the legacy
   6-seat FOCUSED cut.
+- **Matching parts (`[budget] matching_parts`, default `true` from
+  0.16.0).** `/context` puts each found file together again and fills the budget with
+  the parts that match the question, instead of cutting every piece at the same length.
+  See [Configuration](Configuration#matching-parts-from-0160).
 - **Other 0.10.0 opt-ins at this stage**, all default off and all gated on
   [#469](https://github.com/mbachaud/Cymatix-Context/issues/469):
   - `[budget] full_text_delivery` delivers complete stored bodies plus up to
@@ -229,7 +192,9 @@
   find it. Exchanges saved up to 0.14.2 have no owner and stay visible to every
   party.
 - This is what makes the store grow with use, and why co-activation edges
-  strengthen between documents that keep getting retrieved together.
+  strengthen between documents that keep getting retrieved together. The links
+  come from every question, not only from chats. From 0.16.0 they are made only
+  with `[retrieval] learn_from_questions = true`.
 - **Not on the per-turn path:** `[sync]` (0.11.0, default off) runs its own
   in-process pass over tracked folders, re-ingesting changed files and
   tombstoning the stale chunks of changed or deleted ones. A store marked
@@ -250,27 +215,21 @@
   exactly. Cost at 947k is under 1 ms per request since 0.11.3. Details:
   [Observability](Observability).
 
-## Where the model boundary actually sits
+## Where the model boundary sits
 
-| Stage | Algorithmic | Model-capable | Ships on? |
-|---|---|---|---|
-| 0 Classify | yes | — | on |
-| 1 Extract | yes | query expansion only, flag-gated | on (expansion opt-in) |
-| 2 Retrieve | yes | — | on |
-| 3 Re-rank | post-fusion classes | cross-encoder | **off** |
-| 4 Splice | query-aware trim | LLM compressor | trim on, compressor **off** |
-| 5 Assemble + 7 Freshness | yes | — | on |
-| 6 Persist | yes | — | on (background) |
+| Stage | What it does | Ships on? |
+|---|---|---|
+| 0 Classify | rules | on |
+| 1 Extract | rules | on |
+| 2 Retrieve | text search, tags, links, fusion | on |
+| 3 Re-rank | query coverage, tie-breaks | on |
+| 4 Splice | the parts of each file that match the query | on |
+| 5 Assemble + 7 Freshness | budget, headers, checks | on |
+| 6 Persist | rules tagger | on (background) |
 
 - The honest one-line version: *ingest → tag → encode → store → query →
   retrieve → weigh → label → emit* is all CPU; the pipeline crosses the model
   boundary exactly once, at answer generation, and that call is the caller's.
-- Two opt-in know/miss inputs added in 0.11.2 sit outside this table because
-  they run after ranking: `[know] model = "lanes"` is algorithmic, and
-  `[know] lanes_ce_model` (empty = off) scores the fused top-1 and top-2
-  through the cross-encoder, a model call when it is set. Neither changes
-  ranking or delivery; both feed only the know confidence. See
-  [Agent Contract](Agent-Contract).
 
 ## The four entry flows share these stages
 
@@ -287,9 +246,7 @@
 
 ## Go deeper
 
-- [`docs/architecture/PIPELINE_LANES.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/PIPELINE_LANES.md) — the swim-lane reference: who writes what, which table each stage touches, the four flows in full
-- [`docs/architecture/DIMENSIONS.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/architecture/DIMENSIONS.md) — the formal signal inventory behind Stage 2
-- [`docs/api/context-endpoint.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/api/context-endpoint.md) — request and response fields for `/context` and `/context/packet`
+- [`rust/cymatix-core/src`](https://github.com/mbachaud/Cymatix-Context/tree/master/rust/cymatix-core/src) — the engine: `retrieve.rs`, `rank.rs`, `assemble.rs`, `window.rs`
 - [`docs/specs/packet-trace-v0.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/specs/packet-trace-v0.md) — the packet trace record, levels, and read endpoints
 - [`docs/benchmarks/2026-08-06-retrieval-layer-ledger.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-08-06-retrieval-layer-ledger.md) — the dated cost/impact ledger this page cites for splice and classifier
 - Next: [Retrieval Dimensions](Retrieval-Dimensions) · [Agent Contract](Agent-Contract) · [Configuration](Configuration) · [Benchmarks and Receipts](Benchmarks-and-Receipts)

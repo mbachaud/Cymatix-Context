@@ -1,0 +1,42 @@
+{
+  "sent": {
+    "cymatix_abstain_total": "cymatix_abstain_total",
+    "cymatix_budget_tier_total": "cymatix_budget_tier_total",
+    "cymatix_chromatin_state_total": "cymatix_chromatin_state_total",
+    "cymatix_context_calls_by_class_total": "cymatix_context_calls_by_class",
+    "cymatix_context_ellipticity": "cymatix_context_ellipticity",
+    "cymatix_context_health_status_total": "cymatix_context_health_status_total",
+    "cymatix_context_latency_seconds": "cymatix_context_latency_seconds",
+    "cymatix_cwola_bucket_total": "cymatix_cwola_bucket_total",
+    "cymatix_freshness_demotion_total": "cymatix_freshness_demotion_total",
+    "cymatix_genai_client_token_usage": "cymatix_genai_client_token_usage",
+    "cymatix_genai_cost_usd": "cymatix_genai_cost_usd",
+    "cymatix_genai_finish_reasons_total": "cymatix_genai_finish_reasons_total",
+    "cymatix_genai_time_to_first_chunk_seconds": "cymatix_genai_time_to_first_chunk_seconds",
+    "cymatix_genome_checkpoint_blocked_total": "cymatix_genome_checkpoint_blocked_total",
+    "cymatix_genome_signal_seconds": "cymatix_genome_signal_seconds",
+    "cymatix_genome_size_bytes": "cymatix_genome_size_bytes",
+    "cymatix_genome_wal_size_bytes": "cymatix_genome_wal_size_bytes",
+    "cymatix_harmonic_edges_total": "cymatix_harmonic_edges_total",
+    "cymatix_hitl_events_total": "cymatix_hitl_events_total",
+    "cymatix_hub_concentration_ratio": "cymatix_hub_concentration_ratio",
+    "cymatix_hub_inbound_degree": "cymatix_hub_inbound_degree",
+    "cymatix_know_confidence": "cymatix_know_confidence",
+    "cymatix_know_decision_total": "cymatix_know_decision_total",
+    "cymatix_pipeline_stage_seconds": "cymatix_pipeline_stage_seconds",
+    "cymatix_session_elided_total": "cymatix_session_elided_total",
+    "cymatix_session_tokens_saved_total": "cymatix_session_tokens_saved_total",
+    "cymatix_splice_ratio": "cymatix_splice_ratio",
+    "cymatix_tier_contribution_score": "cymatix_tier_contribution",
+    "cymatix_tier_fired_total": "cymatix_tier_fired_total"
+  },
+  "left_out": {
+    "cymatix_context_cache_outcome_total": "nothing in Python records it either",
+    "cymatix_cwola_f_gap_sq": "the Rust server logs questions for this and does not sort them into its groups",
+    "cymatix_dense_cosine": "the encoder behind it was removed (#593)",
+    "cymatix_ribosome_call_seconds": "the Rust version has no language model of its own",
+    "cymatix_ribosome_info": "the Rust version has no language model of its own",
+    "cymatix_shard_discrimination": "the Rust version opens no sharded stores",
+    "cymatix_shard_fanout": "the Rust version opens no sharded stores"
+  }
+}

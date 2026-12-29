@@ -18,6 +18,7 @@ use crate::dump::StageDump;
 use crate::kernels::tagidx::TagIdx;
 use crate::kernels::tags;
 use crate::kernels::tier::{union_len_tiers, LazyRrf, Tier};
+use crate::metrics::{self, timed};
 use crate::pytext;
 use crate::sidecars::{self, TagIndex, TextIndex};
 use crate::signals;
@@ -34,6 +35,7 @@ const TITLE_FETCH_DEPTH: usize = 3000;
 const COMPOUND_SELECT_LIMIT: usize = 500;
 
 /// What one request searches for.
+#[derive(Clone)]
 pub struct QueryTerms {
     /// Lower-case tags with their synonyms: domains, then entities.
     pub tags: Vec<String>,
@@ -43,6 +45,8 @@ pub struct QueryTerms {
     pub title: Vec<String>,
     pub max_genes: usize,
     pub links: Links,
+    /// Leaves out file names and tags, unless the text finds nothing.
+    pub text_only: bool,
 }
 
 impl QueryTerms {
@@ -69,6 +73,7 @@ impl QueryTerms {
             title,
             max_genes,
             links: Links::default(),
+            text_only: false,
         }
     }
 }
@@ -146,6 +151,8 @@ pub struct Pool {
     /// The best full-text hits as `(id, -score)`: the shortlist. `None` when
     /// it is switched off or full text could not be searched.
     pub shortlist: Option<Pairs>,
+    /// The full-text scores of the best hits, without a cap.
+    pub text_scores: HashMap<String, f64>,
     /// Set for a large pool: the tag tiers, of which `scores` and `contrib`
     /// hold only documents that can still be ranked.
     uncopied: Option<TagTiers>,
@@ -182,6 +189,7 @@ impl Pool {
             contrib: IndexMap::new(),
             fuser: LazyRrf::new(config.retrieval.rrf_k.max(0) as usize, 0, 0.0),
             shortlist: None,
+            text_scores: HashMap::new(),
             uncopied: None,
         }
     }
@@ -244,6 +252,24 @@ impl Pool {
     }
 
     /// Whether a tier found this document.
+    /// Forgets what the reader may not show.
+    pub fn keep_visible(&mut self, reader: &Reader<'_>) -> Result<(), StoreError> {
+        let ids: Vec<String> = match reader.is_limited() {
+            true => self
+                .scores
+                .keys()
+                .chain(self.contrib.keys())
+                .cloned()
+                .collect(),
+            false => return Ok(()),
+        };
+        if let Some(visible) = reader.visible(&ids)? {
+            self.scores.retain(|id, _| visible.contains(id));
+            self.contrib.retain(|id, _| visible.contains(id));
+        }
+        Ok(())
+    }
+
     pub fn contains(&self, id: &str) -> bool {
         self.scores.contains_key(id) || self.contrib.contains_key(id)
     }
@@ -317,6 +343,8 @@ fn worth_copying(
     // Following links starts from the whole pool.
     if terms.links == Links::Far
         || party.party.is_some()
+        // Those who watch want to see what each search gave.
+        || metrics::is_on()
         || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage)))
     {
         return None;
@@ -336,12 +364,29 @@ pub fn run_tiers(
     terms: &QueryTerms,
     config: &Config,
     party: &PartyScope,
+    dump: Option<&mut StageDump>,
+) -> Result<Option<Pool>, StoreError> {
+    run_tiers_with(reader, terms, config, party, None, dump)
+}
+
+/// Waits for hits another thread looks up in the full-text index.
+pub(crate) type Pending<'a> = Box<dyn FnOnce() -> Result<Pairs, String> + 'a>;
+
+/// The same when the full-text index is being searched already.
+pub(crate) fn run_tiers_with(
+    reader: &Reader<'_>,
+    terms: &QueryTerms,
+    config: &Config,
+    party: &PartyScope,
+    pending: Option<Pending<'_>>,
     mut dump: Option<&mut StageDump>,
 ) -> Result<Option<Pool>, StoreError> {
     let r = &config.retrieval;
     let mut pool = Pool::empty(config);
+    let has_text = reader.features().has_table("genes_fts") && !terms.text.is_empty();
+    let text_only = terms.text_only && has_text;
 
-    if r.filename_anchor_enabled {
+    if r.filename_anchor_enabled && !text_only {
         let weight = r.filename_anchor_weight;
         let hits = filename_hits(reader, &terms.tags, party)?;
         // A document can match by more than one name.
@@ -357,11 +402,17 @@ pub fn run_tiers(
     }
 
     let corpus = reader.corpus_size()?.max(100) as usize;
-    let tags = tag_tiers(reader, terms, config, party, corpus)?;
+    // Exact, prefix and rare tags are looked up together.
+    let mut tags = TagTiers::new((named(Vec::new()), named(Vec::new())), named(Vec::new()));
+    if !text_only {
+        tags = timed("tag_exact", || {
+            tag_tiers(reader, terms, config, party, corpus)
+        })?;
+    }
     let mut text = None;
-    if reader.features().has_table("genes_fts") && !terms.text.is_empty() {
+    if has_text {
         // Text that is not a valid full-text query leaves this tier out.
-        match full_text(reader, terms, config, party) {
+        match timed("fts5", || full_text(reader, terms, config, party, pending)) {
             Ok(found) => {
                 pool.shortlist = found.shortlist.clone();
                 text = Some(found);
@@ -369,15 +420,19 @@ pub fn run_tiers(
             Err(e) => log::warn!("full-text search failed: {e}"),
         }
     }
-    let only = worth_copying(
-        &pool,
-        &tags,
-        text.as_ref(),
-        terms,
-        party,
-        corpus,
-        dump.as_deref(),
-    );
+    let only = match reader.is_limited() {
+        // What must not be seen is taken out of the whole pool.
+        true => None,
+        false => worth_copying(
+            &pool,
+            &tags,
+            text.as_ref(),
+            terms,
+            party,
+            corpus,
+            dump.as_deref(),
+        ),
+    };
     let only = only.as_deref();
 
     for (id, score) in pairs_of(&tags.exact, only).iter() {
@@ -397,10 +452,18 @@ pub fn run_tiers(
         for (id, score) in &hits {
             pool.add("fts5", id, score.min(cap));
         }
+        pool.text_scores = hits.iter().cloned().collect();
         // Ranked by the uncapped score.
         pool.fuse("fts5", hits, r.fts5_weight, dump.as_deref_mut())?;
     }
     if pool.scores.is_empty() {
+        if text_only {
+            let terms = QueryTerms {
+                text_only: false,
+                ..terms.clone()
+            };
+            return run_tiers(reader, &terms, config, party, dump);
+        }
         return Ok(None);
     }
     for (id, score) in pairs_of(&tags.rare, only).iter() {
@@ -429,9 +492,10 @@ pub fn harmonic_tier(
     // Python creates the table when it opens a store without one.
     if reader.features().has_table("harmonic_links") {
         let sql = format!(
-            "SELECT gene_id_a, gene_id_b FROM harmonic_links WHERE gene_id_a IN ({}) \
+            "SELECT gene_id_a, gene_id_b FROM harmonic_links WHERE gene_id_a IN ({}) {} \
              ORDER BY gene_id_a, gene_id_b",
-            placeholders(pool.scores.len())
+            placeholders(pool.scores.len()),
+            reader.which_links()
         );
         let mut statement = reader.connection().prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(pool.scores.keys()))?;
@@ -796,35 +860,71 @@ struct TextHits {
     shortlist: Option<Pairs>,
 }
 
+/// How many hits count for the text tier itself.
+fn text_depth(terms: &QueryTerms, config: &Config) -> usize {
+    let depth = match config.retrieval.fts5_candidate_depth {
+        0 => terms.max_genes * 4,
+        set => set.max(0) as usize,
+    };
+    // Tags would bring in the rest of the shortlist.
+    let shortlist = shortlist_size(config).filter(|_| terms.text_only);
+    depth.max(shortlist.unwrap_or(0))
+}
+
+fn shortlist_size(config: &Config) -> Option<usize> {
+    let r = &config.retrieval;
+    (r.bm25_shortlist_enabled && r.bm25_shortlist_size > 0)
+        .then_some(r.bm25_shortlist_size as usize)
+}
+
+/// The index to search for these terms, or `None` for SQLite.
+pub(crate) fn index_for(
+    reader: &Reader<'_>,
+    terms: &QueryTerms,
+    config: &Config,
+) -> Result<Option<TextIndex>, StoreError> {
+    let r = &config.retrieval;
+    // Opt-in: very long queries read SQLite even when the index is there.
+    let is_long =
+        r.long_query_fts5_min_terms > 0 && terms.text.len() as i64 >= r.long_query_fts5_min_terms;
+    if terms.text.is_empty() || (r.long_query_fts5_fallback && is_long) {
+        return Ok(None);
+    }
+    sidecars::text_index(reader, config)
+}
+
+/// What the tiers need from the index. Reads no database, so it can run
+/// beside them.
+pub(crate) fn hits_for(
+    index: &TextIndex,
+    terms: &QueryTerms,
+    config: &Config,
+) -> Result<Pairs, String> {
+    let fetch = text_depth(terms, config).max(shortlist_size(config).unwrap_or(0));
+    indexed_hits(index, terms, config, fetch)
+}
+
 fn full_text(
     reader: &Reader<'_>,
     terms: &QueryTerms,
     config: &Config,
     party: &PartyScope,
+    pending: Option<Pending<'_>>,
 ) -> Result<TextHits, StoreError> {
-    let r = &config.retrieval;
-    let depth = match r.fts5_candidate_depth {
-        0 => terms.max_genes * 4,
-        set => set.max(0) as usize,
-    };
-    let shortlist = (r.bm25_shortlist_enabled && r.bm25_shortlist_size > 0)
-        .then_some(r.bm25_shortlist_size as usize);
+    let depth = text_depth(terms, config);
+    let shortlist = shortlist_size(config);
     let fetch = depth.max(shortlist.unwrap_or(0));
 
-    // Opt-in: very long queries read SQLite even when the index is there.
-    let is_long =
-        r.long_query_fts5_min_terms > 0 && terms.text.len() as i64 >= r.long_query_fts5_min_terms;
-    let index = if r.long_query_fts5_fallback && is_long {
-        None
-    } else {
-        sidecars::text_index(reader, config)?
+    let hits = match pending {
+        Some(wait) => Some(wait()),
+        None => index_for(reader, terms, config)?
+            .map(|index| indexed_hits(&index, terms, config, fetch)),
     };
     let mut found = None;
-    if let Some(index) = index {
-        match indexed_hits(&index, terms, config, fetch) {
-            Ok(hits) => found = Some(hits),
-            Err(e) => log::warn!("full-text index failed, searching with SQLite: {e}"),
-        }
+    match hits {
+        Some(Ok(hits)) => found = Some(hits),
+        Some(Err(e)) => log::warn!("full-text index failed, searching with SQLite: {e}"),
+        None => {}
     }
     let all = match found {
         Some(hits) => hits,

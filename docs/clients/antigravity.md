@@ -53,10 +53,10 @@ setting and server; do not replace the root object.
 {
   "mcpServers": {
     "cymatix-context": {
-      "command": "python",
+      "command": "cymatix",
       "args": [
-        "-m",
-        "cymatix_context.mcp_server"
+        "mcp",
+        "serve"
       ],
       "disabled": false,
       "env": {
@@ -82,29 +82,10 @@ does not require the model proxy or tray; a healthy backend can run headless.
 ## Activate, refresh, and verify
 
 In the MCP manager, use Refresh/Manage Servers and restart the application.
-Confirm the 11 lean tools and call `cymatix_health`, then run:
+Confirm the 10 lean tools and call `cymatix_health`.
 
-```bash
-cymatix-status --host antigravity --json
-```
-
-A valid loopback configured URL is probed automatically. To deliberately probe
-a remote endpoint, pass `--server-url <validated-url>`; it is a health
-diagnostic override, not a change to the selected host's MCP endpoint. JSON
-reports `server.source` and `server.configured_url_match`. Only a canonical
-match with the configured URL (case-normalized scheme/host, effective port, and
-normalized trailing slash/path; never DNS equivalence) may supply session,
-live, or readiness evidence. A mismatch can report diagnostic health, but
-returns nonzero and tells you to update the config or probe the matching URL.
-Malformed URLs, URLs containing credentials, query strings, or fragments, and
-implicit non-loopback URLs are not probed. Never put credentials in a URL.
-
-An entry's `disabled: true` is authoritative. Status separates configuration,
-activation, health, launcher state, skill state, and live evidence. A canonical
-enabled entry plus healthy server yields `configured_ready=true`, but only an
-exact active session/handle match yields `mcp.live=connected`. Unknown
-activation or live evidence stays `unknown`; readiness is `null` when that
-missing evidence prevents a conclusion; status never fabricates true/false.
+What Cymatix sees of it is on the dashboard of `cymatix launcher`:
+[Status and readiness](cymatix-context.md#status-and-readiness).
 
 ## Disable or roll back
 

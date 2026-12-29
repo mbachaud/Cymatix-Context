@@ -17,7 +17,7 @@ use rusqlite::Connection;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-/// The frozen clock of every recorded answer (`build_fixture.NOW`).
+/// The frozen clock of every recorded answer (`fixture.NOW`).
 pub const NOW: f64 = 1_798_000_000.0;
 
 /// Every recorded variant (`scripts/parity/goldens.py`).
@@ -32,7 +32,8 @@ pub fn fixture(name: &str) -> PathBuf {
     parity_dir().join(format!("{name}.db"))
 }
 
-/// The shipped settings.
+/// The shipped settings, but with what Python lacks switched off: its order
+/// of packets, and no matching parts.
 pub fn config() -> Config {
     config_for("fts")
 }
@@ -44,7 +45,10 @@ pub fn config_for(variant: &str) -> Config {
         other => parity_dir().join(format!("config-{other}.toml")),
     };
     let text = std::fs::read_to_string(path).unwrap();
-    Config::parse(Some(&text), &|_| None).unwrap().0
+    let mut config = Config::parse(Some(&text), &|_| None).unwrap().0;
+    config.retrieval.packet_combinator.clear();
+    config.budget.matching_parts = false;
+    config
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -91,7 +95,7 @@ impl Golden {
     /// The retrieval this request leads to.
     pub fn retrieval(&self, config: &Config) -> Retrieval {
         let query = self.query();
-        // `build_fixture.CALLER` asks when the request names nobody.
+        // `fixture.CALLER` asks when the request names nobody.
         let party = self.request.get("party_id").and_then(Value::as_str);
         let party = Some(party.unwrap_or("parity-caller").trim().to_lowercase());
         if self.is_context() {

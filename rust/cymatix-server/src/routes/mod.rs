@@ -1,21 +1,25 @@
 //! What each address answers: one file per group, and here what they share.
 
 pub(crate) mod about;
+mod admin;
 mod context;
+mod ingest;
 mod inspect;
+mod pages;
 mod params;
 mod sessions;
+mod sync;
 mod trace;
 
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, Request};
+use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::middleware::{self, Next};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use cymatix_core::engine::Engine;
 use cymatix_core::store::StoreError;
@@ -24,16 +28,20 @@ use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
 use tokio::task::JoinError;
 
+use crate::caller::{resource_ids, Caller, Note};
+use crate::late_body::read_the_rest;
+use crate::protect::guard;
 use crate::{loopback, proxy, Shared};
 
 pub(crate) type Fields = Map<String, Value>;
 pub(crate) type Body = Result<Bytes, BytesRejection>;
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
-    let limit = match shared.engine.config().server.max_request_bytes {
+    let limit = match shared.whole_engine().config().server.max_request_bytes {
         bytes if bytes > 0 => DefaultBodyLimit::max(bytes as usize),
         _ => DefaultBodyLimit::disable(),
     };
+    let protections = shared.protections.clone();
     Router::new()
         .route("/context", post(context::context))
         .route("/context/packet", post(context::packet))
@@ -52,6 +60,7 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/trace/recent", get(trace::recent))
         .route("/trace/{id}", get(trace::packet))
         .route("/v1/chat/completions", post(proxy::chat))
+        .route("/ingest", post(ingest::ingest))
         .route("/session/{id}/manifest", get(sessions::manifest))
         .route("/sessions", get(sessions::list))
         .route("/sessions/register", post(sessions::register))
@@ -61,29 +70,33 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/hitl/emit", post(sessions::emit))
         .route("/hitl/recent", get(sessions::events))
         .route("/health", get(about::health))
+        .route("/sync/status", get(sync::status))
+        .route("/sync/rescan", post(sync::rescan))
+        .route("/debug/pipeline/recent", get(inspect::stages))
         .route("/admin/config-dump", get(about::config_dump))
+        .route("/admin/components", get(admin::components))
+        .route("/admin/genome", get(admin::store_file))
+        .route("/admin/reload", post(admin::reload))
+        .route("/admin/shutdown", post(admin::shut_down))
+        .route("/admin/genes/tombstone", post(sync::hide_source))
+        .route("/admin/refresh", post(admin::refresh))
+        .route("/admin/checkpoint", post(admin::checkpoint))
+        .route("/admin/vacuum", post(admin::vacuum))
+        .route("/admin/compact", post(admin::compact))
+        .route("/admin/kv-backfill", post(admin::backfill_facts))
+        .route("/admin/swap-db", post(admin::swap))
+        .route("/admin/documents/delete", post(admin::erase))
+        .route("/admin/know/marks", get(admin::marks).post(admin::mark))
+        .route("/plugins/{name}", any(pages::root))
+        .route("/plugins/{name}/{*path}", any(pages::page))
         .fallback(|| async { detail(StatusCode::NOT_FOUND, "Not Found") })
         .method_not_allowed_fallback(|| async {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
         .layer(limit)
-        .layer(middleware::from_fn(only_this_computer))
+        .layer(middleware::from_fn_with_state(protections, guard))
+        .layer(middleware::from_fn(read_the_rest))
         .with_state(shared)
-}
-
-/// Two ways a web page could reach this server through the browser of whoever
-/// runs it. A page can give its own name this computer's address, and would
-/// then be allowed to read answers; its name still shows as the host. And any
-/// page may post without reading the reply, which is enough to write to the
-/// store; the browser then says which page it was.
-async fn only_this_computer(request: Request, next: Next) -> Response {
-    if !names_this_computer(request.headers()) {
-        return error(StatusCode::BAD_REQUEST, "Invalid host header");
-    }
-    if !is_from_a_local_page(request.headers()) {
-        return error(StatusCode::FORBIDDEN, "Invalid origin");
-    }
-    next.run(request).await
 }
 
 fn is_local(host: &str) -> bool {
@@ -100,7 +113,8 @@ pub(crate) fn names_this_computer(headers: &HeaderMap) -> bool {
     host.is_none_or(|host| host.to_str().is_ok_and(is_local))
 }
 
-/// Or from no page at all.
+/// Or from no page at all. Any page may post without reading the reply, which
+/// is enough to write to the store; the browser then says which page it was.
 pub(crate) fn is_from_a_local_page(headers: &HeaderMap) -> bool {
     let is_local_page = |origin: &HeaderValue| {
         let origin = origin.to_str().unwrap_or_default();
@@ -126,17 +140,21 @@ pub(crate) fn error(status: StatusCode, text: &str) -> Response {
 /// health check never waits for questions or for a long count.
 pub(crate) struct Seats {
     pub questions: Arc<Semaphore>,
+    ingests: Arc<Semaphore>,
+    upkeep: Arc<Semaphore>,
     stats: Arc<Semaphore>,
     health: Arc<Semaphore>,
 }
 
 impl Seats {
     /// Seats that are not for questions.
-    pub const OTHERS: usize = 2;
+    pub const OTHERS: usize = 5;
 
     pub fn new(questions: usize) -> Self {
         Self {
             questions: Arc::new(Semaphore::new(questions)),
+            ingests: Arc::new(Semaphore::new(2)),
+            upkeep: Arc::new(Semaphore::new(1)),
             stats: Arc::new(Semaphore::new(1)),
             health: Arc::new(Semaphore::new(1)),
         }
@@ -161,59 +179,97 @@ pub(crate) async fn seated<T: Send + 'static>(
 /// vocabulary. A failure's cause may name paths, so it goes to the log only.
 async fn answer_with(
     shared: Arc<Shared>,
+    who: Caller,
     what: &'static str,
     work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
 ) -> Response {
     let seat = shared.seats.questions.clone();
-    answer_from(seat, shared, what, work).await
+    answer_from(seat, shared, who, what, work).await
 }
 
 async fn answer_from(
     seat: Arc<Semaphore>,
     shared: Arc<Shared>,
+    who: Caller,
     what: &'static str,
     work: impl FnOnce(&Engine) -> Result<(StatusCode, Value), StoreError> + Send + 'static,
 ) -> Response {
-    let canonical = shared.engine.config().budget.wire_format == "canonical";
-    let done = seated(&seat, move || work(&shared.engine)).await;
+    let canonical = shared.whole_engine().config().budget.wire_format == "canonical";
+    let is_recorded = shared.protections.plugins().is_some();
+    let done = seated(&seat, move || work(&who.engine(&shared))).await;
     let failed = |cause: &dyn std::fmt::Display| {
         log::error!("{what} failed: {cause}");
         error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
     };
     match done {
-        Ok(Ok((status, body))) if canonical => match to_canonical(body) {
-            Ok(body) => (status, Json(body)).into_response(),
-            Err(e) => failed(&e),
-        },
-        Ok(Ok((status, body))) => (status, Json(body)).into_response(),
+        Ok(Ok((status, body))) => {
+            let note = is_recorded.then(|| Note {
+                resource_ids: resource_ids(&body),
+                ..Note::default()
+            });
+            let body = match canonical {
+                true => to_canonical(body),
+                false => Ok(body),
+            };
+            match body {
+                Ok(body) => noted((status, Json(body)).into_response(), note),
+                Err(e) => failed(&e),
+            }
+        }
         Ok(Err(e @ StoreError::ReadOnly)) => error(StatusCode::FORBIDDEN, &e.to_string()),
         Ok(Err(e)) => failed(&e),
         Err(e) => failed(&e),
     }
 }
 
+/// Adds what is to be recorded.
+pub(crate) fn noted(mut answer: Response, note: Option<Note>) -> Response {
+    if let Some(note) = note {
+        answer.extensions_mut().insert(note);
+    }
+    answer
+}
+
 // -- Requests ----------------------------------------------------------------
 
-/// The fields of a JSON body, or the answer that refuses it.
+/// Why a body is no JSON.
+enum Unread {
+    /// It did not arrive.
+    Refused(Response),
+    NoJson(serde_json::Error),
+}
+
 #[allow(clippy::result_large_err)]
-pub(crate) fn fields_of(body: Body) -> Result<Fields, Response> {
+fn json_of(body: Body) -> Result<Value, Unread> {
     let body = match body {
         Ok(body) => body,
         Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            return Err(error(e.status(), "Request body too large"))
+            return Err(Unread::Refused(error(e.status(), "Request body too large")))
         }
-        Err(e) => return Err(error(e.status(), "the body could not be read")),
+        Err(e) => {
+            let refused = error(e.status(), "the body could not be read");
+            return Err(Unread::Refused(refused));
+        }
     };
     // Python also skips this mark, which some Windows tools write first.
     let json = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
     let parsed = serde_json::from_slice(json);
-    match parsed.or_else(|_| serde_json::from_slice(&whole_characters(json))) {
+    parsed
+        .or_else(|_| serde_json::from_slice(&whole_characters(json)))
+        .map_err(Unread::NoJson)
+}
+
+/// The fields of a JSON body, or the answer that refuses it.
+#[allow(clippy::result_large_err)]
+pub(crate) fn fields_of(body: Body) -> Result<Fields, Response> {
+    match json_of(body) {
         Ok(Value::Object(fields)) => Ok(fields),
         Ok(_) => Err(error(
             StatusCode::BAD_REQUEST,
             "the body must be a JSON object",
         )),
-        Err(e) => {
+        Err(Unread::Refused(refused)) => Err(refused),
+        Err(Unread::NoJson(e)) => {
             let text = format!("the body must be a JSON object: {e}");
             Err(error(StatusCode::BAD_REQUEST, &text))
         }

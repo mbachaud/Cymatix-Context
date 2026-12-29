@@ -11,23 +11,30 @@ use crate::delivery;
 use crate::document::Document;
 use crate::dump::StageDump;
 use crate::health::Health;
+use crate::know_own::{Matched, Way};
 use crate::learning::{harmonic_weights, Weight};
+use crate::merge::new_wordings;
 use crate::pytext::{self, char_len, estimate_tokens};
+use crate::recent::Stages;
 use crate::refine::{follow_topic, peak_width, refine};
-use crate::retrieve::{retrieve, RetrieveRequest};
+use crate::retrieve::{retrieve_merged, Wording};
 use crate::signals;
 use crate::store::{Reader, StoreError};
 use crate::tcm::{topic_of, Snapshot, Topic};
-use crate::tiers::{Contributions, Links};
+use crate::tiers::Contributions;
 
 #[derive(Default)]
 pub struct WindowRequest<'a> {
     pub query: &'a str,
+    /// Other wordings of it, searched for as well.
+    pub rephrasings: &'a [String],
     /// The caller's open project and files.
     pub session_context: Option<&'a Value>,
     pub party: Option<&'a str>,
     /// `generic`, `small_moe` or `frontier`
     pub caller_class: &'a str,
+    /// At most about this many documents, instead of the configured number.
+    pub max_genes: Option<usize>,
     /// A prompt the caller asked for by name.
     pub decoder: Option<&'a str>,
     /// The model that will read the answer.
@@ -40,6 +47,8 @@ pub struct WindowRequest<'a> {
     pub has_session: bool,
     /// The session whose earlier documents are left out.
     pub delivery_session: Option<&'a str>,
+    /// Where the parts of the work are timed.
+    pub stages: Option<&'a Stages>,
 }
 
 /// What was delivered out of how much, and what set the limit.
@@ -74,6 +83,7 @@ pub struct Window {
     pub topics: Vec<Topic>,
     /// The documents this answer sends to its session for the first time.
     pub new_deliveries: Vec<delivery::Delivery>,
+    pub matched: Matched,
 }
 
 /// Every candidate for the answer, delivered or not, best first.
@@ -116,8 +126,14 @@ fn build(
             dump.put(stage, value);
         }
     };
+    let ended = |stage: &'static str| {
+        if let Some(stages) = request.stages {
+            stages.done(stage);
+        }
+    };
     let query = request.query;
     let class = config.classifier.enabled.then(|| signals::classify(query));
+    ended("classify");
     if let Some(c) = &class {
         let value = json!({"cls": c.cls, "cap": c.cap, "decoder": c.decoder});
         note("classify", value);
@@ -136,29 +152,26 @@ fn build(
         .and_then(|mode| decoder_prompt(mode, canonical));
     let prompt = asked.or(by_class).unwrap_or(default_prompt);
 
-    let (domains, entities) = signals::extract(query);
-    let entities = signals::with_session_context(entities, request.session_context);
+    // What is searched for. The answer still goes by the question as asked.
+    let asked = Wording::new(query, request.session_context, config);
+    let (domains, entities) = (&asked.domains, &asked.entities);
     note("signals", json!({"domains": domains, "entities": entities}));
+    ended("extract");
 
-    let r = &config.retrieval;
-    let name = class.as_ref().map(|c| c.cls);
-    let max_genes = config.budget.max_genes_per_turn.max(0) as usize;
-    let retrieval = RetrieveRequest {
-        query: Some(query),
-        domains: &domains,
-        entities: &entities,
-        max_genes,
-        party: request.party,
-        combinator: name
-            .and_then(|c| r.rerank_combinator_by_class.get(c))
-            .map(String::as_str),
-        rerank: name.and_then(|c| {
-            let switches = &r.rerank_enabled_by_class;
-            switches.get(c).or_else(|| switches.get("default")).copied()
-        }),
-        links: Links::Direct,
-    };
-    let found = retrieve(reader, &retrieval, config, now, dump.as_deref_mut())?;
+    let configured = config.budget.max_genes_per_turn.max(0) as usize;
+    let max_genes = request.max_genes.unwrap_or(configured);
+    let mut texts = vec![query];
+    texts.extend(new_wordings(query, request.rephrasings));
+    let others: Vec<Wording<'_>> = texts[1..]
+        .iter()
+        .map(|text| Wording::new(text, request.session_context, config))
+        .collect();
+    let wordings: Vec<_> = std::iter::once(&asked)
+        .chain(&others)
+        .map(|wording| wording.request(max_genes, request.party, config))
+        .collect();
+    let found = retrieve_merged(reader, &wordings, &texts, config, now, dump.as_deref_mut())?;
+    ended("express");
     let (mut scores, contrib) = (found.scores, found.contrib);
     let pool_total = Some(found.pool_total).filter(|n| *n > 0);
     let bare = |text: String, health: Health, tier, scores, contrib| Window {
@@ -179,6 +192,7 @@ fn build(
         lesson: None,
         topics: Vec::new(),
         new_deliveries: Vec::new(),
+        matched: Matched::default(),
     };
     if found.documents.is_empty() {
         let total = reader.corpus_size()?;
@@ -193,7 +207,7 @@ fn build(
 
     let documents = refine(
         reader,
-        query,
+        &config.sought(query),
         found.documents,
         &mut scores,
         max_genes,
@@ -203,6 +217,7 @@ fn build(
         Some(topic) => follow_topic(documents, &scores, topic, config),
         None => documents,
     };
+    ended("rerank");
     if let Some(dump) = dump.as_deref_mut() {
         let pairs = documents.iter().map(|d| {
             let score = scores.get(&d.gene_id).copied().unwrap_or(0.0);
@@ -258,11 +273,16 @@ fn build(
         "frontier" => false,
         _ => server_wants_slate(config) || request.model.is_some_and(wants_slate),
     };
+    let mut matched = Matched {
+        chosen: kept.documents.iter().map(|d| d.gene_id.clone()).collect(),
+        ..found.matched
+    };
+    matched.read_own(reader, &config.sought(query), config, Way::Context, now)?;
     let input = AssembleInput {
         documents: kept.documents,
         query,
-        domains: &domains,
-        entities: &entities,
+        domains,
+        entities,
         scores: &scores,
         contrib: &contrib,
         caller_class: request.caller_class,
@@ -271,9 +291,17 @@ fn build(
         party: request.party,
         session: request.delivery_session,
         now,
+        stages: request.stages,
     };
     let done = assemble(reader, input, config, dump)?;
     let count = done.documents.len();
+    if let Some(stages) = request.stages {
+        let delivered = [
+            ("delivered_chunks".into(), count.into()),
+            ("delivered_chars".into(), char_len(&done.text).into()),
+        ];
+        stages.done_with("assemble", delivered.into_iter().collect());
+    }
     let cap_binding = if done.evicted > 0 {
         "token_budget"
     } else if kept.applied_cap == Some(count) && kept.pool_size > count {
@@ -302,6 +330,7 @@ fn build(
         lesson,
         topics,
         new_deliveries: done.new_deliveries,
+        matched,
     })
 }
 

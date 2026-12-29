@@ -17,7 +17,7 @@ cymatix mcp install --host codex --with-skill
 ```
 
 For the **ChatGPT Desktop app** (Settings → Plugins → MCPs → **+ Add server**),
-configure either STDIO (`python -m cymatix_context.mcp_server` with
+configure either STDIO (`cymatix mcp serve` with
 `CYMATIX_MCP_URL=http://127.0.0.1:11437`, `CYMATIX_MCP_HOST=codex`,
 `CYMATIX_AGENT_KIND=codex`) or loopback Streamable HTTP
 (`cymatix mcp serve --http`, endpoint `http://127.0.0.1:11441/mcp`).
@@ -51,8 +51,8 @@ the whole file.
 <!-- BEGIN GENERATED MCP: codex -->
 ```toml
 [mcp_servers.cymatix-context]
-command = "python"
-args = ["-m", "cymatix_context.mcp_server"]
+command = "cymatix"
+args = ["mcp", "serve"]
 enabled = true
 
 [mcp_servers.cymatix-context.env]
@@ -74,27 +74,10 @@ direct MCP; a healthy headless server is sufficient.
 ## Activate, refresh, and verify
 
 MCP activation follows the native `enabled` field. Restart Codex, confirm the
-entry and 11 lean tools, and call `cymatix_health`. A status report is:
+entry and 10 lean tools, and call `cymatix_health`.
 
-```bash
-cymatix-status --host codex --json
-```
-
-A valid loopback configured URL is probed automatically. To deliberately probe
-a remote endpoint, pass `--server-url <validated-url>`; it is a health
-diagnostic override, not a change to the selected host's MCP endpoint. JSON
-reports `server.source` and `server.configured_url_match`. Only a canonical
-match with the configured URL (case-normalized scheme/host, effective port, and
-normalized trailing slash/path; never DNS equivalence) may supply session,
-live, or readiness evidence. A mismatch can report diagnostic health, but
-returns nonzero and tells you to update the config or probe the matching URL.
-Malformed URLs, URLs containing credentials, query strings, or fragments, and
-implicit non-loopback URLs are not probed. Never put credentials in a URL.
-
-Skill activation is separate. `configured_ready=true` means canonical config,
-known enabled MCP activation, and healthy server—not a live host connection.
-`mcp.live=connected` requires exact active-session evidence; unknown values are
-reported as `null` readiness where activation cannot be established.
+What Cymatix sees of it is on the dashboard of `cymatix launcher`:
+[Status and readiness](cymatix-context.md#status-and-readiness).
 
 ## Disable or roll back
 

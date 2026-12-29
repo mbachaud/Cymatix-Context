@@ -5,8 +5,8 @@
 #
 # Installation:
 #
-#   1. Edit the User and ExecStart lines below if needed (the defaults
-#      assume a venv at ~/.local/share/cymatix/.venv).
+#   1. Edit the ExecStart line below if needed (it names the place where
+#      scripts/install.sh puts the program).
 #
 #   2. Copy this file to ~/.config/systemd/user/cymatix-launcher.service
 #      (user-level service) OR /etc/systemd/system/cymatix-launcher.service
@@ -32,7 +32,7 @@
 
 [Unit]
 Description=Cymatix Context launcher (supervisor + dashboard)
-Documentation=https://github.com/SwiftWing21/cymatix-context/blob/main/docs/LAUNCHER.md
+Documentation=https://cymatixcontext.com/wiki/
 # Wait for the network so Ollama can be reached on startup.
 After=network-online.target
 Wants=network-online.target
@@ -40,11 +40,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 
-# IMPORTANT: replace this with the absolute path to a Python that has
-# cymatix-context[launcher] installed. Examples:
-#   ExecStart=%h/.local/share/cymatix/.venv/bin/cymatix-launcher --no-browser
-#   ExecStart=/usr/local/bin/cymatix-launcher --no-browser
-ExecStart=%h/.local/share/cymatix/.venv/bin/cymatix-launcher --no-browser
+# The absolute path of the program. After `pip install`, `which cymatix` says it.
+ExecStart=%h/.local/share/cymatix/bin/cymatix launcher --no-browser
 
 # The launcher needs a writable home directory for state + logs at
 # ~/.cymatix/launcher/. Set this to the actual user's home if running

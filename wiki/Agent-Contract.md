@@ -2,9 +2,9 @@
 
 - Every `/context` and `/context/packet` response carries **exactly one** of two
   top-level blocks: `know` (the retrieved bytes are grounded — you may answer
-  from them) or `miss` (retrieval did not find it — do **not** answer from the
-  knowledge store, legacy: genome, which is why the wire field below is spelled
-  `do_not_answer_from_genome`).
+  from them) or `miss` (it is not there, or nobody can vouch for it). On a
+  `miss`, `do_not_answer_from_genome` says whether you may use the text at all
+  ("genome" is the legacy word for the knowledge store).
 - There is no third "maybe" branch. The discriminator collapses every retrieval
   outcome onto one of the two blocks, and a response with both keys set — or
   neither — is a server bug, not a fall-through case for you to handle. The
@@ -16,8 +16,8 @@
   **not** — see [The confidence honesty block](#the-confidence-honesty-block)
   below. Rely on `found` and `reason`.
 - Honoring the contract is the agent's job, and a capable model will not do it
-  by accident. The prompt fragment that makes it stick ships in the package:
-  `cymatix_context.agent_prompt.full_fragment()`.
+  by accident. The prompt fragment that makes it stick is
+  [below](#the-prompt-fragment).
 
 ## The two blocks
 
@@ -45,6 +45,7 @@
 | `lexical_dense_agree` | `true` when the lexical and dense top-3 clusters share a document. Structurally `false` on the neural-free default path |
 | `gene_id_match` | Beacon: a query token that matches a top-1 filename or path token exactly and case-insensitively. `null` when there is no match |
 | `coordinate_confidence` | Folder-grain and file-grain agreement between query and source |
+| `basis` | From 0.16.0, and only when the store rates its own answers (`[know] self_calibrate` or `require_marks`): `"estimated"` when only the store vouches for it, `"checked"` when people marked enough answers like it. Answer from an estimated one, but name the source and verify what matters: on 7 of 34 benchmark stores such estimates were right less than 80% of the time in packets, on one of them 5%. `agent.recommendation` is then never `trust` |
 | `soft_stale` | Stage 7. `true` when top-1 is fresh enough to act on but lower-ranked supporting documents are stale — answer, *and* plan a refresh |
 
 - The **beacon is deliberately strict**: filename match beats path match, a path
@@ -54,7 +55,7 @@
   frontier model lock in a wrong answer, while a missing beacon only lowers
   `confidence`.
 
-### `miss` — do not answer from the store
+### `miss` — not found, or not vouched for
 
 ```json
 {
@@ -68,9 +69,16 @@
 }
 ```
 
-- **`do_not_answer_from_genome` is always `true` and is the load-bearing bit.**
-  An agent that ignores it and answers from its training prior is the exact
-  failure the contract exists to prevent.
+- **`do_not_answer_from_genome` is the load-bearing bit.** When it is `true`, an
+  agent that ignores it and answers from its training prior is the exact failure
+  the contract exists to prevent.
+- **After 0.15.0 it is `false` in two cases** in which nothing is wrong with the
+  documents: `sparse` in a store without a calibration of its own, and
+  `unverified`. Then answer what the documents state and nothing beyond it.
+  In 0.15.0 and earlier it was always `true`. Since no store reaches the
+  confidence floor with the shipped calibration, that told agents not to use
+  almost any answer, and a small model obeyed: see `BASELINES.md` row
+  `2026-12-24-unrated-match-notice`.
 - `escalate_to` and `refresh_targets` are **mutually exclusive by class**, and a
   Pydantic model validator raises on a construction that violates it. Escalate-class
   reasons must carry at least one escalation tool and an empty refresh list;
@@ -84,11 +92,12 @@ The full tuple, in wire order (clients that index into it depend on the order):
 |---|---|---|---|
 | `abstain` | escalate | The store is healthy; the query just does not touch any document | The web or an external RAG tier may know. Reading raw files will not help |
 | `denatured` | escalate | The store's shape is bad — corrupt or empty | Trust **no** answer from the store right now. Ask a human or search locally |
-| `sparse` | escalate | The top hit fell below the confidence floor | Retrieval saw something but does not trust its own match. Escalate or reframe |
+| `sparse` | escalate | The top hit fell below the confidence floor. With the shipped `[know]` values every hit does: they rate nothing | `do_not_answer_from_genome: false` (no calibration of the store's own): answer what the text states, else escalate. `true` (calibrated store): escalate or reframe |
 | `no_promoter_match` | escalate | Zero candidate documents came back at all | Tag vocabulary mismatch between query and corpus. See the `[synonyms]` note on [Troubleshooting](Troubleshooting) |
-| `stale` | refresh | Top-1's source mtime is newer than its last verification, or (under the default `[context] freshness_basis = "clock"`) its source is not on this disk | Re-read the paths in `refresh_targets`, then retry the same query |
+| `stale` | refresh | Top-1's source mtime is newer than its last verification | Re-read the paths in `refresh_targets`, then retry the same query |
 | `cold` | refresh | A sparse fall-through, but a cold-tier peek surfaced hits. Not emitted from 0.14.0: the peek searched by SEMA vector and was removed with SEMA ([#593](https://github.com/mbachaud/Cymatix-Context/issues/593)); the reason value stays in the schema | Same loop — the answer is probably there, just demoted |
 | `superseded` | refresh | Top-1 has a successor row | Re-read the successor source and retry |
+| `unverified` | refresh | After 0.15.0, under the default `[context] freshness_basis = "clock"`: top-1's source is not on this disk (before, that was `stale`) | `do_not_answer_from_genome` is `false`: answer what the text states and name the missing source |
 
 - **Escalate means the answer is not here; refresh means the answer is here but
   out of date.** The two branches are distinct and must not be conflated — that
@@ -129,19 +138,11 @@ The full tuple, in wire order (clients that index into it depend on the order):
 - **What to do about it today:** branch on `found` (presence of the `know` key)
   and on `miss.reason`. Do not gate behavior on `confidence > X`. Treat the
   scalar as provisional until the recalibration lands.
-- **The opt-in replacement, `[know] model = "lanes"` (0.11.2, tooling from
-  0.11.1).** A dense-free logistic over inputs every query has: score shape,
-  `coordinate_confidence`, lane agreement, each with a missing indicator. On
-  the first fit (27 corpora, 32,299 queries) its leave-one-corpus-out pooled
-  AUC is **0.751 against 0.413** for the shipped betas; on 30-bed replays the
-  opt-in cross-encoder inputs (`lanes_ce_model`) lift it 0.743 → **0.823**.
-  Calibration does
-  not transfer across corpora, so `scripts/calibrate_know_store.py` fits a
-  per-store Platt rescale and `emit_floor` from that store's own labelled
-  queries, and writes no floor when held-out precision misses the target.
-  Measured: coderag_solutions reaches 0.80 held-out precision at 37% coverage;
-  ERB 947k and most text corpora cannot support a confident `know`, and the
-  script refuses there. It stays opt-in pending a receipt-gated A/B.
+- **An experiment that is not in this version.** Up to 0.15.0 `[know] model =
+  "lanes"` could be fitted to a store of your own. On 27 corpora it told right
+  from wrong with an AUC of **0.751 against 0.413** for the shipped numbers, but
+  a fit did not carry over from one corpus to another, and on the 947k ERB store
+  none was good enough to use. From 0.16.0 it is refused.
 - The `agent` block on every `/context` response (not the packet routes)
   carries `ann_threshold_mode` and `abstain_mode`, so you can see *which*
   calibration set produced a response without a second `/health` round trip.
@@ -158,24 +159,12 @@ The full tuple, in wire order (clients that index into it depend on the order):
   `do_not_answer_from_genome: true` and answers from its training prior anyway.
   The fragment's highest-leverage sentence is the one telling the model that doing
   so is **scored as a hard failure**.
-- Two fragments ship, and they concatenate cleanly — nothing in the Stage-6 text
-  contradicts the Stage-7 addendum:
-
-```python
-from cymatix_context.agent_prompt import full_fragment
-
-SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
-```
-
-| Export | Teaches |
-|---|---|
-| `CYMATIX_NO_MATCH_FRAGMENT` | The know/miss split, the four Stage-6 reasons, and the escalate-tool discipline |
-| `CYMATIX_REFRESH_FRAGMENT` | The Stage-7 addendum: refresh-versus-escalate, and the re-read-then-retry loop |
-| `full_fragment()` | Both, in order — the one call to make. Pass `full_fragment("canonical")` when the server runs `[budget] wire_format = "canonical"`, so the text names the canonical fields (`CANONICAL_NO_MATCH_FRAGMENT` / `CANONICAL_REFRESH_FRAGMENT`) |
-
-- The same text is published as prose in
-  [`docs/agent-sdk-fragment.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/agent-sdk-fragment.md)
-  if you would rather paste it than import it.
+- The text to put in the system prompt is in
+  [`docs/agent-sdk-fragment.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/agent-sdk-fragment.md).
+  It has two parts that belong together: the know/miss split with the
+  escalate-tool discipline, and when to re-read a source and ask again. Copy it
+  as it is. Servers with `[budget] wire_format = "canonical"` need the canonical
+  field names in it, which the page lists.
 - **Assembly-time forgery is closed separately.** `[budget]
   neutralize_control_tags` (default on since 2026-08-19) escapes a literal
   `<cymatix:` found in *retrieved content* so an ingested document cannot forge
@@ -194,8 +183,8 @@ SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
 - `freshness_min` also enters the confidence logistic as its fifth feature, and
   is treated as neutral when there are no candidates.
 - **What counts as stale for top-1 depends on `[context] freshness_basis`**
-  (0.11.2). Under the default `"clock"`, a source this machine cannot find is
-  treated like a changed one and demotes to `miss(reason="stale")`; a static
+  (0.11.2). Under the default `"clock"`, a source this machine cannot find
+  demotes to `miss(reason="unverified")` (0.15.0 and earlier: `stale`); a static
   store also turns all-stale about 15 days after ingest. On the 947k ERB bed
   that forced 470/470 queries to `miss(stale)` before confidence was read.
   The opt-in `"source"` verifies against the source instead: unchanged on disk
@@ -220,9 +209,7 @@ SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
   (`target_kind`, `source_id`, `reason`, `priority`) for callers that want the
   richer shape. `POST /context/refresh-plan` returns just that plan when you
   already hold the content and only need to know what to re-read.
-- Targeted per-document server-side re-consolidation is deliberately **not**
-  implemented — `POST /consolidate` is session-scoped and ignores a request body
-  by design. The supported per-document path is the four-step loop above.
+- To refresh one document, use the four-step loop above. There is no route for it.
 
 ## The inline tag is legacy, the envelope is canonical
 
@@ -234,7 +221,7 @@ SYSTEM_PROMPT = full_fragment() + "\n\nYou are a coding assistant ..."
 
 - **It only ever carries the four Stage-6 reasons** (`abstain`, `denatured`,
   `sparse`, `no_promoter_match`), and an unknown reason falls back to the abstain
-  form. The Stage-7 freshness reasons (`stale`, `cold`, `superseded`) are **never**
+  form. The Stage-7 freshness reasons (`stale`, `cold`, `superseded`, `unverified`) are **never**
   emitted as inline tags, because their semantics are the opposite: non-empty
   content that is shown but flagged, rather than an empty do-not-answer window.
 - The tag is a compatibility surface for regex-based clients written before
@@ -300,11 +287,7 @@ and semantics are unchanged. See [Lexicon](Lexicon).*
 
 ## Go deeper
 
-- [`docs/api/context-endpoint.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/api/context-endpoint.md) — the canonical schema reference: both branches field-by-field, the reason vocabulary, the escalation rules, and worked frontier / small-MoE / MCP client examples
 - [`docs/agent-sdk-fragment.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/agent-sdk-fragment.md) — the prompt fragment in prose form
-- [`cymatix_context/agent_prompt.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/agent_prompt.py) — `full_fragment()` and the two exported fragments
-- [`cymatix_context/schemas.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/schemas.py) — `KnowBlock`, `MissBlock`, `ContextPacket`, and the mutual-exclusivity validator
-- [`cymatix_context/scoring/know_decision.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/scoring/know_decision.py) — the discriminator, the beacon rules, and `_pick_escalation`
+- [`rust/cymatix-core/src/know.rs`](https://github.com/mbachaud/Cymatix-Context/blob/master/rust/cymatix-core/src/know.rs) — how `know` and `miss` are decided
 - [`docs/benchmarks/2026-07-06-know-logistic-calibration.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/benchmarks/2026-07-06-know-logistic-calibration.md) — how the shipped `[know]` betas and the 0.45 floor were fitted
-- [`docs/operator-runbooks.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/operator-runbooks.md) — the recalibration runbook
 - Next: [HTTP API](HTTP-API) · [Pipeline](Pipeline) · [Configuration](Configuration) · [Benchmarks and Receipts](Benchmarks-and-Receipts)

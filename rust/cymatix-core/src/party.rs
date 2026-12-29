@@ -23,7 +23,12 @@ pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
         })
 }
 
-/// This computer's name.
+/// This computer's name, as a party.
 pub fn host() -> Option<String> {
-    name(&gethostname::gethostname().to_string_lossy())
+    name(&computer())
+}
+
+/// This computer's name as the system writes it.
+pub fn computer() -> String {
+    gethostname::gethostname().to_string_lossy().into_owned()
 }

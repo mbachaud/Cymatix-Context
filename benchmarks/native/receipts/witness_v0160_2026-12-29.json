@@ -1,0 +1,23 @@
+{
+  "what": "Release check of v0.16.0: the finished Windows program against the recorded answers of the Python engine",
+  "program": {
+    "commit": "4c8842d96a74d93ae882c07a0522cf5f6927d453",
+    "build": "rust-release run 52467775085 (GitHub, signed trial build)",
+    "sha256": "76d45960b863194da106655937d347f67c3290d4ccc48c3dc51a139d38d342c5"
+  },
+  "pass_a": {
+    "settings": "shipped cymatix.toml with learn_from_questions, packet_combinator and matching_parts as in 0.15.0 (python_answers)",
+    "compared_with": "KEY.json sha256 867a132e68e0915e3a3e53907432a86331170c009ebdaee43f57a139b9d9b532",
+    "beds": 24, "questions": 13095, "verdict": "EXACT", "failed": 0,
+    "delivered_gold": 9337, "erb947k_lean": {"delivered_gold": 362, "questions": 470}, "wall_s": 147
+  },
+  "pass_b": {
+    "settings": "shipped cymatix.toml", "compared_with": "pass_a", "beds": 10, "questions": 7039,
+    "delivered_gold": {"pass_a": 4457, "pass_b": 4457, "gained": 0, "lost": 0},
+    "first_gold_rank_differs": 0,
+    "delivered_list_differs": {"questions": 3054, "only_more": 3031, "only_order": 23, "missing": 0},
+    "delivered_entries": {"pass_a": 84411, "pass_b": 110186},
+    "text_differs": 3483
+  },
+  "untracked": "F:/tmp/witness-v0160-2026-12-29/"
+}

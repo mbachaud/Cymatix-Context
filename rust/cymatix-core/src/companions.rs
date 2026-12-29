@@ -10,7 +10,7 @@ use crate::document::Document;
 use crate::pytext::{lower, py_sum};
 
 #[rustfmt::skip]
-const STOP_WORDS: &[&str] = &[
+pub(crate) const STOP_WORDS: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "been", "by", "can", "could", "did", "do", "does",
     "for", "from", "has", "have", "how", "if", "in", "into", "is", "it", "its", "of", "on", "or",
     "our", "should", "that", "the", "their", "these", "they", "this", "to", "was", "we", "were",
@@ -19,7 +19,7 @@ const STOP_WORDS: &[&str] = &[
 
 /// `\uXXXX`, `\n` and `\"` as they stand in JSON text are read as what they
 /// mean.
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("\\u") {

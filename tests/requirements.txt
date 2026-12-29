@@ -1,0 +1,12 @@
+# What the Python tests and checks need. Cymatix itself needs none of it.
+cryptography
+grpcio
+httpx
+jsonschema
+markdown
+mcp>=2,<3
+opentelemetry-proto
+pillow
+psutil
+pytest
+pyyaml

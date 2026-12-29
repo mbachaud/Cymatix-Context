@@ -1,0 +1,14 @@
+{
+  "protocol": 1,
+  "name": "hello",
+  "version": "1.0.0",
+  "publisher": "Example",
+  "requires_core": ">=0.0.1",
+  "programs": {
+    "windows-x64": "bin/hello.exe",
+    "linux-x64": "bin/hello",
+    "macos-arm64": "bin/hello-mac"
+  },
+  "provides": ["status", "menu", "action", "panels", "command"],
+  "files": {}
+}

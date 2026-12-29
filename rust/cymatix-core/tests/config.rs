@@ -1,4 +1,4 @@
-//! The config loads as it does in Python (`scripts/parity/config_vectors.py`),
+//! The config loads as it does in Python,
 //! and a switch this version does not support stops the start.
 
 use std::collections::HashMap;
@@ -7,7 +7,7 @@ use cymatix_core::config::{Config, ConfigError};
 use serde_json::{Map, Value};
 
 /// Sections Rust reads. Python has more; they belong to later phases.
-const SECTIONS: [&str; 17] = [
+const SECTIONS: [&str; 18] = [
     "ribosome",
     "budget",
     "genome",
@@ -23,6 +23,7 @@ const SECTIONS: [&str; 17] = [
     "know",
     "encoder_daemon",
     "plugins",
+    "telemetry",
     "trace",
     "synonym_map",
 ];
@@ -54,6 +55,18 @@ fn belongs_to_lanes(key: &str) -> bool {
     key.starts_with("lanes_")
 }
 
+/// Settings that came after the Python version.
+const NEW: [&str; 8] = [
+    "fiscal_year_terms",
+    "filing_search_enabled",
+    "packet_combinator",
+    "self_calibrate",
+    "require_marks",
+    "matching_parts",
+    "learn_from_questions",
+    "squeeze_tables",
+];
+
 fn assert_section(case: &str, section: &str, rust: &Value, python: &Value) {
     let (rust, python) = (rust.as_object().unwrap(), python.as_object().unwrap());
     for (key, want) in python {
@@ -63,7 +76,7 @@ fn assert_section(case: &str, section: &str, rust: &Value, python: &Value) {
     }
     for key in rust.keys() {
         assert!(
-            python.contains_key(key),
+            python.contains_key(key) || NEW.contains(&key.as_str()),
             "{case}: {section}.{key} is not in Python"
         );
     }

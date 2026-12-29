@@ -1,0 +1,323 @@
+{
+ "what": "the last proof of phase 4: cymatix-rs against Python, and cymatix-rs on systems without Python",
+ "date": "2026-12-25",
+ "code": {
+  "rust": "1a25f442ec2ef10f639ac07bee41ab10328a3f72",
+  "python_answers": "f042f601 (nothing under cymatix_context/ changed up to 1a25f442)",
+  "ingest": "f042f601 (since then only the opening of a store right after another server changed; the small folder was compared again)"
+ },
+ "program_sha256": "31bcea9e020254e093802b611b9d099de376ab9f8fda9296beb9b066e00faf62",
+ "config_sha256": "34ef724496d1757abde0b0c07b3649d65818ab0a819e4927c5131ef250c4059b",
+ "board": {
+  "verdict": "EXACT",
+  "questions": 13095,
+  "stores": {
+   "bright_aops": {
+    "questions": 111,
+    "different": 0,
+    "delivered_gold": [
+     23,
+     23
+    ]
+   },
+   "bright_biology": {
+    "questions": 103,
+    "different": 0,
+    "delivered_gold": [
+     37,
+     37
+    ]
+   },
+   "bright_earth_science": {
+    "questions": 116,
+    "different": 0,
+    "delivered_gold": [
+     60,
+     60
+    ]
+   },
+   "bright_economics": {
+    "questions": 103,
+    "different": 0,
+    "delivered_gold": [
+     36,
+     36
+    ]
+   },
+   "bright_leetcode": {
+    "questions": 142,
+    "different": 0,
+    "delivered_gold": [
+     54,
+     54
+    ]
+   },
+   "bright_pony": {
+    "questions": 112,
+    "different": 0,
+    "delivered_gold": [
+     40,
+     40
+    ]
+   },
+   "bright_psychology": {
+    "questions": 101,
+    "different": 0,
+    "delivered_gold": [
+     36,
+     36
+    ]
+   },
+   "bright_robotics": {
+    "questions": 101,
+    "different": 0,
+    "delivered_gold": [
+     41,
+     41
+    ]
+   },
+   "bright_stackoverflow": {
+    "questions": 117,
+    "different": 0,
+    "delivered_gold": [
+     49,
+     49
+    ]
+   },
+   "bright_sustainable_living": {
+    "questions": 108,
+    "different": 0,
+    "delivered_gold": [
+     32,
+     32
+    ]
+   },
+   "bright_theoremqa_questions": {
+    "questions": 194,
+    "different": 0,
+    "delivered_gold": [
+     30,
+     30
+    ]
+   },
+   "bright_theoremqa_theorems": {
+    "questions": 76,
+    "different": 0,
+    "delivered_gold": [
+     9,
+     9
+    ]
+   },
+   "coderag_docs": {
+    "questions": 709,
+    "different": 0,
+    "delivered_gold": [
+     220,
+     220
+    ]
+   },
+   "coderag_solutions": {
+    "questions": 663,
+    "different": 0,
+    "delivered_gold": [
+     663,
+     663
+    ]
+   },
+   "cosqa": {
+    "questions": 500,
+    "different": 0,
+    "delivered_gold": [
+     248,
+     248
+    ]
+   },
+   "enronqa_padded": {
+    "questions": 500,
+    "different": 0,
+    "delivered_gold": [
+     443,
+     443
+    ]
+   },
+   "enronqa_v2": {
+    "questions": 500,
+    "different": 0,
+    "delivered_gold": [
+     474,
+     474
+    ]
+   },
+   "erb947k_lean": {
+    "questions": 470,
+    "different": 0,
+    "delivered_gold": [
+     362,
+     362
+    ]
+   },
+   "financebench": {
+    "questions": 150,
+    "different": 0,
+    "delivered_gold": [
+     24,
+     24
+    ]
+   },
+   "locomo": {
+    "questions": 2378,
+    "different": 0,
+    "delivered_gold": [
+     1339,
+     1339
+    ]
+   },
+   "muloc": {
+    "questions": 680,
+    "different": 0,
+    "delivered_gold": [
+     339,
+     339
+    ]
+   },
+   "multihoprag": {
+    "questions": 2255,
+    "different": 0,
+    "delivered_gold": [
+     2247,
+     2247
+    ]
+   },
+   "musique": {
+    "questions": 2417,
+    "different": 0,
+    "delivered_gold": [
+     2186,
+     2186
+    ]
+   },
+   "swebench": {
+    "questions": 489,
+    "different": 0,
+    "delivered_gold": [
+     345,
+     345
+    ]
+   }
+  }
+ },
+ "checks": {
+  "goldens": "fulltext: 69 answers, 0 differences",
+  "write": "store-parties: python against control, 137 requests, 0 differences",
+  "traces": "chain rust-full: 47 records, intact",
+  "commands": "264 command lines, 0 differences",
+  "launcher": "122 answers and files compared, 0 differences",
+  "ingest": "Rust against Python: 0 differences",
+  "mcp": "107 passed in 279.70s (0:04:39)",
+  "tools": "182 passed, 11 skipped in 175.27s (0:02:55)"
+ },
+ "ingest": {
+  "cosqa": {
+   "documents": 6277,
+   "seconds": 23.8,
+   "peak_mb": 91,
+   "differences": 0
+  },
+  "musique": {
+   "documents": 21100,
+   "seconds": 43.5,
+   "peak_mb": 137,
+   "differences": 0
+  },
+  "multihoprag": {
+   "documents": 2560,
+   "seconds": 4.7,
+   "peak_mb": 95,
+   "differences": 0
+  },
+  "locomo": {
+   "documents": 6276,
+   "seconds": 6.6,
+   "peak_mb": 72,
+   "differences": 0
+  },
+  "coderag_docs": {
+   "documents": 35415,
+   "seconds": 69.7,
+   "peak_mb": 192,
+   "differences": 0
+  },
+  "financebench": {
+   "documents": 93467,
+   "seconds": 256.2,
+   "peak_mb": 455,
+   "differences": 0
+  },
+  "longmemeval_s": {
+   "documents": 83838,
+   "seconds": 227.6,
+   "peak_mb": 472,
+   "differences": 0
+  },
+  "repo": {
+   "documents": 43892,
+   "seconds": 58.0,
+   "peak_mb": 462,
+   "differences": 0
+  },
+  "website": {
+   "documents": 57,
+   "seconds": 0.4,
+   "peak_mb": 21,
+   "differences": 0
+  }
+ },
+ "footprint": {
+  "runs": 5,
+  "cpu_busy_before": 10.4,
+  "size_mb": {
+   "rust": 37.882571,
+   "python_bundle": 55.424951
+  },
+  "files": {
+   "rust": 1,
+   "python_bundle": 1048
+  },
+  "rust": {
+   "start_s": [
+    0.571,
+    0.516,
+    0.563,
+    0.516,
+    0.574
+   ],
+   "start_s_median": 0.563,
+   "memory_mb": [
+    51,
+    51,
+    51,
+    51,
+    51
+   ],
+   "memory_mb_median": 51
+  },
+  "python": {
+   "start_s": [
+    3.817,
+    3.756,
+    3.865,
+    3.819,
+    3.881
+   ],
+   "start_s_median": 3.819,
+   "memory_mb": [
+    185,
+    185,
+    186,
+    186,
+    186
+   ],
+   "memory_mb_median": 186
+  }
+ }
+}

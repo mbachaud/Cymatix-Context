@@ -1,0 +1,44 @@
+{# Support tab: a bug report to download, and the switch of the packet trace.
+   Only `cymatix-rs launcher` has it. Beside #panels, so the 2 s poll never
+   clears what somebody types. Filled by static/support.js. #}
+<section id="support-view" data-support-view hidden>
+  <article class="panel">
+    <h2 class="panel-title">Report a problem <span class="muted panel-title__hint">makes a file; nothing is sent</span></h2>
+    <p>The file says which version and settings you have, what is in your store in numbers, and which errors were logged.
+      It has no question, no text of a document, no path and no name, so you can attach it to a public issue.</p>
+    <label class="support-field">
+      <span>Is it about one answer? Paste its <code>packet_id</code> <span class="muted">(optional)</span></span>
+      <input type="text" data-support-packet autocomplete="off" spellcheck="false">
+    </label>
+    <label class="support-check">
+      <input type="checkbox" data-support-private>
+      <span>Make a <strong>private</strong> report with my question, texts of my documents and paths</span>
+    </label>
+    <div class="support-private" data-support-private-fields hidden>
+      <p class="support-warning">Do not post this file in public. Give it only to somebody who may read your documents.</p>
+      <label class="support-field"><span>The question <span class="muted">(if the trace does not have it)</span></span>
+        <textarea rows="2" data-support-question></textarea></label>
+      <label class="support-field"><span>The answer you got <span class="muted">(optional)</span></span>
+        <textarea rows="3" data-support-answer></textarea></label>
+      <label class="support-field"><span>What a good answer says <span class="muted">(optional)</span></span>
+        <textarea rows="2" data-support-expected></textarea></label>
+    </div>
+    <div class="plugins-actions">
+      <button type="button" class="btn btn--mini" data-support-act="report">Make the report</button>
+    </div>
+    <div data-support-result aria-live="polite"></div>
+  </article>
+
+  <article class="panel">
+    <h2 class="panel-title">Packet trace</h2>
+    <p>For each answer it writes down which documents were delivered and why, in a file on this computer.
+      A report about one answer needs it.</p>
+    <div data-support-trace><p class="muted">Loading…</p></div>
+    <div class="plugins-actions">
+      <button type="button" class="btn btn--mini" data-support-act="trace" data-support-to="on">On: ids and times only</button>
+      <button type="button" class="btn btn--mini" data-support-act="trace" data-support-to="off">Off</button>
+      <button type="button" class="btn btn--mini" data-support-act="trace" data-support-to="full">Full: also questions and texts</button>
+    </div>
+    <p class="muted plugins-status" data-support-trace-status aria-live="polite"></p>
+  </article>
+</section>

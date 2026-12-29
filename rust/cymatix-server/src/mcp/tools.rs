@@ -4,6 +4,7 @@
 use std::sync::{Arc, LazyLock};
 
 use cymatix_core::pytext::{parse_float, parse_int, repr_f64};
+use cymatix_core::signals::is_true;
 use rmcp::model::{Tool, ToolAnnotations};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -23,7 +24,7 @@ pub enum Profile {
     RemoteRead,
 }
 
-/// As Python's server describes a tool (`scripts/parity/mcp_tools.py`).
+/// As Python's server describes a tool.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Described {
@@ -35,8 +36,35 @@ struct Described {
     profiles: Vec<String>,
 }
 
-static ALL: LazyLock<Vec<Described>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("tools.json")).expect("valid tools.json"));
+static ALL: LazyLock<Vec<Described>> = LazyLock::new(|| {
+    let mut tools: Vec<Described> =
+        serde_json::from_str(include_str!("tools.json")).expect("valid tools.json");
+    for tool in &mut tools {
+        if TAKE_REPHRASINGS.contains(&tool.name.as_str()) {
+            add_rephrasings(tool);
+        }
+    }
+    tools
+});
+
+/// The tools that take other wordings of the question, which Python's do not.
+const TAKE_REPHRASINGS: [&str; 2] = ["cymatix_context", "cymatix_context_packet"];
+
+/// Every agent reads this in every session, so it is short.
+const ABOUT_REPHRASINGS: &str = "\
+rephrasings: other wordings of `query`, searched too. Best: 3, in the words the
+    documents would use: a formal restatement, keywords and names, a likely sentence.
+";
+
+fn add_rephrasings(tool: &mut Described) {
+    tool.description.push_str(ABOUT_REPHRASINGS);
+    let schema = Arc::make_mut(&mut tool.input_schema);
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        let texts = json!({"type": "array", "items": {"type": "string"}});
+        let field = json!({"anyOf": [texts, {"type": "null"}], "default": null});
+        properties.insert("rephrasings".into(), field);
+    }
+}
 
 pub fn tools(profile: Profile) -> Vec<Tool> {
     let is_offered = |tool: &&Described| match profile {
@@ -203,8 +231,6 @@ pub enum Step {
     /// Tells the server which model this is, under the name this program
     /// registered with.
     Announce(Object),
-    /// Nothing, for the reason given.
-    Cannot(&'static str),
 }
 
 pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Step {
@@ -231,6 +257,7 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
                 body.insert("session_id".into(), session.into());
             }
             copy(args, &mut body, &["decoder_mode", "retrieval_profile"]);
+            copy_rephrasings(args, &mut body);
             if let Some(model) = args.text("model") {
                 body.insert("model".into(), model.into());
             }
@@ -246,6 +273,7 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
                 "max_genes": args.whole("max_genes"),
             }));
             copy(args, &mut body, &["retrieval_profile"]);
+            copy_rephrasings(args, &mut body);
             let path = match tool {
                 "cymatix_context_packet" => "/context/packet",
                 _ => "/context/refresh-plan",
@@ -332,11 +360,24 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
             return Step::Announce(body);
         }
         "cymatix_swap_db" => {
-            return Step::Cannot(
-                "This Cymatix server cannot swap its store yet. Use the stable lane.",
-            )
+            let read_only = args.value("read_only") == Some(&Value::Bool(true));
+            let body = json!({"path": args.text("path"), "read_only": read_only});
+            Request::post("/admin/swap-db", object(body))
         }
-        _ => return Step::Cannot("This Cymatix server cannot ingest yet. Use the stable lane."),
+        // `cymatix_ingest`
+        _ => {
+            let mut body = object(json!({
+                "content": args.text("content"),
+                "content_type": args.text("content_type"),
+            }));
+            if let Some(metadata) = args.value("metadata").filter(|value| is_true(value)) {
+                body.insert("metadata".into(), metadata.clone());
+            }
+            for (name, value) in who.for_ingest(settings) {
+                body.insert(name.into(), value.into());
+            }
+            Request::post("/ingest", body)
+        }
     })
 }
 
@@ -352,6 +393,13 @@ fn copy(args: &Args, body: &mut Object, names: &[&str]) {
         if let Some(text) = args.words(name) {
             body.insert(name.to_string(), text.into());
         }
+    }
+}
+
+fn copy_rephrasings(args: &Args, body: &mut Object) {
+    let texts = args.value("rephrasings");
+    if let Some(texts) = texts.filter(|t| t.as_array().is_some_and(|t| !t.is_empty())) {
+        body.insert("rephrasings".into(), texts.clone());
     }
 }
 

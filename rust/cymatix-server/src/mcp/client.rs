@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::time::Duration;
 
+use axum::http::HeaderValue;
 use reqwest::Method;
 use serde_json::{json, Map, Value};
 
@@ -37,6 +38,14 @@ impl Request {
     }
 }
 
+/// Who a request says it is from.
+pub enum Token<'a> {
+    /// The one this program was given, if any.
+    Own,
+    /// The caller's. One without stays without: ours is not lent.
+    Callers(Option<&'a HeaderValue>),
+}
+
 pub struct CymatixClient {
     http: reqwest::Client,
     url: String,
@@ -50,23 +59,31 @@ impl CymatixClient {
         token: Option<String>,
         timeout: Duration,
     ) -> Result<Self, reqwest::Error> {
-        let mut http = reqwest::Client::builder()
-            .connect_timeout(timeout)
-            .read_timeout(timeout);
-        // A proxy cannot reach what runs on this computer.
         let host = reqwest::Url::parse(&settings.url).ok();
         let host = host.as_ref().and_then(|url| url.host_str());
-        if host.is_some_and(|h| loopback(h.trim_matches(['[', ']'])).is_ok()) {
-            http = http.no_proxy();
-        }
+        let is_here = host.is_some_and(|h| loopback(h.trim_matches(['[', ']'])).is_ok());
+        let plain = || {
+            let http = reqwest::Client::builder()
+                .connect_timeout(timeout)
+                .read_timeout(timeout);
+            // A proxy cannot reach what runs on this computer.
+            if is_here {
+                http.no_proxy()
+            } else {
+                http
+            }
+        };
+        // Without certificates in the system only `https` does not work.
+        let http = plain().build();
+        let http = http.or_else(|_| plain().tls_certs_only([]).build())?;
         Ok(Self {
-            http: http.build()?,
+            http,
             url: settings.url.clone(),
             token,
         })
     }
 
-    fn prepare(&self, request: &Request) -> reqwest::RequestBuilder {
+    fn prepare(&self, request: &Request, token: &Token<'_>) -> reqwest::RequestBuilder {
         let url = format!("{}{}", self.url, request.path);
         let mut http = self.http.request(request.method.clone(), url);
         if let Some(body) = &request.body {
@@ -74,15 +91,16 @@ impl CymatixClient {
                 .header("content-type", "application/json")
                 .body(body.to_string());
         }
-        match &self.token {
-            Some(token) => http.bearer_auth(token),
-            None => http,
+        match (token, &self.token) {
+            (Token::Callers(Some(theirs)), _) => http.header("authorization", *theirs),
+            (Token::Own, Some(token)) => http.bearer_auth(token),
+            (Token::Callers(None), _) | (Token::Own, None) => http,
         }
     }
 
     /// Only for what this program does on its own: the status and the body.
     pub async fn plain(&self, request: &Request) -> Result<(u16, Value), reqwest::Error> {
-        let reply = self.prepare(request).send().await?;
+        let reply = self.prepare(request, &Token::Own).send().await?;
         let status = reply.status().as_u16();
         let body = reply.bytes().await?;
         Ok((status, serde_json::from_slice(&body).unwrap_or_default()))
@@ -90,9 +108,9 @@ impl CymatixClient {
 
     /// `_http`. `Err` is for what is neither an answer nor a server that is
     /// not there; its cause is in the log.
-    pub async fn send(&self, request: &Request) -> Result<Value, Unanswered> {
+    pub async fn send(&self, request: &Request, token: Token<'_>) -> Result<Value, Unanswered> {
         let url = format!("{}{}", self.url, request.path);
-        let reply = match self.prepare(request).send().await {
+        let reply = match self.prepare(request, &token).send().await {
             Ok(reply) => reply,
             Err(e) if e.is_connect() => {
                 return Ok(json!({

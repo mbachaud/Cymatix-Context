@@ -1,13 +1,12 @@
 'use strict';
 
-// The Python launcher as a child process: start it headless on a free port
+// The launcher as a child process: start it headless on a free port
 // with a per-launch token, wait for its READY line, restart it with backoff
 // if it dies, and shut it down cleanly (POST /api/shutdown, then kill).
 
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const path = require('node:path');
 const readline = require('node:readline');
 
 const READY_PREFIX = 'CYMATIX_LAUNCHER_READY ';
@@ -28,26 +27,15 @@ function backoffMs(attempt) {
   return Math.min(30000, 1000 * 2 ** attempt);
 }
 
-// How to run the launcher. Dev: the repo checkout through Python. Packaged:
-// the bundled PyInstaller engine, working directory = userData (where the
-// app seeds cymatix.toml and the stores live, outside the app bundle).
-function engineCommand({ packaged, repoRoot, python, resourcesPath, userData, platform }) {
-  const launcherArgs = ['launcher', '--headless', '--host', '127.0.0.1', '--port', '0'];
-  if (packaged) {
-    const exe = platform === 'win32' ? 'cymatix-engine.exe' : 'cymatix-engine';
-    return {
-      command: path.join(resourcesPath, 'engine', exe),
-      args: launcherArgs,
-      cwd: userData,
-      env: {},
-    };
+// How to run the launcher. `cwd` is where it finds cymatix.toml: the data
+// folder of a packaged app, the checkout in development. `serverPort` is
+// another port for the main server, so that a test disturbs no other one.
+function engineCommand({ engine, cwd, serverPort }) {
+  const args = ['launcher', '--headless', '--host', '127.0.0.1', '--port', '0'];
+  if (/^[1-9]\d{0,4}$/.test(serverPort || '') && Number(serverPort) < 65536) {
+    args.push('--cymatix-port', serverPort);
   }
-  return {
-    command: python || 'python',
-    args: ['-m', 'cymatix_context.desktop_entry', ...launcherArgs],
-    cwd: repoRoot,
-    env: { PYTHONPATH: repoRoot },
-  };
+  return { command: engine, args, cwd, env: {} };
 }
 
 class LauncherSidecar extends EventEmitter {
@@ -99,6 +87,10 @@ class LauncherSidecar extends EventEmitter {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      // Node has Windows end its children together with it. A launcher that is
+      // ended like that leaves its servers behind; apart from the app it sees
+      // that the app is gone, and stops them first.
+      detached: process.platform === 'win32',
     });
     this.child = child;
 

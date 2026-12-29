@@ -14,6 +14,8 @@ use crate::store::{placeholders, StoreError};
 const MAX_ENTITIES: usize = 15;
 /// `StructuralRelation.COVER`: the two documents share entities.
 const COVER: i64 = 5;
+/// What a shrunk document has instead of its text, before the source.
+const SHRUNK: &str = "[COMPRESSED:euchromatin] source=";
 
 /// A document that is about to be stored. What is `None` gets Python's
 /// default.
@@ -202,9 +204,10 @@ pub fn upsert(
     // The index keeps no text, so what stands in it has to be read before
     // anything it was made from changes.
     let indexed = match (index, prior) {
-        (TextIndex::WithoutText, true) => indexed_row(tx, &id)?,
+        (TextIndex::WithoutText, true) => really_indexed_row(tx, &id, &new.content)?,
         _ => None,
     };
+    let old = Old::of(tx, &id, prior)?;
     write_row(tx, &id, &new, now)?;
     write_tags(tx, &id, &new.tags)?;
     match index {
@@ -229,12 +232,12 @@ pub fn upsert(
         }
     }
     if config.ingestion.entity_graph && !new.tags.entities.is_empty() {
+        old.forget_entities(tx, &id)?;
         write_entities(tx, &id, &new.tags.entities)?;
         let cutoff = config.ingestion.entity_autolink_hub_cutoff;
         link_by_entity(tx, &id, &new.tags.entities, cutoff, now)?;
     }
-    tx.prepare_cached("DELETE FROM filename_index WHERE gene_id = ?")?
-        .execute([&id])?;
+    old.forget_file_name(tx, &id)?;
     if let Some(stem) = new.source_id.as_deref().and_then(filename_stem) {
         tx.prepare_cached(
             "INSERT OR IGNORE INTO filename_index (filename_stem, gene_id) VALUES (?, ?)",
@@ -242,6 +245,28 @@ pub fn upsert(
         .execute([&stem, &id])?;
     }
     Ok(id)
+}
+
+/// `compress_to_euchromatin`: of a document in the middle tier that has a
+/// summary, only that and the way to the source are kept. The text index
+/// keeps every word, so searches still find it.
+pub(crate) fn shrink(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "UPDATE genes SET content = ?1 || COALESCE(NULLIF(source_id, ''), 'unknown'), \
+         compression_tier = 1 WHERE gene_id = ?2 AND chromatin = 1 AND complement != ''",
+    )?
+    .execute([SHRUNK, id])?;
+    Ok(())
+}
+
+/// The same for a document in any tier.
+pub(crate) fn shorten(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "UPDATE genes SET content = ?1 || COALESCE(NULLIF(source_id, ''), 'unknown'), \
+         compression_tier = 1 WHERE gene_id = ?2 AND complement != ''",
+    )?
+    .execute([SHRUNK, id])?;
+    Ok(())
 }
 
 fn write_row(
@@ -346,6 +371,75 @@ fn indexed_row(tx: &Transaction<'_>, id: &str) -> Result<Option<IndexedRow>, Sto
     Ok(row.optional()?)
 }
 
+/// The same with the text that was indexed, also when the document was shrunk
+/// since (`fetch_indexed_fts_row`). `incoming` is the text that replaces it.
+fn really_indexed_row(
+    tx: &Transaction<'_>,
+    id: &str,
+    incoming: &str,
+) -> Result<Option<IndexedRow>, StoreError> {
+    let Some(row) = indexed_row(tx, id)? else {
+        return Ok(None);
+    };
+    let (stored, hash): (Option<String>, Option<String>) = tx
+        .prepare_cached("SELECT content, content_hash FROM genes WHERE gene_id = ?")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let stored = stored.unwrap_or_default();
+    if !stored.starts_with(SHRUNK) || !is_indexed(tx, row.0)? {
+        return Ok(Some(row));
+    }
+    // An imported or rebuilt row can have the pointer line itself indexed, and
+    // a text can quote one: only a miss proves that the full text is indexed.
+    // A NUL would cut the question short, so it counts as a hit.
+    let maybe_pointer = stored.contains('\0') || {
+        let phrase = format!("content : \"{}\"", stored.replace('"', "\"\""));
+        tx.prepare_cached("SELECT 1 FROM genes_fts WHERE genes_fts MATCH ? AND rowid = ?")?
+            .exists(params![phrase, row.0])?
+    };
+    let is_same = !maybe_pointer && !incoming.is_empty() && Some(sha256(incoming)) == hash;
+    let text = if is_same {
+        let before = row.2.strip_suffix(&stored).unwrap_or(&row.2);
+        format!("{before}{incoming}")
+    } else {
+        // Reads the whole index once.
+        let words: Vec<String> = tx
+            .prepare_cached(
+                "SELECT term FROM genes_fts_vocab WHERE doc = ? AND col = 'content' \
+                 ORDER BY offset",
+            )?
+            .query_map([row.0], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        words.join(" ")
+    };
+    Ok(Some((row.0, row.1, text, row.3)))
+}
+
+pub(crate) fn has_text_index(tx: &Transaction<'_>) -> Result<bool, StoreError> {
+    let sql = "SELECT 1 FROM sqlite_master WHERE name = 'genes_fts'";
+    Ok(tx.prepare_cached(sql)?.exists([])?)
+}
+
+/// Takes a document out of the full-text index, before its row goes.
+pub(crate) fn forget_indexed(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    if !has_text_index(tx)? {
+        return Ok(());
+    }
+    match TextIndex::of(tx)? {
+        TextIndex::WithoutText => {
+            if let Some(old) = really_indexed_row(tx, id, "")? {
+                forget_text(tx, &old)?;
+            }
+            Ok(())
+        }
+        TextIndex::WithText => forget_text_by_id(tx, id),
+    }
+}
+
+fn is_indexed(tx: &Transaction<'_>, rowid: i64) -> rusqlite::Result<bool> {
+    tx.prepare_cached("SELECT 1 FROM genes_fts_docsize WHERE id = ?")?
+        .exists([rowid])
+}
+
 fn index_text(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
     if let Some((rowid, id, text, summary)) = indexed_row(tx, id)? {
         tx.prepare_cached(
@@ -358,10 +452,7 @@ fn index_text(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
 
 /// Removing words the index does not hold would damage it.
 fn forget_text(tx: &Transaction<'_>, old: &IndexedRow) -> Result<(), StoreError> {
-    let is_indexed = tx
-        .prepare_cached("SELECT 1 FROM genes_fts_docsize WHERE id = ?")?
-        .exists([old.0])?;
-    if is_indexed {
+    if is_indexed(tx, old.0)? {
         tx.prepare_cached(
             "INSERT INTO genes_fts(genes_fts, rowid, gene_id, content, complement) \
              VALUES ('delete', ?, ?, ?, ?)",
@@ -403,9 +494,77 @@ fn forget_text_by_id(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
 
 // -- Entities and file names -------------------------------------------------
 
+/// Where the entities and the file name of the document that is replaced are
+/// found. A big ingest drops the indexes for that (`bulk.rs`), and without
+/// them looking for the document's id would read both tables.
+enum Old {
+    ById,
+    /// Its entities and its source.
+    ByKey(Vec<String>, Option<String>),
+}
+
+impl Old {
+    /// Before the row and its tags change.
+    fn of(tx: &Transaction<'_>, id: &str, exists: bool) -> Result<Self, StoreError> {
+        let indexes: i64 = tx
+            .prepare_cached(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+                 AND name IN ('idx_entity_graph_gene', 'idx_filename_gene')",
+            )?
+            .query_row([], |row| row.get(0))?;
+        if indexes == 2 {
+            return Ok(Self::ById);
+        }
+        if !exists {
+            return Ok(Self::ByKey(Vec::new(), None));
+        }
+        let entities = tx
+            .prepare_cached(
+                "SELECT tag_value FROM promoter_index WHERE gene_id = ? AND tag_type = 'entity'",
+            )?
+            .query_map([id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let source = tx
+            .prepare_cached("SELECT source_id FROM genes WHERE gene_id = ?")?
+            .query_row([id], |row| row.get(0))?;
+        Ok(Self::ByKey(entities, source))
+    }
+
+    fn forget_entities(&self, tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+        match self {
+            Self::ById => {
+                tx.prepare_cached("DELETE FROM entity_graph WHERE gene_id = ?")?
+                    .execute([id])?;
+            }
+            Self::ByKey(entities, _) => {
+                let sql = "DELETE FROM entity_graph WHERE entity = ? AND gene_id = ?";
+                let mut delete = tx.prepare_cached(sql)?;
+                for entity in entities {
+                    delete.execute([entity.as_str(), id])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn forget_file_name(&self, tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+        match self {
+            Self::ById => {
+                tx.prepare_cached("DELETE FROM filename_index WHERE gene_id = ?")?
+                    .execute([id])?;
+            }
+            Self::ByKey(_, source) => {
+                if let Some(stem) = source.as_deref().and_then(filename_stem) {
+                    let sql = "DELETE FROM filename_index WHERE filename_stem = ? AND gene_id = ?";
+                    tx.prepare_cached(sql)?.execute([stem.as_str(), id])?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn write_entities(tx: &Transaction<'_>, id: &str, entities: &[String]) -> Result<(), StoreError> {
-    tx.prepare_cached("DELETE FROM entity_graph WHERE gene_id = ?")?
-        .execute([id])?;
     let mut write =
         tx.prepare_cached("INSERT OR IGNORE INTO entity_graph (entity, gene_id) VALUES (?, ?)")?;
     for entity in entities.iter().take(MAX_ENTITIES) {
@@ -472,12 +631,17 @@ fn link_by_entity(
     Ok(())
 }
 
-/// The name of a file without its ending, when it is worth looking for.
-pub fn filename_stem(source: &str) -> Option<String> {
-    const NOISE: [&str; 18] = [
+/// Whether so many files have this name that it says nothing.
+pub(crate) fn is_common_stem(stem: &str) -> bool {
+    const COMMON: [&str; 18] = [
         "__init__", "__main__", "index", "main", "test", "tests", "config", "setup", "readme",
         "license", "notice", "package", "mod", "lib", "util", "utils", "helper", "helpers",
     ];
+    COMMON.contains(&stem)
+}
+
+/// The name of a file without its ending, when it is worth looking for.
+pub fn filename_stem(source: &str) -> Option<String> {
     let name = source.rsplit(['/', '\\']).next()?;
     let (stem, ending) = name.rsplit_once('.')?;
     let is_ending =
@@ -490,5 +654,5 @@ pub fn filename_stem(source: &str) -> Option<String> {
     }
     let stem = stem.to_ascii_lowercase();
     let stem = stem.split('.').next().unwrap_or_default();
-    (stem.len() >= 2 && !NOISE.contains(&stem)).then(|| stem.to_string())
+    (stem.len() >= 2 && !is_common_stem(stem)).then(|| stem.to_string())
 }

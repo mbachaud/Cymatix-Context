@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap, HeaderValue};
 use cymatix_core::party;
 
 use crate::{Env, ServerError};
@@ -23,8 +23,12 @@ pub struct Settings {
     pub caller_class: String,
     /// Sent to the server, which may guard some addresses.
     pub api_token: Option<String>,
+    /// Calls over HTTP carry the caller's own sign-in to the server instead.
+    pub forwards_sign_in: bool,
     pub agent: Option<String>,
     pub party: Option<String>,
+    pub org: Option<String>,
+    pub user: Option<String>,
     pub agent_kind: Option<String>,
     pub host: Option<String>,
     /// The program around this one, and how that is known.
@@ -33,8 +37,10 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(url: Option<&str>, env: Env<'_>) -> Result<Self, ServerError> {
-        // A host whose setting was left blank passes an empty text.
-        let set = |name: &str| env(name).filter(|v| !v.trim().is_empty());
+        // A host whose setting was left blank passes an empty text, or the
+        // name of the setting as it stands in its file: `${user_config.user}`.
+        let is_blank = |v: &str| v.is_empty() || (v.starts_with("${") && v.ends_with('}'));
+        let set = |name: &str| env(name).filter(|v| !is_blank(v.trim()));
         let trimmed = |name: &str| set(name).map(|v| v.trim().to_string());
         let url = url.map(String::from).or_else(|| set("CYMATIX_MCP_URL"));
         let url = url.unwrap_or_else(|| DEFAULT_URL.into());
@@ -61,9 +67,12 @@ impl Settings {
             timeout,
             caller_class: class,
             api_token: trimmed("CYMATIX_API_TOKEN").or_else(|| trimmed("CYMATIX_ADMIN_TOKEN")),
+            forwards_sign_in: env("CYMATIX_MCP_FORWARD_AUTH").is_some_and(|v| super::is_on(&v)),
             agent: set("CYMATIX_AGENT").or_else(|| handle.clone()),
             handle: handle.unwrap_or_else(|| format!("mcp-{}", std::process::id())),
             party: party::from_env(env),
+            org: set("CYMATIX_ORG"),
+            user: set("CYMATIX_USER"),
             agent_kind: set("CYMATIX_AGENT_KIND"),
             host: set("CYMATIX_MCP_HOST"),
             ide: ide(&trimmed),
@@ -95,22 +104,24 @@ fn ide(set: &dyn Fn(&str) -> Option<String>) -> (Option<String>, &'static str) {
 #[derive(Default)]
 pub struct Identity {
     pub agent: Option<String>,
+    pub user: Option<String>,
     pub party: Option<String>,
     /// The caller is one of many, and shares no session with the others.
     pub is_remote: bool,
+    /// The proof of who they are, if they sent one. Only Cymatix judges it.
+    pub authorization: Option<HeaderValue>,
 }
 
 impl Identity {
     /// From the headers of a call over HTTP. They are labels anybody can
     /// choose, not a proof.
     pub fn from_headers(headers: &HeaderMap) -> Self {
-        // Nothing is done for a person's name in this version; it is checked
-        // so that a caller learns of a mistake.
-        let _ = label(headers, "x-cymatix-user", &USER_WARNED);
         Self {
             agent: label(headers, "x-cymatix-agent", &AGENT_WARNED),
+            user: label(headers, "x-cymatix-user", &USER_WARNED),
             party: label(headers, "x-cymatix-party", &PARTY_WARNED),
             is_remote: true,
+            authorization: headers.get(header::AUTHORIZATION).cloned(),
         }
     }
 
@@ -123,6 +134,24 @@ impl Identity {
     pub fn party_or_host(&self, settings: &Settings) -> String {
         let party = self.named_party(settings);
         party.unwrap_or_else(|| settings.party_or_host())
+    }
+
+    /// What an ingest says about who it is from.
+    pub fn for_ingest(&self, settings: &Settings) -> Vec<(&'static str, String)> {
+        let user = self.user.as_ref().or(settings.user.as_ref());
+        let kind = settings.agent_kind.as_ref().or(settings.host.as_ref());
+        let named = |text: Option<&String>| party::name(text?);
+        let fields = [
+            ("org_id", named(settings.org.as_ref())),
+            ("party_id", self.named_party(settings)),
+            ("participant_handle", named(user)),
+            ("agent_handle", self.agent(settings).and_then(party::name)),
+            ("agent_kind", named(kind)),
+        ];
+        let fields = fields.into_iter();
+        fields
+            .filter_map(|(name, value)| Some((name, value?)))
+            .collect()
     }
 
     pub fn agent<'a>(&'a self, settings: &'a Settings) -> Option<&'a str> {
@@ -194,5 +223,15 @@ mod tests {
         headers.insert("x-cymatix-party", "  ".parse().unwrap());
         let who = Identity::from_headers(&headers);
         assert!(who.agent.is_none() && who.party.is_none());
+    }
+
+    #[test]
+    fn a_setting_left_blank_is_none() {
+        for blank in ["", "  ", "${user_config.cymatix_user}", " ${CYMATIX_USER} "] {
+            let env = |_: &str| Some(blank.to_string());
+            let read = Settings::new(None, &env).unwrap_or_else(|e| panic!("{blank:?}: {}", e.0));
+            assert_eq!((read.user, read.api_token), (None, None), "{blank:?}");
+            assert_eq!(read.url, DEFAULT_URL, "{blank:?}");
+        }
     }
 }

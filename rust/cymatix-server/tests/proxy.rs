@@ -264,10 +264,8 @@ fn a_question_that_waits_for_the_store_does_not_keep_the_server_from_stopping() 
 
 #[test]
 fn an_unreachable_upstream_gives_pythons_status() {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = port.local_addr().unwrap();
-    drop(port);
-    let server = proxy(&format!("http://me:secret@{address}"));
+    // Not a port that was free a moment ago: another test may get that one.
+    let server = proxy("http://me:secret@127.0.0.1:1");
     let nobody_asks = json!({"messages": [{"role": "system", "content": "x"}]});
     for chat in [chat("q", false), chat("q", true), nobody_asks] {
         let (status, body) = server.tell(CHAT, chat);

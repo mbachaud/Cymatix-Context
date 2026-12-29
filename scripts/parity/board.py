@@ -3,15 +3,19 @@
     python scripts/parity/board.py run --url URL --bed NAME --questions FILE --gold FILE --out DIR/NAME.jsonl
     python scripts/parity/board.py import-receipt --receipt FILE --out DIR/NAME.jsonl
     python scripts/parity/board.py compare --a DIR --b DIR --out REPORT.json
+    python scripts/parity/board.py compare --recorded KEY_DIR --b DIR --out REPORT.json
 
 Works on any engine that serves ``/context`` and ``/admin/config-dump`` and was
 started with ``CYMATIX_STAGE_DUMP=1`` (the final ranking comes from the stage
-dump). Start it on a *copy* of the bed: the Python engine writes to its store.
+dump). Start it on a *copy* of the bed: a server writes to its store.
 
 ``run`` appends one JSON line per question and carries on where it stopped, but
 only for the same engine build, bed and questions. ``import-receipt`` turns a
 release receipt from ``ablation_ladder.py`` into the same shape; such receipts
 have no text hash, so ``compare`` then says it did not compare the text.
+
+``--recorded`` takes the answers kept by ``record_board.py`` and needs no other
+engine. Every recorded store has to be there, and byte for byte as it was.
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ import json
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -29,6 +34,7 @@ if str(Path(__file__).resolve().parents[2]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.parity.client import request
+from scripts.parity.record_board import KEY_FILE, sha256_file, store_hashes
 
 FIELDS = ("status", "final_rank_of_first_gold", "delivered_gene_ids", "delivered_chars",
           "delivered_gold", "text_sha256")
@@ -71,7 +77,7 @@ def _read_rows(path: Path) -> List[dict]:
     return rows
 
 
-def _row(needle: dict, gold: set, answer: dict, wall_ms: float) -> dict:
+def _row(needle: dict, gold: set, answer: dict, wall_ms: float, keep: int = 0) -> dict:
     body = answer["body"][0] if isinstance(answer["body"], list) and answer["body"] else answer["body"]
     ok = answer["status"] == 200 and isinstance(body, dict)
     if ok and "stage_dump" not in body:
@@ -79,8 +85,9 @@ def _row(needle: dict, gold: set, answer: dict, wall_ms: float) -> dict:
     ranked = body["stage_dump"]["stages"].get("ranked", []) if ok else []
     delivered = (body.get("delivery") or {}).get("delivered_gene_ids", []) if ok else []
     text = body.get("content", "") if ok else ""
+    kept = {"ranked_gene_ids": ranked[:keep]} if keep else {}
     return {
-        "needle": needle["name"], "status": answer["status"],
+        "needle": needle["name"], "status": answer["status"], **kept,
         "final_rank_of_first_gold": next((i for i, g in enumerate(ranked, 1) if g in gold), None),
         "delivered_gene_ids": delivered, "delivered_chars": len(text),
         "delivered_gold": int(any(g in gold for g in delivered)),
@@ -153,7 +160,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             answer, retries = _ask(args.url + "/context", {
                 "query": needle["query"], "clean": True, "read_only": True,
                 "ignore_delivered": True, "stage_dump": STAGES}, args.timeout)
-            row = _row(needle, gold.get(needle["name"], set()), answer, (time.perf_counter() - t0) * 1000)
+            row = _row(needle, gold.get(needle["name"], set()), answer, (time.perf_counter() - t0) * 1000, args.rank_dump)
             if retries:
                 row["retries"] = retries
             failed += row["status"] != 200
@@ -236,11 +243,38 @@ def compare_bed(a_path: Path, b_path: Path) -> dict:
     }
 
 
+def _recorded_beds(folder: Path, wanted: set) -> Dict[str, dict]:
+    """The beds of the key, or those of ``wanted``. Refuses answers that are not the recorded ones."""
+    beds = json.loads((folder / KEY_FILE).read_text(encoding="utf-8"))["beds"]
+    if unknown := sorted(wanted - set(beds)):
+        raise SystemExit(f"no recorded answers for {', '.join(unknown)}")
+    beds = {name: bed for name, bed in beds.items() if not wanted or name in wanted}
+    for name, bed in beds.items():
+        for file, kept in ((f"{name}.jsonl", bed["answers_sha256"]), (f"{name}.meta.json", bed["meta_sha256"])):
+            if not (folder / file).is_file() or sha256_file(folder / file) != kept:
+                raise SystemExit(f"{folder / file} is not what was recorded")
+    return beds
+
+
+def _check_store(result: dict, recorded: dict, run_meta: dict) -> None:
+    if store_hashes(Path(run_meta.get("store_path") or "")) != recorded["store"]:
+        result["different_inputs"].append("store")
+        result["exact"] = False
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
-    beds = {p.stem for d in (args.a, args.b) for p in d.glob("*.jsonl")}
-    beds |= set(RELEASE_BEDS if args.beds == "release" else filter(None, args.beds.split(",")))
+    beds = set(RELEASE_BEDS if args.beds == "release" else filter(None, args.beds.split(",")))
+    recorded: Dict[str, dict] = {}
+    if args.recorded:
+        args.a = args.recorded
+        recorded = _recorded_beds(args.recorded, beds)
+        beds = set(recorded)
+    else:
+        beds |= {p.stem for d in (args.a, args.b) for p in d.glob("*.jsonl")}
     report = {"a": str(args.a), "b": str(args.b), "beds": {
         bed: compare_bed(args.a / f"{bed}.jsonl", args.b / f"{bed}.jsonl") for bed in sorted(beds)}}
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda bed: _check_store(report["beds"][bed], recorded[bed], _read_meta(args.b / f"{bed}.jsonl")), recorded))
     report["questions"] = sum(r["questions"] for r in report["beds"].values())
     report["exact"] = bool(beds) and all(r["exact"] for r in report["beds"].values())
     text_compared = all("text_sha256" not in r["not_compared"] for r in report["beds"].values())
@@ -274,12 +308,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     run.add_argument("--gold", type=Path, required=True)
     run.add_argument("--out", type=Path, required=True)
     run.add_argument("--limit", type=int, default=0, help="first N questions only (0 = all)")
+    run.add_argument("--rank-dump", type=int, default=0, metavar="N",
+                     help="keep the first N documents of every ranking (benchmarks/dogfood/beir/beir_ndcg.py reads them)")
     run.add_argument("--timeout", type=float, default=300.0, help="seconds per question")
     imp = sub.add_parser("import-receipt", help="convert a release receipt")
     imp.add_argument("--receipt", type=Path, required=True)
     imp.add_argument("--out", type=Path, required=True)
     cmp_ = sub.add_parser("compare", help="compare two folders of runs")
-    cmp_.add_argument("--a", type=Path, required=True)
+    side = cmp_.add_mutually_exclusive_group(required=True)
+    side.add_argument("--a", type=Path)
+    side.add_argument("--recorded", type=Path, metavar="KEY_DIR", help="answers kept by record_board.py, in place of --a")
     cmp_.add_argument("--b", type=Path, required=True)
     cmp_.add_argument("--out", type=Path, required=True)
     cmp_.add_argument("--beds", default="", help="beds that must be there: a comma list, or 'release' for all ten")

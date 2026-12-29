@@ -2,13 +2,18 @@
 //! participants that belong to them, what each of them added, and the moments
 //! somebody had to be asked.
 
+use std::collections::HashSet;
+
 use rusqlite::types::{ToSqlOutput, Value as Sql};
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, ToSql, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::document::Tags;
-use crate::pytext::{char_prefix, round_to, split_ws};
+use crate::filing::party_of_org;
+use crate::metrics;
+use crate::principal::Bound;
+use crate::pytext::{char_prefix, lower, round_to, split_ws, strip};
 use crate::signals::{is_true, py_str};
 use crate::store::StoreError;
 use crate::upsert::NewDocument;
@@ -84,7 +89,7 @@ pub fn status(last_heartbeat: f64, now: f64) -> &'static str {
 }
 
 /// `uuid4().hex`
-fn random_id() -> Result<String, StoreError> {
+pub fn random_id() -> Result<String, StoreError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| StoreError::Write(format!("no random id: {e}")))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -122,6 +127,22 @@ pub fn ensure_party(tx: &Transaction<'_>, party: &str, now: f64) -> Result<(), S
     create_party(tx, party, party, now)
 }
 
+/// The same, and puts one without an organisation under this one.
+pub fn ensure_party_of(
+    tx: &Transaction<'_>,
+    party: &str,
+    org: &str,
+    now: f64,
+) -> Result<(), StoreError> {
+    ensure_party(tx, party, now)?;
+    local_org(tx, org, now)?;
+    tx.prepare_cached(
+        "UPDATE parties SET org_id = ? WHERE party_id = ? AND (org_id IS NULL OR org_id = '')",
+    )?
+    .execute(params![org, party])?;
+    Ok(())
+}
+
 fn create_party(
     tx: &Transaction<'_>,
     party: &str,
@@ -134,6 +155,224 @@ fn create_party(
     )?
     .execute(params![party, display_name, now])?;
     Ok(())
+}
+
+/// The organisation of a party, if there is such a party and it has one.
+pub fn org_of(conn: &Connection, party: &str) -> Result<Option<String>, StoreError> {
+    Ok(known_party(conn, party)?.flatten())
+}
+
+/// Whether a party belongs to an organisation. For one that nobody registered
+/// its documents tell, if they agree.
+pub fn is_of_org(conn: &Connection, party: &str, org: &str) -> Result<bool, StoreError> {
+    if party.starts_with("org:") {
+        return Ok(party == party_of_org(org));
+    }
+    if let Some(held) = known_party(conn, party)? {
+        return Ok(held.as_deref() == Some(org));
+    }
+    let any = |condition: &str| -> Result<bool, StoreError> {
+        let sql =
+            format!("SELECT 1 FROM gene_attribution WHERE party_id = ? AND {condition} LIMIT 1");
+        Ok(conn.prepare_cached(&sql)?.exists([party, org])?)
+    };
+    Ok(any("org_id = ?")? && !any("org_id IS NOT ?")?)
+}
+
+/// `None` for a party nobody has named yet.
+fn known_party(conn: &Connection, party: &str) -> Result<Option<Option<String>>, StoreError> {
+    let mut find = conn.prepare_cached("SELECT org_id FROM parties WHERE party_id = ?")?;
+    let org = find.query_row([party], |row| row.get::<_, Option<String>>(0));
+    Ok(org.optional()?.map(|org| org.filter(|org| !org.is_empty())))
+}
+
+pub fn party_of(conn: &Connection, participant: &str) -> Result<Option<String>, StoreError> {
+    let sql = "SELECT party_id FROM participants WHERE participant_id = ?";
+    let mut find = conn.prepare_cached(sql)?;
+    Ok(find.query_row([participant], |row| row.get(0)).optional()?)
+}
+
+/// Whether somebody may write for this participant. `None` for one nobody
+/// knows.
+pub fn may_write_for(
+    conn: &Connection,
+    participant: &str,
+    bound: &Bound,
+) -> Result<Option<bool>, StoreError> {
+    let Some(party) = party_of(conn, participant)? else {
+        return Ok(None);
+    };
+    Ok(Some(may_use(conn, &party, bound)?))
+}
+
+/// Whether somebody may write for this party, which has to be known.
+fn may_use(conn: &Connection, party: &str, bound: &Bound) -> Result<bool, StoreError> {
+    Ok(match bound {
+        Bound::Nothing => true,
+        Bound::Org(org) => org_of(conn, party)?.as_ref() == Some(org),
+        Bound::NoOrg => false,
+    })
+}
+
+/// Registers somebody for a caller who may only do so in their organisation.
+/// A party nobody has named yet becomes one of it. In one transaction, or two
+/// organisations could both claim it. Nobody can claim one that is `reserved`.
+pub fn register_for(
+    tx: &Transaction<'_>,
+    new: &NewParticipant,
+    (bound, reserved): (&Bound, &[String]),
+    now: f64,
+) -> Result<Result<String, &'static str>, StoreError> {
+    let org = match bound {
+        Bound::Nothing => return register(tx, new, now).map(Ok),
+        Bound::NoOrg => return Ok(Err("Authenticated principal lacks org_id")),
+        Bound::Org(org) => org,
+    };
+    let refused = "party_id is not a party of the caller's org";
+    let name = lower(strip(&new.party));
+    let is_reserved = name.starts_with("org:") || reserved.contains(&name);
+    if is_reserved && new.party != party_of_org(org) {
+        return Ok(Err(refused));
+    }
+    let known = match known_party(tx, &new.party)? {
+        // Nobody registered it, but it owns something: that is no new party.
+        None if owns_something(tx, &new.party)? => Some(None),
+        known => known,
+    };
+    if known
+        .as_ref()
+        .is_some_and(|held| held.as_ref() != Some(org))
+    {
+        return Ok(Err(refused));
+    }
+    let id = register(tx, new, now)?;
+    if known.is_none() {
+        local_org(tx, org, now)?;
+        tx.prepare_cached("UPDATE parties SET org_id = ? WHERE party_id = ?")?
+            .execute(params![org, new.party])?;
+    }
+    Ok(Ok(id))
+}
+
+fn owns_something(conn: &Connection, party: &str) -> Result<bool, StoreError> {
+    let sql = "SELECT 1 FROM gene_attribution WHERE party_id = ? LIMIT 1";
+    Ok(conn.prepare_cached(sql)?.exists([party])?)
+}
+
+/// Whether somebody may record this event.
+pub fn may_emit(conn: &Connection, event: &NewEvent, bound: &Bound) -> Result<bool, StoreError> {
+    if *bound == Bound::Nothing {
+        return Ok(true);
+    }
+    let of_participant = match &event.participant {
+        Some(id) => may_write_for(conn, id, bound)?.or(Some(false)),
+        None => None,
+    };
+    let of_party = match &event.party {
+        Some(party) => Some(may_use(conn, party, bound)?),
+        None => None,
+    };
+    let checked = [of_participant, of_party];
+    let mut checked = checked.iter().flatten().peekable();
+    Ok(checked.peek().is_some() && checked.all(|is_fine| *is_fine))
+}
+
+/// Leaves only the rows whose party belongs to the caller's organisation.
+pub fn keep_own(conn: &Connection, rows: &mut Vec<Value>, bound: &Bound) -> Result<(), StoreError> {
+    let own: HashSet<String> = match bound {
+        Bound::Nothing => return Ok(()),
+        Bound::NoOrg => HashSet::new(),
+        Bound::Org(org) => {
+            let mut find = conn.prepare_cached("SELECT party_id FROM parties WHERE org_id = ?")?;
+            let found = find.query_map([org], |row| row.get(0))?;
+            found.collect::<Result<_, _>>()?
+        }
+    };
+    rows.retain(|row| {
+        row["party_id"]
+            .as_str()
+            .is_some_and(|party| own.contains(party))
+    });
+    Ok(())
+}
+
+/// Creates an organisation nobody has named before.
+pub fn local_org(tx: &Transaction<'_>, org: &str, now: f64) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "INSERT OR IGNORE INTO orgs (org_id, display_name, trust_domain, created_at) \
+         VALUES (?1, ?1, 'local', ?2)",
+    )?
+    .execute(params![org, now])?;
+    Ok(())
+}
+
+/// Finds or creates the person `handle` of a party, and puts the party under
+/// its organisation. The party's time zone is the one it was last seen in.
+pub fn local_participant(
+    tx: &Transaction<'_>,
+    handle: &str,
+    party: &str,
+    org: Option<&str>,
+    timezone: Option<&str>,
+    now: f64,
+) -> Result<String, StoreError> {
+    let org = org.unwrap_or("local");
+    local_org(tx, org, now)?;
+    let found: Option<String> = tx
+        .prepare_cached(
+            "SELECT participant_id FROM participants WHERE party_id = ? AND handle = ? \
+             ORDER BY started_at DESC LIMIT 1",
+        )?
+        .query_row([party, handle], |row| row.get(0))
+        .optional()?;
+    let participant = match found {
+        Some(participant) => {
+            heartbeat(tx, &participant, now)?;
+            participant
+        }
+        None => {
+            let metadata = json!({"source": "os_federation", "trust_domain": "local"});
+            let new = NewParticipant {
+                party: party.into(),
+                handle: handle.into(),
+                metadata: metadata.as_object().cloned(),
+                ..NewParticipant::default()
+            };
+            register(tx, &new, now)?
+        }
+    };
+    tx.prepare_cached(
+        "UPDATE parties SET org_id = COALESCE(NULLIF(org_id, ''), ?), \
+         timezone = COALESCE(?, timezone) WHERE party_id = ?",
+    )?
+    .execute(params![org, timezone, party])?;
+    Ok(participant)
+}
+
+/// Finds or creates an agent that works for a person.
+pub fn local_agent(
+    tx: &Transaction<'_>,
+    handle: &str,
+    participant: &str,
+    kind: Option<&str>,
+    now: f64,
+) -> Result<String, StoreError> {
+    let found: Option<String> = tx
+        .prepare_cached("SELECT agent_id FROM agents WHERE participant_id = ? AND handle = ?")?
+        .query_row([participant, handle], |row| row.get(0))
+        .optional()?;
+    if let Some(agent) = found {
+        tx.prepare_cached("UPDATE agents SET last_seen_at = ? WHERE agent_id = ?")?
+            .execute(params![now, agent])?;
+        return Ok(agent);
+    }
+    let agent = random_id()?;
+    tx.prepare_cached(
+        "INSERT INTO agents (agent_id, participant_id, handle, kind, created_at, last_seen_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+    )?
+    .execute(params![agent, participant, handle, kind, now])?;
+    Ok(agent)
 }
 
 /// Returns the new participant's id.
@@ -217,7 +456,7 @@ pub fn presence_note(participant: &str, note: &Map<String, Value>, now: f64) -> 
     let mut lines = vec![
         format!("# Participant presence: {handle} ({party})"),
         String::new(),
-        format!("Last heartbeat: {} UTC", utc(now)),
+        format!("Last heartbeat: {} UTC", crate::clock::utc(now)),
     ];
     lines.extend(focus.iter().map(|focus| format!("Current focus: {focus}")));
     for (label, name) in [("Blocked on", "blocked_on"), ("In flight", "in_flight")] {
@@ -258,36 +497,27 @@ pub fn presence_note(participant: &str, note: &Map<String, Value>, now: f64) -> 
     }
 }
 
-/// `2026-12-23 04:26:40`
-fn utc(now: f64) -> String {
-    let seconds = now.floor() as i64;
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Years that start in March put the leap day last.
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let day = days.rem_euclid(146_097);
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let (month, next) = if month < 10 {
-        (month + 3, 0)
-    } else {
-        (month - 9, 1)
-    };
-    let year = year + era * 400 + next;
-    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
+/// Who a document belongs to, and who added it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Attribution<'a> {
+    pub party: &'a str,
+    pub participant: Option<&'a str>,
+    /// Else the one the party is under.
+    pub org: Option<&'a str>,
+    pub agent: Option<&'a str>,
+    pub timezone: Option<&'a str>,
 }
 
 /// Records who a document belongs to. Another party's searches leave it out.
 pub fn attribute(
     tx: &Transaction<'_>,
     gene_id: &str,
-    party: &str,
-    participant: Option<&str>,
+    to: &Attribution<'_>,
     now: f64,
 ) -> Result<(), StoreError> {
+    let Attribution {
+        party, participant, ..
+    } = *to;
     let org: Option<Option<String>> = tx
         .prepare_cached("SELECT org_id FROM parties WHERE party_id = ?")?
         .query_row([party], |row| row.get(0))
@@ -296,14 +526,16 @@ pub fn attribute(
     tx.prepare_cached(
         "INSERT OR REPLACE INTO gene_attribution \
          (gene_id, party_id, participant_id, authored_at, org_id, agent_id, authored_tz) \
-         VALUES (?, ?, ?, ?, ?, NULL, NULL)",
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?
     .execute(params![
         gene_id,
         party,
         participant,
         now,
-        org.as_deref().unwrap_or("local")
+        to.org.or(org.as_deref()).unwrap_or("local"),
+        to.agent,
+        to.timezone,
     ])?;
     if let Some(participant) = participant {
         heartbeat(tx, participant, now)?;
@@ -359,11 +591,12 @@ pub fn participants(
     Ok(found)
 }
 
-/// What everybody with this handle added, the newest first.
+/// What everybody with this handle added, the newest first: for one party and
+/// one organisation, if they are named.
 pub fn recent(
     conn: &Connection,
     handle: &str,
-    party: Option<&str>,
+    (party, org): (Option<&str>, Option<&str>),
     since: Option<f64>,
     limit: i64,
 ) -> Result<Vec<Value>, StoreError> {
@@ -376,6 +609,10 @@ pub fn recent(
     if let Some(party) = party {
         sql += " AND ga.party_id = ?";
         values.push(Sql::Text(party.into()));
+    }
+    if let Some(org) = org {
+        sql += " AND ga.party_id IN (SELECT party_id FROM parties WHERE org_id = ?)";
+        values.push(Sql::Text(org.into()));
     }
     if let Some(since) = since {
         sql += " AND ga.authored_at >= ?";
@@ -489,6 +726,8 @@ pub fn emit(
     if let Some(participant) = &participant {
         heartbeat(tx, participant, now)?;
     }
+    let labels = [("pause_type", known.unwrap_or("other")), ("party", &*party)];
+    metrics::count("cymatix_hitl_events_total", 1, &labels);
     Ok(Some(id))
 }
 

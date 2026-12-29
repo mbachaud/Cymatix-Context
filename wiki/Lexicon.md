@@ -7,18 +7,15 @@
 - This page is the **bidirectional dictionary**. Scan the legacy column to
   read older code, handoffs, and receipts; scan the canonical column when
   writing anything new.
-- **Both names work in Python.** The canonical names are the real class
-  definitions since R3; the biology names are one-line aliases declared beside
-  them. `Document is Gene` is `True` in both directions, with no subclassing
-  and no runtime cost.
+- **Code uses the software terms.** The biology names stay where something
+  outside the code depends on them.
 - **The default wire and the SQL schema remain legacy-named.** JSON keys
   such as `gene_id`, the `<GENE src=…>` blocks inside an assembled window, and
   every SQL table name are contracts with existing consumers. Renaming them
   changes delivered bytes, so it is gated separately —
   [see below](#what-is-still-legacy-named-and-why).
   The experimental `[budget] wire_format = "canonical"` arm projects
-  canonical response keys and assembly tags without changing SQL or Python
-  persistence fields. See [the migration contract](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROSETTA.md).
+  canonical response keys and assembly tags without changing SQL. See [the migration contract](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROSETTA.md).
 - In-repo, [`docs/ROSETTA.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROSETTA.md)
   is now a stub that points here. This page is the living document; add a row
   when a new term surfaces.
@@ -59,7 +56,7 @@
 
 | Biology term (legacy) | Software term (canonical) | Notes |
 |---|---|---|
-| `Gene` | `Document` | The atomic unit of stored knowledge. `Document` is the real class since R3; `Document is Gene` holds. |
+| `Gene` | `Document` | The atomic unit of stored knowledge.  |
 | `genome` / `Genome` | `KnowledgeStore` / `kb` | The persistent SQLite-backed store. |
 | `gene_id` | `document_id` / `doc_id` | Hash-derived identifier on the atomic unit. Still `gene_id` on the wire. |
 | `genes` (collection / table) | `documents` | The SQL table name stays `genes` — the schema is frozen. |
@@ -69,7 +66,7 @@
 | `epigenetics` (field) | `signals` | |
 | `ChromatinState` | `LifecycleTier` | The hot/warm/cold storage tier enum. |
 | `chromatin` (field) | `tier` | |
-| `OPEN` / `EUCHROMATIN` / `HETEROCHROMATIN` | `OPEN` / `WARM` / `COLD` | Tier values. The right-hand column is the canonical *reading*; the enum members in `schemas.py` still emit the biology names because they are a SQL and string contract. Numeric `IntEnum` values are unchanged throughout. |
+| `OPEN` / `EUCHROMATIN` / `HETEROCHROMATIN` | `OPEN` / `WARM` / `COLD` | Tier values. The right-hand column is the canonical *reading*; stores and answers still say the biology names, which are a contract. Numeric `IntEnum` values are unchanged throughout. |
 | `codon` / `Codon` | `Fragment` / `Chunk` | The within-document compressed unit. |
 | `codons` (field) | `fragments` | |
 | `Ribosome` | `Compressor` | The optional small-model layer that encodes raw text into compressed documents. Off the retrieval hot path; disabled by default. |
@@ -86,7 +83,7 @@
 | `harmonic_bin_boost` | `random_walk_boost` | The Monte Carlo neighbour-expansion tier. |
 | `gene_attribution` | `document_attribution` | The party/participant authorship metadata on each document. |
 | `GeneAttribution` | `DocumentAttribution` | |
-| `HGT` (horizontal gene transfer) | `cross_store_import` | Moving documents between cymatix instances as a portable `.cymatix` JSON export. The module is `cross_store_import.py` (`hgt.py` is its shim); the function names (`export_genome`, `import_genome`, `genome_diff`) are still legacy-spelled. |
+| `HGT` (horizontal gene transfer) | `cross_store_import` | Moving documents between stores as a `.cymatix` JSON export. Only the Python version had it. |
 
 ## Identity vocabulary
 
@@ -135,11 +132,11 @@ Contract semantics for `know` / `miss` and the packet labels live on
   alert rules, and ad-hoc PromQL. The same "don't rename what is already a
   contract" logic that freezes the SQL schema applies to them: **cymatix does
   not rename metrics.** `cymatix_chromatin_state_total`,
-  `cymatix_harmonic_edges_total`, `cymatix_ribosome_call_seconds`,
+  `cymatix_harmonic_edges_total`,
   `cymatix_genome_size_bytes` and the rest keep their names permanently.
 - Dashboard **panel titles** do use the engineering vocabulary, with the legacy
-  term referenced inline so panel-hunting stays one step ("Compressor call
-  latency p95 by operation", description "Legacy term: ribosome call").
+  term referenced inline so panel-hunting stays one step ("Knowledge-store size",
+  description "Legacy term: genome size").
 - The full metric-name-to-meaning table, the panel-title index, and the OTel
   `gen_ai.*` attribute namespace are on [Observability](Observability) — that
   page is the single home for the metric surface, so it is not duplicated here.
@@ -153,7 +150,7 @@ bigger one.
 - **`SEMA`** — semantic embedding alignment. Cymatix-coined, not biological.
 - **`TCM`** — Temporal Context Model (Howard & Kahana, 2002). An established
   psychology-literature acronym.
-- **`cymatics`** — vibrational pattern math; `scoring/cymatics.py` references
+- **`cymatics`** — vibrational pattern math; it references
   physics, not biology. (What the stage actually does, and the honesty caveat
   about it, is on [Retrieval Dimensions](Retrieval-Dimensions).)
 - **`SPLADE`** — Sparse Lexical AnD Expansion model, from the IR community.
@@ -179,8 +176,6 @@ selected:
 - The `<GENE src=…>` blocks that wrap each spliced fragment in an assembled
   context window.
 - The `[gene=` legibility headers emitted during assembly.
-- Decoder prompt text that names `gene` / `genome` / `chromatin` when
-  instructing the compressor model.
 - JSON keys returned over HTTP, CLI, and MCP — `expressed_gene_ids`,
   `gene_id_match`, `do_not_answer_from_genome`, `gene_id`.
 - `/stats` response keys — `open` / `euchromatin` / `heterochromatin`.
@@ -243,7 +238,7 @@ sense of "will stop working".
 | `cymatix document get` / `document preview` | `cymatix gene get` / `gene preview` | CLI subcommand |
 | `--max-docs` | `--max-genes` | CLI flag |
 | `GET /documents/{id}` | `GET /genes/{id}` | HTTP route |
-| `cymatix_document_get` / `_query` / `_preview` / `_fingerprint` / `_neighbors` | `cymatix_gene_get`, `cymatix_context`, `cymatix_splice_preview`, `cymatix_fingerprint`, `cymatix_neighbors` | MCP tool |
+| `cymatix_document_get` / `_query` / `_preview` / `_fingerprint` | `cymatix_gene_get`, `cymatix_context`, `cymatix_splice_preview`, `cymatix_fingerprint` | MCP tool |
 
 **Collision rule: the legacy name wins, and a `WARNING` names both.** If a
 config carries both `[compressor]` and `[ribosome]`, the `[ribosome]` block is
@@ -251,24 +246,10 @@ the one that binds. The rule is deliberately conservative — an operator with
 both spellings in play gets the behavior their existing file already had, not
 a silent change.
 
-**The CLI is the one exception.** `--max-docs` and `--max-genes` share an
-argparse destination, so passing both is plain last-wins, not legacy-wins.
+**The CLI is the one exception.** `--max-docs` and `--max-genes` are
+one option, so the last one given wins.
 
 ## Using the canonical names
-
-```python
-# One import point for the canonical surface.
-from cymatix_context.aliases import (
-    Document, KnowledgeStore, Compressor,
-    DocumentTags, DocumentSignals, LifecycleTier, DocumentAttribution,
-)
-
-# The legacy names are aliases of the same objects. Identity holds both ways.
-from cymatix_context.schemas import Gene, PromoterTags
-assert Document is Gene
-assert DocumentTags is PromoterTags
-assert Document.__name__ == "Document"   # canonical is the real class
-```
 
 ```bash
 cymatix document get <id> --json     # canonical
@@ -280,15 +261,13 @@ cymatix_document_get(document_id)    # canonical MCP tool
 cymatix_gene_get(gene_id)            # legacy alias, same behavior
 ```
 
-Pydantic field names (`gene_id`, `promoter`, `epigenetics`, `chromatin`,
-`codons`) and the SQL contracts are unchanged by any of the above.
+The code of the engine names its types the software way: `Document`, `Store`,
+`Fragment`. The Python version had both names as aliases of the same classes.
 
 ## Go deeper
 
-- [`cymatix_context/aliases.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/aliases.py) — the single canonical import point, plus the `_RENAME_LOG` provenance table
-- [`cymatix_context/schemas.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/schemas.py) — where the canonical classes and their one-line legacy aliases are declared side by side
 - [`docs/ROSETTA.md`](https://github.com/mbachaud/Cymatix-Context/blob/master/docs/ROSETTA.md) — the in-repo stub that points here
 - [Agentome](https://mbachaud.substack.com/p/agentome) — the paper the biology framing came from
-- [`cymatix_context/wire.py`](https://github.com/mbachaud/Cymatix-Context/blob/master/cymatix_context/wire.py) — the complete legacy-to-canonical field map for the opt-in wire format
+- [`rust/cymatix-core/src/wire.rs`](https://github.com/mbachaud/Cymatix-Context/blob/master/rust/cymatix-core/src/wire.rs) — the complete legacy-to-canonical field map for the opt-in wire format
 - [#469](https://github.com/mbachaud/Cymatix-Context/issues/469) — the default-flip gate the canonical wire format still has to clear ([#417](https://github.com/mbachaud/Cymatix-Context/issues/417) shipped it opt-in)
 - Next: [Configuration](Configuration) · [Observability](Observability) · [Architecture Map](Architecture-Map) · [Roadmap and Releases](Roadmap-and-Releases)

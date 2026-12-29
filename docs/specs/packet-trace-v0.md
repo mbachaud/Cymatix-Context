@@ -16,12 +16,16 @@ env > toml > default, resolved at use time (same split as `[telemetry]`).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Master switch. Off means no file, no thread. |
+| `enabled` | `true` | Master switch. Off means no file, no thread. |
 | `level` | `"metadata"` | `off`, `metadata` or `full`. |
 | `path` | `""` | Trace directory; empty means `<genome dir>/traces` (`genomes/main/traces` when the store is in memory). |
 | `hash_chain` | `false` | Each record carries `prev_hash`, the sha256 of the previous serialized line. |
 | `sampler_ratio` | `1.0` | Fraction of requests recorded. |
 | `rotate_bytes` | 64 MiB | `packets.jsonl` is renamed to `packets-<UTC stamp>.jsonl` past this size. |
+
+With the Rust program, `cymatix-rs trace on|off|full|status` turns the switch in
+the file, and `/admin/reload` of a running Rust server applies it. The Python
+server reads `[trace]` when it starts.
 
 ## Levels
 

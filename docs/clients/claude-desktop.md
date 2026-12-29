@@ -7,12 +7,10 @@ semantics, and smoke test, see the [`cymatix-context` overview](cymatix-context.
 
 ## Option 1: One-click `.mcpb` desktop extension (recommended)
 
-Build or download the `.mcpb` bundle (which packages the MCP shim, icon, and
-canonical `skills/cymatix-context/SKILL.md`):
-
-```bash
-python scripts/build_mcpb.py --validate
-```
+Download the `.mcpb` file for your system from the
+[releases](https://github.com/mbachaud/Cymatix-Context/releases). It holds the
+`cymatix` program, an icon and `skills/cymatix-context/SKILL.md`. (To build one
+yourself: `python scripts/build_mcpb.py PROGRAM --system SYSTEM`.)
 
 Then open Claude Desktop → **Settings > Manage > Advanced settings > Extension
 Developer > Install Extension...** and select the `.mcpb` file. Fill in your
@@ -58,10 +56,10 @@ setting and server; do not replace the root object.
 {
   "mcpServers": {
     "cymatix-context": {
-      "command": "python",
+      "command": "cymatix",
       "args": [
-        "-m",
-        "cymatix_context.mcp_server"
+        "mcp",
+        "serve"
       ],
       "env": {
         "CYMATIX_MCP_URL": "http://127.0.0.1:11437",
@@ -87,28 +85,11 @@ headless server is sufficient.
 
 Fully quit and reopen Claude Desktop after editing `claude_desktop_config.json`
 or installing a `.mcpb` bundle. Open **Settings > Developer** (or **Extensions**)
-to confirm `cymatix-context` is running, confirm the 11 lean tools, and call
-`cymatix_health`. For a read-only machine summary, run:
+to confirm `cymatix-context` is running, confirm the 10 lean tools, and call
+`cymatix_health`.
 
-```bash
-cymatix-status --host claude-desktop --json
-```
-
-A valid loopback configured URL is probed automatically. To deliberately probe
-a remote endpoint, pass `--server-url <validated-url>`; it is a health
-diagnostic override, not a change to the selected host's MCP endpoint. JSON
-reports `server.source` and `server.configured_url_match`. Only a canonical
-match with the configured URL (case-normalized scheme/host, effective port, and
-normalized trailing slash/path; never DNS equivalence) may supply session,
-live, or readiness evidence. A mismatch can report diagnostic health, but
-returns nonzero and tells you to update the config or probe the matching URL.
-Malformed URLs, URLs containing credentials, query strings, or fragments, and
-implicit non-loopback URLs are not probed. Never put credentials in a URL.
-
-The report may show `mcp.activation` as `unknown` because file presence alone
-cannot prove Claude Desktop approval, and `mcp.live` remains `unknown` until an
-exact active session/handle is observed. Readiness is `null` whenever missing
-evidence prevents a conclusion; status never fabricates true/false.
+What Cymatix sees of it is on the dashboard of `cymatix launcher`:
+[Status and readiness](cymatix-context.md#status-and-readiness).
 
 ## Disable or roll back
 

@@ -1,14 +1,14 @@
 {
   "name": "cymatix-context",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Deterministic context retrieval and memory compression for local and team knowledge stores.",
   "contextFileName": "skills/cymatix-context/SKILL.md",
   "mcpServers": {
     "cymatix-context": {
-      "command": "python",
+      "command": "cymatix",
       "args": [
-        "-m",
-        "cymatix_context.mcp_server"
+        "mcp",
+        "serve"
       ],
       "env": {
         "CYMATIX_MCP_URL": "${CYMATIX_MCP_URL:-http://127.0.0.1:11437}",

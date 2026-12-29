@@ -1,6 +1,7 @@
 //! What a query asks for: its class, its keywords and its search terms.
 //! No model is involved.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
@@ -178,6 +179,41 @@ const STOP_WORDS: &[&str] = &[
     "so", "just", "also", "very", "too", "more", "most",
     "some", "any", "other", "up", "out", "over", "only",
 ];
+
+/// Adds the plain year after a fiscal year: filings print `2018` where people
+/// ask for `FY2018`, `FY'18` or `FY18`. What was asked stays, as other
+/// documents print that. Only in capitals: `fy2018` may be a name in code.
+pub fn with_fiscal_years(query: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut copied = 0;
+    for (at, _) in query.match_indices("FY") {
+        if query[..at].chars().next_back().is_some_and(pytext::is_word) {
+            continue;
+        }
+        let rest = &query[at + 2..];
+        let year = rest.strip_prefix(char::is_whitespace).unwrap_or(rest);
+        let spaced = year.len() < rest.len();
+        let year = year.strip_prefix(['\'', '\u{2019}']).unwrap_or(year);
+        let digits = year.bytes().take_while(u8::is_ascii_digit).count();
+        let century = match digits {
+            // `FY 2018` has the plain year already.
+            4 if !spaced => "",
+            2 => "20",
+            _ => continue,
+        };
+        let end = query.len() - year.len() + digits;
+        out.push_str(&query[copied..end]);
+        out.push(' ');
+        out.push_str(century);
+        out.push_str(&year[..digits]);
+        copied = end;
+    }
+    if copied == 0 {
+        return Cow::Borrowed(query);
+    }
+    out.push_str(&query[copied..]);
+    Cow::Owned(out)
+}
 
 /// `accel.extract_query_signals`: the first five keywords as domains, and
 /// every longer keyword, with its parts and singular or plural, as entities.
@@ -364,6 +400,8 @@ const SEARCH_STOP_WORDS: &[&str] = &[
 
 const MIN_TITLE_TERMS: usize = 3;
 const MAX_TITLE_TERMS: usize = 16;
+const MAX_TITLE_WORDS: usize = 20;
+const SPEAKING: &[&str] = &["i", "we", "you", "please", "hi", "hello"];
 
 /// Distinct words of three or more ASCII letters, digits or underscores.
 fn plain_words(text: &str) -> IndexSet<String> {
@@ -396,6 +434,22 @@ pub fn fts_terms(text: Option<&str>, query_terms: &[String]) -> Vec<String> {
     unique.into_iter().collect()
 }
 
+/// False for a paragraph and for a sentence spoken to the reader, as prompts
+/// open with. A spoken line must also end in a full stop: "I keep getting
+/// TypeError" is an issue title.
+fn reads_like_a_title(line: &str) -> bool {
+    let words = pytext::split_ws(line);
+    let (Some(first), Some(last)) = (words.first(), words.last()) else {
+        return false;
+    };
+    let first = pytext::lower(first);
+    let opener = pytext::strip_chars(&first, ",!")
+        .split(['\'', '\u{2019}'])
+        .next()
+        .unwrap_or_default();
+    words.len() <= MAX_TITLE_WORDS && !(SPEAKING.contains(&opener) && last.ends_with('.'))
+}
+
 /// The terms in the first line of a long query with several lines, such as a
 /// bug report; empty for any other query.
 pub fn title_terms(text: &str, terms: &[String], min_terms: i64) -> Vec<String> {
@@ -405,7 +459,7 @@ pub fn title_terms(text: &str, terms: &[String], min_terms: i64) -> Vec<String> 
     let (Some(first), Some(_)) = (lines.next(), lines.next()) else {
         return Vec::new();
     };
-    if (terms.len() as i64) < min_terms {
+    if (terms.len() as i64) < min_terms || !reads_like_a_title(first) {
         return Vec::new();
     }
     let allowed: HashSet<&String> = terms.iter().collect();

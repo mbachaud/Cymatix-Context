@@ -15,12 +15,12 @@ body:
       description: Where did you hit this?
       options:
         - OpenAI-compatible proxy (/v1/chat/completions)
-        - MCP tools (Claude Code / Claude Desktop)
+        - MCP tools (Claude Code, Codex, Claude Desktop, ...)
         - CLI (cymatix ...)
         - HTTP API (/context, /context/packet, /ingest, ...)
         - Ingestion / tagging pipeline
-        - Tray launcher / local dashboard
-        - Observability stack (OTel / Grafana)
+        - Launcher, dashboard or desktop app
+        - Metrics (OTel / Grafana)
         - Other / not sure
     validations:
       required: true
@@ -28,8 +28,8 @@ body:
     id: version
     attributes:
       label: cymatix-context version
-      description: "`cymatix --version`, or `pip show cymatix-context`"
-      placeholder: "0.9.0"
+      description: "`cymatix --version`"
+      placeholder: "0.16.0"
     validations:
       required: true
   - type: dropdown
@@ -43,27 +43,22 @@ body:
         - Other
     validations:
       required: true
-  - type: input
-    id: python
-    attributes:
-      label: Python version
-      placeholder: "3.12.4"
-    validations:
-      required: true
   - type: dropdown
     id: install
     attributes:
       label: Install method
       options:
-        - pip (PyPI release)
-        - pip install -e . (from source)
+        - pip, pipx or uv
+        - Install script
+        - Desktop app
+        - Built from source
         - Other
   - type: input
     id: models
     attributes:
-      label: Model setup
-      description: "Upstream LLM, `[ribosome]` backend, `[ingestion]` backend (shipped defaults: none / cpu). Write 'defaults' if untouched."
-      placeholder: "upstream: Ollama qwen3-8b · ribosome: none · ingestion: cpu"
+      label: Model
+      description: "Only for the proxy: which model server and which model."
+      placeholder: "Ollama, qwen3-8b"
   - type: textarea
     id: what-happened
     attributes:

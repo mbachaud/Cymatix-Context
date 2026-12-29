@@ -1,0 +1,7139 @@
+{
+ "documents": [
+  {
+   "source_kind": "code",
+   "promoter": "{}",
+   "owner": null
+  },
+  {
+   "source_kind": "text",
+   "promoter": null,
+   "owner": null
+  },
+  {
+   "source_kind": null,
+   "promoter": "",
+   "owner": [
+    "acme",
+    "ann",
+    "p1"
+   ]
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"metadata\": {\"acl_tags\": [\"red\", \"green\"]}}",
+   "owner": [
+    "acme",
+    "ann",
+    null
+   ]
+  },
+  {
+   "source_kind": "code",
+   "promoter": "{\"metadata\": {\"acl_tags\": [\"blue\"]}}",
+   "owner": [
+    "acme",
+    "bob",
+    "p2"
+   ]
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"acl_tags\": [\"red\"]}",
+   "owner": [
+    "other",
+    "bob",
+    null
+   ]
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"acl_tags\": [\"red\"], \"metadata\": {\"acl_tags\": null}}",
+   "owner": [
+    null,
+    "ann",
+    null
+   ]
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"acl_tags\": [\"red\"], \"metadata\": {\"acl_tags\": []}}",
+   "owner": [
+    "",
+    "ann",
+    ""
+   ]
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"acl_tags\": [\"red\"], \"metadata\": {\"acl_tags\": \"red\"}}",
+   "owner": null
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"metadata\": {\"acl_tags\": [7, null, [\"red\"]]}}",
+   "owner": null
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"metadata\": [\"acl_tags\"], \"acl_tags\": [\"green\"]}",
+   "owner": [
+    "acme",
+    "carl",
+    null
+   ]
+  },
+  {
+   "source_kind": "",
+   "promoter": "[\"red\"]",
+   "owner": null
+  },
+  {
+   "source_kind": "text",
+   "promoter": "no json",
+   "owner": null
+  },
+  {
+   "source_kind": "text",
+   "promoter": "{\"metadata\": {\"acl_tags\": [true, 1.5]}}",
+   "owner": null
+  }
+ ],
+ "scopes": [
+  {
+   "scope": {},
+   "is_unrestricted": true,
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "org_id": "acme"
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d04",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "org_id": "other"
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d00",
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "org_id": ""
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d00",
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "party_id": "ann"
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "party_id": "bob"
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d00",
+    "d01",
+    "d04",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "participant_id": "p1"
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scope": {
+    "allow_unattributed": false
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d02",
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d07",
+    "d10"
+   ]
+  },
+  {
+   "scope": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scope": {
+    "allowed_acl_tags": []
+   },
+   "is_unrestricted": false,
+   "sees": []
+  },
+  {
+   "scope": {
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scope": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scope": {
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d05",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "is_unrestricted": false,
+   "sees": [
+    "d00",
+    "d02",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scope": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "is_unrestricted": false,
+   "sees": []
+  },
+  {
+   "scope": {
+    "deny_all": true
+   },
+   "is_unrestricted": false,
+   "sees": []
+  }
+ ],
+ "both": [
+  {
+   "scopes": [
+    {},
+    {}
+   ],
+   "is": {},
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d04",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": ""
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d04",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d07",
+    "d10"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d05",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {},
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {}
+   ],
+   "is": {
+    "org_id": "acme"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d04",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d04",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d04",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d04",
+    "d10"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d04",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme"
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {}
+   ],
+   "is": {
+    "org_id": "other"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d05",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "other"
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {}
+   ],
+   "is": {
+    "org_id": ""
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": ""
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": ""
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {}
+   ],
+   "is": {
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d03",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann"
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {}
+   ],
+   "is": {
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d04",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d04",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d04",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d04",
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d04",
+    "d05",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "bob",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "bob"
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {}
+   ],
+   "is": {
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1"
+   },
+   "sees": [
+    "d00",
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "participant_id": "p1"
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {}
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {}
+   ],
+   "is": {
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d07",
+    "d10"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d04",
+    "d10"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d04",
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d07",
+    "d10"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d04",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d05",
+    "d06",
+    "d07",
+    "d10"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02",
+    "d04"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allow_unattributed": false
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {}
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {}
+   ],
+   "is": {
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": []
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {}
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d05"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {}
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d04",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d05",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d04",
+    "d05",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ]
+   },
+   "sees": [
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d04",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "allow_unattributed": false
+   },
+   "sees": [
+    "d03",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": []
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "7",
+     "blue",
+     "red"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d04",
+    "d05",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d04"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {}
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d05",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d05",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d08",
+    "d09",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d05",
+    "d06",
+    "d07",
+    "d10"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d02",
+    "d03",
+    "d06",
+    "d07"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d03",
+    "d05",
+    "d06",
+    "d09"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "code"
+    ]
+   },
+   "sees": [
+    "d01",
+    "d02",
+    "d03",
+    "d05",
+    "d06",
+    "d07",
+    "d08",
+    "d09",
+    "d10",
+    "d11",
+    "d12",
+    "d13",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "",
+     "code",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "code",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {}
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "org_id": "other",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "org_id": "",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "party_id": "bob",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "participant_id": "p1",
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02",
+    "d04"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "party_id": "ann",
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "red"
+    ],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allowed_acl_tags": [
+     "blue",
+     "red",
+     "7"
+    ],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d04"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "",
+     "code",
+     "text"
+    ]
+   },
+   "sees": [
+    "d02",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": [
+    "d00",
+    "d02",
+    "d04",
+    "not-there"
+   ]
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {}
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "bob",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "participant_id": "p1",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "party_id": "ann",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "allow_unattributed": false,
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "code",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "",
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "org_id": "acme",
+    "allowed_acl_tags": [
+     "green"
+    ],
+    "denied_source_kinds": [
+     "text"
+    ]
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {}
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "org_id": "acme"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "org_id": "other"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "org_id": ""
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "party_id": "ann"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "party_id": "bob"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "participant_id": "p1"
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "org_id": "acme",
+     "party_id": "ann",
+     "participant_id": "p1",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "party_id": "ann",
+     "allow_unattributed": false
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "allowed_acl_tags": []
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "allowed_acl_tags": [
+      "red"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "allowed_acl_tags": [
+      "blue",
+      "red",
+      "7"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "denied_source_kinds": [
+      "code"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "denied_source_kinds": [
+      "",
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "org_id": "acme",
+     "allowed_acl_tags": [
+      "green"
+     ],
+     "denied_source_kinds": [
+      "text"
+     ]
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  },
+  {
+   "scopes": [
+    {
+     "deny_all": true
+    },
+    {
+     "deny_all": true
+    }
+   ],
+   "is": {
+    "allow_unattributed": false,
+    "deny_all": true
+   },
+   "sees": []
+  }
+ ],
+ "actions": [
+  [
+   "GET",
+   "/",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/health",
+   "health.read"
+  ],
+  [
+   "GET",
+   "/health/",
+   "health.read"
+  ],
+  [
+   "GET",
+   "//health",
+   "health.read"
+  ],
+  [
+   "GET",
+   "/health/history",
+   "health.read"
+  ],
+  [
+   "GET",
+   "/healthy",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/stats",
+   "stats.read"
+  ],
+  [
+   "GET",
+   "/metrics",
+   "metrics.read"
+  ],
+  [
+   "GET",
+   "/metrics/tokens",
+   "metrics.read"
+  ],
+  [
+   "GET",
+   "/context/expand",
+   "document.read"
+  ],
+  [
+   "GET",
+   "/genes/a",
+   "document.read"
+  ],
+  [
+   "GET",
+   "/genes",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/documents/a",
+   "document.read"
+  ],
+  [
+   "GET",
+   "/debug/preview",
+   "debug.read"
+  ],
+  [
+   "GET",
+   "/debug",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/sessions",
+   "session.read"
+  ],
+  [
+   "GET",
+   "/sessions/a/recent",
+   "session.read"
+  ],
+  [
+   "GET",
+   "/sessionsx",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/session/a/manifest",
+   "session.read"
+  ],
+  [
+   "GET",
+   "/session/a",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/hitl/recent",
+   "session.read"
+  ],
+  [
+   "GET",
+   "/replicas",
+   "replica.read"
+  ],
+  [
+   "GET",
+   "/bridge/status",
+   "bridge.read"
+  ],
+  [
+   "GET",
+   "/vault/status",
+   "vault.read"
+  ],
+  [
+   "GET",
+   "/sync/status",
+   "sync.read"
+  ],
+  [
+   "GET",
+   "/sync/rescan",
+   "sync.admin"
+  ],
+  [
+   "GET",
+   "/trace/recent",
+   "trace.read"
+  ],
+  [
+   "GET",
+   "/trace/a",
+   "trace.read"
+  ],
+  [
+   "GET",
+   "/admin/config-dump",
+   "admin.read"
+  ],
+  [
+   "GET",
+   "/admin/swap-db",
+   "admin.swap_db"
+  ],
+  [
+   "GET",
+   "/admin",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/plugins/a/b",
+   "plugin.a"
+  ],
+  [
+   "GET",
+   "/plugins/a",
+   "plugin.a"
+  ],
+  [
+   "GET",
+   "/plugins",
+   "api.read"
+  ],
+  [
+   "GET",
+   "/new",
+   "api.read"
+  ],
+  [
+   "POST",
+   "/context",
+   "context.query"
+  ],
+  [
+   "POST",
+   "/context/",
+   "context.query"
+  ],
+  [
+   "POST",
+   "/context/packet",
+   "context.packet"
+  ],
+  [
+   "POST",
+   "/context/refresh-plan",
+   "context.packet"
+  ],
+  [
+   "POST",
+   "/fingerprint",
+   "context.packet"
+  ],
+  [
+   "POST",
+   "/v1/chat/completions",
+   "context.query"
+  ],
+  [
+   "POST",
+   "/ingest",
+   "ingest.write"
+  ],
+  [
+   "POST",
+   "/ingest/",
+   "ingest.write"
+  ],
+  [
+   "POST",
+   "/consolidate",
+   "consolidate.write"
+  ],
+  [
+   "POST",
+   "/sessions/register",
+   "session.write"
+  ],
+  [
+   "POST",
+   "/sessions/a/heartbeat",
+   "session.write"
+  ],
+  [
+   "POST",
+   "/sessions",
+   "session.read"
+  ],
+  [
+   "POST",
+   "/hitl/emit",
+   "session.write"
+  ],
+  [
+   "POST",
+   "/replicas/a",
+   "replica.admin"
+  ],
+  [
+   "POST",
+   "/bridge/a",
+   "bridge.write"
+  ],
+  [
+   "POST",
+   "/vault/a",
+   "vault.write"
+  ],
+  [
+   "POST",
+   "/export/obsidian",
+   "vault.write"
+  ],
+  [
+   "POST",
+   "/sync/rescan",
+   "sync.admin"
+  ],
+  [
+   "POST",
+   "/trace/action",
+   "trace.write"
+  ],
+  [
+   "POST",
+   "/admin/swap-db",
+   "admin.swap_db"
+  ],
+  [
+   "POST",
+   "/admin/shutdown",
+   "admin.shutdown"
+  ],
+  [
+   "POST",
+   "/admin/announce_restart",
+   "admin.shutdown"
+  ],
+  [
+   "POST",
+   "/admin/genes/tombstone",
+   "admin.tombstone"
+  ],
+  [
+   "POST",
+   "/admin/refresh",
+   "admin.write"
+  ],
+  [
+   "POST",
+   "/admin//refresh",
+   "admin.write"
+  ],
+  [
+   "POST",
+   "/plugins/a/b/c",
+   "plugin.a"
+  ],
+  [
+   "POST",
+   "/new",
+   "api.write"
+  ],
+  [
+   "HEAD",
+   "/admin/a",
+   "admin.read"
+  ],
+  [
+   "HEAD",
+   "/new",
+   "api.read"
+  ],
+  [
+   "DELETE",
+   "/genes/a",
+   "document.read"
+  ],
+  [
+   "DELETE",
+   "/plugins/a/b",
+   "plugin.a"
+  ],
+  [
+   "DELETE",
+   "/trace/a",
+   "trace.write"
+  ]
+ ]
+}

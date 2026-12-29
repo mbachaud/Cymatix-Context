@@ -15,23 +15,9 @@ function validateInstall(req) {
   return null;
 }
 
-// Dev: the repo's CLI through Python, writing the canonical python entry.
-// Packaged: the bundled engine, and the written entry starts that engine
-// (`cymatix-engine mcp`), so chats work without a Python install.
-function buildInstallCommand({ host, lane }, { packaged, python, repoRoot, engine }) {
-  const cli = ['mcp', 'install', '--host', host, '--lane', lane];
-  if (packaged) {
-    return {
-      command: engine,
-      args: ['cli', ...cli, '--server-command', engine, '--server-arg', 'mcp'],
-      env: {},
-    };
-  }
-  return {
-    command: python || 'python',
-    args: ['-m', 'cymatix_context.desktop_entry', 'cli', ...cli],
-    env: { PYTHONPATH: repoRoot },
-  };
+// The entry it writes starts the same engine.
+function buildInstallCommand({ host, lane }, engine) {
+  return { command: engine, args: ['mcp', 'install', '--host', host, '--lane', lane] };
 }
 
 module.exports = { HOST_RE, buildInstallCommand, validateInstall };

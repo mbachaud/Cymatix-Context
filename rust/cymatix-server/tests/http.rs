@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::io::{Read, Write};
+
 use cymatix_server::{Options, Server};
 use serde_json::{json, Value};
 
@@ -21,6 +23,47 @@ fn questions_are_answered() {
 
     let packet = server.post("/context/packet", query).json();
     assert_eq!(packet["response_mode"], "packet");
+}
+
+#[test]
+fn rephrasings_are_searched_for_too() {
+    let server = start();
+    let ask = |path: &str, more: Value| {
+        let mut body =
+            json!({"query": "zebra", "clean": true, "read_only": true, "stage_dump": true});
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let (status, mut reply) = server.tell(path, body);
+        if let Some(first) = reply.get_mut(0) {
+            reply = first.take();
+        }
+        (status, reply)
+    };
+    for path in ["/context", "/context/packet"] {
+        let (status, reply) = ask(path, json!({"rephrasings": ["cache eviction policy"]}));
+        assert_eq!(status, 200);
+        let merged = &reply["stage_dump"]["stages"]["merged"];
+        assert!(!merged.as_array().unwrap().is_empty(), "{path}");
+        for nothing in [
+            json!({}),
+            json!({"rephrasings": null}),
+            json!({"rephrasings": []}),
+        ] {
+            let (status, reply) = ask(path, nothing);
+            assert_eq!(status, 200);
+            assert!(
+                reply["stage_dump"]["stages"].get("merged").is_none(),
+                "{path}"
+            );
+        }
+        let many = vec!["x"; 9];
+        for bad in [json!("cache"), json!([1]), json!(many)] {
+            let (status, reply) = ask(path, json!({"rephrasings": bad}));
+            assert_eq!(status, 400, "{path} {bad}");
+            assert!(reply["error"].as_str().unwrap().contains("rephrasings"));
+        }
+    }
 }
 
 #[test]
@@ -105,29 +148,48 @@ fn a_body_over_the_limit_is_refused() {
 }
 
 #[test]
-fn only_this_computer_is_served() {
+fn other_computers_are_served_only_with_sign_in() {
     let dir = scratch();
-    for host in ["0.0.0.0", "192.168.1.5", "::", "example.com"] {
-        let error = open(&dir, host, "", &[]).err().unwrap();
-        assert!(error.contains("loopback"), "{host}: {error}");
+    let refused = |host: &str, settings: &str| {
+        let opened = open(&dir, host, settings, &[]);
+        opened.err().unwrap_or_default()
+    };
+    let half = [
+        "",
+        "require_auth = true",
+        "admin_token = 's3cret'",
+        "trusted_hosts = ['a.example']",
+    ];
+    for host in ["0.0.0.0", "192.168.1.5", "::"] {
+        for settings in half {
+            let error = refused(host, settings);
+            assert!(error.contains("require_auth"), "{host} {settings}: {error}");
+        }
     }
-    let error = open(&dir, "127.0.0.1", "require_auth = true", &[])
-        .err()
-        .unwrap();
-    assert!(error.contains("server.require_auth"), "{error}");
-    // Protections this version does not have.
-    for (key, setting) in [
-        ("server.rate_limit_rpm", "rate_limit_rpm = 5"),
-        ("server.trusted_hosts", "trusted_hosts = ['a']"),
-        (
-            "server.cors_allowed_origins",
-            "cors_allowed_origins = ['*']",
-        ),
-    ] {
-        let error = open(&dir, "127.0.0.1", setting, &[]).err().unwrap();
-        assert!(error.contains(key), "{error}");
+    let error = refused("example.com", "");
+    assert!(error.contains("example.com"), "{error}");
+    // A wildcard that would match more than it says, or let any page sign in.
+    let any_page = "require_auth = true\nadmin_token = 'x'\ncors_allowed_origins = ['*']";
+    assert!(refused("127.0.0.1", any_page).contains("cors_allowed_origins"));
+    for pattern in ["*example.com", "a.*.example", "*.*"] {
+        let error = refused("127.0.0.1", &format!("trusted_hosts = ['{pattern}']"));
+        assert!(error.contains("trusted_hosts"), "{pattern}: {error}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
+
+    // Windows asks whoever sits at it to let each newly built program through
+    // the firewall, so there only CI really listens to other computers.
+    if cfg!(windows) && std::env::var_os("CI").is_none() {
+        return;
+    }
+    let settings = "require_auth = true\nadmin_token = 's3cret'";
+    let server = open(&dir, "0.0.0.0", settings, &ENV).unwrap();
+    let mut server = running(server, dir);
+    server.address.set_ip([127, 0, 0, 1].into());
+    assert_eq!(server.get("/stats", "Host: cymatix.lan\r\n").status, 401);
+    let signed = "Host: cymatix.lan\r\nAuthorization: Bearer s3cret\r\n";
+    assert_eq!(server.get("/stats", signed).status, 200);
+    let page = format!("{signed}Origin: https://evil.example\r\n");
+    assert_eq!(server.get("/stats", &page).status, 403);
 }
 
 /// Python runs plugins and this server does not, so one that decides who may
@@ -141,7 +203,6 @@ fn a_plugin_that_controls_access_stops_the_server() {
         std::fs::write(plugins.join(name).join("plugin.json"), manifest).unwrap();
     };
     add("dashboard", r#"{"capabilities": ["panels", "status"]}"#);
-    add("damaged", "{");
     let settings = |more: &str| {
         let folder = plugins.display().to_string().replace('\\', "/");
         format!("[plugins]\ndir = '{folder}'\n{more}")
@@ -164,10 +225,43 @@ fn a_plugin_that_controls_access_stops_the_server() {
     for off in ["enabled = false", "disabled = ['guard']"] {
         assert!(open(&dir, "127.0.0.1", &settings(off), &[]).is_ok());
     }
+    // Nobody can tell what this one was for.
+    add("damaged", "{");
+    let off = settings("disabled = ['guard']");
+    let error = open(&dir, "127.0.0.1", &off, &[]).err().unwrap();
+    assert!(error.contains("damaged"), "{error}");
+    let off = settings("disabled = ['guard', 'damaged']");
+    assert!(open(&dir, "127.0.0.1", &off, &[]).is_ok());
     // Not knowing is no reason to start either.
     std::fs::remove_dir_all(&plugins).unwrap();
     std::fs::write(&plugins, "no folder").unwrap();
     assert!(open(&dir, "127.0.0.1", &settings(""), &[]).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Python takes a relative `[plugins] dir` from the working folder, this
+/// version from beside the settings. A plugin in either place counts.
+#[test]
+fn a_guard_is_found_where_either_version_looks() {
+    let guard = |folder: &std::path::Path| {
+        std::fs::create_dir_all(folder.join("guard")).unwrap();
+        let manifest = r#"{"protocol": 1, "provides": ["authorize"]}"#;
+        std::fs::write(folder.join("guard/plugin.json"), manifest).unwrap();
+    };
+    // From the folder of this crate, where its tests run.
+    let name = format!("../target/tmp/guards-{}", std::process::id());
+    let settings = format!("[plugins]\ndir = '{name}'\n");
+    let dir = scratch();
+    assert!(open(&dir, "127.0.0.1", &settings, &[]).is_ok());
+    let here = std::path::absolute(&name).unwrap();
+    guard(&here);
+    let error = open(&dir, "127.0.0.1", &settings, &[]).err();
+    std::fs::remove_dir_all(&here).unwrap();
+    assert!(error.expect("in the working folder").contains("guard"));
+
+    guard(&dir.join("beside"));
+    let error = open(&dir, "127.0.0.1", "[plugins]\ndir = 'beside'\n", &[]).err();
+    assert!(error.expect("beside the settings").contains("guard"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -238,14 +332,15 @@ fn a_web_page_from_elsewhere_cannot_write() {
 }
 
 #[test]
-fn a_missing_config_or_store_is_an_error() {
+fn a_missing_config_is_an_error_and_so_is_a_store_that_is_only_read() {
     let dir = scratch();
     let options = |config: &str, store: &str| Options {
         config: Some(dir.join(config)),
         store: Some(dir.join(store)),
         host: "127.0.0.1".into(),
-        port: 0,
-        read_only: false,
+        port: Some(0),
+        read_only: true,
+        plugin_data: dir.join("plugin-data"),
     };
     let error = Server::open(&options("no.toml", "no.db"), &|_| None)
         .err()
@@ -281,7 +376,7 @@ fn health_and_config_name_this_engine() {
     assert_eq!(health["genes"], 282);
 
     let dump = server.get("/admin/config-dump", "").json();
-    assert_eq!(dump["engine"]["name"], "cymatix-rs");
+    assert_eq!(dump["engine"]["name"], "cymatix");
     assert!(dump["engine"]["version"].is_string());
     assert!(dump["engine"].get("commit").is_some());
     let store = server.store.to_str().unwrap();
@@ -352,4 +447,32 @@ fn many_questions_at_once_are_all_answered() {
             });
         }
     });
+}
+
+/// A client may send the body a moment after the head. A server that answers
+/// and closes before it has read the body makes the client's system throw the
+/// answer away.
+#[test]
+fn an_answer_is_not_lost_when_the_body_comes_late() {
+    let server = start();
+    let ask = |path: &str, host: &str, length: usize| {
+        let mut stream = std::net::TcpStream::connect(server.address).unwrap();
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+             Content-Length: {length}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let body = format!("{{{}}}", " ".repeat(length - 2));
+        let mut answer = String::new();
+        let sent = stream.write_all(body.as_bytes());
+        // Time for a refusal of the body to arrive.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let read = sent.and_then(|()| stream.read_to_string(&mut answer));
+        read.map_or_else(|e| e.to_string(), |_| answer[9..12].to_string())
+    };
+    assert_eq!(ask("/admin/refresh", "localhost", 2), "200");
+    assert_eq!(ask("/admin/compact?dry_run=1", "localhost", 9_000), "200");
+    assert_eq!(ask("/context", "elsewhere.example", 2), "400");
+    assert_eq!(ask("/nowhere", "localhost", 2), "404");
 }

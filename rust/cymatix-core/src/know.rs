@@ -3,19 +3,22 @@
 //! gets exactly one of a know and a miss.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::UNIX_EPOCH;
 
 use indexmap::IndexMap;
 use regex::Regex;
+use rusqlite::params_from_iter;
 use rusqlite::types::Value as Sql;
-use rusqlite::{params_from_iter, OptionalExtension};
 use serde::Serialize;
 use toml::value::Datetime;
 
 use crate::config::{Config, Know};
 use crate::document::Document;
+use crate::files::{is_network_path, seconds};
 use crate::health::source_coverage;
+use crate::know_own::{known, Way};
+use crate::metrics;
 use crate::paths::{file_tokens, path_tokens};
 use crate::pytext;
 use crate::signals;
@@ -46,21 +49,43 @@ pub struct KnowBlock {
     pub coordinate_confidence: f64,
     /// The first document is fresh, but one below it is not.
     pub soft_stale: bool,
+    /// What it rests on. Nothing is said about numbers in the settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub basis: Option<Basis>,
+}
+
+/// What a know rests on, when the store rates its own answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Basis {
+    /// The store alone vouches for it. That can be wrong for a whole store.
+    Estimated,
+    /// People marked enough answers like it.
+    Checked,
+}
+
+/// How sure the store is of an answer, and why.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Known {
+    pub confidence: f64,
+    pub basis: Basis,
 }
 
 /// The answer is not in the documents, or they cannot be trusted.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MissBlock {
     pub miss: bool,
-    /// `abstain`, `denatured`, `no_promoter_match`, `sparse`, `superseded`
-    /// or `stale`
+    /// `abstain`, `denatured`, `no_promoter_match`, `sparse`, `superseded`,
+    /// `stale` or `unverified`
     pub reason: &'static str,
     pub top_score: f64,
     pub ratio: f64,
     /// Other tools to try, best first.
     pub escalate_to: Vec<&'static str>,
-    /// Sources to read again, for the last two reasons.
+    /// Sources to read again, for the last three reasons.
     pub refresh_targets: Vec<String>,
+    /// False when nothing could rate the match or check its source: then the
+    /// agent may answer what the documents state.
     pub do_not_answer_from_genome: bool,
 }
 
@@ -109,8 +134,34 @@ pub struct KnowInput<'a> {
     pub successor: Option<String>,
 }
 
+/// The verdict, which also counts it.
 pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
+    decide_with(input, calibration, None)
+}
+
+/// The same when the store may have rated the match itself: `known` is how
+/// sure it is then ([`crate::know_own`]).
+pub fn decide_with(input: &KnowInput<'_>, calibration: &Know, known: Option<Known>) -> Verdict {
+    let verdict = judge(input, calibration, known);
+    let (outcome, reason) = match &verdict {
+        Verdict::Know(know) => {
+            metrics::measure("cymatix_know_confidence", know.confidence, &[]);
+            ("know", "none")
+        }
+        Verdict::Miss(miss) if miss.reason == "abstain" => ("abstain", miss.reason),
+        Verdict::Miss(miss) => ("miss", miss.reason),
+    };
+    let labels = [("outcome", outcome), ("reason", reason)];
+    metrics::count("cymatix_know_decision_total", 1, &labels);
+    verdict
+}
+
+fn judge(input: &KnowInput<'_>, calibration: &Know, known: Option<Known>) -> Verdict {
+    let rated = !calibration.is_shipped();
     let miss = |reason, escalate_to, refresh_targets| {
+        // Nothing was found wrong with the documents: their source is gone,
+        // or only the shipped calibration, which rates nothing, was there.
+        let allowed = reason == "unverified" || (reason == "sparse" && !rated);
         Verdict::Miss(MissBlock {
             miss: true,
             reason,
@@ -118,7 +169,7 @@ pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
             ratio: input.scores.ratio,
             escalate_to,
             refresh_targets,
-            do_not_answer_from_genome: true,
+            do_not_answer_from_genome: !allowed,
         })
     };
     let escalate = |reason| miss(reason, escalation(input.query, reason), Vec::new());
@@ -133,13 +184,23 @@ pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
             return miss("superseded", Vec::new(), vec![successor.to_string()]);
         }
     }
-    let changed = matches!(input.freshness, Freshness::Stale | Freshness::Missing);
-    if let Some(source) = input.top_source.filter(|s| changed && !s.is_empty()) {
+    let source = input.top_source.filter(|s| !s.is_empty());
+    let gone = source.filter(|_| input.freshness == Freshness::Missing);
+    if let Some(source) = source.filter(|_| input.freshness == Freshness::Stale) {
         return miss("stale", Vec::new(), vec![source.to_string()]);
     }
-    let confidence = confidence(input, calibration);
-    if confidence < calibration.emit_floor {
+    let unverified = |source: &str| miss("unverified", Vec::new(), vec![source.to_string()]);
+    if let Some(source) = gone.filter(|_| !rated) {
+        return unverified(source);
+    }
+    let confidence = known.map_or_else(|| confidence(input, calibration), |k| k.confidence);
+    // Where marks are required, no number in the settings replaces them.
+    let is_known = confidence >= calibration.emit_floor && !calibration.require_marks;
+    if known.is_none() && !is_known {
         return escalate("sparse");
+    }
+    if let Some(source) = gone {
+        return unverified(source);
     }
     Verdict::Know(KnowBlock {
         found: true,
@@ -150,6 +211,7 @@ pub fn decide(input: &KnowInput<'_>, calibration: &Know) -> Verdict {
         gene_id_match: matching_name(input.query, input.top_source),
         coordinate_confidence: input.coordinate.map_or(0.0, unit),
         soft_stale: input.freshness_min.is_some_and(|f| f < 0.5),
+        basis: known.map(|known| known.basis),
     })
 }
 
@@ -282,6 +344,22 @@ pub fn decide_for_window(
     let documents: Vec<&Document> = window.documents.iter().collect();
     let first = documents.first();
     let freshness = first.map_or(Freshness::Unknown, |d| revalidate(d, now, cache));
+    let demoted = match freshness {
+        Freshness::Fresh => None,
+        Freshness::Stale => Some("stale"),
+        Freshness::Missing => Some("missing"),
+        Freshness::Unknown => Some("unknown"),
+    };
+    let successor = first.and_then(|d| successor(reader, &d.gene_id, party));
+    let replaced = successor.is_some().then_some("superseded");
+    for status in demoted
+        .filter(|_| first.is_some())
+        .into_iter()
+        .chain(replaced)
+    {
+        let labels = [("status", status)];
+        metrics::count("cymatix_freshness_demotion_total", 1, &labels);
+    }
     let elsewhere = config.context.freshness_basis == "source";
     let input = KnowInput {
         query,
@@ -298,9 +376,10 @@ pub fn decide_for_window(
             Freshness::Missing if elsewhere => Freshness::Unknown,
             freshness => freshness,
         },
-        successor: first.and_then(|d| successor(reader, &d.gene_id, party)),
+        successor,
     };
-    decide(&input, &config.know)
+    let known = known(reader, config, Way::Context, &window.matched, &documents);
+    decide_with(&input, &config.know, known)
 }
 
 // -- Freshness --------------------------------------------------------------
@@ -318,15 +397,43 @@ pub enum Freshness {
 /// When source files were changed, kept for a minute each. `None` stands for
 /// a file that is not there.
 #[derive(Default)]
-pub struct MtimeCache(Mutex<HashMap<String, (Option<f64>, f64)>>);
+pub struct MtimeCache {
+    kept: Mutex<HashMap<String, (Option<f64>, f64)>>,
+    /// Files anywhere else count as missing, without a look.
+    only_below: Option<Vec<PathBuf>>,
+}
 
 impl MtimeCache {
+    /// For callers who must not find out which files there are.
+    pub fn below(folders: Vec<PathBuf>) -> Self {
+        Self {
+            only_below: Some(folders),
+            ..Self::default()
+        }
+    }
+
+    fn may_look_at(&self, path: &str) -> bool {
+        let path = Path::new(path);
+        let is_direct = !path.components().any(|part| part == Component::ParentDir);
+        self.only_below.as_ref().is_none_or(|folders| {
+            is_direct && folders.iter().any(|folder| path.starts_with(folder))
+        })
+    }
+
+    pub fn clear(&self) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.clear();
+    }
+
     const SECONDS: f64 = 60.0;
     const MOST: usize = 4096;
 
     /// Fails when the disk does.
     fn modified(&self, path: &str, now: f64) -> std::io::Result<Option<f64>> {
-        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.may_look_at(path) {
+            return Ok(None);
+        }
+        let lock = || self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((modified, at)) = lock().get(path) {
             if now - at < Self::SECONDS {
                 return Ok(*modified);
@@ -357,20 +464,6 @@ fn is_missing(e: &std::io::Error) -> bool {
     let windows = [Some(BAD_PATHNAME), Some(FILENAME_EXCED_RANGE)];
     e.kind() == std::io::ErrorKind::NotFound
         || (cfg!(windows) && windows.contains(&e.raw_os_error()))
-}
-
-fn seconds(at: std::time::SystemTime) -> f64 {
-    match at.duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as f64 + 1e-9 * f64::from(d.subsec_nanos()),
-        Err(e) => -e.duration().as_secs_f64(),
-    }
-}
-
-/// Whether Windows would connect to another host for this path, and offer it
-/// the user's login. Whoever wrote the document chose the path.
-fn is_network_path(path: &str) -> bool {
-    let start = pytext::char_prefix(path, 4).replace('/', "\\");
-    cfg!(windows) && (start.starts_with(r"\\") || start == r"\??\")
 }
 
 /// `revalidate_source`
@@ -412,16 +505,18 @@ fn successor(reader: &Reader<'_>, id: &str, party: Option<&str>) -> Option<Strin
         let party = party_scope(reader, party)?;
         // The filter is in the query, so a hidden one does not mask another.
         let sql = format!(
-            "SELECT g.source_id FROM genes g WHERE g.supersedes = ?{} LIMIT 1",
-            party.clause()
+            "SELECT g.gene_id, g.source_id FROM genes g WHERE g.supersedes = ?{}{}",
+            party.clause(),
+            if reader.is_limited() { "" } else { " LIMIT 1" }
         );
         let params = std::iter::once(Sql::Text(id.to_string())).chain(party.params());
-        let source = reader
-            .connection()
-            .prepare_cached(&sql)?
-            .query_row(params_from_iter(params), |row| row.get(0))
-            .optional()?;
-        Ok(source.flatten())
+        let mut find = reader.connection().prepare_cached(&sql)?;
+        let found = find.query_map(params_from_iter(params), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        let mut found: Vec<(String, Option<String>)> = found.collect::<Result<_, _>>()?;
+        reader.keep_visible(&mut found, |(id, _)| id)?;
+        Ok(found.into_iter().next().and_then(|(_, source)| source))
     };
     find().unwrap_or_else(|e| {
         log::warn!("could not look for a newer document: {e}");

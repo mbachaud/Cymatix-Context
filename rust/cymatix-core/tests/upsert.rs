@@ -1,5 +1,5 @@
 //! Storing one document, on both kinds of full-text index
-//! (`scripts/parity/upsert_vectors.py`).
+//! (recorded from Python).
 
 mod common;
 

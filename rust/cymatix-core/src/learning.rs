@@ -9,6 +9,7 @@ use crate::config::Config;
 use crate::delivery::{log_deliveries, Delivery};
 use crate::document::{Document, Signals};
 use crate::health::Health;
+use crate::metrics;
 use crate::refine::{likeness, spectrum_of, Spectrum};
 use crate::store::StoreError;
 use crate::tiers::Contributions;
@@ -85,6 +86,8 @@ pub fn write_tail(tx: &Transaction<'_>, tail: &TailWrites) -> Result<(), StoreEr
             l.tier_totals,
             l.top_gene_id
         ])?;
+        let labels = [("bucket", "pending")];
+        metrics::count("cymatix_cwola_bucket_total", 1, &labels);
     }
     Ok(())
 }

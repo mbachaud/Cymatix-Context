@@ -8,14 +8,20 @@ use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::config::Config;
 use crate::document::Document;
+use crate::filing_search::Folders;
+use crate::scope::Scope;
 use crate::sidecars::{self, SidecarState};
 use crate::SQLITE_VARIABLE_LIMIT;
+
+/// How long a server that was ended may take to let go of its store.
+const LETS_GO: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -41,7 +47,13 @@ impl fmt::Display for StoreError {
             Self::Open { path, reason } => {
                 write!(f, "cannot open the store {}: {reason}", path.display())
             }
-            Self::Sqlite(e) => write!(f, "store query failed: {e}"),
+            Self::Sqlite(e) => {
+                write!(f, "store query failed: {e}")?;
+                match e.sqlite_error() {
+                    Some(code) => write!(f, " (SQLite code {})", code.extended_code),
+                    None => Ok(()),
+                }
+            }
             Self::Kernel(e) => write!(f, "search failed: {e}"),
             Self::Unreadable(e) => write!(f, "cannot read {e}"),
             Self::Write(e) => write!(f, "the write failed: {e}"),
@@ -107,6 +119,7 @@ pub struct Store {
     mmap_size: i64,
     idle: Mutex<Vec<Pooled>>,
     sidecars: Arc<SidecarState>,
+    folders: Folders,
 }
 
 impl Store {
@@ -118,12 +131,14 @@ impl Store {
         if !path.is_file() {
             return Err(failed("no such file".into()));
         }
+        wait_for_the_last_server(path);
         let store = Self {
             path: path.to_path_buf(),
             cache_size: config.sqlite_memory.cache_size,
             mmap_size: config.sqlite_memory.mmap_size,
             idle: Mutex::default(),
             sidecars: Arc::default(),
+            folders: Folders::default(),
         };
         let reader = store.reader().map_err(|e| failed(e.to_string()))?;
         if !reader.features.has_table("genes") {
@@ -138,8 +153,21 @@ impl Store {
         &self.path
     }
 
+    /// Closes every file of the store that no question is using.
+    pub fn close_idle(&self) {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        idle.clear();
+        drop(idle);
+        release(&self.path);
+    }
+
     /// A connection of its own for one request, with its transaction open.
     pub fn reader(&self) -> Result<Reader<'_>, StoreError> {
+        self.reader_for(None)
+    }
+
+    /// The same for somebody who may not see everything.
+    pub fn reader_for(&self, scope: Option<Arc<Scope>>) -> Result<Reader<'_>, StoreError> {
         let idle = self
             .idle
             .lock()
@@ -159,6 +187,8 @@ impl Store {
             store: self,
             pooled: Some(pooled),
             features,
+            scope: scope.filter(|scope| !scope.is_unrestricted()),
+            is_unlearned: Cell::new(false),
         })
     }
 
@@ -175,11 +205,42 @@ impl Store {
     }
 }
 
+/// The first to open a store shortens the index of its log. Windows refuses that
+/// while the server before still has it mapped, and a large one that was ended
+/// needs a moment to let go. Other errors are for who opens it next.
+pub(crate) fn wait_for_the_last_server(path: &Path) {
+    let look = || {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
+    };
+    let is_held = |e: &rusqlite::Error| {
+        let code = e.sqlite_error().map(|code| code.extended_code);
+        code == Some(rusqlite::ffi::SQLITE_IOERR_TRUNCATE)
+    };
+    let until = Instant::now() + LETS_GO;
+    while path.is_file() && look().is_err_and(|e| is_held(&e)) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub struct Reader<'s> {
     store: &'s Store,
     /// Always there until the drop hands it back.
     pooled: Option<Pooled>,
     features: Features,
+    /// What may be seen, when that is not everything.
+    scope: Option<Arc<Scope>>,
+    /// Searches pass over what the store learned from questions.
+    is_unlearned: Cell<bool>,
+}
+
+/// While it lives, searches pass over what the store learned.
+pub(crate) struct WithoutLearning<'r>(&'r Cell<bool>);
+
+impl Drop for WithoutLearning<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }
 
 impl Reader<'_> {
@@ -199,8 +260,64 @@ impl Reader<'_> {
         &self.store.sidecars
     }
 
+    pub(crate) fn folders(&self) -> &Folders {
+        &self.store.folders
+    }
+
     pub fn features(&self) -> &Features {
         &self.features
+    }
+
+    /// Until the result is dropped, searches find what they would if no
+    /// question had taught the store anything: which documents were used, when,
+    /// and which together.
+    pub(crate) fn without_learning(&self) -> WithoutLearning<'_> {
+        self.is_unlearned.set(true);
+        WithoutLearning(&self.is_unlearned)
+    }
+
+    pub(crate) fn is_unlearned(&self) -> bool {
+        self.is_unlearned.get()
+    }
+
+    /// A condition for `harmonic_links`: only the seeded ones do not come from
+    /// questions.
+    pub(crate) fn which_links(&self) -> &'static str {
+        match self.is_unlearned() {
+            true => "AND source = 'seeded'",
+            false => "",
+        }
+    }
+
+    /// Whether some documents must not be seen.
+    pub fn is_limited(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    /// Those of `ids` that may be seen; `None` for all of them. What is read
+    /// by [`Reader::documents`] is limited already.
+    pub fn visible(&self, ids: &[String]) -> Result<Option<HashSet<String>>, StoreError> {
+        let Some(scope) = &self.scope else {
+            return Ok(None);
+        };
+        let has_owners = self.features.has_table("gene_attribution");
+        scope.visible(self.connection(), has_owners, ids).map(Some)
+    }
+
+    /// Leaves out of `items` what must not be seen.
+    pub fn keep_visible<T>(
+        &self,
+        items: &mut Vec<T>,
+        id: impl Fn(&T) -> &str,
+    ) -> Result<(), StoreError> {
+        let ids: Vec<String> = match self.is_limited() {
+            true => items.iter().map(|item| id(item).to_string()).collect(),
+            false => return Ok(()),
+        };
+        if let Some(visible) = self.visible(&ids)? {
+            items.retain(|item| visible.contains(id(item)));
+        }
+        Ok(())
     }
 
     /// How many documents the store holds. Counting takes about 25 ms per
@@ -229,8 +346,13 @@ impl Reader<'_> {
         ids: &[String],
         now: f64,
     ) -> Result<IndexMap<String, Document>, StoreError> {
+        let visible = self.visible(ids)?;
+        let ids: Vec<&String> = ids
+            .iter()
+            .filter(|id| visible.as_ref().is_none_or(|v| v.contains(*id)))
+            .collect();
         let mut found: IndexMap<String, Option<Document>> =
-            ids.iter().map(|id| (id.clone(), None)).collect();
+            ids.iter().map(|id| (id.to_string(), None)).collect();
         for part in ids.chunks(SQLITE_VARIABLE_LIMIT) {
             let sql = format!(
                 "SELECT * FROM genes WHERE gene_id IN ({})",
@@ -239,7 +361,10 @@ impl Reader<'_> {
             let mut statement = self.connection().prepare(&sql)?;
             let mut rows = statement.query(rusqlite::params_from_iter(part))?;
             while let Some(row) = rows.next()? {
-                if let Ok(document) = Document::from_row(row, now) {
+                if let Ok(mut document) = Document::from_row(row, now) {
+                    if self.is_unlearned() {
+                        document.co_activated_with.clear();
+                    }
                     found.insert(document.gene_id.clone(), Some(document));
                 }
             }
@@ -296,4 +421,29 @@ pub(crate) fn placeholders(n: usize) -> String {
     let mut marks = "?,".repeat(n);
     marks.pop();
     marks
+}
+
+/// Closes the files of a store that the search kernels keep open between
+/// questions.
+pub fn release(store: &Path) {
+    let beside = |suffix: &str| format!("{}{suffix}", store.display());
+    crate::kernels::scan::clear_pool_path(&beside(""));
+    crate::kernels::bm25::clear_pool(Some(&beside(".tantivy")));
+    crate::kernels::tagidx::release(Some(&beside(".tagidx")));
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::ffi;
+
+    use super::StoreError;
+
+    /// "disk I/O error" alone stands for some thirty different failures.
+    #[test]
+    fn a_failed_query_names_the_exact_code() {
+        let error = ffi::Error::new(ffi::SQLITE_IOERR_SHMOPEN);
+        let error = StoreError::from(rusqlite::Error::SqliteFailure(error, None));
+        let text = error.to_string();
+        assert!(text.ends_with("(SQLite code 4618)"), "{text}");
+    }
 }

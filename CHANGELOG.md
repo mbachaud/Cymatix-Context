@@ -2,6 +2,319 @@
 
 ## Unreleased
 
+## 0.16.0 (2026-12-29)
+
+- **The Python version is gone. Cymatix is one program, `cymatix`, written in
+  Rust.** It opens the stores of 0.14 and 0.15 as they are. With the same settings
+  it gave the same answers (13,095 questions, `docs/benchmarks/BASELINES.md`); the
+  entries below say what has changed since. The last commit with Python has the tag
+  `tombstone/python-engine`.
+  - Not carried over: sharded stores, Obsidian export, Open Knowledge Format
+    import (`cymatix ingest --okf`), the symbol graph, `[mem_sync]`, the headroom
+    proxy, language models and encoders inside Cymatix, `/consolidate`,
+    `/bridge/*`, `cymatix neighbors`, `cymatix bench`, the Bench page, and
+    plugins written in Python. The full list is in
+    `rust/ACCEPTED_DIFFERENCES.md`.
+  - The stack for metrics that the Python launcher installed and started
+    (`scripts/setup-grafana-telem`, `tools/native-otel`) is gone too. The one with
+    Docker in `deploy/otel` stays.
+  - `import cymatix_context` no longer works: programs ask the server over HTTP
+    or MCP.
+  - **Known issue that stays in the Python version (0.14.1 to 0.15.0):** in a store
+    with documents of several parties, a question can find another party's
+    documents if SQLite reports an error such as "database is locked" while the
+    owners are looked up. This version answers with an error there. See the wiki
+    page Coming from Python.
+- **Setup guide, wiki, README and the guides for chat programs describe the Rust
+  program.** New wiki page: Coming from Python. The guides of the Python version
+  are in `docs/archive/python`. The shipped `cymatix.toml` is much shorter and has
+  the same effect; `docs/config-reference.md` lists every setting.
+- **`pip install cymatix-context` installs the program and nothing else.** Wheels
+  are there for Windows, macOS and Linux on x64 and ARM (not Windows on ARM), and
+  there is no source package. `pip install -U` over 0.15.0 keeps the store. The
+  commands `cymatix-server`, `cymatix-launcher`, `cymatix-status` and
+  `cymatix-vault` are gone: they are `cymatix serve`, `cymatix launcher` and
+  `cymatix status` now. Extras such as `[all]` do nothing.
+- **The plugins for Claude Code, Codex, Gemini CLI, Antigravity and Perplexity
+  start `cymatix mcp serve`,** not Python, so `cymatix` has to be on the `PATH`.
+  The bundle for Claude Desktop (`.mcpb`) holds the program itself, one for each
+  system, and needs no Python. Settings left blank there no longer reach
+  Cymatix as `${user_config...}`.
+- `cymatix config reference` prints every setting with its default and what it
+  does. `docs/config-reference.md` is that output.
+- Benchmark and migration scripts that imported the Python package are in
+  `archive/`.
+- `[ingestion] squeeze_tables = true` (off by default) takes out the
+  spaces that line up the columns of a markdown table when a text is stored. PDF tools
+  such as Docling add them: in 100 papers its tables had 1.23 million characters, 0.44
+  million without. The spaces used up the room for answers. With them gone, the packets
+  held the value asked for in 52 of 58 questions about tables instead of 45. A store
+  built before has to be built anew to gain from it. See
+  `docs/benchmarks/2026-12-28-squeeze-tables.md`.
+- **Packets rank as `/context` does.** What a document gets for a word
+  of the question in its path or tags, or for recent use, now decides only between nearly
+  equal matches; it used to outweigh every match. On 24 benchmarks 57.7% of the packets
+  hold a right piece instead of 54.4%. SWE-bench, FinanceBench and CodeRAG docs lose a
+  few. BRIGHT pony loses some after heavy use, but only with `learn_from_questions = true`,
+  which is off by default now. `[retrieval] packet_combinator = "additive"`
+  (a new setting, for packets only) brings the old order back. `/context`,
+  `/fingerprint` and `/debug/preview` answer as before. See
+  `docs/benchmarks/2026-12-27-packet-ranking.md`.
+- The install script for Windows tries for up to five seconds to put the program in its
+  place when Windows or a virus scanner still holds it. It used to give up at once.
+- **`/context` sends the matching parts of each file by default**
+  (`[budget] matching_parts`, below). On 59 further EnterpriseRAG questions a model
+  answered 33 right instead of 25 (+11 / -3, p = 0.057), for the same tokens. Every
+  piece found before is still delivered. Answers get up to 60% longer where budget was
+  left unused, 7% on average over 24 benchmarks. `matching_parts = false` brings the old
+  text back. Settings with `full_text_delivery = true` keep whole documents.
+  `/context/packet` is unchanged. See `docs/benchmarks/2026-12-27-matching-parts-default.md`.
+- `[budget] matching_parts = true` puts each file
+  that was found together again and sends the parts of it that match the question,
+  instead of the first part of every piece. A file of one piece or less, such as a page
+  of a filing, comes whole when it fits, and rows of a table keep its head. On 40
+  EnterpriseRAG questions a model answered 30 right instead of 20, for the same tokens.
+  FinanceBench and MultiHop-RAG gained nothing from it. See
+  `docs/benchmarks/2026-12-26-matching-parts.md`.
+- **A question can bring its own rephrasings.** `POST /context`,
+  `/context/packet` and `/context/refresh-plan` take `rephrasings`, up to eight other
+  wordings the caller wrote. Each is searched for, and the results are merged by
+  rank. With three per question, answers on the ten release benchmarks held a right
+  file for 83.5% of questions instead of 65.1%, and packets 87.9% instead of 64.2%.
+  BRIGHT AoPS and LeetCode got worse. A request
+  without the field is answered as before. The MCP tools `cymatix_context` and
+  `cymatix_context_packet` take it too. See
+  `docs/benchmarks/2026-12-26-rephrasings.md`.
+- `[retrieval] filing_search_enabled = true` (off by default) looks
+  inside the report a question names: when the owner and the year of a folder such as
+  `BESTBUY_2024Q2_10Q` are both in the question, the pieces of that folder are ranked
+  among themselves and join the result. FinanceBench with rephrasings: 134 instead of
+  119 of 150.
+- **The same question gets the same answer again and again.** A
+  question no longer changes how later ones are ranked. Before, each one marked its
+  documents as used and linked them with each other: asked five times, 28 of 92 test
+  questions got other documents than at first, and 38 of 92 packets did.
+  `[retrieval] learn_from_questions = true` brings that back, and `cymatix query
+  --learn` still learns. Without it, `GET /context/expand` has no links to follow
+  on a new store. See `docs/benchmarks/2026-12-28-learning-opt-in.md`.
+- `[know] self_calibrate = true` (off by default): each store
+  estimates from its own questions, without right answers, when it can say `know`.
+  It aims at 85% right and does not reach that everywhere: on 34 unseen stores 6
+  fell below it on `/context`, one to 5% right. Check a store before turning it on.
+  Documents, order and text stay the same. With `rephrasings` the question's own
+  search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
+  `-round-2.md`, `-marks.md` and `-no-marks.md`.
+- A `know` says what it rests on: `"basis": "estimated"` when the
+  store alone vouches for it with `[know] self_calibrate`, `"checked"` when people marked
+  enough answers. Agents are told not to trust an estimate unseen. `cymatix marks check`
+  draws answers the store called known, and too many wrong ones silence the estimate. See
+  `docs/benchmarks/2026-12-26-know-estimated.md`.
+- `[know] require_marks = true` (off by default): a store says `know`
+  only after people marked at least 30 of its answers. `cymatix marks` and
+  `/admin/know/marks` draw the questions at random and take the marks, which stay in
+  the store. It aims at 85% right. Many stores need 100 marks or more, and some never
+  say it. See `docs/benchmarks/2026-12-26-know-marks.md`.
+- `cymatix update` on Windows tries for up to five seconds to put the new program in
+  its place when Windows or a virus scanner still holds it. It used to give up at
+  once, and if the old one could not be put back either, there was no `cymatix.exe`.
+- `[retrieval] fiscal_year_terms = true` (off by default) also
+  searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
+  print the plain year. On FinanceBench 35 of 150 questions got a right page
+  instead of 25, and none lost one. Questions without a fiscal year are answered
+  as before. See `docs/benchmarks/2026-12-26-fiscal-year-terms.md`.
+- The optional extension `cymatix_native` for Python is no longer built from this
+  repository. Its search code is part of the Rust program (`rust/cymatix-core`).
+  The rerank server moved from `native/rerank-daemon` to `rust/rerank-daemon`.
+- **Every download holds the licenses of the libraries inside it**
+  (`THIRD-PARTY-LICENSES.txt`).
+- **The Rust program is called `cymatix` now,** as the Python command is. `cymatix
+  serve` takes the port of the settings, else 11437. `cymatix status` says when the
+  Python version still comes first on the `PATH`, and which chats start it, with
+  the command that connects them anew. The install script leaves a `cymatix` link
+  of pipx or uv alone.
+- **Plugins can control access to the Rust server:** who somebody is, what they
+  may do, which documents exist for them, what may be stored, and the record of
+  it all. If one does not answer, nobody passes. Scopes were compared with
+  Python on 289 combinations and on whole answers. Organisations are kept
+  apart also when a plugin only signs people in. See `docs/plugins.md`.
+- `[plugins] required = ["name"]` names plugins the server does not start
+  without.
+- `POST /admin/documents/delete` of the Rust server erases documents by id,
+  organisation, participant, source or age, with a dry run.
+- `cymatix mcp serve --http` hands each caller's own sign-in on with
+  `CYMATIX_MCP_FORWARD_AUTH=1`, and ends with the program that started it with
+  `--until-stdin-closes`.
+- **`cymatix update` puts a newer version in its place:** it checks the
+  signature and the hash, starts servers again that ran, and brings the old
+  version back if one does not come up. `scripts/install.sh` and
+  `scripts/install.ps1` install the program for one user, without admin rights.
+- **The desktop app runs on `cymatix`, without Python.** Chats it connects
+  start the same program. It downloads updates in the background, checks that we
+  signed them, and installs them when you agree. It can be removed completely: by
+  the uninstaller on Windows, from the tray on macOS and Linux. Your stores stay
+  unless you say otherwise. Python plugins do not run in it. No version of the app
+  has been released yet.
+- On Windows the launcher of `cymatix` has its server running two seconds
+  sooner. It waited for an answer from a port where nobody listens.
+- `cymatix` starts on a system without root certificates, such as a small
+  container. Before, neither the server, the launcher nor a chat did. Only
+  addresses with `https` need them.
+- **`cymatix uninstall` takes Cymatix off a computer,** also what a Python
+  version that is gone left behind: chat entries, the login service, shortcuts
+  and servers that still run. Knowledge stores, traces, vaults, settings and the
+  data of plugins stay unless you say `--delete-data`. If another install is
+  there, its things and what both use stay. `--dry-run` only lists.
+- `cymatix uninstall` recognises a running `cymatix launcher`.
+- **The dashboard of `cymatix launcher` has a Support tab.** It makes a bug
+  report to download, safe to share unless you ask for a private one, and turns
+  the packet trace on, off or to full. Nothing is sent anywhere.
+- **The dashboard of `cymatix launcher` has the Plugins page:** sign in,
+  see what there is, install, update, switch off and remove. `cymatix
+  plugins list` shows what is in the plugin folder and why something does not
+  run. Bundles need a signature, and this version trusts no publisher yet, so
+  for now every download is refused.
+- **`cymatix launcher` runs plugins as programs of their own,** in any
+  language, and shows their panels, buttons, menu and state. A plugin that
+  crashes or hangs cannot take Cymatix with it, and is started again. Python
+  plugins need a new version for it. The guide is `docs/plugins.md`, with a
+  working example in `examples/plugin/`.
+- **`cymatix launcher` shows the dashboard and looks after the servers
+  without Python.** It looks and works as before: 112 answers, pages and files
+  of both launchers were compared without a difference. The panels for the
+  compressor, Headroom, Grafana and benchmarks are gone.
+- The dashboard refuses requests from pages of other sites, and those that
+  reach it under another name while it listens on this computer only.
+- The dashboard says that a newer version is available. The notice was never
+  shown.
+- The login file for macOS is valid XML. A comment in it was not allowed.
+- Leaving the launcher stops the servers of all lanes it started, not only the
+  main one, and `/api/lanes` names the store that was switched to.
+- **`cymatix report` writes one file to attach to a bug report.** Nothing is
+  sent. The usual report has no question, text, path, address, key or name:
+  versions, settings, the state of the store and the server, known problems from
+  the logs, and trace records. `--full` adds the question, the documents, their
+  scores and why others were left out. It is private and says so; keys and
+  passwords are taken out as far as they look like one. It reads the traces of
+  the Python server too.
+- `cymatix trace on|off|full|status` turns the packet trace on or off in
+  `cymatix.toml` and keeps the rest of the file. `/admin/reload` of the Rust
+  server now applies `[trace]`, and its `/admin/config-dump` says whether it
+  records. The trace stays on by default, without questions and texts.
+- `cymatix trace` and `cymatix report` look up the settings file a server
+  names only when it lies on a drive of this computer. A server on another
+  computer is asked only when `--url` names it.
+- `cymatix report --full` also goes by the names of fields when it takes out
+  keys and passwords, and looks at a log as a whole.
+- **`cymatix ingest` adds files to a store without Python,** with the flags,
+  report and exit codes of `cymatix ingest`. From the same files both build the
+  same store: 292,882 documents from nine folders without a difference. Rust took
+  38 to 69% of the time and at most 39% of the memory (single runs, folders of
+  more than 2,000 documents). Not built yet: `--okf` and `[ingestion]
+  symbol_graph`.
+- The Rust server takes `POST /ingest`, its MCP server offers `cymatix_ingest`,
+  and it builds existing search indexes again once writes have paused, all as in
+  Python.
+- The Rust server keeps a store in step with folders (`[sync]`), with
+  `/sync/status`, `/sync/rescan` and `/admin/genes/tombstone`. Either engine can
+  take over from the other.
+- The report of a folder sync counts every hidden document. Those hidden while
+  another file was ingested again were left out.
+- The Rust server has `/admin/refresh`, `vacuum`, `compact`, `checkpoint`,
+  `kv-backfill` and `swap-db`, its MCP server `cymatix_swap_db`, and it follows
+  the settings of the store it serves: a store frozen in the launcher is no
+  longer written to, and its own folders are synced.
+- **The text index is the same every time it is built.** Its threads shared the
+  documents by chance, and that decided the order of documents with equal
+  scores: of 8,409 questions, 96 got another answer after rebuilding the index
+  of the same store. Now each thread takes a run of consecutive documents, and
+  the runs are joined in order, whatever the number of threads. Needs the
+  `cymatix_native` of this release; an index gets the fixed order when it is
+  next built. Building it takes a few seconds longer (93,467 documents: 11 s
+  instead of 7 s).
+- The Rust server has the endpoints the dashboard asks: `/admin/components`,
+  `/admin/genome`, `/debug/pipeline/recent`, `/admin/reload` and
+  `/admin/shutdown`. A reload applies every setting except those it names in
+  `restart_required`.
+- The Python launcher goes on with a `cymatix` server it finds on its port,
+  as it does with a Python one.
+- `cymatix mcp install`, `install-skill`, `install-plugin`, `remove` and
+  `lanes` connect and disconnect the same chat programs as `cymatix mcp`, and
+  leave the same files. `mcp serve` takes `--lane`.
+- `cymatix mcp install` keeps a linked settings file linked, and who may read
+  it. It replaced the link by a file only its owner could read. A link in a
+  project that leads out of it is refused.
+- `cymatix` has the commands that read: `query`, `packet`,
+  `refresh-targets`, `document` (and `gene`), `diag`, `config show`, `status`,
+  `trace export` and `compare`, with the flags, output and exit codes of
+  `cymatix`. `neighbors` and `bench` say that they are gone.
+- `cymatix trace export` hashes the arguments and the organisation of recorded
+  tool calls again too. They kept their hash, so two exports could be matched.
+- `/admin/config-dump` and `cymatix config show` hide the user, password and
+  query of an address in the settings.
+- `cymatix config show` no longer prints the admin token, and `cymatix packet`
+  and `refresh-targets` refuse a `--max-genes` below zero, which cut documents
+  off the end of the list.
+- The Rust server sends metrics to an OpenTelemetry collector (`[telemetry]`,
+  `CYMATIX_OTEL_*`; off by default): those of the Grafana dashboards, under the
+  same names and labels. A collector that is slow or gone holds nothing up.
+  Traces and the log are not sent.
+- `/admin/genome` shows the store that is open, also after `/admin/swap-db`, and
+  `/admin/shutdown` answers and cleans up on Windows, where it ended the
+  Python server on the spot.
+- The Rust server has the protections of the Python server: `require_auth` with
+  the `admin_token`, `rate_limit_rpm`, `trusted_hosts`, `cors_allowed_origins`
+  and `trust_proxy_headers`. It serves other computers only with sign-in.
+- With `require_auth`, whoever holds the `admin_token` finds the documents they
+  ingest. They were filed under this device, and questions looked elsewhere.
+- The Rust server reads what is left of a request before it answers. On Windows
+  a client could lose the answer when it sent the body a moment after the head,
+  e.g. from `/admin/refresh`. The Python server still has this.
+- A hidden document stays hidden when its source file changes. The regular check
+  for changed files made the old chunks of a synced file findable again.
+- `cymatix serve` creates the store when there is none, as the Python server
+  does, and brings a store last opened by 0.14.0 or later up to date. An older
+  one it still refuses: open that once with Python.
+- The `[ast]` extra installs fixed releases of the tree-sitter grammars. They
+  decide where code is cut, and the Rust program uses the same ones.
+
+- **Answers no longer say "do not answer" when nothing is wrong with them.**
+  With the shipped `[know]` calibration no match reaches the confidence floor,
+  so practically every response told agents not to use it. Now
+  `miss.do_not_answer_from_genome` is `false` when the store has no calibration
+  of its own to rate the match (`reason: "sparse"`) or the source file is gone
+  (new `reason: "unverified"`, before: `"stale"`). `agent.recommendation` is
+  then `"verify"`, and the hint asks to answer only what the documents state.
+  The ban stays when nothing was found, the source changed or was replaced, or
+  a store's own calibration rates the match too low. **Clients that treat every
+  `miss` as a ban keep working; those that check the field see the difference.**
+  The agent prompt fragments and `next_action` of the command line follow. Both
+  engines changed alike (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-24-unrated-match-notice`).
+
+- **Ingesting the same files again gives the same tags.** Topic tags that are
+  equally frequent in a text were put in a random order, new for every process.
+  With more than ten of them, that also decided which were stored: of 523 chunks
+  of this repository, 124 got different tags on a second run. They now keep
+  their order in the text. `TAGGER_VERSION` is 3. Existing stores keep working;
+  a file gets its new tags when it is ingested again
+  (`docs/benchmarks/BASELINES.md`, row `2026-12-24-repeatable-tags`).
+- **Fixed: `POST /admin/compact` answered 500 on every call.** It passed two
+  settings that `compact_genome()` no longer takes. They had no effect and are
+  gone; `dry_run` stays.
+
+- **Only a real title counts extra in a long question.** Since 0.14.2 the first
+  line of a long, multi-line question is searched again with extra weight, which
+  helps with pasted bug reports. It also boosted opening paragraphs and stock
+  prompt lines such as "I will use the programming language pony." Now a first
+  line of more than 20 words gets no extra weight, and neither does a sentence
+  that starts with I, we, you, please, hi or hello and ends in a full stop. On
+  the 24 release stores 37 questions gain a right document and 17 lose it;
+  SWE-bench is unchanged and MULoc loses one. On questions from four stores
+  that played no part in choosing the rule, it helped on two (CodeFeedback),
+  made no difference on Stack Overflow and cost a little on APPS. Both engines
+  changed alike (`docs/benchmarks/BASELINES.md`, row
+  `2026-12-24-title-lines-only`).
+
 ## 0.15.0 (2026-12-24)
 
 - **The Python engine is pending deprecation.** The Rust program `cymatix-rs`

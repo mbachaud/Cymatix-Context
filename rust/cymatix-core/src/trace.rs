@@ -10,7 +10,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,10 +20,12 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
+use crate::principal::Bound;
 use crate::pytext::{lower, round_to, split_ws, strip};
 use crate::store::{Reader, StoreError};
 use crate::tiers::Contributions;
 
+pub(crate) const SCHEMA_VERSION: &str = "0";
 const FILE: &str = "packets.jsonl";
 const KEY_FILE: &str = ".trace_key";
 /// Records that may wait to be written.
@@ -73,7 +75,7 @@ impl Settings {
         }
     }
 
-    fn level(&self) -> &'static str {
+    pub fn level(&self) -> &'static str {
         if self.full {
             "full"
         } else {
@@ -149,6 +151,8 @@ pub struct Packet<'a> {
     pub verdict: Value,
     pub total_ms: f64,
     pub parent: Option<Parent>,
+    /// Of a caller who may only see the records of this one.
+    pub org: Option<&'a str>,
 }
 
 /// Something an agent did with a packet.
@@ -159,6 +163,17 @@ pub struct Action<'a> {
     /// Else the last one of the session.
     pub packet_id: Option<&'a str>,
     pub parent: Option<Parent>,
+    pub org: Option<&'a str>,
+}
+
+/// Whether somebody may read this record. One without an organisation is only
+/// for those who may read everything.
+fn is_within(record: &Value, bound: &Bound) -> bool {
+    match bound {
+        Bound::Nothing => true,
+        Bound::Org(org) => record["org_id"] == *org,
+        Bound::NoOrg => false,
+    }
 }
 
 // -- Recording ---------------------------------------------------------------
@@ -179,16 +194,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Which settings an answer was given with, without the admin token.
+fn config_hash(config: &Config) -> String {
+    let mut shown = json!(config);
+    shown["server"]["admin_token"] = match config.server.admin_token.is_empty() {
+        true => "".into(),
+        false => "<redacted>".into(),
+    };
+    hex(&Sha256::digest(shown.to_string()))
+}
+
 impl Tracer {
     pub fn open(settings: Settings, config: &Config) -> Self {
-        let mut shown = json!(config);
-        shown["server"]["admin_token"] = match config.server.admin_token.is_empty() {
-            true => "".into(),
-            false => "<redacted>".into(),
-        };
         let tracer = Self {
             key: OnceLock::new(),
-            config_hash: hex(&Sha256::digest(shown.to_string())),
+            config_hash: config_hash(config),
             queue: Mutex::new(None),
             thread: Mutex::new(None),
             is_dropping: AtomicBool::new(false),
@@ -210,8 +230,30 @@ impl Tracer {
         tracer
     }
 
+    /// The tracer for these settings: the old one, when they are the same. Else
+    /// the old one writes what is waiting and stops, so that two never write to
+    /// one file. An answer that is being worked on just then is not recorded.
+    pub fn with_settings(old: &Arc<Self>, settings: Settings, config: &Config) -> Arc<Self> {
+        if old.settings == settings && old.config_hash == config_hash(config) {
+            return old.clone();
+        }
+        old.close();
+        let new = Self::open(settings, config);
+        *lock(&new.latest) = lock(&old.latest).clone();
+        Arc::new(new)
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.settings.enabled
+    }
+
+    /// `metadata` or `full`
+    pub fn level(&self) -> &'static str {
+        self.settings.level()
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.settings.folder
     }
 
     /// Records a delivery, or not, as the sampler decides.
@@ -272,7 +314,7 @@ impl Tracer {
             chunks.push(Value::Object(out));
         }
         let mut event = json!({
-            "schema_version": "0",
+            "schema_version": SCHEMA_VERSION,
             "event": "packet",
             "packet_id": packet.packet_id,
             "pipeline_request_id": null,
@@ -295,6 +337,9 @@ impl Tracer {
         }
         if !pool.is_empty() {
             event["pool"] = json!(pool);
+        }
+        if let Some(org) = packet.org {
+            event["org_id"] = org.into();
         }
         if let Some(parent) = &packet.parent {
             event["trace"] = parent.as_json();
@@ -349,7 +394,7 @@ impl Tracer {
             .collect();
         keys.sort();
         let mut event = json!({
-            "schema_version": "0",
+            "schema_version": SCHEMA_VERSION,
             "event": "action",
             "packet_id": packet_id,
             "orphan": packet_id.is_none(),
@@ -362,6 +407,9 @@ impl Tracer {
         });
         if let Some(parent) = &action.parent {
             event["trace"] = parent.as_json();
+        }
+        if let Some(org) = action.org {
+            event["org_id"] = org.into();
         }
         if self.settings.full {
             event["args"] = action.args.clone();
@@ -404,49 +452,36 @@ impl Tracer {
 
     // -- Reading -------------------------------------------------------------
 
-    /// The newest record about this packet.
-    pub fn get(&self, packet_id: &str) -> Option<Value> {
-        self.find(1, |record| record["packet_id"] == packet_id)
-            .pop()
+    /// The newest record about this packet, if it may be read.
+    pub fn get(&self, packet_id: &str, bound: &Bound) -> Option<Value> {
+        // In the search: one of somebody else must not hide the caller's own.
+        let is_it = |record: &Value| record["packet_id"] == packet_id && is_within(record, bound);
+        self.find(1, is_it).pop()
     }
 
     /// The newest records, at most 500, of one session or kind if asked.
-    pub fn recent(&self, session: Option<&str>, limit: i64, event: Option<&str>) -> Vec<Value> {
+    pub fn recent(
+        &self,
+        session: Option<&str>,
+        limit: i64,
+        event: Option<&str>,
+        bound: &Bound,
+    ) -> Vec<Value> {
         let is = |record: &Value, name: &str, wanted: Option<&str>| {
             wanted.is_none_or(|wanted| record[name] == wanted)
         };
         self.find(limit.clamp(1, 500) as usize, |record| {
-            is(record, "session_id", session) && is(record, "event", event)
+            is(record, "session_id", session)
+                && is(record, "event", event)
+                && is_within(record, bound)
         })
     }
 
     fn find(&self, limit: usize, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
-        let mut found = Vec::new();
-        if !self.settings.enabled {
-            return found;
+        match self.settings.enabled {
+            true => newest(&self.settings.folder, limit, wanted),
+            false => Vec::new(),
         }
-        for path in files_newest_first(&self.settings.folder) {
-            let text = match fs::read(&path) {
-                Ok(text) => text,
-                Err(e) => {
-                    log::warn!("cannot read the traces in {}: {e}", path.display());
-                    continue;
-                }
-            };
-            for line in text.rsplit(|b| *b == b'\n') {
-                // A line that is half written or damaged is no record.
-                let Ok(record) = serde_json::from_slice::<Value>(line) else {
-                    continue;
-                };
-                if wanted(&record) {
-                    found.push(record);
-                    if found.len() >= limit {
-                        return found;
-                    }
-                }
-            }
-        }
-        found
     }
 
     /// Writes what is still waiting, for a few seconds at most.
@@ -471,7 +506,43 @@ impl Drop for Tracer {
     }
 }
 
-fn files_newest_first(folder: &Path) -> Vec<PathBuf> {
+/// The newest records in a folder of traces, whichever version wrote them.
+pub fn newest(folder: &Path, limit: usize, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let mut found = Vec::new();
+    for path in files_newest_first(folder) {
+        let text = match fs::read(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                log::warn!("cannot read the traces in {}: {e}", path.display());
+                continue;
+            }
+        };
+        for line in text.rsplit(|b| *b == b'\n') {
+            // A line that is half written or damaged is no record.
+            let Ok(record) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            if wanted(&record) {
+                found.push(record);
+                if found.len() >= limit {
+                    return found;
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether a record in this folder is about this question. `None` without the
+/// secret to tell by.
+pub fn is_question(folder: &Path, question: &str, recorded: &str) -> Option<bool> {
+    let key = fs::read(folder.join(KEY_FILE)).ok()?;
+    let mut hash = Hmac::<Sha256>::new_from_slice(&key).expect("any length is a key");
+    hash.update(question.as_bytes());
+    Some(hex(&hash.finalize().into_bytes()) == recorded)
+}
+
+pub fn files_newest_first(folder: &Path) -> Vec<PathBuf> {
     let mut old: Vec<PathBuf> = fs::read_dir(folder)
         .into_iter()
         .flatten()
@@ -717,20 +788,9 @@ fn seconds_now() -> f64 {
 }
 
 /// `20261223T190501`
-fn utc_stamp(seconds: i64) -> String {
-    let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Years that begin in March end with the odd day.
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let day = days.rem_euclid(146_097);
-    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year + era * 400 + i64::from(month <= 2);
-    let (hour, minute, second) = (time / 3600, time / 60 % 60, time % 60);
-    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}")
+pub fn utc_stamp(seconds: i64) -> String {
+    let time = crate::clock::utc(seconds as f64).replace(' ', "T");
+    time.replace(['-', ':'], "")
 }
 
 fn object(value: Value) -> Map<String, Value> {
