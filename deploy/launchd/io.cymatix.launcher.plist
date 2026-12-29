@@ -1,17 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  launchd plist for cymatix-launcher (macOS).
+  launchd plist for the launcher of Cymatix (macOS).
 
   Installs the cymatix supervisor + dashboard as a per-user LaunchAgent so
   it starts at login and is kept alive by launchd.
 
   Installation:
 
-    1. Edit the ProgramArguments path below to point at the cymatix-launcher
-       script in your environment. Common locations:
-         - /usr/local/bin/cymatix-launcher          (Homebrew Python)
-         - ~/.venvs/cymatix/bin/cymatix-launcher      (manual venv)
-         - ~/Library/Python/3.12/bin/cymatix-launcher  (pip install with the user option)
+    1. Edit the ProgramArguments path and the two log paths below. The
+       install script puts the program at
+       /Users/USERNAME/.local/share/cymatix/bin/cymatix; after `pip install`,
+       `which cymatix` says where it is.
 
     2. Copy this file to ~/Library/LaunchAgents/:
          cp deploy/launchd/io.cymatix.launcher.plist \
@@ -35,9 +34,7 @@
 
     Older versions of cymatix-context shipped a plist named
     `com.swiftwing21.cymatix-launcher.plist` (Label: com.swiftwing21.cymatix-launcher).
-    Running `cymatix-launcher install-service` on 0.5+ auto-detects the
-    legacy plist, unloads it, and removes it before installing this one.
-    To migrate by hand:
+    To migrate:
 
       launchctl unload ~/Library/LaunchAgents/com.swiftwing21.cymatix-launcher.plist
       rm ~/Library/LaunchAgents/com.swiftwing21.cymatix-launcher.plist
@@ -48,10 +45,11 @@
   <key>Label</key>
   <string>io.cymatix.launcher</string>
 
-  <!-- Replace with the absolute path to your cymatix-launcher executable. -->
+  <!-- Replace with the absolute path to the program. -->
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/cymatix-launcher</string>
+    <string>/Users/USERNAME/.local/share/cymatix/bin/cymatix</string>
+    <string>launcher</string>
     <string>--no-browser</string>
   </array>
 

@@ -3,11 +3,13 @@
     rust_release.py archive PROGRAM --version V --system linux-x64 --out DIR
     rust_release.py wheel   PROGRAM --version V --system linux-x64 --out DIR
     rust_release.py manifest DIR --version V
+    rust_release.py check   DIR --version V --key PUBLIC
     rust_release.py keypair
 
-``manifest`` lists the archives in DIR with their hashes. With the private key
-in ``CYMATIX_RELEASE_SIGNING_KEY`` (64 hex digits) it is signed. ``keypair``
-prints a throwaway pair for tests, never one for a real release.
+``manifest`` lists the archives and wheels in DIR with their hashes. With the
+private key in ``CYMATIX_RELEASE_SIGNING_KEY`` (64 hex digits) it is signed.
+``check`` looks whether that signature fits and DIR holds every wheel as it was
+signed, before they go to PyPI. ``keypair`` prints a new pair.
 
 ``cymatix update`` and the install scripts read what this writes
 (rust/cymatix/src/lifecycle/release.rs, scripts/install.*).
@@ -32,6 +34,8 @@ SYSTEMS = ("windows-x64", "macos-arm64", "macos-x64", "linux-x64", "linux-arm64"
 #: What pip calls them. Linux is built against glibc 2.28.
 WHEEL_TAGS = {"windows-x64": "win_amd64", "macos-arm64": "macosx_11_0_arm64", "macos-x64": "macosx_10_12_x86_64",
               "linux-x64": "manylinux_2_28_x86_64", "linux-arm64": "manylinux_2_28_aarch64"}
+#: Ours, and those of the libraries in the program (scripts/third_party_licenses.py).
+LICENSES = ("LICENSE", "THIRD-PARTY-LICENSES.txt")
 KEY = "CYMATIX_RELEASE_SIGNING_KEY"
 
 
@@ -41,7 +45,7 @@ def _program_name(system: str) -> str:
 
 def archive(program: Path, version: str, system: str, out: Path) -> Path:
     folder = f"cymatix-{version}-{system}"
-    files = [(_program_name(system), program.read_bytes(), 0o755), ("LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644)]
+    files = [(_program_name(system), program.read_bytes(), 0o755), *((name, (ROOT / name).read_bytes(), 0o644) for name in LICENSES)]
     out.mkdir(parents=True, exist_ok=True)
     if system.startswith("windows"):
         path = out / f"{folder}.zip"
@@ -70,8 +74,10 @@ def manifest(folder: Path, version: str) -> Path:
                 lines.append(f"    {json.dumps(system)}: {json.dumps(about)}")
     if not lines:
         raise SystemExit(f"{folder} has no archive of {version}")
+    wheels = [f"    {json.dumps(path.name)}: {json.dumps(hashlib.sha256(path.read_bytes()).hexdigest())}" for path in sorted(folder.glob("*.whl"))]
     # One archive a line: install.sh has nothing to read JSON with.
-    text = '{\n  "format": 1,\n  "version": ' + json.dumps(version) + ',\n  "archives": {\n' + ",\n".join(lines) + "\n  }\n}\n"
+    text = '{\n  "format": 1,\n  "version": ' + json.dumps(version) + ',\n  "archives": {\n' + ",\n".join(lines) + "\n  }"
+    text += (',\n  "wheels": {\n' + ",\n".join(wheels) + "\n  }" if wheels else "") + "\n}\n"
     path = folder / "manifest.json"
     path.write_bytes(text.encode())
     signature = folder / "manifest.sig"
@@ -85,16 +91,47 @@ def manifest(folder: Path, version: str) -> Path:
     return path
 
 
+def check(folder: Path, version: str, public: str) -> list[str]:
+    """The names of the wheels, if they are all there as they were signed."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    listed = (folder / "manifest.json").read_bytes()
+    try:
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(public)).verify((folder / "manifest.sig").read_bytes(), listed)
+    except InvalidSignature:
+        raise SystemExit("the manifest has no good signature") from None
+    about = json.loads(listed)
+    if about["version"] != version:
+        raise SystemExit(f"this is {about['version']}, not {version}")
+    there = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.glob("*.whl")}
+    if len(there) != len(SYSTEMS) or there != about.get("wheels"):
+        raise SystemExit("the wheels are not those that were signed")
+    return sorted(there)
+
+
+def _about_wheel(version: str) -> bytes:
+    """What PyPI shows, and pip reads."""
+    links = {"Homepage": "https://cymatix.tech", "Documentation": "https://cymatixcontext.com/wiki/",
+             "Repository": "https://github.com/mbachaud/Cymatix-Context", "Issues": "https://github.com/mbachaud/Cymatix-Context/issues"}
+    lines = ["Metadata-Version: 2.4", "Name: cymatix-context", f"Version: {version}",
+             "Summary: Same query, same answer: deterministic RAG for agents", "Author: Michael Bachaud",
+             "License-Expression: Apache-2.0", *(f"License-File: {name}" for name in LICENSES), "Keywords: llm,context,compression,retrieval,cymatics,rag,mcp",
+             "Classifier: Development Status :: 4 - Beta", "Classifier: Intended Audience :: Developers",
+             "Classifier: Programming Language :: Rust", "Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence",
+             *(f"Project-URL: {name}, {url}" for name, url in links.items()), "Description-Content-Type: text/markdown"]
+    return ("\n".join(lines) + "\n\n" + (ROOT / "README.md").read_text(encoding="utf-8")).encode()
+
+
 def wheel(program: Path, version: str, system: str, out: Path) -> Path:
     """A wheel that holds only the program."""
+    version = version.replace("-b", "b")  # as Python writes a beta
     name, tag = "cymatix_context", f"py3-none-{WHEEL_TAGS[system]}"
     about = f"{name}-{version}.dist-info"
     files = [
         (f"{name}-{version}.data/scripts/{_program_name(system)}", program.read_bytes(), 0o755),
-        (f"{about}/METADATA", f"Metadata-Version: 2.1\nName: cymatix-context\nVersion: {version}\n"
-                              "Summary: Knowledge-store-based context compression for local LLMs\nLicense: Apache-2.0\n".encode(), 0o644),
+        (f"{about}/METADATA", _about_wheel(version), 0o644),
         (f"{about}/WHEEL", f"Wheel-Version: 1.0\nGenerator: rust_release.py\nRoot-Is-Purelib: false\nTag: {tag}\n".encode(), 0o644),
-        (f"{about}/licenses/LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644),
+        *((f"{about}/licenses/{name}", (ROOT / name).read_bytes(), 0o644) for name in LICENSES),
     ]
     record = [f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}" for path, data, _ in files]
     files.append((f"{about}/RECORD", ("\n".join([*record, f"{about}/RECORD,,"]) + "\n").encode(), 0o644))
@@ -128,6 +165,10 @@ def main() -> int:
     one = commands.add_parser("manifest")
     one.add_argument("folder", type=Path)
     one.add_argument("--version", required=True)
+    one = commands.add_parser("check")
+    one.add_argument("folder", type=Path)
+    one.add_argument("--version", required=True)
+    one.add_argument("--key", required=True)
     commands.add_parser("keypair")
     asked = parser.parse_args()
     if asked.command == "keypair":
@@ -137,6 +178,8 @@ def main() -> int:
         parser.error(f"{asked.version} is no version")
     if asked.command == "manifest":
         print(manifest(asked.folder, asked.version))
+    elif asked.command == "check":
+        print("\n".join(check(asked.folder, asked.version, asked.key)))
     else:
         make = archive if asked.command == "archive" else wheel
         print(make(asked.program, asked.version, asked.system, asked.out))

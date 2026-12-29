@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -40,7 +41,7 @@ def build(version: str, public: str, out: Path) -> Path:
     settings = ROOT / "rust/Cargo.toml"
     text = settings.read_text(encoding="utf-8")
     try:
-        settings.write_text(text.replace('\nversion = "0.0.1"', f'\nversion = "{version}"', 1), encoding="utf-8")
+        settings.write_text(re.sub(r'(?m)^version = ".*"$', f'version = "{version}"', text, count=1), encoding="utf-8")
         subprocess.run(["cargo", "build", "-p", "cymatix"], cwd=ROOT / "rust", check=True,
                        env={**os.environ, "CYMATIX_RELEASE_KEY": public}, creationflags=NO_WINDOW)
     finally:

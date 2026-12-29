@@ -37,8 +37,10 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(url: Option<&str>, env: Env<'_>) -> Result<Self, ServerError> {
-        // A host whose setting was left blank passes an empty text.
-        let set = |name: &str| env(name).filter(|v| !v.trim().is_empty());
+        // A host whose setting was left blank passes an empty text, or the
+        // name of the setting as it stands in its file: `${user_config.user}`.
+        let is_blank = |v: &str| v.is_empty() || (v.starts_with("${") && v.ends_with('}'));
+        let set = |name: &str| env(name).filter(|v| !is_blank(v.trim()));
         let trimmed = |name: &str| set(name).map(|v| v.trim().to_string());
         let url = url.map(String::from).or_else(|| set("CYMATIX_MCP_URL"));
         let url = url.unwrap_or_else(|| DEFAULT_URL.into());
@@ -221,5 +223,15 @@ mod tests {
         headers.insert("x-cymatix-party", "  ".parse().unwrap());
         let who = Identity::from_headers(&headers);
         assert!(who.agent.is_none() && who.party.is_none());
+    }
+
+    #[test]
+    fn a_setting_left_blank_is_none() {
+        for blank in ["", "  ", "${user_config.cymatix_user}", " ${CYMATIX_USER} "] {
+            let env = |_: &str| Some(blank.to_string());
+            let read = Settings::new(None, &env).unwrap_or_else(|e| panic!("{blank:?}: {}", e.0));
+            assert_eq!((read.user, read.api_token), (None, None), "{blank:?}");
+            assert_eq!(read.url, DEFAULT_URL, "{blank:?}");
+        }
     }
 }

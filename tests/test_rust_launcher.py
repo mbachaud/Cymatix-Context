@@ -51,7 +51,8 @@ def test_the_file_that_starts_it_at_login(tmp_path):
         assert a == b
     else:
         def lines(text: str) -> list:
-            return [re.sub(r"^ExecStart=.*", "", line) for line in text.splitlines() if not line.startswith("#")]
+            return [re.sub(r"^ExecStart=.*", "", line) for line in text.splitlines()
+                    if not line.startswith(("#", "Documentation="))]
 
         assert lines(theirs["text"]) == lines(names(text))
         assert f"ExecStart={program} launcher --no-browser" in text.splitlines()

@@ -6,7 +6,7 @@ members = ["cymatix-core", "cymatix-plugins", "cymatix-server", "cymatix"]
 exclude = ["rerank-daemon"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.15.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
