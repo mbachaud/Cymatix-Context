@@ -1,0 +1,2475 @@
+{
+ "date": "2026-12-27",
+ "setting": "[retrieval] packet_combinator",
+ "before": "additive (as rerank_combinator)",
+ "after": "eps_band",
+ "questions": "4,004, all used before: the sample of 3,004 of the 24 release and external beds and the 1,000 of the PR 722 check",
+ "counts": "a question counts when the packet holds a piece the benchmark marks as right",
+ "programs": {
+  "round 1": {
+   "commit": "03d19c11b3088077d2728d221a2afdba93f8b328 (PR 721 + PR 722, not pushed)",
+   "sha256": "1ba74b316b4f313caa0639d15ea165f2997160a3d964e931f5f29ff879815439"
+  },
+  "round 2": {
+   "commit": "52edf7b34d31e4217e57ebc1b80e3d712552dc8b (the same with the lift values, not pushed)",
+   "sha256": "68ded75e58f1f2e1b9a209973623560de2c751d7d0139cbd6a0054acd9efbb05"
+  }
+ },
+ "plans_sha256": {
+  "round 1": "098b373d37fafb6143cced0ceb11a61f1f63765e6509050a2cfaab27c8c9be9d",
+  "round 2": "2e9abe443060277de494f7199cc97767d5c3dfb73be670cc3a885d2bfc659d50"
+ },
+ "clock": 1798000000,
+ "heavy use": "500 questions asked one after another by /context, none of them judged; all within the last hour",
+ "bar": {
+  "1 more won than lost, p < 0.01": true,
+  "2 no bed clearly worse": false,
+  "3 the 14 beds outside the release set do not lose net": true
+ },
+ "all questions": {
+  "16 pieces": {
+   "fresh": {
+    "all": {
+     "n": 4004,
+     "before": 2179,
+     "after": 2312,
+     "won": 174,
+     "lost": 41,
+     "p": 1.0676584900971132e-20
+    },
+    "10 release beds": {
+     "n": 2220,
+     "before": 1338,
+     "after": 1464,
+     "won": 157,
+     "lost": 31,
+     "p": 1.7686770044562982e-21
+    },
+    "14 others": {
+     "n": 1784,
+     "before": 841,
+     "after": 848,
+     "won": 17,
+     "lost": 10,
+     "p": 0.24778856337070465
+    },
+    "code": {
+     "n": 1371,
+     "before": 713,
+     "after": 762,
+     "won": 72,
+     "lost": 23,
+     "p": 4.757482385242055e-07
+    },
+    "prose": {
+     "n": 2633,
+     "before": 1466,
+     "after": 1550,
+     "won": 102,
+     "lost": 18,
+     "p": 1.9758911914423336e-15
+    },
+    "BRIGHT": {
+     "n": 1384,
+     "before": 453,
+     "after": 460,
+     "won": 17,
+     "lost": 10,
+     "p": 0.24778856337070465
+    }
+   },
+   "heavy": {
+    "all": {
+     "n": 4004,
+     "before": 2166,
+     "after": 2312,
+     "won": 214,
+     "lost": 68,
+     "p": 9.312189650200009e-19
+    },
+    "10 release beds": {
+     "n": 2220,
+     "before": 1320,
+     "after": 1465,
+     "won": 184,
+     "lost": 39,
+     "p": 1.0312641749870959e-23
+    },
+    "14 others": {
+     "n": 1784,
+     "before": 846,
+     "after": 847,
+     "won": 30,
+     "lost": 29,
+     "p": 1.0
+    },
+    "code": {
+     "n": 1371,
+     "before": 699,
+     "after": 760,
+     "won": 97,
+     "lost": 36,
+     "p": 1.1926074377747827e-07
+    },
+    "prose": {
+     "n": 2633,
+     "before": 1467,
+     "after": 1552,
+     "won": 117,
+     "lost": 32,
+     "p": 1.3948558841961199e-12
+    },
+    "BRIGHT": {
+     "n": 1384,
+     "before": 462,
+     "after": 459,
+     "won": 25,
+     "lost": 28,
+     "p": 0.7838463022094988
+    }
+   }
+  },
+  "24 pieces": {
+   "fresh": {
+    "all": {
+     "n": 4004,
+     "before": 2395,
+     "after": 2460,
+     "won": 106,
+     "lost": 41,
+     "p": 8.089245940390437e-08
+    },
+    "10 release beds": {
+     "n": 2220,
+     "before": 1471,
+     "after": 1531,
+     "won": 95,
+     "lost": 35,
+     "p": 1.3846358822833737e-07
+    },
+    "14 others": {
+     "n": 1784,
+     "before": 924,
+     "after": 929,
+     "won": 11,
+     "lost": 6,
+     "p": 0.332305908203125
+    },
+    "code": {
+     "n": 1371,
+     "before": 818,
+     "after": 834,
+     "won": 40,
+     "lost": 24,
+     "p": 0.05994118956699923
+    },
+    "prose": {
+     "n": 2633,
+     "before": 1577,
+     "after": 1626,
+     "won": 66,
+     "lost": 17,
+     "p": 5.602931385052865e-08
+    },
+    "BRIGHT": {
+     "n": 1384,
+     "before": 533,
+     "after": 538,
+     "won": 11,
+     "lost": 6,
+     "p": 0.332305908203125
+    }
+   },
+   "heavy": {
+    "all": {
+     "n": 4004,
+     "before": 2379,
+     "after": 2463,
+     "won": 144,
+     "lost": 60,
+     "p": 3.768685467174388e-09
+    },
+    "10 release beds": {
+     "n": 2220,
+     "before": 1454,
+     "after": 1532,
+     "won": 114,
+     "lost": 36,
+     "p": 1.2230158961603492e-10
+    },
+    "14 others": {
+     "n": 1784,
+     "before": 925,
+     "after": 931,
+     "won": 30,
+     "lost": 24,
+     "p": 0.4966174353179338
+    },
+    "code": {
+     "n": 1371,
+     "before": 803,
+     "after": 835,
+     "won": 66,
+     "lost": 34,
+     "p": 0.0017899303914868526
+    },
+    "prose": {
+     "n": 2633,
+     "before": 1576,
+     "after": 1628,
+     "won": 78,
+     "lost": 26,
+     "p": 3.277703497138629e-07
+    },
+    "BRIGHT": {
+     "n": 1384,
+     "before": 535,
+     "after": 540,
+     "won": 29,
+     "lost": 24,
+     "p": 0.5831321542611763
+    }
+   }
+  }
+ },
+ "BRIGHT by its own rule": {
+  "BRIGHT rule, 16, fresh, BRIGHT": {
+   "n": 1384,
+   "before": 478,
+   "after": 486,
+   "won": 16,
+   "lost": 8,
+   "p": 0.15158963203430176
+  },
+  "BRIGHT rule, 24, fresh, BRIGHT": {
+   "n": 1384,
+   "before": 552,
+   "after": 558,
+   "won": 10,
+   "lost": 4,
+   "p": 0.1795654296875
+  },
+  "BRIGHT rule, 16, heavy, BRIGHT": {
+   "n": 1384,
+   "before": 486,
+   "after": 484,
+   "won": 26,
+   "lost": 28,
+   "p": 0.8919231511047494
+  },
+  "BRIGHT rule, 24, heavy, BRIGHT": {
+   "n": 1384,
+   "before": 548,
+   "after": 559,
+   "won": 27,
+   "lost": 16,
+   "p": 0.12628947438543037
+  }
+ },
+ "every right file, 16 pieces": {
+  "fresh": {
+   "n": 4004,
+   "before": 1506,
+   "after": 1643,
+   "won": 171,
+   "lost": 34,
+   "p": 3.5892425265364274e-23
+  },
+  "heavy": {
+   "n": 4004,
+   "before": 1479,
+   "after": 1649,
+   "won": 215,
+   "lost": 45,
+   "p": 9.394584512975336e-28
+  }
+ },
+ "beds": {
+  "locomo": {
+   "questions": 200,
+   "store_bytes": 43405312,
+   "16 pieces, fresh": {
+    "before": 107,
+    "after": 107,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 106,
+    "after": 109,
+    "won": 6,
+    "lost": 3,
+    "p": 0.5078125
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 55,
+    "after": 55,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 55,
+    "after": 56,
+    "won": 3,
+    "lost": 2,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 118,
+    "after": 118,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 116,
+    "after": 117,
+    "won": 4,
+    "lost": 3,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 58,
+    "after": 58,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 58,
+    "after": 58,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   }
+  },
+  "coderag_solutions": {
+   "questions": 200,
+   "store_bytes": 27033600,
+   "16 pieces, fresh": {
+    "before": 200,
+    "after": 200,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 195,
+    "after": 200,
+    "won": 5,
+    "lost": 0,
+    "p": 0.0625
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 100,
+    "after": 100,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 97,
+    "after": 100,
+    "won": 3,
+    "lost": 0,
+    "p": 0.25
+   },
+   "24 pieces, fresh": {
+    "before": 200,
+    "after": 200,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 200,
+    "after": 200,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 100,
+    "after": 100,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 100,
+    "after": 100,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   }
+  },
+  "cosqa": {
+   "questions": 200,
+   "store_bytes": 112611328,
+   "16 pieces, fresh": {
+    "before": 74,
+    "after": 124,
+    "won": 50,
+    "lost": 0,
+    "p": 1.7763568394002505e-15
+   },
+   "16 pieces, heavy": {
+    "before": 63,
+    "after": 124,
+    "won": 61,
+    "lost": 0,
+    "p": 8.673617379884035e-19
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 33,
+    "after": 61,
+    "won": 28,
+    "lost": 0,
+    "p": 7.450580596923828e-09
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 28,
+    "after": 61,
+    "won": 33,
+    "lost": 0,
+    "p": 2.3283064365386963e-10
+   },
+   "24 pieces, fresh": {
+    "before": 110,
+    "after": 131,
+    "won": 21,
+    "lost": 0,
+    "p": 9.5367431640625e-07
+   },
+   "24 pieces, heavy": {
+    "before": 98,
+    "after": 130,
+    "won": 33,
+    "lost": 1,
+    "p": 4.0745362639427185e-09
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 53,
+    "after": 66,
+    "won": 13,
+    "lost": 0,
+    "p": 0.000244140625
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 48,
+    "after": 66,
+    "won": 19,
+    "lost": 1,
+    "p": 4.00543212890625e-05
+   }
+  },
+  "coderag_docs": {
+   "questions": 200,
+   "store_bytes": 748204032,
+   "16 pieces, fresh": {
+    "before": 70,
+    "after": 67,
+    "won": 0,
+    "lost": 3,
+    "p": 0.25
+   },
+   "16 pieces, heavy": {
+    "before": 68,
+    "after": 66,
+    "won": 5,
+    "lost": 7,
+    "p": 0.7744140625
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 31,
+    "after": 29,
+    "won": 0,
+    "lost": 2,
+    "p": 0.5
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 31,
+    "after": 28,
+    "won": 2,
+    "lost": 5,
+    "p": 0.453125
+   },
+   "24 pieces, fresh": {
+    "before": 83,
+    "after": 77,
+    "won": 0,
+    "lost": 6,
+    "p": 0.03125
+   },
+   "24 pieces, heavy": {
+    "before": 81,
+    "after": 78,
+    "won": 3,
+    "lost": 6,
+    "p": 0.5078125
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 37,
+    "after": 36,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 39,
+    "after": 37,
+    "won": 2,
+    "lost": 4,
+    "p": 0.6875
+   }
+  },
+  "financebench": {
+   "questions": 150,
+   "store_bytes": 939814912,
+   "16 pieces, fresh": {
+    "before": 27,
+    "after": 25,
+    "won": 0,
+    "lost": 2,
+    "p": 0.5
+   },
+   "16 pieces, heavy": {
+    "before": 28,
+    "after": 24,
+    "won": 0,
+    "lost": 4,
+    "p": 0.125
+   },
+   "16 pieces, fresh, second half": {
+    "n": 75,
+    "before": 11,
+    "after": 10,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 75,
+    "before": 11,
+    "after": 10,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 30,
+    "after": 26,
+    "won": 0,
+    "lost": 4,
+    "p": 0.125
+   },
+   "24 pieces, heavy": {
+    "before": 30,
+    "after": 27,
+    "won": 0,
+    "lost": 3,
+    "p": 0.25
+   },
+   "24 pieces, fresh, second half": {
+    "n": 75,
+    "before": 11,
+    "after": 10,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 75,
+    "before": 11,
+    "after": 10,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   }
+  },
+  "enronqa_v2": {
+   "questions": 200,
+   "store_bytes": 1218965504,
+   "16 pieces, fresh": {
+    "before": 171,
+    "after": 189,
+    "won": 18,
+    "lost": 0,
+    "p": 7.62939453125e-06
+   },
+   "16 pieces, heavy": {
+    "before": 172,
+    "after": 189,
+    "won": 18,
+    "lost": 1,
+    "p": 7.62939453125e-05
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 88,
+    "after": 98,
+    "won": 10,
+    "lost": 0,
+    "p": 0.001953125
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 88,
+    "after": 98,
+    "won": 10,
+    "lost": 0,
+    "p": 0.001953125
+   },
+   "24 pieces, fresh": {
+    "before": 182,
+    "after": 192,
+    "won": 10,
+    "lost": 0,
+    "p": 0.001953125
+   },
+   "24 pieces, heavy": {
+    "before": 183,
+    "after": 193,
+    "won": 10,
+    "lost": 0,
+    "p": 0.001953125
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 94,
+    "after": 98,
+    "won": 4,
+    "lost": 0,
+    "p": 0.125
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 94,
+    "after": 98,
+    "won": 4,
+    "lost": 0,
+    "p": 0.125
+   }
+  },
+  "swebench": {
+   "questions": 200,
+   "store_bytes": 1089056768,
+   "16 pieces, fresh": {
+    "before": 128,
+    "after": 124,
+    "won": 4,
+    "lost": 8,
+    "p": 0.3876953125
+   },
+   "16 pieces, heavy": {
+    "before": 127,
+    "after": 124,
+    "won": 4,
+    "lost": 7,
+    "p": 0.548828125
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 62,
+    "after": 59,
+    "won": 0,
+    "lost": 3,
+    "p": 0.25
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 62,
+    "after": 59,
+    "won": 0,
+    "lost": 3,
+    "p": 0.25
+   },
+   "24 pieces, fresh": {
+    "before": 142,
+    "after": 136,
+    "won": 4,
+    "lost": 10,
+    "p": 0.1795654296875
+   },
+   "24 pieces, heavy": {
+    "before": 140,
+    "after": 136,
+    "won": 4,
+    "lost": 8,
+    "p": 0.3876953125
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 69,
+    "after": 65,
+    "won": 1,
+    "lost": 5,
+    "p": 0.21875
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 69,
+    "after": 65,
+    "won": 1,
+    "lost": 5,
+    "p": 0.21875
+   }
+  },
+  "muloc": {
+   "questions": 200,
+   "store_bytes": 1842950144,
+   "16 pieces, fresh": {
+    "before": 95,
+    "after": 95,
+    "won": 9,
+    "lost": 9,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 94,
+    "after": 96,
+    "won": 9,
+    "lost": 7,
+    "p": 0.803619384765625
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 49,
+    "after": 45,
+    "won": 4,
+    "lost": 8,
+    "p": 0.3876953125
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 48,
+    "after": 46,
+    "won": 4,
+    "lost": 6,
+    "p": 0.75390625
+   },
+   "24 pieces, fresh": {
+    "before": 101,
+    "after": 106,
+    "won": 10,
+    "lost": 5,
+    "p": 0.3017578125
+   },
+   "24 pieces, heavy": {
+    "before": 102,
+    "after": 106,
+    "won": 9,
+    "lost": 5,
+    "p": 0.4239501953125
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 52,
+    "after": 51,
+    "won": 3,
+    "lost": 4,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 51,
+    "after": 51,
+    "won": 4,
+    "lost": 4,
+    "p": 1.0
+   }
+  },
+  "enronqa_padded": {
+   "questions": 200,
+   "store_bytes": 9731231744,
+   "16 pieces, fresh": {
+    "before": 169,
+    "after": 181,
+    "won": 12,
+    "lost": 0,
+    "p": 0.00048828125
+   },
+   "16 pieces, heavy": {
+    "before": 170,
+    "after": 181,
+    "won": 12,
+    "lost": 1,
+    "p": 0.00341796875
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 87,
+    "after": 93,
+    "won": 6,
+    "lost": 0,
+    "p": 0.03125
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 87,
+    "after": 93,
+    "won": 6,
+    "lost": 0,
+    "p": 0.03125
+   },
+   "24 pieces, fresh": {
+    "before": 174,
+    "after": 184,
+    "won": 10,
+    "lost": 0,
+    "p": 0.001953125
+   },
+   "24 pieces, heavy": {
+    "before": 173,
+    "after": 184,
+    "won": 11,
+    "lost": 0,
+    "p": 0.0009765625
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 89,
+    "after": 94,
+    "won": 5,
+    "lost": 0,
+    "p": 0.0625
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 88,
+    "after": 94,
+    "won": 6,
+    "lost": 0,
+    "p": 0.03125
+   }
+  },
+  "erb947k_lean": {
+   "questions": 470,
+   "store_bytes": 13573877760,
+   "16 pieces, fresh": {
+    "before": 297,
+    "after": 352,
+    "won": 64,
+    "lost": 9,
+    "p": 2.378889919863532e-11
+   },
+   "16 pieces, heavy": {
+    "before": 297,
+    "after": 352,
+    "won": 64,
+    "lost": 9,
+    "p": 2.378889919863532e-11
+   },
+   "16 pieces, fresh, second half": {
+    "n": 235,
+    "before": 147,
+    "after": 173,
+    "won": 31,
+    "lost": 5,
+    "p": 1.2913485988974571e-05
+   },
+   "16 pieces, heavy, second half": {
+    "n": 235,
+    "before": 147,
+    "after": 173,
+    "won": 31,
+    "lost": 5,
+    "p": 1.2913485988974571e-05
+   },
+   "24 pieces, fresh": {
+    "before": 331,
+    "after": 361,
+    "won": 40,
+    "lost": 10,
+    "p": 2.3861331676755526e-05
+   },
+   "24 pieces, heavy": {
+    "before": 331,
+    "after": 361,
+    "won": 40,
+    "lost": 10,
+    "p": 2.3861331676755526e-05
+   },
+   "24 pieces, fresh, second half": {
+    "n": 235,
+    "before": 165,
+    "after": 179,
+    "won": 20,
+    "lost": 6,
+    "p": 0.009355306625366211
+   },
+   "24 pieces, heavy, second half": {
+    "n": 235,
+    "before": 165,
+    "after": 179,
+    "won": 20,
+    "lost": 6,
+    "p": 0.009355306625366211
+   }
+  },
+  "bright_pony": {
+   "questions": 112,
+   "store_bytes": 30629888,
+   "16 pieces, fresh": {
+    "before": 47,
+    "after": 47,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 53,
+    "after": 45,
+    "won": 3,
+    "lost": 11,
+    "p": 0.057373046875
+   },
+   "16 pieces, fresh, second half": {
+    "n": 56,
+    "before": 15,
+    "after": 15,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 56,
+    "before": 23,
+    "after": 15,
+    "won": 1,
+    "lost": 9,
+    "p": 0.021484375
+   },
+   "24 pieces, fresh": {
+    "before": 66,
+    "after": 66,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 66,
+    "after": 67,
+    "won": 9,
+    "lost": 8,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 56,
+    "before": 28,
+    "after": 28,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 56,
+    "before": 29,
+    "after": 30,
+    "won": 5,
+    "lost": 4,
+    "p": 1.0
+   }
+  },
+  "bright_theoremqa_theorems": {
+   "questions": 76,
+   "store_bytes": 145358848,
+   "16 pieces, fresh": {
+    "before": 10,
+    "after": 10,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 11,
+    "after": 10,
+    "won": 1,
+    "lost": 2,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 38,
+    "before": 2,
+    "after": 3,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 38,
+    "before": 3,
+    "after": 3,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 12,
+    "after": 12,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 13,
+    "after": 12,
+    "won": 1,
+    "lost": 2,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 38,
+    "before": 3,
+    "after": 4,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 38,
+    "before": 4,
+    "after": 4,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   }
+  },
+  "bright_robotics": {
+   "questions": 101,
+   "store_bytes": 210362368,
+   "16 pieces, fresh": {
+    "before": 40,
+    "after": 40,
+    "won": 2,
+    "lost": 2,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 41,
+    "after": 42,
+    "won": 4,
+    "lost": 3,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 51,
+    "before": 14,
+    "after": 16,
+    "won": 2,
+    "lost": 0,
+    "p": 0.5
+   },
+   "16 pieces, heavy, second half": {
+    "n": 51,
+    "before": 14,
+    "after": 17,
+    "won": 3,
+    "lost": 0,
+    "p": 0.25
+   },
+   "24 pieces, fresh": {
+    "before": 44,
+    "after": 46,
+    "won": 2,
+    "lost": 0,
+    "p": 0.5
+   },
+   "24 pieces, heavy": {
+    "before": 44,
+    "after": 46,
+    "won": 2,
+    "lost": 0,
+    "p": 0.5
+   },
+   "24 pieces, fresh, second half": {
+    "n": 51,
+    "before": 16,
+    "after": 18,
+    "won": 2,
+    "lost": 0,
+    "p": 0.5
+   },
+   "24 pieces, heavy, second half": {
+    "n": 51,
+    "before": 16,
+    "after": 18,
+    "won": 2,
+    "lost": 0,
+    "p": 0.5
+   }
+  },
+  "bright_economics": {
+   "questions": 103,
+   "store_bytes": 209149952,
+   "16 pieces, fresh": {
+    "before": 30,
+    "after": 31,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 32,
+    "after": 32,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 52,
+    "before": 16,
+    "after": 16,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 52,
+    "before": 15,
+    "after": 15,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 39,
+    "after": 40,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 39,
+    "after": 41,
+    "won": 2,
+    "lost": 0,
+    "p": 0.5
+   },
+   "24 pieces, fresh, second half": {
+    "n": 52,
+    "before": 22,
+    "after": 22,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 52,
+    "before": 21,
+    "after": 22,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   }
+  },
+  "bright_psychology": {
+   "questions": 101,
+   "store_bytes": 222621696,
+   "16 pieces, fresh": {
+    "before": 37,
+    "after": 37,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 35,
+    "after": 35,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 51,
+    "before": 21,
+    "after": 21,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 51,
+    "before": 20,
+    "after": 20,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 42,
+    "after": 41,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 43,
+    "after": 41,
+    "won": 0,
+    "lost": 2,
+    "p": 0.5
+   },
+   "24 pieces, fresh, second half": {
+    "n": 51,
+    "before": 22,
+    "after": 22,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 51,
+    "before": 23,
+    "after": 22,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   }
+  },
+  "bright_biology": {
+   "questions": 103,
+   "store_bytes": 248434688,
+   "16 pieces, fresh": {
+    "before": 38,
+    "after": 39,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 38,
+    "after": 39,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 52,
+    "before": 20,
+    "after": 21,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 52,
+    "before": 20,
+    "after": 21,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 41,
+    "after": 41,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 41,
+    "after": 41,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 52,
+    "before": 22,
+    "after": 22,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 52,
+    "before": 22,
+    "after": 22,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   }
+  },
+  "bright_sustainable_living": {
+   "questions": 108,
+   "store_bytes": 248582144,
+   "16 pieces, fresh": {
+    "before": 39,
+    "after": 40,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 38,
+    "after": 40,
+    "won": 3,
+    "lost": 1,
+    "p": 0.625
+   },
+   "16 pieces, fresh, second half": {
+    "n": 54,
+    "before": 16,
+    "after": 17,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 54,
+    "before": 16,
+    "after": 17,
+    "won": 2,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 47,
+    "after": 48,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 46,
+    "after": 47,
+    "won": 4,
+    "lost": 3,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 54,
+    "before": 20,
+    "after": 21,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 54,
+    "before": 20,
+    "after": 21,
+    "won": 2,
+    "lost": 1,
+    "p": 1.0
+   }
+  },
+  "bright_stackoverflow": {
+   "questions": 117,
+   "store_bytes": 525209600,
+   "16 pieces, fresh": {
+    "before": 45,
+    "after": 51,
+    "won": 8,
+    "lost": 2,
+    "p": 0.109375
+   },
+   "16 pieces, heavy": {
+    "before": 46,
+    "after": 50,
+    "won": 7,
+    "lost": 3,
+    "p": 0.34375
+   },
+   "16 pieces, fresh, second half": {
+    "n": 59,
+    "before": 23,
+    "after": 26,
+    "won": 3,
+    "lost": 0,
+    "p": 0.25
+   },
+   "16 pieces, heavy, second half": {
+    "n": 59,
+    "before": 24,
+    "after": 26,
+    "won": 2,
+    "lost": 0,
+    "p": 0.5
+   },
+   "24 pieces, fresh": {
+    "before": 52,
+    "after": 55,
+    "won": 5,
+    "lost": 2,
+    "p": 0.453125
+   },
+   "24 pieces, heavy": {
+    "before": 51,
+    "after": 55,
+    "won": 5,
+    "lost": 1,
+    "p": 0.21875
+   },
+   "24 pieces, fresh, second half": {
+    "n": 59,
+    "before": 24,
+    "after": 27,
+    "won": 3,
+    "lost": 0,
+    "p": 0.25
+   },
+   "24 pieces, heavy, second half": {
+    "n": 59,
+    "before": 24,
+    "after": 27,
+    "won": 3,
+    "lost": 0,
+    "p": 0.25
+   }
+  },
+  "bright_earth_science": {
+   "questions": 116,
+   "store_bytes": 564097024,
+   "16 pieces, fresh": {
+    "before": 63,
+    "after": 63,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 63,
+    "after": 62,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 58,
+    "before": 32,
+    "after": 32,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 58,
+    "before": 32,
+    "after": 32,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 68,
+    "after": 68,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 67,
+    "after": 68,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 58,
+    "before": 32,
+    "after": 32,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 58,
+    "before": 32,
+    "after": 32,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   }
+  },
+  "bright_aops": {
+   "questions": 111,
+   "store_bytes": 923181056,
+   "16 pieces, fresh": {
+    "before": 21,
+    "after": 22,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 22,
+    "after": 22,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 56,
+    "before": 9,
+    "after": 10,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 56,
+    "before": 9,
+    "after": 10,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 26,
+    "after": 26,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 28,
+    "after": 27,
+    "won": 2,
+    "lost": 3,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 56,
+    "before": 12,
+    "after": 13,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 56,
+    "before": 13,
+    "after": 13,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   }
+  },
+  "bright_theoremqa_questions": {
+   "questions": 194,
+   "store_bytes": 940957696,
+   "16 pieces, fresh": {
+    "before": 29,
+    "after": 26,
+    "won": 0,
+    "lost": 3,
+    "p": 0.25
+   },
+   "16 pieces, heavy": {
+    "before": 30,
+    "after": 27,
+    "won": 0,
+    "lost": 3,
+    "p": 0.25
+   },
+   "16 pieces, fresh, second half": {
+    "n": 97,
+    "before": 16,
+    "after": 15,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 97,
+    "before": 16,
+    "after": 15,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 32,
+    "after": 32,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 32,
+    "after": 32,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 97,
+    "before": 16,
+    "after": 16,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 97,
+    "before": 16,
+    "after": 16,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   }
+  },
+  "bright_leetcode": {
+   "questions": 142,
+   "store_bytes": 3019427840,
+   "16 pieces, fresh": {
+    "before": 54,
+    "after": 54,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 53,
+    "after": 55,
+    "won": 3,
+    "lost": 1,
+    "p": 0.625
+   },
+   "16 pieces, fresh, second half": {
+    "n": 71,
+    "before": 27,
+    "after": 26,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 71,
+    "before": 26,
+    "after": 26,
+    "won": 1,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 64,
+    "after": 63,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 65,
+    "after": 63,
+    "won": 3,
+    "lost": 5,
+    "p": 0.7265625
+   },
+   "24 pieces, fresh, second half": {
+    "n": 71,
+    "before": 33,
+    "after": 32,
+    "won": 0,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 71,
+    "before": 33,
+    "after": 32,
+    "won": 2,
+    "lost": 3,
+    "p": 1.0
+   }
+  },
+  "multihoprag": {
+   "questions": 200,
+   "store_bytes": 36757504,
+   "16 pieces, fresh": {
+    "before": 200,
+    "after": 200,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 199,
+    "after": 200,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 100,
+    "after": 100,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 99,
+    "after": 100,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 200,
+    "after": 200,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 199,
+    "after": 200,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 100,
+    "after": 100,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 99,
+    "after": 100,
+    "won": 1,
+    "lost": 0,
+    "p": 1.0
+   }
+  },
+  "musique": {
+   "questions": 200,
+   "store_bytes": 142958592,
+   "16 pieces, fresh": {
+    "before": 188,
+    "after": 188,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy": {
+    "before": 185,
+    "after": 188,
+    "won": 4,
+    "lost": 1,
+    "p": 0.375
+   },
+   "16 pieces, fresh, second half": {
+    "n": 100,
+    "before": 92,
+    "after": 92,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "16 pieces, heavy, second half": {
+    "n": 100,
+    "before": 91,
+    "after": 92,
+    "won": 2,
+    "lost": 1,
+    "p": 1.0
+   },
+   "24 pieces, fresh": {
+    "before": 191,
+    "after": 191,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy": {
+    "before": 191,
+    "after": 191,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, fresh, second half": {
+    "n": 100,
+    "before": 95,
+    "after": 95,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   },
+   "24 pieces, heavy, second half": {
+    "n": 100,
+    "before": 95,
+    "after": 95,
+    "won": 0,
+    "lost": 0,
+    "p": 1.0
+   }
+  }
+ },
+ "scaled lift, second half": {
+  "lift0.05": {
+   "packet8": {
+    "fresh": {
+     "all": {
+      "n": 2005,
+      "before": 1066,
+      "after": 1133,
+      "won": 87,
+      "lost": 20,
+      "p": 3.796286088538812e-11
+     },
+     "10 release beds": {
+      "n": 1110,
+      "before": 663,
+      "after": 723,
+      "won": 78,
+      "lost": 18,
+      "p": 4.446935243905876e-10
+     },
+     "14 others": {
+      "n": 895,
+      "before": 403,
+      "after": 410,
+      "won": 9,
+      "lost": 2,
+      "p": 0.0654296875
+     },
+     "code": {
+      "n": 686,
+      "before": 340,
+      "after": 362,
+      "won": 35,
+      "lost": 13,
+      "p": 0.0020881073339964473
+     },
+     "prose": {
+      "n": 1319,
+      "before": 726,
+      "after": 771,
+      "won": 52,
+      "lost": 7,
+      "p": 1.3589917802203644e-09
+     },
+     "BRIGHT": {
+      "n": 695,
+      "before": 211,
+      "after": 218,
+      "won": 9,
+      "lost": 2,
+      "p": 0.0654296875
+     }
+    },
+    "heavy": {
+     "all": {
+      "n": 2005,
+      "before": 1062,
+      "after": 1130,
+      "won": 106,
+      "lost": 38,
+      "p": 1.274697369197956e-08
+     },
+     "10 release beds": {
+      "n": 1110,
+      "before": 654,
+      "after": 722,
+      "won": 91,
+      "lost": 23,
+      "p": 9.290972176028562e-11
+     },
+     "14 others": {
+      "n": 895,
+      "before": 408,
+      "after": 408,
+      "won": 15,
+      "lost": 15,
+      "p": 1.0
+     },
+     "code": {
+      "n": 686,
+      "before": 339,
+      "after": 361,
+      "won": 46,
+      "lost": 24,
+      "p": 0.011526409654363481
+     },
+     "prose": {
+      "n": 1319,
+      "before": 723,
+      "after": 769,
+      "won": 60,
+      "lost": 14,
+      "p": 6.22176141634788e-08
+     },
+     "BRIGHT": {
+      "n": 695,
+      "before": 218,
+      "after": 216,
+      "won": 12,
+      "lost": 14,
+      "p": 0.8450189828872681
+     }
+    }
+   },
+   "packet12": {
+    "fresh": {
+     "all": {
+      "n": 2005,
+      "before": 1173,
+      "after": 1212,
+      "won": 54,
+      "lost": 15,
+      "p": 2.612848003590018e-06
+     },
+     "10 release beds": {
+      "n": 1110,
+      "before": 728,
+      "after": 760,
+      "won": 46,
+      "lost": 14,
+      "p": 4.223704562267977e-05
+     },
+     "14 others": {
+      "n": 895,
+      "before": 445,
+      "after": 452,
+      "won": 8,
+      "lost": 1,
+      "p": 0.0390625
+     },
+     "code": {
+      "n": 686,
+      "before": 396,
+      "after": 407,
+      "won": 20,
+      "lost": 9,
+      "p": 0.06142834573984146
+     },
+     "prose": {
+      "n": 1319,
+      "before": 777,
+      "after": 805,
+      "won": 34,
+      "lost": 6,
+      "p": 8.364584573428147e-06
+     },
+     "BRIGHT": {
+      "n": 695,
+      "before": 250,
+      "after": 257,
+      "won": 8,
+      "lost": 1,
+      "p": 0.0390625
+     }
+    },
+    "heavy": {
+     "all": {
+      "n": 2005,
+      "before": 1170,
+      "after": 1212,
+      "won": 74,
+      "lost": 32,
+      "p": 5.541979465701251e-05
+     },
+     "10 release beds": {
+      "n": 1110,
+      "before": 723,
+      "after": 759,
+      "won": 56,
+      "lost": 20,
+      "p": 4.36893220622444e-05
+     },
+     "14 others": {
+      "n": 895,
+      "before": 447,
+      "after": 453,
+      "won": 18,
+      "lost": 12,
+      "p": 0.361594608053565
+     },
+     "code": {
+      "n": 686,
+      "before": 393,
+      "after": 407,
+      "won": 35,
+      "lost": 21,
+      "p": 0.08142681460950621
+     },
+     "prose": {
+      "n": 1319,
+      "before": 777,
+      "after": 805,
+      "won": 39,
+      "lost": 11,
+      "p": 9.021490107130603e-05
+     },
+     "BRIGHT": {
+      "n": 695,
+      "before": 253,
+      "after": 258,
+      "won": 17,
+      "lost": 12,
+      "p": 0.45825831964612007
+     }
+    }
+   }
+  }
+ },
+ "scaled lift, first half": {
+  "lift0.05": {
+   "fresh": {
+    "all": {
+     "n": 1999,
+     "before": 1113,
+     "after": 1181,
+     "won": 85,
+     "lost": 17,
+     "p": 4.698103109444035e-12
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 675,
+     "after": 742,
+     "won": 77,
+     "lost": 10,
+     "p": 5.91755837353286e-14
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 439,
+     "won": 8,
+     "lost": 7,
+     "p": 1.0
+    },
+    "code": {
+     "n": 685,
+     "before": 373,
+     "after": 402,
+     "won": 37,
+     "lost": 8,
+     "p": 1.5374090196473844e-05
+    },
+    "prose": {
+     "n": 1314,
+     "before": 740,
+     "after": 779,
+     "won": 48,
+     "lost": 9,
+     "p": 1.520195229143262e-07
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 242,
+     "after": 243,
+     "won": 8,
+     "lost": 7,
+     "p": 1.0
+    }
+   },
+   "heavy": {
+    "all": {
+     "n": 1999,
+     "before": 1104,
+     "after": 1185,
+     "won": 108,
+     "lost": 27,
+     "p": 1.1331322341928527e-12
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 666,
+     "after": 743,
+     "won": 91,
+     "lost": 14,
+     "p": 5.322015987015649e-15
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 442,
+     "won": 17,
+     "lost": 13,
+     "p": 0.584664711728692
+    },
+    "code": {
+     "n": 685,
+     "before": 360,
+     "after": 403,
+     "won": 53,
+     "lost": 10,
+     "p": 3.382168502403561e-08
+    },
+    "prose": {
+     "n": 1314,
+     "before": 744,
+     "after": 782,
+     "won": 55,
+     "lost": 17,
+     "p": 8.14003082672391e-06
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 244,
+     "after": 246,
+     "won": 15,
+     "lost": 13,
+     "p": 0.8505540192127228
+    }
+   }
+  },
+  "lift0.1": {
+   "fresh": {
+    "all": {
+     "n": 1999,
+     "before": 1113,
+     "after": 1179,
+     "won": 82,
+     "lost": 16,
+     "p": 7.380354309112728e-12
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 675,
+     "after": 739,
+     "won": 74,
+     "lost": 10,
+     "p": 3.2856922591567363e-13
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 440,
+     "won": 8,
+     "lost": 6,
+     "p": 0.79052734375
+    },
+    "code": {
+     "n": 685,
+     "before": 373,
+     "after": 401,
+     "won": 36,
+     "lost": 8,
+     "p": 2.5448598648836196e-05
+    },
+    "prose": {
+     "n": 1314,
+     "before": 740,
+     "after": 778,
+     "won": 46,
+     "lost": 8,
+     "p": 1.3843354973452904e-07
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 242,
+     "after": 244,
+     "won": 8,
+     "lost": 6,
+     "p": 0.79052734375
+    }
+   },
+   "heavy": {
+    "all": {
+     "n": 1999,
+     "before": 1104,
+     "after": 1181,
+     "won": 104,
+     "lost": 27,
+     "p": 7.43182695970135e-12
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 666,
+     "after": 740,
+     "won": 88,
+     "lost": 14,
+     "p": 2.7753876825225043e-14
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 441,
+     "won": 16,
+     "lost": 13,
+     "p": 0.711071103811264
+    },
+    "code": {
+     "n": 685,
+     "before": 360,
+     "after": 401,
+     "won": 52,
+     "lost": 11,
+     "p": 1.6734991187261627e-07
+    },
+    "prose": {
+     "n": 1314,
+     "before": 744,
+     "after": 780,
+     "won": 52,
+     "lost": 16,
+     "p": 1.4074155775977473e-05
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 244,
+     "after": 245,
+     "won": 14,
+     "lost": 13,
+     "p": 1.0
+    }
+   }
+  },
+  "lift0.2": {
+   "fresh": {
+    "all": {
+     "n": 1999,
+     "before": 1113,
+     "after": 1179,
+     "won": 80,
+     "lost": 14,
+     "p": 2.120124047968334e-12
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 675,
+     "after": 738,
+     "won": 72,
+     "lost": 9,
+     "p": 2.455743883347923e-13
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 441,
+     "won": 8,
+     "lost": 5,
+     "p": 0.5810546875
+    },
+    "code": {
+     "n": 685,
+     "before": 373,
+     "after": 401,
+     "won": 36,
+     "lost": 8,
+     "p": 2.5448598648836196e-05
+    },
+    "prose": {
+     "n": 1314,
+     "before": 740,
+     "after": 778,
+     "won": 44,
+     "lost": 6,
+     "p": 3.243740565039843e-08
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 242,
+     "after": 245,
+     "won": 8,
+     "lost": 5,
+     "p": 0.5810546875
+    }
+   },
+   "heavy": {
+    "all": {
+     "n": 1999,
+     "before": 1104,
+     "after": 1180,
+     "won": 100,
+     "lost": 24,
+     "p": 3.1933211380352095e-12
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 666,
+     "after": 738,
+     "won": 84,
+     "lost": 12,
+     "p": 1.8316192854098385e-14
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 442,
+     "won": 16,
+     "lost": 12,
+     "p": 0.5715881884098053
+    },
+    "code": {
+     "n": 685,
+     "before": 360,
+     "after": 399,
+     "won": 50,
+     "lost": 11,
+     "p": 4.588831219506234e-07
+    },
+    "prose": {
+     "n": 1314,
+     "before": 744,
+     "after": 781,
+     "won": 50,
+     "lost": 13,
+     "p": 3.015952084642337e-06
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 244,
+     "after": 246,
+     "won": 14,
+     "lost": 12,
+     "p": 0.8450189828872681
+    }
+   }
+  },
+  "lift0.4": {
+   "fresh": {
+    "all": {
+     "n": 1999,
+     "before": 1113,
+     "after": 1161,
+     "won": 58,
+     "lost": 10,
+     "p": 2.361627111046021e-09
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 675,
+     "after": 720,
+     "won": 51,
+     "lost": 6,
+     "p": 5.676193126635809e-10
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 441,
+     "won": 7,
+     "lost": 4,
+     "p": 0.548828125
+    },
+    "code": {
+     "n": 685,
+     "before": 373,
+     "after": 397,
+     "won": 28,
+     "lost": 4,
+     "p": 1.9301194697618484e-05
+    },
+    "prose": {
+     "n": 1314,
+     "before": 740,
+     "after": 764,
+     "won": 30,
+     "lost": 6,
+     "p": 6.960169412195683e-05
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 242,
+     "after": 245,
+     "won": 7,
+     "lost": 4,
+     "p": 0.548828125
+    }
+   },
+   "heavy": {
+    "all": {
+     "n": 1999,
+     "before": 1104,
+     "after": 1158,
+     "won": 74,
+     "lost": 20,
+     "p": 1.8461183606763285e-08
+    },
+    "10 release beds": {
+     "n": 1110,
+     "before": 666,
+     "after": 715,
+     "won": 60,
+     "lost": 11,
+     "p": 2.633328534504438e-09
+    },
+    "14 others": {
+     "n": 889,
+     "before": 438,
+     "after": 443,
+     "won": 14,
+     "lost": 9,
+     "p": 0.4048728942871094
+    },
+    "code": {
+     "n": 685,
+     "before": 360,
+     "after": 392,
+     "won": 38,
+     "lost": 6,
+     "p": 9.430375484953402e-07
+    },
+    "prose": {
+     "n": 1314,
+     "before": 744,
+     "after": 766,
+     "won": 36,
+     "lost": 14,
+     "p": 0.0026021714567221466
+    },
+    "BRIGHT": {
+     "n": 689,
+     "before": 244,
+     "after": 247,
+     "won": 12,
+     "lost": 9,
+     "p": 0.6636238098144531
+    }
+   }
+  }
+ },
+ "speed": [
+  "cosqa          fresh 1 callers | add: 6 rounds, p50 2.5 p95 17.2 ms, 264/s (p50 2.42 to 3.88) | eps: 5 rounds, p50 2.5 p95 19.4 ms, 222/s (p50 2.45 to 3.63)",
+  "cosqa          fresh 8 callers | add: 6 rounds, p50 4.1 p95 27.6 ms, 724/s (p50 3.65 to 4.54) | eps: 5 rounds, p50 4.3 p95 27.7 ms, 762/s (p50 3.69 to 4.62)",
+  "cosqa          heavy 1 callers | add: 5 rounds, p50 5.3 p95 23.4 ms, 144/s (p50 5.19 to 5.48) | eps: 7 rounds, p50 5.4 p95 25.7 ms, 125/s (p50 5.04 to 6.4)",
+  "cosqa          heavy 8 callers | add: 5 rounds, p50 8.6 p95 31.6 ms, 480/s (p50 8.16 to 8.81) | eps: 5 rounds, p50 8.5 p95 31.1 ms, 533/s (p50 8.2 to 8.54)",
+  "swebench       fresh 1 callers | add: 5 rounds, p50 24.1 p95 46.0 ms, 40/s (p50 22.71 to 29.44) | eps: 5 rounds, p50 25.2 p95 43.4 ms, 38/s (p50 22.52 to 27.82)",
+  "swebench       fresh 8 callers | add: 5 rounds, p50 44.2 p95 82.1 ms, 148/s (p50 42.64 to 45.87) | eps: 5 rounds, p50 43.5 p95 81.6 ms, 151/s (p50 41.51 to 46.02)",
+  "swebench       heavy 1 callers | add: 5 rounds, p50 29.2 p95 52.9 ms, 32/s (p50 27.62 to 32.87) | eps: 5 rounds, p50 28.9 p95 50.7 ms, 33/s (p50 26.22 to 37.48)",
+  "swebench       heavy 8 callers | add: 5 rounds, p50 51.0 p95 102.8 ms, 125/s (p50 50.12 to 54.58) | eps: 5 rounds, p50 51.8 p95 106.4 ms, 121/s (p50 51.48 to 51.97)",
+  "erb947k_lean   fresh 1 callers | add: 5 rounds, p50 126.9 p95 241.8 ms, 7/s (p50 126.53 to 139.61) | eps: 5 rounds, p50 118.4 p95 232.3 ms, 8/s (p50 114.86 to 123.88)",
+  "erb947k_lean   fresh 8 callers | add: 5 rounds, p50 202.9 p95 433.2 ms, 30/s (p50 200.79 to 208.36) | eps: 5 rounds, p50 206.0 p95 432.4 ms, 30/s (p50 202.93 to 212.95)",
+  "erb947k_lean   heavy 1 callers | add: 5 rounds, p50 118.6 p95 231.5 ms, 8/s (p50 113.93 to 127.35) | eps: 5 rounds, p50 125.6 p95 241.9 ms, 8/s (p50 123.78 to 127.28)",
+  "erb947k_lean   heavy 8 callers | add: 5 rounds, p50 205.9 p95 430.6 ms, 31/s (p50 203.62 to 206.79) | eps: 5 rounds, p50 205.8 p95 429.4 ms, 30/s (p50 201.96 to 206.38)"
+ ],
+ "know by self-calibration, 12 other beds": {
+  "200": [
+   "mean packet      fresh           known 4.0%, right of all known 92.2%",
+   "mean packet      used            known 3.1%, right of all known 89.9%",
+   "mean packet      used, as built  known 0.0%, right of all known 0.0%",
+   "mean packet-eps  fresh           known 3.8%, right of all known 90.0%",
+   "mean packet-eps  used            known 3.8%, right of all known 89.1%",
+   "mean packet-eps  used, as built  known 1.0%, right of all known 86.5%"
+  ],
+  "400": [
+   "mean packet      fresh           known 3.4%, right of all known 92.4%",
+   "mean packet      used            known 2.5%, right of all known 90.2%",
+   "mean packet      used, as built  known 0.0%, right of all known 85.0%",
+   "mean packet-eps  fresh           known 2.9%, right of all known 95.4%",
+   "mean packet-eps  used            known 2.9%, right of all known 94.9%",
+   "mean packet-eps  used, as built  known 1.3%, right of all known 86.6%"
+  ]
+ }
+}

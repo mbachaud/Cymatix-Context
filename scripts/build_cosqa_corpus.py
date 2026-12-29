@@ -3,7 +3,7 @@
 CosQA (CoIR-Retrieval/cosqa; web search queries -> Python functions). The
 corpus is 20,604 snippets across the train/valid/test partitions; the CoIR
 test qrels name 500 (query, snippet) pairs. Every snippet is emitted as
-``<root>/<partition>/<_id>.py`` so ``scripts/build_fixture_matrix.py`` ingests
+``<root>/<partition>/<_id>.py`` so ``cymatix ingest --recursive`` ingests
 the whole corpus as the haystack; the needle set is the 500 test queries with
 their qrels snippet(s) as gold.
 

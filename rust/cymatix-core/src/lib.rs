@@ -62,6 +62,7 @@ pub mod store_settings;
 pub mod successors;
 pub mod symbols;
 pub mod sync;
+pub mod tables;
 pub mod tagger;
 pub mod tcm;
 pub mod tiers;

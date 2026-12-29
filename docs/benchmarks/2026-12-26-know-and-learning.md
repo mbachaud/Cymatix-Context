@@ -11,7 +11,8 @@ document the benchmark marks as right was delivered.
   bring. Without the best match such an answer still looks good, so the store concludes that it cannot tell.
 - **Fixed:** the calibration now leaves out what was learned. Answers do not change, and no answer needs another search. `know` is back to what it is
   without learning.
-- **Found on the way, not changed:** right after use, packets lose right documents, because recent use counts too much there. See the end.
+- **Found on the way, not changed:** right after use, packets lose right documents, because recent use is added at full size
+  there, as other boosts are. See the end.
 
 ## What a store learns
 
@@ -88,8 +89,13 @@ Right documents for the 12,117 questions never asked:
 
 - **Packets lose 3% of their right answers right after heavy use,** most of all at the code stores. Benchmark questions have little to
   do with each other; somebody who stays on one topic may gain from recent use, which this cannot show.
-- **Why:** packets add the boosts to the fused score, which is a few hundredths for most documents, so 0.25 outweighs the match. `/context` lets boosts decide only between
-  nearly equal scores.
+- **Why use makes it worse:** packets add the boosts to the fused score, where `/context` lets them decide only between nearly equal scores. Leaving out recent
+  use alone takes the losses from 229 to 16.
+- **Recent use is not the main fault of packets (added 2026-12-27).** The same sum also takes 2 points for a question word in the file path and 1.5 for one
+  among the first three tags (`boosts.rs`), while the best match scores about 0.6 according to a later test of the ranking. These act without any learning,
+  so they are the likely reason for most of what the next setting wins on a store that learned nothing. That was not measured here.
 - **With `[retrieval] rerank_combinator = "eps_band"` packets do the same as `/context`.** That is an existing setting. On these stores packets then
   hold a right document for 7,122 questions instead of 6,687 without learning, and for 7,107 instead of 6,481 after it. No store loses. The setting was tried once and on
   stores used before, eight of them about code, so it needs a test of its own before it becomes the default.
+- **Tested since on all 24 beds (2026-12-27, separate work, not in this receipt):** right documents in packets from 54.4% to 57.7% on fresh stores and
+  from 54.1% to 57.7% after 500 questions. SWE-bench, FinanceBench and BRIGHT Pony lost a few, possibly by chance. The default stays as it is for now.

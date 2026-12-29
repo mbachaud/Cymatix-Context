@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::pytext::{is_space, is_word, lower, strip};
 
-/// Python's word lists, exported by `scripts/parity/tagger_vectors.py`.
+/// The word lists, as Python had them.
 #[derive(Deserialize)]
 pub(super) struct Words {
     abbreviations: HashSet<String>,

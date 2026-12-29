@@ -1,4 +1,4 @@
-"""Sign-in, limits, hosts and origins: both servers give the same answers.
+"""Sign-in, limits, hosts and origins: the answers the Python server gave.
 
 Needs ``CYMATIX_RS`` or a built ``cymatix``; CI runs it on all systems.
 """
@@ -6,15 +6,15 @@ from __future__ import annotations
 
 import http.client
 import json
-import shutil
 from contextlib import contextmanager
+from email.message import Message
 from pathlib import Path
 
 import pytest
 
-from scripts.parity.build_fixture import ENV, REPO
-from scripts.parity.client import start_python_server, start_rust_server
-from scripts.parity.write_check import _bring_up_to_date
+from scripts.parity import recorded, tape
+from scripts.parity.fixture import ENV, REPO
+from scripts.parity.client import python_answers, shipped_settings, start_rust_server
 from tests.test_rust_ingest_command import BINARY
 
 pytestmark = pytest.mark.skipif(BINARY is None, reason="no cymatix program")
@@ -55,35 +55,35 @@ class Asked:
         return reply.status, shown, text
 
 
+class Python:
+    """What the Python server answered to the same requests in the same test."""
+
+    server = None
+
+    def __call__(self, method, path, body=None, headers=None):
+        status, shown, text, headers = tape.answer([method, path, repr(body) if isinstance(body, bytes) else body, headers])
+        self.last = Message()
+        for name, value in headers:
+            self.last[name] = value
+        return status, shown, text
+
+
 @contextmanager
-def both(tmp_path: Path, settings: str, engines=({}, {}), instead=None, store="store-parties.db", more=None, **env):
-    """The two servers with these additions to the shipped ``[server]``, these
-    lines of the shipped settings replaced, what only one of them has in its
-    environment, and more settings for each of them."""
-    text = (REPO / "cymatix.toml").read_text(encoding="utf-8")
+def both(tmp_path: Path, settings: str, instead=None, store="store-parties.db", more="", **env):
+    """What the Python server answered, and the Rust server with these
+    additions to the shipped ``[server]``, these lines of the shipped settings
+    replaced, more settings at the end and this in its environment."""
+    text = python_answers(shipped_settings())
     assert "\n[server]\n" in text
     for old, new in (instead or {}).items():
         assert text.count(f"\n{old}") == 1, old
         text = text.replace(f"\n{old}", f"\n{new}")
     config = tmp_path / "cymatix.toml"
     text = text.replace("\n[server]\n", f"\n[server]\n{settings}\n", 1)
-    config.write_text(text, encoding="utf-8")
-    configs = [config, config]
-    if more is not None:
-        configs = [tmp_path / "python.toml", tmp_path / "rust.toml"]
-        for path, lines in zip(configs, more):
-            path.write_text(f"{text}\n{lines}\n", encoding="utf-8")
-    stores = []
-    for engine in ("python", "rust"):
-        copy = tmp_path / engine / "store.db"
-        copy.parent.mkdir()
-        shutil.copy2(REPO / "tests/parity" / store, copy)
-        _bring_up_to_date(copy)
-        stores.append(copy)
-    env = {**ENV, **env}
-    with start_python_server(stores[0], configs[0], {**env, **engines[0]}, log=tmp_path / "python.log") as a, \
-            start_rust_server(BINARY, stores[1], configs[1], {**env, **engines[1]}, log=tmp_path / "rust.log", read_only=False) as b:
-        yield Asked(a), Asked(b)
+    config.write_text(f"{text}\n{more}\n" if more else text, encoding="utf-8")
+    copy = recorded.start_store(store, tmp_path / "rust" / "store.db")
+    with start_rust_server(BINARY, copy, config, {**ENV, **env}, log=tmp_path / "rust.log", read_only=False) as server:
+        yield Python(), Asked(server)
 
 
 def same(servers, *request, only_status=False, **kw):

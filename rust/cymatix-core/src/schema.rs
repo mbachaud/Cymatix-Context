@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::ownership;
 use crate::store::StoreError;
 
-/// What Python creates, in its order (`scripts/parity/schema_vectors.py`).
+/// What a new store has, in the order in which Python created it.
 #[derive(Deserialize)]
 struct Schema {
     objects: Vec<Object>,

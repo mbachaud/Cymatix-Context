@@ -4,8 +4,8 @@ Single source: ``assets/brand/cymatix-mark.svg``. This script reads its
 geometry (two cubic strokes + eight dots), rasterizes it supersampled with
 Pillow, and writes:
 
-- ``cymatix_context/launcher/static/icons/``: tray-{16,24,32,48,64}.png
-  (the Python tray) and favicon.ico (the launcher dashboard);
+- ``rust/cymatix/src/launcher/static/icons/favicon.ico`` (the launcher's
+  dashboard);
 - ``assets/brand/generated/``: icon-512.png, icon.ico and icon.icns (the
   desktop app and its installer), tray-template-32.png (macOS template,
   black + alpha), tray-{ok,warn,error}-32.png (tray with a status dot) and
@@ -40,7 +40,6 @@ STATUS = {
     "error": (248, 81, 73),  # red
 }
 SUPERSAMPLE = 8
-TRAY_SIZES = (16, 24, 32, 48, 64)
 
 Point = Tuple[float, float]
 
@@ -144,10 +143,7 @@ def build(out_root: Path) -> List[str]:
         img.save(path, **kw)
         written.append(rel)
 
-    tray = "cymatix_context/launcher/static/icons"
-    for s in TRAY_SIZES:
-        save(f"{tray}/tray-{s}.png", render_mark(s, ACCENT), optimize=False)
-    save(f"{tray}/favicon.ico", render_mark(48, ACCENT),
+    save("rust/cymatix/src/launcher/static/icons/favicon.ico", render_mark(48, ACCENT),
          sizes=[(16, 16), (32, 32), (48, 48)])
 
     gen = "assets/brand/generated"

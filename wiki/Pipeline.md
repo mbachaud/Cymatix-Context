@@ -126,7 +126,9 @@
      0.14.0, #593) that combine with the fused
      score through a per-class combinator. `eps_band` lets them break ties only
      inside a relative band of the leader's fused score, so they cannot
-     overturn a decisive fusion result.
+     overturn a decisive fusion result. Packets (`/context/packet`) follow the same rule in
+     the Rust version since 2026-12-27 (`packet_combinator`); before, and in Python, their
+     boosts are added to the score.
 - **Wave-1 combinator default (0.9.1,
   [#407](https://github.com/mbachaud/Cymatix-Context/pull/407)):**
   `rerank_combinator_by_class` extends from `{multi_hop, default}` to **all
@@ -210,6 +212,10 @@
   gained on four beds with zero losses (+6/−0 to +11/−0), recall@12
   unchanged, about 5% more characters per packet. Set `false` for the legacy
   6-seat FOCUSED cut.
+- **Matching parts (Rust version, `[budget] matching_parts`, default `true` since
+  2026-12-27).** `/context` puts each found file together again and fills the budget with
+  the parts that match the question, instead of cutting every piece at the same length.
+  See [Configuration](Configuration#matching-parts-rust-version-only).
 - **Other 0.10.0 opt-ins at this stage**, all default off and all gated on
   [#469](https://github.com/mbachaud/Cymatix-Context/issues/469):
   - `[budget] full_text_delivery` delivers complete stored bodies plus up to
@@ -229,7 +235,9 @@
   find it. Exchanges saved up to 0.14.2 have no owner and stay visible to every
   party.
 - This is what makes the store grow with use, and why co-activation edges
-  strengthen between documents that keep getting retrieved together.
+  strengthen between documents that keep getting retrieved together. The links
+  come from every question, not only from chats. The Rust version makes them only
+  with `[retrieval] learn_from_questions = true`.
 - **Not on the per-turn path:** `[sync]` (0.11.0, default off) runs its own
   in-process pass over tracked folders, re-ingesting changed files and
   tombstoning the stale chunks of changed or deleted ones. A store marked

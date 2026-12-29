@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -19,6 +20,16 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Never through a proxy: these are loopback servers.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def shipped_settings(learns: bool = True) -> str:
+    """``cymatix.toml``, with a store that learns from questions as Python's always
+    does. The Rust version does so only when told to, and Python does not know the key."""
+    text = (REPO / "cymatix.toml").read_text(encoding="utf-8")
+    text, changed = re.subn(r"(?m)^\[retrieval\]$", f"[retrieval]\nlearn_from_questions = {str(learns).lower()}", text)
+    if changed != 1:
+        raise RuntimeError("cymatix.toml has no [retrieval] section")
+    return text
 
 
 def free_port() -> int:
@@ -46,6 +57,15 @@ def request(url: str, body: Optional[dict] = None, timeout: float = 60.0,
         return {"status": status, "body": json.loads(text)}
     except ValueError:
         return {"status": status, "body": text}
+
+
+def python_answers(settings: str) -> str:
+    """These settings, with packets ranked as Python ranked them and no matching parts. Both defaults of the Rust version differ since 2026-12-27."""
+    for section, line in (("retrieval", 'packet_combinator = ""'), ("budget", "matching_parts = false")):
+        settings, changed = re.subn(rf"(?m)^\[{section}\][ \t]*$", f"[{section}]\n{line}", settings, count=1)
+        if changed != 1:
+            raise RuntimeError(f"no [{section}] in the settings")
+    return settings
 
 
 def ask(url: str, query: Mapping[str, Any], timeout: float = 60.0) -> Dict[str, Any]:
@@ -101,18 +121,6 @@ def wait_ready(server: Server, timeout: float = 900.0) -> Server:
     server.stop()
     raise RuntimeError(f"engine did not start; log: {server.log}\n" + server.log.read_text(
         encoding="utf-8", errors="replace")[-3000:])
-
-
-def start_python_server(store: Path, config: Path, env: Mapping[str, str],
-                        port: Optional[int] = None, log: Optional[Path] = None) -> Server:
-    """The Python engine from this checkout. It writes to ``store``: pass a copy."""
-    port = port or free_port()
-    if log is None:
-        log = Path(tempfile.gettempdir()) / f"cymatix-parity-{port}.log"
-    full = clean_env({**env, "CYMATIX_GENOME_PATH": str(store), "CYMATIX_CONFIG": str(config)})
-    full["PYTHONPATH"] = os.pathsep.join(p for p in (str(REPO), full.get("PYTHONPATH", "")) if p)
-    return _start([sys.executable, "-m", "uvicorn", "cymatix_context._asgi:app", "--host", "127.0.0.1",
-                   "--port", str(port), "--log-level", "warning"], full, port, log)
 
 
 def start_rust_server(binary: Path, store: Path, config: Path, env: Mapping[str, str],

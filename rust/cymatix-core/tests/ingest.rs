@@ -1,4 +1,4 @@
-//! Ingesting texts one after another (`scripts/parity/ingest_vectors.py`).
+//! Ingesting texts one after another (recorded from Python).
 
 mod common;
 

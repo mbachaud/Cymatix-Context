@@ -19,7 +19,7 @@ use cymatix_core::signals;
 use cymatix_core::store::Store;
 use serde_json::Value;
 
-/// The frozen clock of the board (`build_fixture.NOW`).
+/// The frozen clock of the board (`fixture.NOW`).
 const NOW: f64 = 1_798_000_000.0;
 
 fn main() {

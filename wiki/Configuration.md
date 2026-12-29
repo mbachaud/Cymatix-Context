@@ -361,22 +361,27 @@ expression_tokens = 7000     # set 25000 for the full-text companion profile
 
 ```toml
 [budget]
-matching_parts = false   # true = each found file once, with the parts that match the question
+matching_parts = true   # each found file once, with the parts that match the question; false = every piece cut alike
 ```
 
-- By default `/context` cuts every piece at the same length to fit
-  `expression_tokens`. With `matching_parts = true` it joins the stored pieces of
-  each found file and fills the same budget with the parts that match the
-  question. Text left out is marked `[...]`. A file of at most 4,000 characters
+- **On by default since 2026-12-27.** `/context` joins the stored pieces of each found
+  file and fills `expression_tokens` with the parts that match the question. With
+  `matching_parts = false`, as before and as in Python, it cuts every piece at the same
+  length to fit. Text left out is marked `[...]`. A file of at most 4,000 characters
   comes whole when it fits, and rows of a table keep its head.
-- It helps where files are long. On 40 EnterpriseRAG questions a model answered 30
-  right instead of 20, for the same tokens. FinanceBench, whose files are single
+- It helps where files are long. On 59 EnterpriseRAG questions a model answered 33
+  right instead of 25, for the same tokens; an earlier version of it had 30 instead of
+  20 on 40 others. FinanceBench, whose files are single
   pages, and MultiHop-RAG gained nothing. See
-  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md).
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-26-matching-parts.md)
+  and [the change of the default](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-27-matching-parts-default.md).
+- Where the found pieces are short, answers get longer, as unused budget is filled: 7% on
+  average over 24 benchmarks, 60% at most. For shorter answers lower
+  `expression_tokens`, or switch it off.
 - `delivered_gene_ids` also lists neighbours whose text went along, so there can
   be more than `max_docs_per_turn`.
-- It cannot be on together with `full_text_delivery`, and `/context/packet` does
-  not use it. The Python version does not know the key.
+- `full_text_delivery = true` switches it off; a file that sets both to `true` is refused.
+  `/context/packet` does not use it. The Python version does not know the key.
 
 ### Experimental migrations (0.10.0)
 
@@ -513,6 +518,15 @@ Database panel.
   builds and never creates a sidecar a store does not have. `0` turns it off,
   and so does `build_sidecars_on_ingest = false`. Turn it off when
   benchmarking a server you also write to.
+- **`squeeze_tables = false`** (Rust version only). With `true`, a markdown table is
+  stored with one space beside each cell instead of columns lined up with spaces.
+  Turn it on for text that a PDF tool wrote, such as Docling. A table counts as one
+  when it has a line of dashes below its head and every line begins with `|`. Code
+  blocks, source code and all other text stay as they are. It works for
+  `cymatix ingest`, `/ingest`, MCP ingest and `[sync]`.
+  What is stored already does not change, and loading files again into the same store
+  adds the new pieces beside the old ones: build a new store. `[sync]` replaces a
+  file's pieces only once the file changes.
 - `ingest_workers`, `defer_indexes` and the build after ingest apply only to
   the `cymatix ingest` CLI, once per run.
   Server `/ingest`, MCP ingest and `[sync]` use `tagger_impl` only.
@@ -553,6 +567,23 @@ the repo yet.
   needles (+7/−10). It only matters on stores that have
   the sidecar. `CYMATIX_SHORTLIST_RESCUE_MIN_TERMS` and
   `CYMATIX_SHORTLIST_RESCUE_FTS5_FALLBACK` override the two keys.
+- **How packets rank (Rust version only).** `packet_combinator = "eps_band"`, the default
+  since 2026-12-27, lets boosts for a word in the file path, for tags and for recent
+  use decide only between nearly equal matches in `/context/packet`, as in
+  `/context`. Before, they were added to the match and outweighed it. On 24
+  benchmarks 57.7% instead of 54.4% of the packets hold a right piece; SWE-bench,
+  FinanceBench and CodeRAG docs lose a few. With `learn_from_questions = true`, stores
+  where a few documents answer most questions can also lose after heavy use. **The way back:**
+
+  ```toml
+  [retrieval]
+  packet_combinator = "additive"
+  ```
+
+  It takes the names `rerank_combinator` takes; `""` follows that setting. A profile
+  can set it. `/context`, `/fingerprint` and `/debug/preview` do not read it. The Python
+  version does not know the key. See
+  [the write-up](https://github.com/mbachaud/Cymatix-Context/blob/beta/docs/benchmarks/2026-12-27-packet-ranking.md).
 - **Fiscal years (Rust version only, off).** With `fiscal_year_terms = true` a
   question for `FY2018`, `FY'18` or `FY18` also searches for `2018`, which is what
   filings print. On FinanceBench 35 instead of 25 of 150 questions got a right page.
@@ -565,6 +596,17 @@ the repo yet.
   more than eight, is answered as before. FinanceBench: 53 instead of 24 of 150
   questions got a right page, and 134 instead of 119 with `rephrasings`. This is not
   the Python version's `filing_scope_enabled`, which leaves out all other folders.
+- **Learning from questions (Rust version only, off).** With
+  `learn_from_questions = true` each question marks the documents it found as used
+  and links them with each other. Recent use and links count when the next question
+  is ranked, so the same question can get another answer later. The Python version
+  always does this. Off, questions are still logged, and what the store learned
+  before still counts. `cymatix query --learn` learns whatever the setting says; a
+  request with `read_only: true` never does. Saving chats is another matter: the
+  environment variable `CYMATIX_DISABLE_LEARN=1` stops that. Answers can still
+  change when documents do, with a session, which leaves out what it was sent and
+  follows its topic, and with time: documents of the last two days rank a little
+  higher.
 - **A long query's title counts extra (from 0.14.2, #620).** For a multi-line
   query with at least `query_title_min_terms = 24` distinct search terms, such
   as a pasted bug report, the first line's BM25 score is added again, times
@@ -618,7 +660,23 @@ the repo yet.
   called known was under 85% right on 6 of them on `/context` and on 8 on
   `/context/packet`. The worst, CoIR apps, was 5% right on 11% of its questions.
   The best match can stand out and still be wrong, and a store cannot see that.
-  Check a store with questions whose answers you know before turning it on, or use `require_marks` below.
+  Check it as described next, or use `require_marks` below.
+- **Every `know` it gives says `"basis": "estimated"`,** and so do the advice for agents
+  and a note in the packet: nobody has checked it. A program that reads only `found`
+  cannot tell it from a checked one.
+- **Check it with about 30 answers.** `cymatix marks check` shows answers the store called
+  known, 10 at a time; mark them with `right`, `wrong` or `unsure`. From 10 on, the
+  estimate goes silent when the marks make it less than 70% likely that 80% of what
+  it calls known is right, for `/context` and packets each on its own. More marks
+  can bring it back. A check that goes well changes nothing: the answers were chosen
+  because the store knew them, so they stay an estimate.
+- 30 marks on random questions (`cymatix marks draw`) that speak clearly against it
+  silence it as well. Where these are good enough for the strict rule below, the `know` says
+  `"basis": "checked"`.
+- When the store calibrates itself again, the marks are looked at again. Only answers the
+  new estimate still calls known count for the check, and one that now holds documents nobody
+  judged counts as wrong until it is marked again. With fewer than 10 left the
+  store has not been checked.
 - With `self_calibrate = true` a store estimates when its best match can be
   trusted. It needs no right answers and no language model, only 200 questions it
   was asked. It takes the newest 500 from its question log and, for
@@ -653,7 +711,8 @@ the repo yet.
 
 ### `[know] require_marks`: people say which answers were right (Rust version only, off)
 
-- With `require_marks = true` a store says `know` only because of answers somebody marked, from 30 marks on. Before
+- With `require_marks = true` a store says `know` only because of answers somebody marked, from 30 marks on, and the
+  `know` says `"basis": "checked"`. Before
   that it never does, whatever the other `[know]` settings are. It includes the calibration of `self_calibrate`, so it
   needs the same 200 questions and the full-text index.
 - It aims at 85% right, with a probability of 90%. In a test on 12 stores it had not seen, with the benchmark's
@@ -854,7 +913,8 @@ description = "when to use it"
     `rerank_cascade_depths`, `rerank_cascade_tau`, `rerank_combinator`,
     `rerank_band_delta`, `rerank_tier_weight`, `rerank_enabled_by_class`,
     `rerank_combinator_by_class`, `tantivy_exact_boost`,
-    `tantivy_stem_boost`, `tantivy_meta_boost`.
+    `tantivy_stem_boost`, `tantivy_meta_boost`, and in the Rust version
+    `packet_combinator`.
   - `[budget]`: `max_genes_per_turn`, `expression_tokens`,
     `min_delivered_docs`, `tier_seat_floor_enabled`, `tight_packet_enabled`.
 - Anything else fails the config load: unknown keys, `[ingestion]` keys,

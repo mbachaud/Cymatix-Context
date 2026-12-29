@@ -2,7 +2,7 @@
 
 CodeRAG-Bench (arXiv 2406.14497, CC-BY-SA-4.0) ships two retrieval corpora
 that pair with four query sets. Both are emitted here as one file per
-document so ``scripts/build_fixture_matrix.py`` can ingest them like every
+document so ``cymatix ingest --recursive`` can ingest them like every
 other bench corpus (tagger version + ingest_c recorded in the bed manifest):
 
   corpus_solutions  hf:code-rag-bench/programming-solutions (1,128 canonical

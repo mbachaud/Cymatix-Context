@@ -94,28 +94,12 @@ pub struct Options {
     /// Keep all of the store's indexes during a big ingest
     #[arg(long)]
     no_defer_indexes: bool,
-    /// Not built yet: use the Python command for Open Knowledge Format
-    #[arg(long)]
-    okf: bool,
-    #[arg(long, hide = true)]
-    bundle_id: Option<String>,
-    #[arg(long, hide = true)]
-    deterministic: bool,
 }
 
 type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 pub fn run(options: &Options, env: Env<'_>) -> ExitCode {
     let refused = |error: String| refused(&error, options.json);
-    if options.okf {
-        return refused(
-            "--okf is not built into cymatix yet: use the Python command `cymatix ingest --okf`"
-                .into(),
-        );
-    }
-    if options.bundle_id.is_some() || options.deterministic {
-        return refused("--bundle-id/--deterministic require --okf".into());
-    }
     let root = plain(&options.path);
     if !root.exists() {
         return refused(format!("path not found: {}", root.display()));

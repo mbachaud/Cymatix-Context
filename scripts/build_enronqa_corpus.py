@@ -32,7 +32,7 @@ Outputs:
 Determinism: sampling is seeded; re-running with the same inputs emits
 byte-identical needle files. In-script invariants assert email-content
 consistency across duplicate paths and the ingest size gate (50..200,000
-bytes, build_fixture_matrix.py).
+bytes).
 
 Usage:
   python scripts/build_enronqa_corpus.py \
@@ -56,7 +56,7 @@ from pathlib import Path
 
 log = logging.getLogger("build_enronqa_corpus")
 
-SIZE_MIN, SIZE_MAX = 50, 200_000  # build_fixture_matrix ingest gate
+SIZE_MIN, SIZE_MAX = 50, 200_000  # the published beds: gate
 _BAD_WIN = re.compile(r'[<>:"|?*\\]')
 
 

@@ -1,4 +1,4 @@
-//! How a file is cut into blocks (`scripts/parity/chunk_vectors.py`).
+//! How a file is cut into blocks (recorded from Python).
 
 use std::io::Read;
 use std::path::Path;

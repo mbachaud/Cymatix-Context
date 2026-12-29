@@ -4,7 +4,7 @@ BEIR (Thakur et al. 2021; the UKP mirror zips the ``beir`` library downloads)
 ships ``corpus.jsonl`` ({_id, title, text}), ``queries.jsonl`` ({_id, text}) and
 ``qrels/<split>.tsv`` (query-id, corpus-id, score). Every document is emitted
 as ``<corpus-root>/<shard>/<safe_id>.txt`` holding ``title`` + blank line +
-``text`` (title omitted when empty) so ``scripts/build_fixture_matrix.py``
+``text`` (title omitted when empty) so ``cymatix ingest --recursive``
 ingests the whole corpus as the haystack. Shards are the first two hex chars
 of sha1(_id) so no directory holds more than ~1/256 of the corpus.
 
@@ -41,7 +41,7 @@ log = logging.getLogger("build_beir_corpus")
 
 PULL = Path(r"F:/Projects/bench_pulls/beir")
 CORPUS_BASE = Path(r"F:/Projects/beir")
-MIN_FILE_SIZE = 50        # mirrors scripts/build_fixture_matrix.py
+MIN_FILE_SIZE = 50        # the builder of the published beds had this floor
 MAX_FILE_SIZE = 200_000
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 

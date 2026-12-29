@@ -21,7 +21,10 @@ from pathlib import Path
 
 GB = 1024 ** 3
 # Code that decides what is written into a bed. Extend this when ingest code moves.
-INGEST_PATHS = ["cymatix_context/tagger.py", "cymatix_context/tagger_rules.py", "cymatix_context/codons.py",
+INGEST_PATHS = ["rust/cymatix-core/src/tagger", "rust/cymatix-core/src/chunk.rs", "rust/cymatix-core/src/chunk_code.rs",
+                "rust/cymatix-core/src/ingest.rs", "rust/cymatix-core/src/upsert.rs", "rust/cymatix-core/src/schema.json",
+                # Until Python went:
+                "cymatix_context/tagger.py", "cymatix_context/tagger_rules.py", "cymatix_context/codons.py",
                 "cymatix_context/encoding/fragments.py", "cymatix_context/encoding/tree_chunker.py",
                 "cymatix_context/storage/ddl.py", "scripts/build_fixture_matrix.py", "scripts/build_erb_blob_v09x.py"]
 
@@ -148,8 +151,11 @@ def git(repo, *args):
 
 
 def tagger_version(repo, ref):
-    m = re.search(r"^TAGGER_VERSION\s*=\s*(\d+)", git(repo, "show", f"{ref}:cymatix_context/tagger.py") or "", re.M)
-    return int(m.group(1)) if m else None
+    for path in ("rust/cymatix-core/src/tagger/mod.rs", "cymatix_context/tagger.py"):
+        m = re.search(r"^(?:pub const )?TAGGER_VERSION(?::\s*i64)?\s*=\s*(\d+)", git(repo, "show", f"{ref}:{path}") or "", re.M)
+        if m:
+            return int(m.group(1))
+    return None
 
 
 def staleness(bed, repo, ref):

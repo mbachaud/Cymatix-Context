@@ -1,4 +1,4 @@
-//! Creating and upgrading a store (`scripts/parity/schema_vectors.py`).
+//! Creating and upgrading a store (recorded from Python).
 
 mod common;
 

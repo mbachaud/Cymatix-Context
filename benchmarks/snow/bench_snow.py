@@ -43,6 +43,7 @@ from benchmarks.snow.oracle import oracle_cascade  # noqa: E402
 from benchmarks.snow.cascade import llm_cascade  # noqa: E402
 from benchmarks.snow.prompts import clean_response  # noqa: E402
 
+DEFAULT_CYMATIX_URL = "http://127.0.0.1:11437"
 GENOME_DB_DEFAULT = "genome-bench-2026-04-14.db"
 QUERIES_JSON = REPO / "benchmarks" / "snow" / "snow_queries.json"
 RESULTS_DIR = REPO / "benchmarks" / "snow" / "results"
@@ -91,17 +92,6 @@ class OllamaModel:
 # ---------------------------------------------------------------------------
 # Cymatix fingerprint client
 # ---------------------------------------------------------------------------
-
-def default_cymatix_url() -> str:
-    """Resolve the default Cymatix base URL from local config."""
-    from cymatix_context import load_config  # noqa: WPS433
-
-    cfg = load_config()
-    host = cfg.server.host or "127.0.0.1"
-    if host in {"0.0.0.0", "::"}:
-        host = "127.0.0.1"
-    return f"http://{host}:{cfg.server.port}"
-
 
 class CymatixFingerprintClient:
     """Thin HTTP client for the live `/fingerprint` benchmark surface."""
@@ -587,7 +577,7 @@ def main():
         print(f"ERROR: genome not found: {genome_path}", file=sys.stderr)
         sys.exit(1)
 
-    cymatix_url = args.cymatix_url or default_cymatix_url()
+    cymatix_url = args.cymatix_url or DEFAULT_CYMATIX_URL
 
     # Load queries
     with open(QUERIES_JSON, "r", encoding="utf-8") as f:

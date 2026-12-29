@@ -18,10 +18,10 @@ to build and should be run deliberately.
 | FinanceBench | quick | `financebench/`: `needles_resolved_financebench_full.json` | Page-level gold over filings. Weak row, an open problem |
 | CosQA | quick | `cosqa/`: `needles_resolved_cosqa_full.json` | Code search |
 | CodeRAG-Bench solutions / library docs | quick | `coderag_solutions/`, `coderag_docs/` | Code |
-| BEIR small sets (scifact, nfcorpus, fiqa, arguana, ...) | quick | `beir_<name>/`; runner `sweeps/run_beir_round1.py`; nDCG via `beir/beir_ndcg.py` | `cqadupstack` unpacks to about 15 GB |
+| BEIR small sets (scifact, nfcorpus, fiqa, arguana, ...) | quick | `beir_<name>/`; nDCG via `beir/beir_ndcg.py` | `cqadupstack` unpacks to about 15 GB |
 | SWE-bench Verified | quick | `swebench/` | Code localization |
 | MULoc | quick | `muloc/` | Multi-doc localization; moves a few needles between hash seeds |
-| EnterpriseRAG-Bench (ERB) 947k | large | `erb/`: `gold_by_needle_blob.json`; harnesses in `erb/` and `scripts/bench_chain/` | The release witness bed. The official leaderboard export is `scripts/bench_chain/erb_official_answers_export.py` and the doc-id mapping is `erb_dsid_adapter.py` |
+| EnterpriseRAG-Bench (ERB) 947k | large | `erb/`: `gold_by_needle_blob.json`; older harnesses in `archive/` | The release witness bed. The official leaderboard export is `scripts/bench_chain/erb_official_answers_export.py` and the doc-id mapping is `erb_dsid_adapter.py` |
 | ERB carves (10k, 100k, 250k, 500k) | large | `erb/carve_subset.py` | The 100k carve has its own row on the README board |
 | EnronQA padded (about 597k) | large | `enronqa_padded/` | |
 | Dogfood (own repos) | quick | `benchmarks/dogfood/README.md` | Gold pack is shareable |
@@ -30,8 +30,12 @@ Not wired: **ExtractBench** has no harness in this repo.
 
 ## Bed builds
 
-- The builder is `scripts/build_fixture_matrix.py`. Profiles are defined in the
-  file (search for `"label":`).
+- `python scripts/build_bed.py --program BINARY --corpus DIR --out BED/NAME.db`
+  builds one: `cymatix ingest` with the shipped settings, and a note in the store
+  of the commit, the settings and the documents. How such a bed differs from the
+  published ones is in [2026-12-26-building-beds.md](2026-12-26-building-beds.md).
+- The published beds were built by `archive/scripts/build_fixture_matrix.py`.
+  They stay valid and are not rebuilt.
 - **Bed locations are per install.** Max's box and Joe's GB10 use different
   paths. Many scripts default to `F:/tmp/<corpus>_bed/` or `F:\Projects\...`
   (the authoring box), so pass explicit paths on any other machine. Record each
@@ -51,7 +55,7 @@ Not wired: **ExtractBench** has no harness in this repo.
 | c4000 / c1824 / c580 | Chunk grain in characters. Shipped beds are c4000 | `benchmarks/dogfood/grain_ladder/configs/grain_c*.toml` |
 | `*_classcap` | Classifier caps sized in characters (`classifier_cap_ref_chars`) | same |
 | `*_charcap`, `*_widecap` | Other cap variants used by the grain ladder | same |
-| Standard bench profile | GPU encoder daemon on, per-box worker counts | `BASELINES.md`, "Standard bench profile" |
+| Standard bench profile (history) | GPU encoder daemon on, per-box worker counts | `BASELINES.md`, "Standard bench profile" |
 
 "The c4000 profile" is ambiguous: it can mean the shipped config on a c4000
 bed, or `grain_c4000_classcap.toml`. Name the TOML file.
@@ -60,15 +64,20 @@ bed, or `grain_c4000_classcap.toml`. Name the TOML file.
 
 | What | Script |
 |---|---|
-| Retrieval ladder (delivered, r@12, final r@12) | `benchmarks/dogfood/run_ladder.py`; sweep wrappers in `benchmarks/dogfood/sweeps/` |
+| Retrieval board (delivered, rank of the first right document) | `scripts/parity/board.py run`, against a server on a copy of the bed; `compare` for two runs. The 947k release witness is the bed `erb947k_lean` |
+| nDCG for BEIR | `board.py run --rank-dump 100`, then `benchmarks/dogfood/beir/beir_ndcg.py` |
 | Grain comparisons | `benchmarks/dogfood/grain_ladder/compare_grain_matched.py` |
 | Answer A/B with a model in the reader seat | `benchmarks/dogfood/jev/sonnet_answer_ab.py` (runs `claude -p`) |
 | Packet token cost | `benchmarks/dogfood/erb/packet_token_cost.py` |
 | Harness overview | `benchmarks/README.md` |
 
-Standard env for a reproducible ladder: `PYTHONHASHSEED=0`,
-`CYMATIX_DISABLE_LEARN=1`, and no stray `CYMATIX_ENCODER_URL` or
-`CYMATIX_CONFIG` unless the profile calls for them.
+A run that is compared with another needs the same bed, questions and clock:
+start the server with `CYMATIX_STAGE_DUMP=1`, `CYMATIX_TEST_NOW` and no other
+`CYMATIX_*` variable. The board asks read-only.
+
+The runners before December 2026 (`run_ladder.py`, `ablation_ladder.py`, the
+sweeps, `bench_claude_matrix.py`) called the Python engine and are in `archive/`.
+They run from the tag `tombstone/python-engine`.
 
 ## Judges
 

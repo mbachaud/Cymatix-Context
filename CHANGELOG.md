@@ -2,7 +2,52 @@
 
 ## Unreleased
 
-- `[budget] matching_parts = true` (Rust version only, off by default) puts each file
+- **The Python version is gone. Cymatix is one program, `cymatix`, written in
+  Rust.** It opens the stores of 0.14 and 0.15 as they are. With the same settings
+  it gave the same answers (13,095 questions, `docs/benchmarks/BASELINES.md`); the
+  entries below say what has changed since. The last commit with Python has the tag
+  `tombstone/python-engine`.
+  - Not carried over: sharded stores, Obsidian export, Open Knowledge Format
+    import (`cymatix ingest --okf`), the symbol graph, `[mem_sync]`, the headroom
+    proxy, language models and encoders inside Cymatix, `/consolidate`,
+    `/bridge/*`, `cymatix neighbors`, `cymatix bench`, the Bench page, and
+    plugins written in Python. The full list is in
+    `rust/ACCEPTED_DIFFERENCES.md`.
+  - The stack for metrics that the Python launcher installed and started
+    (`scripts/setup-grafana-telem`, `tools/native-otel`) is gone too. The one with
+    Docker in `deploy/otel` stays.
+  - `import cymatix_context` no longer works: programs ask the server over HTTP
+    or MCP.
+- `cymatix config reference` prints every setting with its default and what it
+  does. `docs/config-reference.md` is that output.
+- Benchmark and migration scripts that imported the Python package are in
+  `archive/`.
+- `[ingestion] squeeze_tables = true` (Rust version only, off by default) takes out the
+  spaces that line up the columns of a markdown table when a text is stored. PDF tools
+  such as Docling add them: in 100 papers its tables had 1.23 million characters, 0.44
+  million without. The spaces used up the room for answers. With them gone, the packets
+  held the value asked for in 52 of 58 questions about tables instead of 45. A store
+  built before has to be built anew to gain from it. See
+  `docs/benchmarks/2026-12-28-squeeze-tables.md`.
+- **Packets of the Rust version rank as `/context` does.** What a document gets for a word
+  of the question in its path or tags, or for recent use, now decides only between nearly
+  equal matches; it used to outweigh every match. On 24 benchmarks 57.7% of the packets
+  hold a right piece instead of 54.4%. SWE-bench, FinanceBench and CodeRAG docs lose a
+  few. BRIGHT pony loses some after heavy use, but only with `learn_from_questions = true`,
+  which is off by default now. `[retrieval] packet_combinator = "additive"`
+  (a new setting, for packets only) brings the old order back. `/context`,
+  `/fingerprint` and `/debug/preview` answer as before. See
+  `docs/benchmarks/2026-12-27-packet-ranking.md`.
+- The install script for Windows tries for up to five seconds to put the program in its
+  place when Windows or a virus scanner still holds it. It used to give up at once.
+- **`/context` of the Rust version sends the matching parts of each file by default**
+  (`[budget] matching_parts`, below). On 59 further EnterpriseRAG questions a model
+  answered 33 right instead of 25 (+11 / -3, p = 0.057), for the same tokens. Every
+  piece found before is still delivered. Answers get up to 60% longer where budget was
+  left unused, 7% on average over 24 benchmarks. `matching_parts = false` brings the old
+  text back. Settings with `full_text_delivery = true` keep whole documents.
+  `/context/packet` is unchanged. See `docs/benchmarks/2026-12-27-matching-parts-default.md`.
+- `[budget] matching_parts = true` (Rust version only) puts each file
   that was found together again and sends the parts of it that match the question,
   instead of the first part of every piece. A file of one piece or less, such as a page
   of a filing, comes whole when it fits, and rows of a table keep its head. On 40
@@ -15,13 +60,21 @@
   rank. With three per question, answers on the ten release benchmarks held a right
   file for 83.5% of questions instead of 65.1%, and packets 87.9% instead of 64.2%.
   BRIGHT AoPS and LeetCode got worse. A request
-  without the field is answered as before. See
+  without the field is answered as before. The MCP tools `cymatix_context` and
+  `cymatix_context_packet` take it too. See
   `docs/benchmarks/2026-12-26-rephrasings.md`.
 - `[retrieval] filing_search_enabled = true` (Rust version only, off by default) looks
   inside the report a question names: when the owner and the year of a folder such as
   `BESTBUY_2024Q2_10Q` are both in the question, the pieces of that folder are ranked
   among themselves and join the result. FinanceBench with rephrasings: 134 instead of
   119 of 150.
+- **The same question gets the same answer again and again** (Rust version only). A
+  question no longer changes how later ones are ranked. Before, each one marked its
+  documents as used and linked them with each other: asked five times, 28 of 92 test
+  questions got other documents than at first, and 38 of 92 packets did.
+  `[retrieval] learn_from_questions = true` brings that back, and `cymatix query
+  --learn` still learns. Without it, `GET /context/expand` has no links to follow
+  on a new store. See `docs/benchmarks/2026-12-28-learning-opt-in.md`.
 - `[know] self_calibrate = true` (Rust version only, off by default): each store
   estimates from its own questions, without right answers, when it can say `know`.
   It aims at 85% right and does not reach that everywhere: on 34 unseen stores 6
@@ -29,6 +82,11 @@
   Documents, order and text stay the same. With `rephrasings` the question's own
   search is judged. See `docs/benchmarks/2026-12-26-know-self-calibration.md`,
   `-round-2.md`, `-marks.md` and `-no-marks.md`.
+- A `know` says what it rests on (Rust version only): `"basis": "estimated"` when the
+  store alone vouches for it with `[know] self_calibrate`, `"checked"` when people marked
+  enough answers. Agents are told not to trust an estimate unseen. `cymatix marks check`
+  draws answers the store called known, and too many wrong ones silence the estimate. See
+  `docs/benchmarks/2026-12-26-know-estimated.md`.
 - `[know] require_marks = true` (Rust version only, off by default): a store says `know`
   only after people marked at least 30 of its answers. `cymatix marks` and
   `/admin/know/marks` draw the questions at random and take the marks, which stay in
@@ -37,7 +95,7 @@
 - `cymatix update` on Windows tries for up to five seconds to put the new program in
   its place when Windows or a virus scanner still holds it. It used to give up at
   once, and if the old one could not be put back either, there was no `cymatix.exe`.
-- `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
+- `[retrieval] fiscal_year_terms = true` (off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
   instead of 25, and none lost one. Questions without a fiscal year are answered

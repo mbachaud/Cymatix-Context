@@ -1,5 +1,5 @@
 //! The chat programs Cymatix can be connected to, and where each keeps its
-//! settings. Python writes the table: `scripts/parity/chat_hosts.py`.
+//! settings. The table is `hosts.json`.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

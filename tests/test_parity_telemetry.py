@@ -1,4 +1,4 @@
-"""Metrics: both servers send what our Grafana dashboards show, under the same names and labels."""
+"""Metrics: the server sends, as the Python server did, what our Grafana dashboards show, under the same names and labels."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,8 @@ from contextlib import contextmanager
 
 import pytest
 
-from scripts.parity.build_fixture import REPO
+from scripts.parity import tape
+from scripts.parity.fixture import REPO
 from scripts.parity.write_check import StubUpstream
 from tests.test_parity_security import BINARY, QUERY, both
 
@@ -101,7 +102,8 @@ def exercise(ask) -> None:
     assert ask("POST", "/v1/chat/completions", {**chat, "stream": True})[0] == 200
     assert ask("GET", "/stats")[0] == 200
     assert ask("POST", "/admin/shutdown", {})[0] == 200
-    ask.server.process.wait(timeout=30)
+    if ask.server:
+        ask.server.process.wait(timeout=30)
 
 
 #: As ``tests/parity/config-tight.toml``: some answers are sure, and some questions refused.
@@ -112,17 +114,14 @@ SETTINGS = {
 }
 
 
-def sent_by(tmp_path, only=None):
-    out = []
+def sent_by(tmp_path):
     with StubUpstream() as upstream:
-        with receiver() as (first, a), receiver() as (second, b):
-            env = dict(CYMATIX_OTEL_ENABLED="1", CYMATIX_OTEL_LOGS_ENABLED="0", CYMATIX_SERVER_UPSTREAM=upstream.url)
-            engines = {"CYMATIX_OTEL_ENDPOINT": first}, {"CYMATIX_OTEL_ENDPOINT": second}
-            with both(tmp_path, "", engines, SETTINGS, store="store.db", **env) as servers:
+        with receiver() as (address, received):
+            env = dict(CYMATIX_OTEL_ENABLED="1", CYMATIX_OTEL_LOGS_ENABLED="0", CYMATIX_SERVER_UPSTREAM=upstream.url, CYMATIX_OTEL_ENDPOINT=address)
+            with both(tmp_path, "", SETTINGS, store="store.db", **env) as servers:
                 for ask in servers:
                     exercise(ask)
-            out += [a, b]
-    return out
+    return received
 
 
 #: Parts of Python's search and answer that the Rust server does not do, or not as a part of their own.
@@ -130,12 +129,13 @@ ONLY_PYTHON = {("signal", name) for name in
                ("fusion_prep", "lex_anchor", "publish_scores", "rrf_telemetry", "tag_prefix", "tier_telemetry")} | {
     ("stage", name) for name in ("cwola", "delivery_log", "delivery_lookup")}
 #: Sent every half minute, and only when something goes wrong.
+RESOURCE = ("service.name", "service.instance.id", "cymatix.lane", "deployment.host")
 NOT_SEEN = {"cymatix_genome_wal_size_bytes", "cymatix_genome_checkpoint_blocked_total"}
 
 
 @needs_rust
 def test_both_servers_send_the_same_numbers(tmp_path):
-    python, rust = sent_by(tmp_path)
+    rust = sent_by(tmp_path)
     names = set(json.loads(LISTED.read_text(encoding="utf-8"))["sent"].values())
 
     def comparable(received):
@@ -146,11 +146,14 @@ def test_both_servers_send_the_same_numbers(tmp_path):
                     del value[1]  # how long it took
                 out[name, labels] = (kind, unit, *value)
         return out
-    assert comparable(rust) == comparable(python)
+    def listed(series):
+        return sorted([name, [list(label) for label in labels], *(list(v) if isinstance(v, tuple) else v for v in value)]
+                      for (name, labels), value in series.items())
+    assert listed(comparable(rust)) == tape.answer("metrics")
     assert {name for name, _ in comparable(rust)} == names - NOT_SEEN
     assert {name for name, _ in rust.series} <= names
-    for name in ("service.name", "service.instance.id", "cymatix.lane", "deployment.host"):
-        assert rust.resource[name] == python.resource[name]
+    python = tape.answer("resource")
+    assert {name: rust.resource[name].replace(socket.gethostname(), "HOST") for name in RESOURCE} == python
 
 
 @needs_rust
@@ -163,7 +166,7 @@ def test_a_dead_collector_holds_nothing_up(tmp_path, listens):
             sock.listen()
         address = "127.0.0.1:%d" % sock.getsockname()[1]
         rust = {"CYMATIX_OTEL_ENABLED": "1", "CYMATIX_OTEL_ENDPOINT": address}
-        with both(tmp_path, "", engines=({}, rust)) as (_, ask):
+        with both(tmp_path, "", **rust) as (_, ask):
             started = time.monotonic()
             for _ in range(5):
                 assert ask("POST", "/context", QUERY)[0] == 200
@@ -174,8 +177,6 @@ def test_a_dead_collector_holds_nothing_up(tmp_path, listens):
 
 
 def test_both_know_the_same_prices():
-    from cymatix_context.telemetry.genai_telemetry import PRICE_TABLE
     text = (REPO / "rust/cymatix-server/src/model_calls.rs").read_text(encoding="utf-8")
     rows = re.findall(r'price\("([^"]+)", ([\d.]+), ([\d.]+), ([\d.]+)\)', text)
-    assert {model: tuple(map(float, prices)) for model, *prices in rows} == {
-        model: (row["input"], row["output"], row["cached"]) for model, row in PRICE_TABLE.items()}
+    assert {model: list(map(float, all_three)) for model, *all_three in rows} == tape.answer("prices")
