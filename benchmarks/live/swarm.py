@@ -18,6 +18,10 @@ moment. So answers that differ from one caller's are counted here for informatio
 The run with one caller is made twice: what differs between those two is what a replay of
 the same log does not reproduce, and should be nothing.
 
+``--writable`` lets the server of the first part write too, and ``--memos-before N`` with
+``--quiet-s S`` stores N memos and waits S seconds before that part is measured: together
+they tell what a writable server, memos in the store and memos just written each cost.
+
 Every server answers all questions once before it is measured, so that no run pays for a
 cold cache. The copies use the shipped ``cymatix.toml``.
 
@@ -33,6 +37,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -117,6 +122,12 @@ def main() -> None:
     parser.add_argument("--learn", action="store_true", help="with [retrieval] learn_from_questions = true")
     parser.add_argument("--test-now", help="CYMATIX_TEST_NOW for the servers: a fixed clock, which also "
                                            "keeps the server from renewing its indexes after writes")
+    parser.add_argument("--writable", action="store_true",
+                        help="the server of the asking-only part may write, as the others may")
+    parser.add_argument("--memos-before", type=int, default=0,
+                        help="store so many memos before the asking-only part is measured (needs --writable)")
+    parser.add_argument("--quiet-s", type=float, default=0.0,
+                        help="wait so long after those memos, for the server to renew its indexes")
     parser.add_argument("--findable-timeout", type=float, default=120.0)
     parser.add_argument("--work", type=Path, help="keep the copies, logs and answers here")
     parser.add_argument("--out", type=Path)
@@ -130,6 +141,7 @@ def main() -> None:
     found: Dict[str, Any] = {
         "store": str(args.store), "questions": len(questions), "endpoint": args.endpoint,
         "write_every": args.write_every, "learn_from_questions": args.learn, "test_now": args.test_now,
+        "asking_only_server": {"writable": args.writable, "memos_before": args.memos_before, "quiet_s": args.quiet_s},
         "asking_only": {}, "asking_and_writing": {},
     }
 
@@ -149,8 +161,15 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as scratch:
         work = args.work or Path(scratch)
-        with serve(work / "asking-only", True) as server:
+        with serve(work / "asking-only", not args.writable) as server:
             warm_up(server.url, questions, args.endpoint, args.party)
+            if args.memos_before:
+                first = Run(server.url)
+                first.in_order(e for e in build_log([""] * args.memos_before, 1, 1, party=args.party)
+                               if e["path"] == "/ingest")
+                if any(r["status"] != 200 for r in first.results):
+                    raise SystemExit(f"the memos were not stored: {first.results[-1]}")
+                time.sleep(args.quiet_s)
             alone = None
             for callers in counts:
                 answers = measure(server.url, "asking_only", str(callers), callers, 0, work / "asking-only")

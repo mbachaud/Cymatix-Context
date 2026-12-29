@@ -179,6 +179,25 @@ def test_the_swarm_on_the_test_store(tmp_path):
         "documents": 0, "order": 0, "text": 0}
     again = found["same_log_again"]
     assert again["compared"] == 30 and not (again["documents"] or again["order"] or again["text"])
+    assert found["asking_only_server"] == {"writable": False, "memos_before": 0, "quiet_s": 0.0}
     for name in ("1", "8"):
         looked = found["asking_and_writing"][name]["writes_looked_for"]
         assert looked == {**looked, "n": 6, "never_found": 0}
+
+
+@pytest.mark.skipif(not BINARY, reason="CYMATIX_RS names no program")
+def test_memos_before_the_asking_only_part(tmp_path):
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps(["cache eviction policy", "sqlite index vacuum page"]), encoding="utf-8")
+    out = tmp_path / "receipt.json"
+    subprocess.run([sys.executable, str(REPO / "benchmarks/live/swarm.py"), "--rust", BINARY,
+                    "--store", str(REPO / "tests/parity/store.db"), "--questions", str(questions),
+                    "--callers", "1", "--write-every", "0", "--writable", "--memos-before", "3",
+                    "--work", str(tmp_path / "work"), "--out", str(out)], check=True, capture_output=True, timeout=300)
+    found = json.loads(out.read_text(encoding="utf-8"))
+    assert found["asking_only_server"] == {"writable": True, "memos_before": 3, "quiet_s": 0.0}
+    assert found["asking_only"]["1"]["failed"] == 0 and found["asking_and_writing"] == {}
+    import sqlite3
+    with sqlite3.connect(tmp_path / "work" / "asking-only" / "store.db") as db:
+        stored = db.execute("SELECT count(*) FROM genes WHERE content LIKE 'Depot memo %'").fetchone()[0]
+    assert stored == 3
