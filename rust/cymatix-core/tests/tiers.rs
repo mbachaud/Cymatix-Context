@@ -222,11 +222,45 @@ fn many_terms_stay_within_sqlites_limits() {
 /// not show.
 #[test]
 fn a_large_pool_is_not_copied_and_answers_the_same() {
-    const MANY: usize = 20_000;
+    large_pool("large", "", None, &[]);
+}
+
+/// The asker's own documents get a boost. Those of the shortlist and those
+/// that come back as links show it; nobody else's has to be looked up.
+#[test]
+fn a_large_pool_is_not_copied_for_a_party_with_documents() {
+    let owners = "INSERT OR REPLACE INTO gene_attribution (gene_id, party_id, authored_at)
+                    SELECT id, 'alice', 0 FROM many WHERE i % 2 = 1;
+                  INSERT OR REPLACE INTO gene_attribution (gene_id, party_id, authored_at)
+                    SELECT gene_id, 'alice', 0 FROM genes WHERE gene_id NOT LIKE 'linked%' AND rowid % 2 = 0;";
+    large_pool("large-own", owners, Some("alice"), &[]);
+}
+
+/// With another party in the store the shorter way is still taken, and
+/// still nothing of theirs is found.
+#[test]
+fn a_large_pool_is_not_copied_and_hides_what_others_own() {
+    let owners = "INSERT OR REPLACE INTO gene_attribution (gene_id, party_id, authored_at)
+                    SELECT id, 'alice', 0 FROM many WHERE i % 4 = 1;
+                  INSERT OR REPLACE INTO gene_attribution (gene_id, party_id, authored_at)
+                    SELECT id, 'bob', 0 FROM many WHERE i % 4 = 2 OR i < 9;
+                  INSERT OR REPLACE INTO gene_attribution (gene_id, party_id, authored_at)
+                    SELECT gene_id, 'bob', 0 FROM genes WHERE gene_id NOT LIKE 'linked%' AND rowid % 3 = 0;
+                  INSERT OR REPLACE INTO gene_attribution (gene_id, party_id, authored_at)
+                    SELECT gene_id, 'alice', 0 FROM genes WHERE gene_id NOT LIKE 'linked%' AND rowid % 3 = 1;";
+    large_pool("large-others", owners, Some("alice"), &["bob"]);
+    large_pool("large-others-b", owners, Some("bob"), &["alice"]);
+}
+
+/// `owners` says who owns what, `party` asks, and nothing the parties of
+/// `hidden` own may be found.
+fn large_pool(name: &str, owners: &str, party: Option<&str>, hidden: &[&str]) {
+    // A party that may not see a quarter of them still has a large pool.
+    const MANY: usize = 24_000;
     let mut config = config();
     // Leaves room in the answer for linked documents.
     config.retrieval.bm25_shortlist_size = 10;
-    let dir = TempDir::new("large");
+    let dir = TempDir::new(name);
     let path = dir.copy_fixture("store");
     let queries = [
         "cache eviction policy",
@@ -238,7 +272,7 @@ fn a_large_pool_is_not_copied_and_answers_the_same() {
         domains: cymatix_core::signals::extract(query).0,
         entities: cymatix_core::signals::extract(query).1,
         max_genes: 12,
-        party: None,
+        party: party.map(str::to_string),
         combinator: Some("eps_band".into()),
     };
     let first = {
@@ -263,11 +297,27 @@ fn a_large_pool_is_not_copied_and_answers_the_same() {
              UPDATE genes SET chromatin = 2 WHERE gene_id IN ('linked00003', 'linked00011');
              UPDATE genes SET epigenetics = '{{\"co_activated_with\": [\"linked00007\"]}}'
                WHERE gene_id = '{first}';
+             INSERT OR IGNORE INTO parties (party_id, display_name, created_at)
+               VALUES ('alice', 'Alice', 0), ('bob', 'Bob', 0);
+             {owners}
              COMMIT;"
         ))
         .unwrap();
 
-    let mut linked = 0;
+    let owned_by = |party: &str| -> std::collections::HashSet<String> {
+        let db = Connection::open(&path).unwrap();
+        let mut rows = db
+            .prepare("SELECT gene_id FROM gene_attribution WHERE party_id = ?")
+            .unwrap();
+        let ids = rows.query_map([party], |r| r.get(0)).unwrap();
+        ids.map(Result::unwrap).collect()
+    };
+    let own = party.map(owned_by).unwrap_or_default();
+    let theirs: std::collections::HashSet<String> =
+        hidden.iter().flat_map(|p| owned_by(p)).collect();
+    assert_eq!(theirs.is_empty(), hidden.is_empty());
+
+    let (mut linked, mut boosted) = (0, 0);
     for with_sidecars in [false, true] {
         if with_sidecars {
             common::build_sidecars(&path);
@@ -287,7 +337,8 @@ fn a_large_pool_is_not_copied_and_answers_the_same() {
             };
             // Asking for a whole tier needs every document of the pool.
             let (whole, short) = (run("tier.tag_exact"), run("ranked"));
-            assert!(whole.contrib.len() > MANY, "{}", whole.contrib.len());
+            let all = if hidden.is_empty() { MANY } else { MANY / 2 };
+            assert!(whole.contrib.len() > all, "{}", whole.contrib.len());
             assert!(short.contrib.len() < 400, "{}", short.contrib.len());
             assert_eq!(whole.ranked, short.ranked, "{query}");
             assert_eq!(whole.scores, short.scores);
@@ -301,11 +352,28 @@ fn a_large_pool_is_not_copied_and_answers_the_same() {
                     tiers.into_iter().collect::<Vec<_>>()
                 };
                 assert_eq!(tiers(&whole), tiers(&short), "{query} {id}");
+                let is_boosted = tiers(&short).iter().any(|(tier, _)| *tier == "party_attr");
+                assert_eq!(is_boosted, own.contains(&id), "{query} {id}");
+                boosted += usize::from(is_boosted);
                 linked += usize::from(id == "linked00007");
+            }
+            for found in [&whole, &short] {
+                let seen = found.contrib.keys().chain(found.scores.keys());
+                let seen: Vec<_> = seen
+                    .chain(&found.ranked)
+                    .filter(|id| theirs.contains(*id))
+                    .collect();
+                assert!(seen.is_empty(), "{query}: {seen:?} belong to {hidden:?}");
+                assert!(ids(found).iter().all(|id| !theirs.contains(id)), "{query}");
             }
         }
     }
-    assert!(linked >= 2, "{linked}");
+    // `linked00007` belongs to alice in both stores with owners.
+    let asks_for_own = party.is_some_and(|p| owned_by(p).contains("linked00007"));
+    if party.is_none() || asks_for_own {
+        assert!(linked >= 2, "{linked}");
+    }
+    assert_eq!(boosted > 0, party.is_some(), "{boosted}");
 }
 
 /// A store that nobody changed needs no check of every match, and one scan

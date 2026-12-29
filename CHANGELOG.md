@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Questions on a large store no longer get slower once the asker owns a
+  document.** A search that matches many tags only reads the documents that can
+  still be ranked, but it stopped doing so as soon as the asking party owned
+  anything, which the first `/ingest` of a server brings about. On the 947k
+  EnterpriseRAG bed that took the median from 170 to 445 ms
+  (`docs/benchmarks/2026-12-29-swarm.md`). Answers, scores and what each search
+  gave a document are unchanged, and documents of other parties stay hidden.
+
 ## 0.16.0 (2026-12-29)
 
 - **The Python version is gone. Cymatix is one program, `cymatix`, written in

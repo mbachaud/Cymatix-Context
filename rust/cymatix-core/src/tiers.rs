@@ -335,14 +335,12 @@ fn worth_copying(
     tags: &TagTiers,
     text: Option<&TextHits>,
     terms: &QueryTerms,
-    party: &PartyScope,
     corpus: usize,
     dump: Option<&StageDump>,
 ) -> Option<Vec<String>> {
     let whole = ["tier.tag_exact", "tier.tag_prefix", "tier.lex_anchor"];
     // Following links starts from the whole pool.
     if terms.links == Links::Far
-        || party.party.is_some()
         // Those who watch want to see what each search gave.
         || metrics::is_on()
         || dump.is_some_and(|d| whole.iter().any(|stage| d.wants(stage)))
@@ -423,15 +421,7 @@ pub(crate) fn run_tiers_with(
     let only = match reader.is_limited() {
         // What must not be seen is taken out of the whole pool.
         true => None,
-        false => worth_copying(
-            &pool,
-            &tags,
-            text.as_ref(),
-            terms,
-            party,
-            corpus,
-            dump.as_deref(),
-        ),
+        false => worth_copying(&pool, &tags, text.as_ref(), terms, corpus, dump.as_deref()),
     };
     let only = only.as_deref();
 
