@@ -209,6 +209,16 @@ def test_another_model_under_the_same_name_stops_it(job):
     assert s["state"] == "stuck" and "model" in s["note"] and s["done"] == n
 
 
+def test_a_port_in_use_gets_no_pieces(job):
+    with socket.socket() as s:                                              # holds the port and never answers
+        s.bind(("127.0.0.1", job.port))
+        s.listen()
+        backfill.resume(job.folder)
+        assert start(job).wait(30) == 0
+    assert snap(job)["state"] == "stuck" and str(job.port) in snap(job)["note"]
+    assert not (job.tmp / "asked").exists()
+
+
 def test_missing_store_is_said(job):
     job.write(store=str(job.tmp / "gone.db"))
     backfill.resume(job.folder)

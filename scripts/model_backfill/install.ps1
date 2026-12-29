@@ -16,6 +16,13 @@ $spec = Get-Content -Raw -LiteralPath $JobFile | ConvertFrom-Json
 $app = Join-Path $Folder 'app'
 $job = Join-Path $Folder 'job'
 New-Item -ItemType Directory -Force -Path $app, $job | Out-Null
+# The task runs what lies here, so other accounts on this PC may not change it. Not the whole folder: a model
+# folder beside it may hold hard links, which share their permissions with the originals.
+foreach ($dir in $app, $job) {
+    if ((Get-Acl -LiteralPath $dir).Owner -notin "$env:USERDOMAIN\$env:USERNAME", 'BUILTIN\Administrators') { throw "$dir belongs to another account" }
+    icacls $dir /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE) { throw "Could not set the permissions of $dir" }
+}
 foreach ($name in 'backfill.py', 'window.py', 'prompts.py') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $app -Force }
 if ($Icon) { Copy-Item -LiteralPath $Icon -Destination (Join-Path $app 'icon.ico') -Force }
 if (-not (Test-Path -LiteralPath (Join-Path $job 'job.json'))) { Copy-Item -LiteralPath $JobFile -Destination (Join-Path $job 'job.json') }

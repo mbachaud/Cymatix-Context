@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -237,11 +238,14 @@ class Server:
         env |= {"OLLAMA_HOST": self.url[7:], "OLLAMA_NOPRUNE": "1", "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_FLASH_ATTENTION": "1",
                 "OLLAMA_CONTEXT_LENGTH": "6144", "OLLAMA_NO_CLOUD": "1"} | self.job["server_env"]
         try:
-            self.call("/api/version", timeout=2)
-        except OSError:
-            pass
-        else:
-            raise Stuck(f"Another program already answers on port {self.job['port']}.")
+            with socket.socket() as s:                       # only a port that nobody holds will do, whatever would answer there
+                if WINDOWS:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                else:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind(("127.0.0.1", self.job["port"]))
+        except OSError as exc:
+            raise Stuck(f"Another program already uses port {self.job['port']}.") from exc
         try:
             self.process = subprocess.Popen(self.job["server"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                             creationflags=NO_WINDOW, start_new_session=not WINDOWS)
@@ -255,9 +259,14 @@ class Server:
             if self.process.poll() is not None:
                 break
             try:
-                return self.call("/api/version", timeout=5).get("version")
+                version = self.call("/api/version", timeout=5).get("version")
             except (OSError, ValueError):
                 time.sleep(.25)
+                continue
+            time.sleep(.5)                                   # ours ends at once if another program took the port meanwhile
+            if self.process.poll() is None:
+                return version
+            break
         self.keep_log()
         raise Stuck("The model server does not answer. Its last words are in server.log.")
 
