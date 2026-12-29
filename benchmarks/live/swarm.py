@@ -3,8 +3,8 @@
     python benchmarks/live/swarm.py --rust rust/target/release/cymatix --store BED/NAME.db \\
         --questions questions.json --callers 1,8,32,64 --write-every 10 --out receipt.json
 
-``questions.json`` is a list of texts, or of objects with ``query`` (the board's question
-files work). The same requests are sent with each number of callers, in two parts.
+``questions.json`` is a list of texts, or of objects with ``query``; the needle files of
+``benchmarks/dogfood`` work as they are. The same requests are sent with each number of callers, in two parts.
 
 **Asking only.** One server on a copy of the store, opened read-only, answers every
 question for each number of callers. Nothing changes between the runs, so an answer that
@@ -60,6 +60,8 @@ def memo(number: int) -> str:
 
 def questions_of(path: Path) -> List[str]:
     rows = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(rows, dict):  # the needle files: {"needles": [...]}
+        rows = rows["needles"]
     return [row if isinstance(row, str) else row["query"] for row in rows]
 
 

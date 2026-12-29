@@ -144,6 +144,14 @@ def test_every_number_of_callers_gets_the_same_requests():
     assert not [e for e in swarm.build_log(questions, 4, 0) if e["path"] == "/ingest"]
 
 
+def test_question_files_of_three_shapes(tmp_path):
+    for number, rows in enumerate((["a", "b"], [{"query": "a"}, {"query": "b"}], {"needles": [{"query": "a"}, {"query": "b"}]})):
+        path = tmp_path / f"{number}.json"
+        path.write_text(json.dumps(rows), encoding="utf-8")
+        assert swarm.questions_of(path) == ["a", "b"]
+    assert len(swarm.questions_of(REPO / "benchmarks/dogfood/swebench/needles_resolved_swebench_full.json")) > 100
+
+
 def test_ids_may_not_repeat(tmp_path):
     log = tmp_path / "log.jsonl"
     log.write_text(json.dumps(ask("q1", "alpha")) + "\n" + json.dumps(ask("q1", "beta")) + "\n", encoding="utf-8")
