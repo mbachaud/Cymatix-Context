@@ -21,7 +21,7 @@
 - `cymatix config reference` prints every setting with its default and what it
   does. `docs/config-reference.md` is that output.
 - Benchmark and migration scripts that imported the Python package are in
-  `archive/`.
+  `archive/`. So are one-off scripts that nothing used any more.
 - `[ingestion] squeeze_tables = true` (Rust version only, off by default) takes out the
   spaces that line up the columns of a markdown table when a text is stored. PDF tools
   such as Docling add them: in 100 papers its tables had 1.23 million characters, 0.44
