@@ -368,9 +368,9 @@ impl Files<'_> {
         // Windows lets nobody write over a program that runs, but renames it.
         #[cfg(not(unix))]
         {
-            fs::rename(self.program, &old).map_err(failed)?;
-            if let Err(e) = fs::rename(new, self.program) {
-                return Err(match fs::rename(&old, self.program) {
+            rename_when_free(self.program, &old).map_err(failed)?;
+            if let Err(e) = rename_when_free(new, self.program) {
+                return Err(match rename_when_free(&old, self.program) {
                     Ok(()) => failed(e),
                     Err(_) => format!(
                         "the new program could not be put in its place ({e}), nor the old one \
@@ -382,6 +382,26 @@ impl Files<'_> {
             }
         }
         Ok(old)
+    }
+}
+
+/// Windows or a virus scanner can hold a program for a moment after it ran, and
+/// it cannot be renamed then. Tries for up to five seconds.
+#[cfg(not(unix))]
+fn rename_when_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    // No access, in use, locked. Anything else does not pass by waiting.
+    const HELD: [i32; 3] = [5, 32, 33];
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.raw_os_error().is_some_and(|code| HELD.contains(&code)) => {
+                if Instant::now() >= until {
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            done => return done,
+        }
     }
 }
 
