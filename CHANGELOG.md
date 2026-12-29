@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `scripts/model_backfill`, experimental: a local model reads every piece of a store
+  once, as a job that can be paused, survives restarts and has a small Windows
+  window. Nothing in Cymatix uses its text yet.
+
 ## 0.16.0 (2026-12-29)
 
 - **The Python version is gone. Cymatix is one program, `cymatix`, written in
