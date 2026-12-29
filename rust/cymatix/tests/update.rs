@@ -560,6 +560,109 @@ fn two_at_once_do_not_mix() {
     assert_eq!(place.version(), "cymatix 0.0.2");
 }
 
+/// Holds files the way a virus scanner does: others may read and start them,
+/// not rename them. Elsewhere an open file can be renamed.
+#[cfg(windows)]
+mod held {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_SHARE_READ: u32 = 1;
+
+    /// Holds it from when it is there and written.
+    fn hold(path: &Path) -> std::fs::File {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let mut how = std::fs::OpenOptions::new();
+            match how.read(true).share_mode(FILE_SHARE_READ).open(path) {
+                Ok(file) => return file,
+                Err(e) => assert!(Instant::now() < until, "{}: {e}", path.display()),
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn wait_until_there(path: &Path) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while !path.exists() {
+            assert!(Instant::now() < until, "{}", path.display());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn place() -> (Place, PathBuf, PathBuf) {
+        let place = Place::new();
+        place
+            .releases
+            .publish("0.0.2", &program("release-new"), json!({}));
+        let (new, old) = (
+            place.program.with_file_name("cymatix.new.exe"),
+            place.program.with_file_name("cymatix.old.exe"),
+        );
+        (place, new, old)
+    }
+
+    fn is_updated(place: &Place, done: Result<Done, String>) {
+        assert_eq!(done, Ok(Done::Updated("0.0.2".into())), "{}", place.said());
+        assert_eq!(place.version(), "cymatix 0.0.2");
+        assert_eq!(place.beside(), ["cymatix.exe"]);
+    }
+
+    #[test]
+    fn the_new_program_is_moved_once_it_is_free() {
+        let (place, new, old) = place();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _held = hold(&new);
+                // The old one is out of the way: the new one is next.
+                wait_until_there(&old);
+                std::thread::sleep(Duration::from_secs(1));
+            });
+            is_updated(&place, place.update(&Wanted::default()));
+        });
+    }
+
+    #[test]
+    fn the_old_program_is_moved_once_it_is_free() {
+        let (place, new, _) = place();
+        let held = hold(&place.program);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _held = held;
+                wait_until_there(&new);
+                // It is written, and started once, well within that.
+                std::thread::sleep(Duration::from_secs(3));
+            });
+            is_updated(&place, place.update(&Wanted::default()));
+        });
+    }
+
+    /// The worst case: without its old program a computer has none.
+    #[test]
+    fn the_old_program_comes_back_once_it_is_free() {
+        let (place, new, old) = place();
+        let (ended, is_ended) = std::sync::mpsc::channel::<()>();
+        let new = &new;
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _held = hold(new);
+                let _ = is_ended.recv();
+            });
+            scope.spawn(|| {
+                let _held = hold(&old);
+                // Longer than the new one is waited for.
+                std::thread::sleep(Duration::from_secs(7));
+            });
+            let done = place.update(&Wanted::default());
+            drop(ended);
+            let why = done.unwrap_err();
+            assert!(why.ends_with("It is as it was."), "{why}");
+        });
+        assert_eq!(place.version(), "cymatix 0.0.1");
+        assert!(!old.exists());
+    }
+}
+
 #[test]
 fn how_it_was_installed_decides() {
     let place = Place::new();

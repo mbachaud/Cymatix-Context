@@ -103,6 +103,9 @@
   `/admin/know/marks` draw the questions at random and take the marks, which stay in
   the store. It aims at 85% right. Many stores need 100 marks or more, and some never
   say it. See `docs/benchmarks/2026-12-26-know-marks.md`.
+- `cymatix update` on Windows tries for up to five seconds to put the new program in
+  its place when Windows or a virus scanner still holds it. It used to give up at
+  once, and if the old one could not be put back either, there was no `cymatix.exe`.
 - `[retrieval] fiscal_year_terms = true` (off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
