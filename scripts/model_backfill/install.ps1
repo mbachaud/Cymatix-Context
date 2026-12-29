@@ -20,8 +20,13 @@ New-Item -ItemType Directory -Force -Path $app, $job | Out-Null
 # folder beside it may hold hard links, which share their permissions with the originals.
 foreach ($dir in $app, $job) {
     if ((Get-Acl -LiteralPath $dir).Owner -notin "$env:USERDOMAIN\$env:USERNAME", 'BUILTIN\Administrators') { throw "$dir belongs to another account" }
-    icacls $dir /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-    if ($LASTEXITCODE) { throw "Could not set the permissions of $dir" }
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity      # empty, so that nothing set earlier stays
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($who in [Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544') {
+        $sid = New-Object Security.Principal.SecurityIdentifier $who
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    (Get-Item -LiteralPath $dir).SetAccessControl($acl)
 }
 foreach ($name in 'backfill.py', 'window.py', 'prompts.py') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $app -Force }
 if ($Icon) { Copy-Item -LiteralPath $Icon -Destination (Join-Path $app 'icon.ico') -Force }
