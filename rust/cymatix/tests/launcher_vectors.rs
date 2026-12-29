@@ -1,5 +1,5 @@
 //! What Python's launcher made of the same files and answers
-//! (`scripts/parity/launcher_vectors.py`).
+//! (recorded from Python).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

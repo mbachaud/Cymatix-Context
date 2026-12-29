@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **The Python version is gone. Cymatix is one program, `cymatix`, written in
+  Rust.** It opens the stores of 0.14 and 0.15 as they are. With the same settings
+  it gave the same answers (13,095 questions, `docs/benchmarks/BASELINES.md`); the
+  entries below say what has changed since. The last commit with Python has the tag
+  `tombstone/python-engine`.
+  - Not carried over: sharded stores, Obsidian export, Open Knowledge Format
+    import (`cymatix ingest --okf`), the symbol graph, `[mem_sync]`, the headroom
+    proxy, language models and encoders inside Cymatix, `/consolidate`,
+    `/bridge/*`, `cymatix neighbors`, `cymatix bench`, the Bench page, and
+    plugins written in Python. The full list is in
+    `rust/ACCEPTED_DIFFERENCES.md`.
+  - The stack for metrics that the Python launcher installed and started
+    (`scripts/setup-grafana-telem`, `tools/native-otel`) is gone too. The one with
+    Docker in `deploy/otel` stays.
+  - `import cymatix_context` no longer works: programs ask the server over HTTP
+    or MCP.
+- `cymatix config reference` prints every setting with its default and what it
+  does. `docs/config-reference.md` is that output.
+- Benchmark and migration scripts that imported the Python package are in
+  `archive/`.
 - `[ingestion] squeeze_tables = true` (Rust version only, off by default) takes out the
   spaces that line up the columns of a markdown table when a text is stored. PDF tools
   such as Docling add them: in 100 papers its tables had 1.23 million characters, 0.44
@@ -72,7 +92,7 @@
   `/admin/know/marks` draw the questions at random and take the marks, which stay in
   the store. It aims at 85% right. Many stores need 100 marks or more, and some never
   say it. See `docs/benchmarks/2026-12-26-know-marks.md`.
-- `[retrieval] fiscal_year_terms = true` (Rust version only, off by default) also
+- `[retrieval] fiscal_year_terms = true` (off by default) also
   searches for `2018` when a question says `FY2018`, `FY'18` or `FY18`, as filings
   print the plain year. On FinanceBench 35 of 150 questions got a right page
   instead of 25, and none lost one. Questions without a fiscal year are answered

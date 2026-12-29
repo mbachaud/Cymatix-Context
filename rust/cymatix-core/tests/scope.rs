@@ -1,5 +1,4 @@
-//! Scopes let a caller see what they do in Python:
-//! `scripts/parity/scope_vectors.py`.
+//! Scopes let a caller see what they do in Python (recorded from Python).
 
 mod common;
 

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from scripts.parity import tape
-from scripts.parity.build_fixture import NOW, REPO
+from scripts.parity.fixture import NOW, REPO
 from scripts.parity.client import start_rust_server
 from scripts.parity.ingest_check import PLACE, PLACES
 from scripts.parity.write_check import compare_stores
@@ -98,46 +98,18 @@ def without_lease(store: Path, to: Path) -> Path:
 class Python:
     """What Python did when this was recorded."""
 
-    def __init__(self, tmp: Path, roots, **settings) -> None:
-        self.tmp, self.live = tmp, LivePython(tmp, roots, **settings) if tape.IS_RECORDING else None
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
 
     def run_pass(self, **how):
-        return tape.answer(["pass", how], lambda: self.live.worker.run_pass(**how).to_dict())
+        return tape.answer(["pass", how])
 
     def status(self):
-        return tape.answer("status", lambda: self.live.worker.status())
-
-    def ingest(self, body):
-        if self.live:
-            from cymatix_context.identity.ownership import Owner
-            self.live.manager.ingest(body["content"], "text", body["metadata"], owner=Owner(body["party_id"]))
+        return tape.answer("status")
 
     def store(self) -> Path:
         """Its store at this moment."""
-        return tape.file("store", self.tmp / "python-copy.db", lambda: without_lease(self.live.store, self.tmp / "live-copy.db").read_bytes())
-
-    def lease(self) -> list:
-        """The row that says who syncs, as another computer would have left it."""
-        with closing(sqlite3.connect(self.live.store)) as conn:
-            row, = conn.execute("SELECT * FROM sync_lock").fetchall()
-        return ["elsewhere:1:python" if value == self.live.worker.holder else value for value in row]
-
-    def close(self):
-        if self.live:
-            self.live.manager.close()
-            self.live.worker.close()
-
-
-class LivePython:
-    def __init__(self, tmp: Path, roots, **settings) -> None:
-        from cymatix_context.config import SyncConfig, load_config
-        from cymatix_context.context_manager import CymatixContextManager
-        from cymatix_context.sync import SyncWorker
-        self.store = tmp / "python.db"
-        config = load_config(str(REPO / "cymatix.toml"))
-        config.genome.path = str(self.store)
-        self.manager = CymatixContextManager(config)
-        self.worker = SyncWorker(self.manager, SyncConfig(**{**SETTINGS, **settings, "roots": [str(r) for r in roots]}))
+        return tape.file("store", self.tmp / "python-copy.db")
 
 
 def plain(report):
@@ -180,7 +152,7 @@ def test_the_same_edits_give_the_same_store(tmp_path, pinned, place):
     folder.write("one/no.exe", b"MZ")
     folder.write("two/copy.md", shared)
     folder.write("two/windows.txt", NOTE.format("windows").replace(". ", ".\r\n\r\n"))
-    python, rust = Python(tmp_path, roots), Rust(tmp_path, roots)
+    python, rust = Python(tmp_path), Rust(tmp_path, roots)
     try:
         rust.wait_for_the_first_pass()
         reports = [plain(python.run_pass()), plain(rust.ask("/sync/status")["last_pass"])]
@@ -239,7 +211,6 @@ def test_the_same_edits_give_the_same_store(tmp_path, pinned, place):
         # A party has its own copy of a text that is synced later. An edit drops a block of both.
         body = {"content": long("long"), "party_id": "ann", "metadata": {"path": str(roots[0] / "b" / "long.md")}}
         rust.ask("/ingest", body)
-        python.ingest(body)
         with closing(sqlite3.connect(python.store())) as conn:
             assert conn.execute("SELECT COUNT(*) FROM gene_attribution").fetchone()[0] == 5
         folder.write("one/b/long.md", long("long"))
@@ -258,7 +229,6 @@ def test_the_same_edits_give_the_same_store(tmp_path, pinned, place):
         assert compare_stores(*copies) == []
     finally:
         rust.server.stop()
-        python.close()
 
 
 def test_it_goes_on_with_a_store_of_the_python_version(tmp_path, pinned, place):
@@ -266,13 +236,10 @@ def test_it_goes_on_with_a_store_of_the_python_version(tmp_path, pinned, place):
     root = folder.base / "one"
     for n in range(4):
         folder.write(f"one/{n}.md", NOTE.format(n))
-    python = Python(tmp_path, [root])
-    try:
-        assert python.run_pass()["ingested"] == 4
-        shutil.copyfile(python.store(), tmp_path / "rust.db")
-        lease = tape.answer("lease", python.lease)
-    finally:
-        python.close()
+    python = Python(tmp_path)
+    assert python.run_pass()["ingested"] == 4
+    shutil.copyfile(python.store(), tmp_path / "rust.db")
+    lease = tape.answer("lease")  # as if another computer had it
     with closing(sqlite3.connect(tmp_path / "rust.db")) as conn:
         conn.execute(f"INSERT INTO sync_lock VALUES ({', '.join('?' * len(lease))})", lease)
         conn.commit()

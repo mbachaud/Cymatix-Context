@@ -1,15 +1,16 @@
 """List config defaults a branch changed and every doc line that names them.
 
 Usage:
-    python scripts/wiki_drift.py                 # compare HEAD's tree with origin/beta
-    python scripts/wiki_drift.py --base v0.13.1  # compare with a tag or any ref
+    python scripts/wiki_drift.py                 # compare the working tree with origin/beta
+    python scripts/wiki_drift.py --base v0.16.0  # compare with a tag or any ref
 
-It loads ``cymatix_context/config.py`` and ``cymatix.toml`` twice, once from
-the base ref and once from the working tree, and computes each key's shipped
-default (the cymatix.toml value when set, else the dataclass default). It then
-prints the keys whose shipped default changed, was added or was removed, and
-for each one every line in the user-facing docs that mentions the key, so you
-can see which pages still describe the old value.
+It reads ``docs/config-reference.md``, which the program writes
+(``cymatix config reference``), and ``cymatix.toml``, once from the base ref
+and once from the working tree. A key's shipped default is the cymatix.toml
+value when set, else the built-in one. It prints the keys whose shipped
+default changed, was added or was removed, and for each one every line in the
+user-facing docs that mentions it, so you can see which pages still describe
+the old value.
 
 It reads git and files only; it changes nothing. Exit code 0 always: this is
 a finder, the ratchet is tests/test_wiki_config_defaults_sync.py.
@@ -18,29 +19,53 @@ a finder, the ratchet is tests/test_wiki_config_defaults_sync.py.
 from __future__ import annotations
 
 import argparse
-import dataclasses
-import importlib.util
 import re
 import subprocess
-import sys
-import tempfile
 import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-import gen_config_reference as gen  # noqa: E402
+REFERENCE = "docs/config-reference.md"
+DOC_GLOBS = ["wiki/*.md", "README.md", "CLAUDE.md", "docs/clients/*.md"]
+#: Sections with two names.
+ALIASES = {"knowledge_store": "genome", "compressor": "ribosome"}
+#: Settings with two names.
+KEY_ALIASES = {"retrieval_tokens": "expression_tokens", "max_docs_per_turn": "max_genes_per_turn"}
+#: Settings the program accepts and ignores, so its page leaves them out.
+IGNORED = {("know", "lanes_platt_a"), ("know", "lanes_platt_b"), ("know", "lanes_ce_model")}
 
-DOC_GLOBS = [
-    "wiki/*.md",
-    "README.md",
-    "CLAUDE.md",
-    "docs/config-reference.md",
-    "docs/clients/*.md",
-]
-
+#: (section, key) -> value
 Shipped = Dict[Tuple[str, str], Any]
+
+_HEADING_RE = re.compile(r"^## `\[\[?([a-zA-Z_.]+)\]\]?`")
+_ROW_RE = re.compile(r"^\| `([a-z_0-9]+)` \| [^|]+ \| (.+?) \| ")
+
+
+def built_in_defaults(reference: str) -> Shipped:
+    """What the program uses without a file. ``None`` where nothing is set."""
+    found: Shipped = {}
+    section = ""
+    for line in reference.splitlines():
+        if heading := _HEADING_RE.match(line):
+            section = ALIASES.get(heading[1], heading[1])
+        elif section and (row := _ROW_RE.match(line)):
+            text = row[2].strip("`")
+            try:
+                found[section, row[1]] = tomllib.loads(f"v = {text}")["v"]
+            except tomllib.TOMLDecodeError:
+                found[section, row[1]] = None
+    return found
+
+
+def shipped_defaults(reference: str, toml_text: str) -> Shipped:
+    """The same, with what ``cymatix.toml`` sets otherwise."""
+    found = built_in_defaults(reference)
+    for name, table in tomllib.loads(toml_text).items():
+        section = ALIASES.get(name, name)
+        if isinstance(table, dict):
+            found.update({(section, key): value for key, value in table.items() if (section, key) in found})
+    return found
 
 
 def _git_show(ref: str, path: str) -> str:
@@ -52,45 +77,6 @@ def _git_show(ref: str, path: str) -> str:
     if out.returncode != 0:
         raise SystemExit(f"git show {ref}:{path} failed: {out.stderr.strip()}")
     return out.stdout
-
-
-def _load_module(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def _default(field: dataclasses.Field) -> Any:
-    if field.default is not dataclasses.MISSING:
-        value = field.default
-    elif field.default_factory is not dataclasses.MISSING:  # type: ignore[misc]
-        value = field.default_factory()  # type: ignore[misc]
-    else:
-        return "<required>"
-    # Nested config dataclasses from two module loads never compare equal.
-    return dataclasses.asdict(value) if dataclasses.is_dataclass(value) else value
-
-
-def shipped_defaults(config_py: Path, toml_text: str, tag: str) -> Shipped:
-    module = _load_module(config_py, f"_wiki_drift_config_{tag}")
-    toml = tomllib.loads(toml_text)
-    aliases = getattr(module, "_SECTION_ALIASES", {})
-    result: Shipped = {}
-    for section, class_name in gen.SECTION_TO_CLASS.items():
-        if not class_name or not hasattr(module, class_name):
-            continue
-        tables = [toml.get(section)] + [toml.get(a) for a, c in aliases.items() if c == section]
-        for field in dataclasses.fields(getattr(module, class_name)):
-            value = _default(field)
-            for table in tables:
-                if isinstance(table, dict) and field.name in table:
-                    value = table[field.name]
-            result[(section, field.name)] = value
-    return result
 
 
 def changed_keys(base: Shipped, head: Shipped) -> List[Tuple[str, str, Any, Any]]:
@@ -122,15 +108,9 @@ def main(argv: List[str] | None = None) -> int:
     ap.add_argument("--base", default="origin/beta", help="ref to compare against (default origin/beta)")
     args = ap.parse_args(argv)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        base_py = Path(tmp) / "config_base.py"
-        base_py.write_text(_git_show(args.base, "cymatix_context/config.py"), encoding="utf-8")
-        base = shipped_defaults(base_py, _git_show(args.base, "cymatix.toml"), "base")
-    head = shipped_defaults(
-        REPO_ROOT / "cymatix_context" / "config.py",
-        (REPO_ROOT / "cymatix.toml").read_text(encoding="utf-8"),
-        "head",
-    )
+    base = shipped_defaults(_git_show(args.base, REFERENCE), _git_show(args.base, "cymatix.toml"))
+    head = shipped_defaults((REPO_ROOT / REFERENCE).read_text(encoding="utf-8"),
+                            (REPO_ROOT / "cymatix.toml").read_text(encoding="utf-8"))
 
     rows = changed_keys(base, head)
     if not rows:

@@ -9,9 +9,9 @@ use cymatix_core::dump::StageDump;
 use cymatix_core::rank::{combine, Combine};
 use cymatix_core::retrieve::{retrieve, RetrieveRequest, Retrieved};
 use cymatix_core::signals;
-use cymatix_core::store::{Reader, Store};
+use cymatix_core::store::{Reader, Store, StoreError};
 use cymatix_core::symbols::centrality;
-use cymatix_core::tiers::Links;
+use cymatix_core::tiers::{party_scope, Links};
 use indexmap::IndexMap;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -331,4 +331,46 @@ fn links_do_not_reach_another_partys_documents() {
         assert_eq!(found_by("stranger"), ["shared", "free"], "{kind}");
         assert_eq!(found_by("party-b"), ["shared", "free", "theirs"], "{kind}");
     }
+}
+
+/// The Python version took "database is locked" for "nobody owns anything" and
+/// left the party filter out. Not knowing the owners has to fail the question.
+#[test]
+fn a_locked_store_does_not_switch_off_the_party_filter() {
+    let config = config();
+    let dir = TempDir::new("locked");
+    let path = dir.copy_fixture("store-parties");
+    let store = Store::open(&path, &config).unwrap();
+    let query = "cache eviction policy";
+    let (domains, entities) = signals::extract(query);
+    let request = common::Retrieval {
+        query: Some(query.to_string()),
+        domains,
+        entities,
+        max_genes: 12,
+        party: Some("party-b".into()),
+        combinator: None,
+    };
+    let ask = |reader: &Reader<'_>| retrieve(reader, &request.borrow(), &config, NOW, None);
+
+    let reader = store.reader().unwrap();
+    // Let go of the state the reader holds: the store can be locked from now on.
+    let conn = reader.connection();
+    conn.execute_batch("ROLLBACK").unwrap();
+    conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let is_locked = |e: StoreError| e.to_string().contains("database is locked");
+    assert!(party_scope(&reader, Some("party-b")).is_err_and(is_locked));
+    assert!(ask(&reader).is_err_and(is_locked));
+
+    other.execute_batch("ROLLBACK").unwrap();
+    conn.execute_batch("BEGIN").unwrap();
+    let scope = party_scope(&reader, Some("party-b")).unwrap();
+    assert!(scope.filters);
+    let found = ids(&ask(&reader).unwrap());
+    assert!(!found.is_empty());
+    let sql = "SELECT 1 FROM gene_attribution WHERE gene_id = ? AND party_id != 'party-b'";
+    let mut is_hidden = conn.prepare(sql).unwrap();
+    assert!(!found.iter().any(|id| is_hidden.exists([id]).unwrap()));
 }

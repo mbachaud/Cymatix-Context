@@ -18,8 +18,8 @@ It does NOT run retrieval (the ~15h re-retrieval is not approved). Inputs:
        and cached to a sidecar keyed by (mtime, size, sha256) so repeat runs
        skip the ~58MB rebuild.
 
-Normalization reuses ``_rel_after_sources`` from ``erb500k_scored`` (NOT
-reimplemented). Lookup: ``inverted.get(_rel_after_sources(source_id))``; on
+Normalization is that of ``archive/scripts/bench_chain/erb500k_scored.py``. Lookup:
+``inverted.get(_rel_after_sources(source_id))``; on
 miss, retry once with the first path component stripped (mirrors the gold-index
 stripped-variant in ``erb500k_scored.make_gold_index``, lines 152-154).
 
@@ -39,13 +39,20 @@ import sqlite3
 import sys
 from pathlib import Path
 
-# Reuse the canonical source-path normalizer -- do NOT reimplement (design B).
-from scripts.bench_chain.erb500k_scored import _rel_after_sources
 
 
 # ---------------------------------------------------------------------------
 # Inverted uuid_index (rel -> dsid), with a mtime/size/sha256-keyed sidecar
 # ---------------------------------------------------------------------------
+
+def _rel_after_sources(p):
+    n = str(p).replace("\\", "/")
+    if "/sources/" in n:
+        return n.split("/sources/", 1)[1]
+    if n.startswith("sources/"):
+        return n[len("sources/"):]
+    return n
+
 
 def _source_key(path: Path) -> dict:
     """Cache key for the uuid_index source file: mtime, size, and sha256."""

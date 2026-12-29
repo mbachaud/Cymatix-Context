@@ -1,4 +1,4 @@
-"""The Rust launcher shows and does what Python's does (``scripts/parity/launcher_check.py``)."""
+"""The launcher shows and does what Python's did (``scripts/parity/launcher_check.py``)."""
 from __future__ import annotations
 
 import os
@@ -31,27 +31,12 @@ def service(home: Path, *args: str) -> subprocess.CompletedProcess:
 @needs_rust
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such file")
 def test_the_file_that_starts_it_at_login(tmp_path):
+    """Python's was recorded for a launcher at /x/cymatix-launcher."""
     home = tmp_path / "ours"
     home.mkdir()
     names = recorded.Names([(home, "HOMEFOLDER")], {})
 
-    def python():
-        """What Python's launcher writes and says, for a launcher at /x/cymatix-launcher."""
-        from cymatix_context.launcher import installer
-        theirs = tmp_path / "theirs"
-        theirs.mkdir()
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(Path, "home", lambda: theirs)
-            patch.setattr(installer, "find_launcher_binary", lambda: Path("/x/cymatix-launcher"))
-            is_done, said = installer.install_service(port=4711)
-            target = installer.target_path(installer.current_platform())
-            text = target.read_text(encoding="utf-8")
-            is_gone, bye = installer.uninstall_service()
-        assert is_done and is_gone
-        named = recorded.Names([(theirs, "HOMEFOLDER")], {})
-        return {"path": target.relative_to(theirs).as_posix(), "text": named(text), "said": [named(said).strip(), named(bye).strip()]}
-
-    theirs = tape.answer("install-service", python)
+    theirs = tape.answer("install-service")
     assert service(home, "install-service", "--dry-run").returncode == 0
     assert not list(home.rglob("*cymatix*launcher*"))
     done = service(home, "install-service", "--port", "4711")

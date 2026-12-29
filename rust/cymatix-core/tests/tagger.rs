@@ -1,4 +1,4 @@
-//! What the tagger reads in a text (`scripts/parity/tagger_vectors.py`).
+//! What the tagger reads in a text (recorded from Python).
 
 mod common;
 

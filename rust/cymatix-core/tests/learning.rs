@@ -1,4 +1,4 @@
-//! What a question changes in the store (`scripts/parity/learning_vectors.py`).
+//! What a question changes in the store (recorded from Python).
 //! Whole tables against Python's: `scripts/parity/write_check.py`.
 
 mod common;

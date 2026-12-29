@@ -1,4 +1,4 @@
-//! A chat with context put into it (`scripts/parity/chat_vectors.py`).
+//! A chat with context put into it (recorded from Python).
 
 use cymatix_core::chat::{question, quiet, with_context};
 use serde_json::{json, Value};

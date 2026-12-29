@@ -4,8 +4,8 @@ Retired scripts, benchmark harnesses and data that are no longer part of the
 working toolset but are kept in-repo as history and as reproduction paths for
 older receipts.
 
-**Not maintained.** Nothing here is tested, linted beyond syntax, imported by
-`cymatix_context`, shipped in the wheel or sdist, or run by CI. Files may
+**Not maintained.** Nothing here is tested, linted beyond syntax, shipped, or run
+by CI. Files may
 reference modules, config keys, local paths (`F:/Projects/...`) or
 servers that no longer exist.
 
@@ -25,6 +25,14 @@ the original path no longer exists. Those citations are left unedited on
 purpose: they record where the file lived when the receipt was taken.
 
 `git log --follow archive/<path>` shows the full history from before the move.
+
+## Scripts of the Python version
+
+In December 2026 the Python package `cymatix_context` was removed, and with it
+every script that imported it moved here (141 of them: the ablation ladder, the
+fixture builder, the matrix runner, store migrations, calibration). They run
+from a checkout of the tag `tombstone/python-engine`, where they are at their
+old paths. What to use instead is in `docs/benchmarks/INDEX.md`.
 
 ## Running something from here
 

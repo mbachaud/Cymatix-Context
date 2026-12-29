@@ -1,11 +1,9 @@
-"""``cymatix-rs mcp install`` and ``remove`` leave the same files as ``cymatix mcp``, for every chat program.
+"""``cymatix mcp install`` and ``remove`` leave the same files as in the Python version, for every chat program.
 
-Both get a home folder, a project and an ``APPDATA`` of their own.
+Each run gets a home folder, a project and an ``APPDATA`` of its own.
 """
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import os
 import re
@@ -70,25 +68,10 @@ class Python(Machine):
     """What Python did when this was recorded."""
 
     def run(self, *args: str):
-        return tuple(tape.answer(["run", *args], lambda: self._run(*args)))
+        return tuple(tape.answer(["run", *args]))
 
     def files(self) -> dict:
-        return tape.answer("files", super().files)
-
-    def _run(self, *args: str):
-        from cymatix_context.cli import cmd_mcp
-        out, err = io.StringIO(), io.StringIO()
-        before = os.environ.copy()
-        os.environ.update(APPDATA=str(self.root / "appdata"), CYMATIX_CONFIG=str(self.root / "cymatix.toml"))
-        try:
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = cmd_mcp.run([*args, "--home", str(self.home), "--workspace", str(self.project)])
-        except SystemExit as exc:
-            code = exc.code
-        finally:
-            os.environ.clear()
-            os.environ.update(before)
-        return code, self.shown(out.getvalue()), self.shown(err.getvalue())
+        return tape.answer("files")
 
 
 class Rust(Machine):
@@ -278,16 +261,8 @@ def test_every_entry_is_found_and_strangers_stay(machines):
 
 @needs_rust
 def test_lanes(machines):
-    def lanes():
-        from cymatix_context.cli import cmd_mcp
-        out = io.StringIO()
-        with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(out):
-            patch.setenv("CYMATIX_CONFIG", str(machines[0].root / "cymatix.toml"))
-            patch.delenv("CYMATIX_GENOME_PATH", raising=False)
-            assert cmd_mcp.run(["lanes"]) == 0
-        return out.getvalue()
     code, shown, _ = machines[1].run("lanes", where=False)
-    assert (code, shown) == (0, tape.answer("lanes", lanes))
+    assert (code, shown) == (0, tape.answer("lanes"))
 
 
 CODEX = """# my settings

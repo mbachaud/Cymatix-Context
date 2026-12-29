@@ -11,7 +11,7 @@ use crate::pytext::{lower, parse_float, strip};
 use crate::signals::{is_true, py_str};
 use crate::upsert::NewDocument;
 
-/// Python's tables, exported by `scripts/parity/tagger_vectors.py`.
+/// The tables, as Python had them.
 #[derive(Deserialize)]
 struct Kinds {
     by_extension: HashMap<String, String>,

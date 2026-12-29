@@ -1,5 +1,4 @@
-//! The pages of the dashboard. The Python launcher and this one use the same
-//! files, which are a part of this program; both must give the same HTML.
+//! The pages of the dashboard. The files are a part of this program.
 
 use std::sync::LazyLock;
 
@@ -14,7 +13,7 @@ use crate::output::Style;
 macro_rules! templates {
     ($($name:literal),* $(,)?) => {
         [$(($name, include_str!(concat!(
-            "../../../../cymatix_context/launcher/templates/", $name
+            "templates/", $name
         )))),*]
     };
 }
@@ -22,7 +21,7 @@ macro_rules! templates {
 macro_rules! files {
     ($($name:literal: $kind:literal),* $(,)?) => {
         [$(($name, $kind, include_bytes!(concat!(
-            "../../../../cymatix_context/launcher/static/", $name
+            "static/", $name
         )).as_slice())),*]
     };
 }

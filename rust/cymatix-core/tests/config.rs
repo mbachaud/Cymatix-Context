@@ -1,4 +1,4 @@
-//! The config loads as it does in Python (`scripts/parity/config_vectors.py`),
+//! The config loads as it does in Python,
 //! and a switch this version does not support stops the start.
 
 use std::collections::HashMap;

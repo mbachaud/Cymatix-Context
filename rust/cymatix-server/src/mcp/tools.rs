@@ -24,7 +24,7 @@ pub enum Profile {
     RemoteRead,
 }
 
-/// As Python's server describes a tool (`scripts/parity/mcp_tools.py`).
+/// As Python's server describes a tool.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Described {

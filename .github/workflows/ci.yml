@@ -3,7 +3,7 @@ name: CI
 # Branch model (docs/RELEASING.md): master holds released code only, beta is
 # the integration branch and default PR base, release/vX.Y.Z is cut from beta,
 # hotfix/* is cut from master. The same jobs run on every push to master, beta
-# and release/**, and on every pull request whose base is master or beta. A
+# and release/**, and on every pull request, also one that builds on another. A
 # hotfix/* branch is exercised by its PR to master, so it is not listed under
 # push; a release/** branch runs on push because its PR to master is opened
 # after the tree is already final. The release-source job at the bottom is the
@@ -13,7 +13,8 @@ on:
   push:
     branches: [master, beta, "release/**"]
   pull_request:
-    branches: [master, beta]
+    # A draft that becomes ready runs again, now with macOS.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # Cancel in-progress runs on the same ref so a fast follow-up push
 # doesn't keep a stale run alive.
@@ -41,306 +42,85 @@ jobs:
       - name: Ruff (errors + undefined names only)
         run: ruff check --select E9,F63,F7,F82 .
 
-  test-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install CPU-only torch
-        run: pip install --index-url https://download.pytorch.org/whl/cpu torch
-
-      - name: Install package + test deps
-        run: pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
-
-      # Platform hardware coverage; the full offline suite runs below.
-      - name: Run hardware test suite
-        run: pytest tests/test_hardware.py tests/test_hardware_real_device.py tests/test_hardware_mps_smoke.py -v
-
-      # Installs, uses and uninstalls Cymatix in the runner's real home folder.
-      - name: Uninstall for real
-        run: python scripts/smoke_uninstall.py
-
-  # Targeted suites for the symbol-graph feature cover
-  # extraction, pipeline, lifecycle cleanup, flag-off routing, write-lock
-  # integrity, and the config/reference-sync contract. The [ast] extra
-  # installs tree-sitter (+ grammars) so the skipif-marked symbol tests
-  # actually run rather than degrade to skips.
-  test-symbol-graph:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install CPU-only torch
-        run: pip install --index-url https://download.pytorch.org/whl/cpu torch
-
-      - name: Install package + test deps + tree-sitter extra
-        run: pip install -e ".[dev,ast]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
-
-      - name: Install spaCy model (ingest-path tests exercise the CPU tagger)
-        # GitHub now and then answers the download with a 503.
-        run: |
-          for wait in 10 30 60 120; do
-            python -m spacy download en_core_web_sm && exit
-            sleep "$wait"
-          done
-          python -m spacy download en_core_web_sm
-
-      - name: Run symbol-graph test suites
-        run: >
-          pytest
-          tests/test_symbol_extraction.py
-          tests/test_symbol_pagerank.py
-          tests/test_symbol_graph_pipeline.py
-          tests/test_symbol_graph_lifecycle.py
-          tests/test_symbol_graph_flag_off.py
-          tests/test_config.py
-          tests/test_config_reference_sync.py
-          tests/test_store_write_integrity.py
-          -v
-
-  # Full offline suite (v0.8.0 release-audit follow-up). The historical
-  # blocker — server.py's module-level `app = create_app()` import side
-  # effect — is gone: the eager app now lives only in _asgi.py, which
-  # tests never import. This job exists because file-scoped selection let
-  # real drift slide (the ShardedGenomeAdapter parity gap shipped unseen
-  # for weeks). Required test dependencies are checked explicitly; optional
-  # hardware/model coverage still reports skips.
-  test-full-suite:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install CPU-only torch
-        run: pip install --index-url https://download.pytorch.org/whl/cpu torch
-
-      # The [nli] extra (transformers) un-skips the fully-mocked
-      # transformers-gated tests (incl. the #341 rerank device-routing
-      # test); torch is already the CPU wheel from the step above, so no
-      # CUDA wheel gets pulled in.
-      - name: Install package + test deps + tree-sitter, MCP and NLI extras
-        run: pip install -e ".[dev,ast,mcp,nli]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
-
-      - name: Verify installed test dependencies cannot silently skip coverage
-        run: |
-          python - <<'PY'
-          from importlib import import_module
-          modules = (
-              "markdown", "rank_bm25", "httpx2", "mcp.server.mcpserver",
-              "tree_sitter", "tree_sitter_python", "tree_sitter_rust",
-              "tree_sitter_javascript", "tree_sitter_typescript", "transformers",
-          )
-          for name in modules:
-              import_module(name)
-              print(f"required test dependency available: {name}")
-          PY
-          python -m pip check
-
-      # issue #313 regression gate: at this point in the job the spaCy
-      # pipeline is not installed yet, which is exactly the fresh-install
-      # state the issue describes. The suite must pass with the ingest-path
-      # tests skipping cleanly (reasons printed via -rs name the fix). The
-      # assert keeps the leg honest if a future dependency ever starts
-      # pulling the pipeline in transitively. The focused test runs before
-      # the suite, because the suite only proves those tests skip -- it
-      # never checks what the fresh-install user is actually told. The
-      # download step below then restores the full-coverage run.
-      - name: Assert the spaCy pipeline is absent (fresh-install state)
-        run: |
-          python - <<'PY'
-          import sys
-          import spacy.util
-          if spacy.util.is_package("en_core_web_sm"):
-              sys.exit("en_core_web_sm already installed; modelless leg would prove nothing")
-          PY
-
-      - name: Assert the missing-pipeline error itself (issue #313)
-        run: pytest tests/test_spacy_pipeline_missing.py -q -rs
-
-      - name: Run full offline suite WITHOUT the spaCy pipeline (fresh-install gate, issue #313)
-        run: pytest tests/ -m "not live" -q -rs
-
-      - name: Install spaCy model (ingest-path tests exercise the CPU tagger)
-        # GitHub now and then answers the download with a 503.
-        run: |
-          for wait in 10 30 60 120; do
-            python -m spacy download en_core_web_sm && exit
-            sleep "$wait"
-          done
-          python -m spacy download en_core_web_sm
-
-      - name: Run full offline suite
-        run: pytest tests/ -m "not live" -q -rs
-
-  test-macos-mps:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install package + test deps + transformers (for MPS smoke test)
-        run: pip install -e ".[dev]" torch transformers psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
-
-      # The MPS smoke test is the integration check this platform job adds.
-      #
-      # PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 disables PyTorch's internal MPS
-      # memory ceiling. On the GHA macOS arm64 runner (seen on macos-14) the default ceiling is
-      # too tight and trips on tiny allocations even when ~7 GiB is free.
-      # This is the documented workaround
-      # (https://pytorch.org/docs/stable/notes/mps.html).
-      - name: Run hardware test suite (MPS smoke test runs only on this job)
-        env:
-          PYTORCH_MPS_HIGH_WATERMARK_RATIO: "0.0"
-        run: pytest tests/test_hardware.py tests/test_hardware_real_device.py tests/test_hardware_mps_smoke.py -v
-
-      # Framework Pythons and launchd paths exist only here.
-      - name: Run uninstall tests
-        run: >
-          pytest tests/test_lifecycle_roots.py tests/test_lifecycle_mcp_entries.py
-          tests/test_lifecycle_processes.py tests/test_lifecycle_footprint.py
-          tests/test_lifecycle_uninstall.py tests/test_cli_uninstall.py
-          tests/test_cli_mcp_remove.py -v -rs
-
-      # Installs, uses and uninstalls Cymatix in the runner's real home folder.
-      - name: Uninstall for real
-        run: python scripts/smoke_uninstall.py
-
-  test-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install CPU-only torch
-        run: pip install --index-url https://download.pytorch.org/whl/cpu torch
-
-      - name: Install package + test deps
-        run: pip install -e ".[dev]" psutil platformdirs py-cpuinfo numpy joblib "scikit-learn>=1.9,<1.11"
-
-      # Exercise Windows executable discovery as well as platform hardware.
-      - name: Run hardware and Windows invocation tests
-        run: >
-          pytest tests/test_hardware.py tests/test_hardware_real_device.py
-          tests/test_hardware_mps_smoke.py tests/test_install_observability.py
-          tests/test_cli_dispatcher.py -v -rs
-
-      # Processes, links, shortcuts and file locks behave differently here.
-      - name: Run uninstall tests
-        run: >
-          pytest tests/test_lifecycle_roots.py tests/test_lifecycle_mcp_entries.py
-          tests/test_lifecycle_processes.py tests/test_lifecycle_footprint.py
-          tests/test_lifecycle_uninstall.py tests/test_cli_uninstall.py
-          tests/test_cli_mcp_remove.py -v -rs
-
-      # Installs, uses and uninstalls Cymatix in the runner's real home folder.
-      - name: Uninstall for real
-        run: python scripts/smoke_uninstall.py
-
-  # The Rust version (rust/, docs/specs/2026-12-23-rust-rewrite-design.md).
-  rust:
+  # The program, on every kind of system it runs on. The parity checks compare
+  # its answers with those the Python version gave (tests/parity/ANSWER_KEY.md).
+  test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        # A draft runs without macOS, unless it has the label full-ci when it is
+        # pushed. The check of macOS is required, so nothing merges without it.
+        os: ${{ fromJSON(github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'full-ci') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: rust
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Formatting
+        working-directory: rust
         run: cargo fmt -p cymatix-core -p cymatix-plugins -p cymatix-server -p cymatix -- --check
 
       - name: Lints
+        working-directory: rust
         run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
 
       - name: Tests
+        working-directory: rust
         run: cargo test --locked
 
       # The optional rerank server (#602) has versions of its own. `--locked`, so
       # that a floating pre-release cannot break it silently.
       - name: Rerank server builds
+        working-directory: rust
         run: cargo check --locked --manifest-path rerank-daemon/Cargo.toml
 
       # Under a name of its own; the usual tests leave the keyring alone.
       - name: The keyring of the system
+        working-directory: rust
         run: cargo test --locked -p cymatix --lib keyring_of_the_system -- --ignored
 
-      # Every recorded question, asked over HTTP as a client would.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Same answers as Python
-        shell: bash
+      # The tests skip what they have no program for, so that is an error here.
+      - name: Programs and tools for the checks
         run: |
-          cargo build --locked -p cymatix
-          python -m pip install -e "..[mcp,otel,launcher]" pytest jsonschema
-          python -c "import os; print('CYMATIX_RS=' + os.path.abspath('target/debug/cymatix${{ runner.os == 'Windows' && '.exe' || '' }}'))" >> "$GITHUB_ENV"
-          python ../scripts/parity/goldens.py check --rust target/debug/cymatix${{ runner.os == 'Windows' && '.exe' || '' }}
+          (cd rust && cargo build --locked -p cymatix -p cymatix-plugins --bins)
+          python -m pip install -r tests/requirements.txt
+          python - <<'EOF' >> "$GITHUB_ENV"
+          import os, sys
+          exe = ".exe" if sys.platform == "win32" else ""
+          for name in ("cymatix", "test-plugin"):
+              assert os.path.exists(f"rust/target/debug/{name}{exe}"), name
+          print("CYMATIX_RS=" + os.path.abspath(f"rust/target/debug/cymatix{exe}"))
+          EOF
 
-      - name: Same rows in the store, same traces
-        shell: bash
+      - name: Same answers, same rows in the store, same traces
         run: |
-          python ../scripts/parity/write_check.py check --rust "$CYMATIX_RS"
-          python ../scripts/parity/trace_check.py check --rust "$CYMATIX_RS"
+          python scripts/parity/goldens.py check --rust "$CYMATIX_RS"
+          python scripts/parity/write_check.py check --rust "$CYMATIX_RS"
+          python scripts/parity/trace_check.py check --rust "$CYMATIX_RS"
 
-      - name: Same MCP tools, same protections, same metrics
-        shell: bash
-        working-directory: .
-        run: |
-          python -m pytest tests/test_mcp_parity.py tests/test_parity_security.py tests/test_parity_access.py tests/test_rust_scopes.py tests/test_parity_dashboard.py tests/test_parity_telemetry.py -q -p no:cacheprovider
-          python -c "import sys; import tests.test_mcp_parity as t, tests.test_parity_access as a; sys.exit(t.BINARY is None or not a.HELPER.exists())"
-
-      - name: Same commands
-        shell: bash
-        working-directory: .
+      - name: Same commands, same store from the same files
         run: |
           python scripts/parity/cli_check.py check --rust "$CYMATIX_RS"
-          python -m pytest tests/test_rust_cli.py tests/test_rust_mcp_install.py tests/test_rust_lanes.py tests/test_rust_launcher.py tests/test_rust_report.py tests/test_rust_install_script.py tests/test_rust_uninstall.py -q -p no:cacheprovider
-
-      - name: Same store from the same files
-        shell: bash
-        working-directory: .
-        run: |
-          python -m pip install -e ".[ast]"
           python scripts/parity/ingest_check.py check --rust "$CYMATIX_RS"
-          python -m pytest tests/test_rust_ingest_command.py tests/test_parity_sync.py -q -p no:cacheprovider
+
+      - name: Everything else about the program, the scripts and the documents
+        run: python -m pytest tests -q -rs -p no:cacheprovider
 
       # With programs built for it, so it comes last.
       - name: Install, serve, update
         timeout-minutes: 20
-        shell: bash
-        working-directory: .
-        run: |
-          python -m pip install cryptography psutil
-          python scripts/smoke_install.py
+        run: python scripts/smoke_install.py
 
       # In a home of its own, but it ends processes and changes the PATH.
       - name: Uninstall for real
         timeout-minutes: 20
-        shell: bash
-        working-directory: .
-        run: python scripts/smoke_uninstall.py --rust "$CYMATIX_RS"
+        run: python scripts/smoke_uninstall.py "$CYMATIX_RS"
 
   # Only release/** and hotfix/** heads may merge to master (docs/RELEASING.md
   # section 1). GitHub cannot express a head-branch condition in branch

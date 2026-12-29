@@ -1,4 +1,4 @@
-//! The topic a session is on (`scripts/parity/tcm_vectors.py`).
+//! The topic a session is on (recorded from Python).
 
 mod common;
 
