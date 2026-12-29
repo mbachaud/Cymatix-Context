@@ -69,7 +69,7 @@ bed, or `grain_c4000_classcap.toml`. Name the TOML file.
 | Grain comparisons | `benchmarks/dogfood/grain_ladder/compare_grain_matched.py` |
 | Answer A/B with a model in the reader seat | `benchmarks/dogfood/jev/sonnet_answer_ab.py` (runs `claude -p`) |
 | Packet token cost | `benchmarks/dogfood/erb/packet_token_cost.py` |
-| Many callers at once, with and without writes: times, failed requests, how soon a write is found, answers that differ from one caller's | `benchmarks/live/swarm.py`; it starts its own servers on copies of the bed |
+| Many callers at once, with and without writes: times, failed requests, how soon a write is found, answers that differ from one caller's | `benchmarks/live/swarm.py`; it starts its own servers on copies of the bed. First numbers: [2026-12-29-swarm.md](2026-12-29-swarm.md) |
 | Any ordered log of questions and writes against a running server, and two such runs compared | `benchmarks/live/replay.py run` and `compare` |
 | Harness overview | `benchmarks/README.md` |
 
