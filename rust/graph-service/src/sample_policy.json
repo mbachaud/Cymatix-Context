@@ -1,0 +1,19 @@
+{
+  "sources": {
+    "bom": {"all": [{"attribute": "group", "any_of": ["engineering", "supply", "command"]}]},
+    "awards": {"all": [{"attribute": "group", "any_of": ["contracts", "supply", "command"]}]},
+    "depot": {"all": []}
+  },
+  "markings": {
+    "urn:marking:open": {"all": []},
+    "urn:marking:engineering": {"all": [{"attribute": "group", "any_of": ["engineering", "command"]}]},
+    "urn:marking:contracts": {"all": [{"attribute": "group", "any_of": ["contracts", "command"]}]},
+    "urn:marking:us-only": {"all": [{"attribute": "citizenship", "any_of": ["US"]}]},
+    "urn:marking:special": {
+      "all": [
+        {"attribute": "citizenship", "any_of": ["US"]},
+        {"attribute": "need_to_know", "any_of": ["sole-source review"]}
+      ]
+    }
+  }
+}

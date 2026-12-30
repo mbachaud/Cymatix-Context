@@ -1,0 +1,26 @@
+[package]
+name = "cymatix-graph-service"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Asks several separate RDF graphs one SPARQL question, and shows each caller only the triples they may see"
+publish = false
+
+# On its own, as the rerank server: the usual program does not need it.
+[workspace]
+
+[features]
+# Stores on disk instead of in memory. Compiles RocksDB, which takes minutes.
+disk = ["oxigraph/rocksdb"]
+
+[dependencies]
+# Without its HTTP client: no question ever leaves this computer.
+oxigraph = { version = "=0.5.14", default-features = false }
+
+oxiri = "0.2.11"
+spargebra = { version = "=0.4.9", features = ["sep-0002", "sep-0006"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+lto = "thin"

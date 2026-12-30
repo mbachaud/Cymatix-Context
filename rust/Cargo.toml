@@ -2,8 +2,8 @@
 [workspace]
 resolver = "2"
 members = ["cymatix-core", "cymatix-plugins", "cymatix-server", "cymatix"]
-# An optional server of its own, with its own locked versions.
-exclude = ["rerank-daemon"]
+# On their own, with their own locked versions.
+exclude = ["rerank-daemon", "graph-service"]
 
 [workspace.package]
 version = "0.16.0"

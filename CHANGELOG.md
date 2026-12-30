@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New experiment in `rust/graph-service`, not part of the program: one SPARQL question
+  over several separate RDF graphs, limited to the triples a caller may see.
+
 ## 0.16.0 (2026-12-29)
 
 - **The Python version is gone. Cymatix is one program, `cymatix`, written in

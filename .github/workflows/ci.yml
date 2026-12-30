@@ -80,6 +80,14 @@ jobs:
         working-directory: rust
         run: cargo check --locked --manifest-path rerank-daemon/Cargo.toml
 
+      # An experiment on its own (rust/graph-service).
+      - name: Graph service
+        working-directory: rust/graph-service
+        run: |
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
       # Under a name of its own; the usual tests leave the keyring alone.
       - name: The keyring of the system
         working-directory: rust
