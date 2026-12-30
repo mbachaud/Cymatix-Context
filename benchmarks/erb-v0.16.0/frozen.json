@@ -1,0 +1,59 @@
+{
+ "name": "erb-v0.16.0",
+ "run": "2026-12-30, one run over all 500 questions",
+ "cymatix": {
+  "version": "0.16.0",
+  "commit": "fea07a6931560969f87696c45bb761f1b6cdbcf6",
+  "tag": "v0.16.0",
+  "program_used_sha256": "0bf6beab95bc48a45daed54bdda6b8c16fa32be26490404abe16bde750d9de43",
+  "program_used": "windows-x64",
+  "archives": {
+   "windows-x64": "8aa61bb19399128fa6face1a9086f3c77b26a50ca90a67a45fe7d629b3f3ac14",
+   "macos-arm64": "10e6f926861600526416c7cdabc4776438beab0ccc83f4b9cd0d53738b39f153",
+   "macos-x64": "3615d10b50f89381911058894b13151e9bae318986fa406210c2497d93a8b799",
+   "linux-x64": "b44d0bde2ceee3df5b2ade7ce707253b85c3db3ff93904d271c43009d9e450f2",
+   "linux-arm64": "3099fe5512e5926a3b66720c94813de706fa36ed8f7a92cd4c2b23cafe067d7c"
+  }
+ },
+ "store": {
+  "documents": 511961,
+  "pieces": 1310640,
+  "built_with": "cymatix ingest -r --ext .json, settings as in cymatix.toml"
+ },
+ "benchmark": {
+  "repository": "https://github.com/onyx-dot-app/EnterpriseRAG-Bench",
+  "questions_sha256": "f9524b9157cd43aae36b99333a124738804306ea6d07f332d49faa6d3d147905"
+ },
+ "reader": {
+  "model": "claude-opus-5-6",
+  "effort": "the default of Claude Code",
+  "claude_code": "2.1.340",
+  "tool_calls_at_most": 10
+ },
+ "rephrasings": {
+  "model": "claude-sonnet-5-6",
+  "saw": "the question and one line about the kind of store"
+ },
+ "score": {
+  "judge": "metrics_based_eval, gpt-5.4-2026-03-05, --no-correction",
+  "overall": 84.65,
+  "correctness": 88.6,
+  "completeness": 90.29,
+  "recall": 93.41,
+  "invalid_extra_docs": 0.77
+ },
+ "files": {
+  ".gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
+  "answers_cymatix_opus.jsonl": "2b388143c0b763c2d7eec7c8eeaebe054089e2ca58bdb8854e2a5f2a92b1b4b2",
+  "cymatix.toml": "321e535a52cef7c85ea8267c3b31ebdf7ec9372319a85502693a5ff4c567f6c9",
+  "graded-by-opus.jsonl": "4ec09f92c5bbf741118d1919320a92d2ba01606333949d7b7409cb51d13c8563",
+  "packets-frozen.jsonl": "f5f84b28ec734fe564c0f11e724072f2c12b2824eed8078ad61704a7ae17dd5a",
+  "rephrasings.jsonl": "aba7b8a9028a1d4ca9b5304b04b7426e757918790990ed5a4a39a0bdc14da5ab",
+  "reproduce.py": "fcd13c8e6e44c23770d475e4c797cc39268dc5ad00abf0e55de5c4b9043aa024",
+  "results-gpt-5.4.json": "691e6bbce8e6db365596c948d81843e6ecb141f7d699291ff2c35bae83c57a2d",
+  "runtime-settings.json": "b09a7325918a83969773e998bcc6e6dbcdd71b6e88a03570f93534a31942a7a8",
+  "store_tools.py": "c7e5b5057434dd0b2d3970e8979bfc8b2c567db79e362def4803c2bd5ae3b586",
+  "system_prompt.txt": "4eda401c774b07da95b8c751255710211b84602152649bc988d7b1a423a476ab",
+  "verify.py": "704341450c9d6bada80de5b024a8b1c50216db340db91c47d54d526e29333785"
+ }
+}
