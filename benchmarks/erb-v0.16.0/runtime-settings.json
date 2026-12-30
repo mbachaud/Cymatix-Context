@@ -1,0 +1,575 @@
+{
+ "ribosome": {
+  "enabled": false,
+  "model": "gemma4:e2b",
+  "base_url": "http://localhost:11434",
+  "timeout": 120.0,
+  "keep_alive": "30m",
+  "warmup": false,
+  "backend": "none",
+  "claude_model": "claude-haiku-4-5-20251001",
+  "claude_base_url": "",
+  "litellm_model": "gemini/gemini-2.5-flash",
+  "rerank_model_path": "training/models/rerank",
+  "splice_model_path": "training/models/splice",
+  "splice_threshold": 0.5,
+  "nli_model_path": "training/models/nli",
+  "nli_splice_bonus": 0.15,
+  "nli_splice_penalty": 0.15,
+  "device": "auto",
+  "query_expansion_enabled": false,
+  "query_decomposition_enabled": false
+ },
+ "budget": {
+  "ribosome_tokens": 3000,
+  "expression_tokens": 7000,
+  "full_text_delivery": false,
+  "matching_parts": true,
+  "companion_chunks": 4,
+  "context_max_chars": 100000,
+  "max_genes_per_turn": 12,
+  "max_fingerprints_per_turn": 40,
+  "splice_aggressiveness": 0.3,
+  "decoder_mode": "condensed",
+  "wire_format": "legacy",
+  "decoder_mode_overrides": {},
+  "legibility_enabled": true,
+  "slate_char_budget": 1500,
+  "session_delivery_enabled": true,
+  "neutralize_control_tags": true,
+  "min_delivered_docs": 12,
+  "tier_seat_floor_enabled": true,
+  "tight_packet_enabled": false,
+  "tier_tight_chars": 0,
+  "tier_focused_chars": 0,
+  "classifier_cap_ref_chars": 0,
+  "abstain_enabled": true,
+  "foveated_enabled": false,
+  "foveated_alpha": 1.0,
+  "foveated_c_min": 0.15,
+  "foveated_base_chars": 1000,
+  "splice_target_chars": 0,
+  "tier_tight_ratio": 3.0,
+  "tier_focused_ratio": 1.8,
+  "tier_hard_floor_frac": 0.15,
+  "tier_lagrange_frac": 0.7
+ },
+ "genome": {
+  "path": "<path>",
+  "compact_interval": 3600.0,
+  "cold_start_threshold": 10,
+  "replicas": [],
+  "replica_sync_interval": 100,
+  "synchronous": "NORMAL",
+  "cover_index_autobuild": true
+ },
+ "server": {
+  "host": "127.0.0.1",
+  "port": 11437,
+  "upstream": "http://localhost:11434",
+  "bench_enabled": false,
+  "bench_port": 11439,
+  "bench_genome_path": "genomes/bench/bench.genome.db",
+  "upstream_timeout": 180.0,
+  "admin_token": "",
+  "swap_db_roots": [],
+  "require_auth": false,
+  "max_request_bytes": 0,
+  "rate_limit_rpm": 0,
+  "cors_allowed_origins": [],
+  "trusted_hosts": [],
+  "trust_proxy_headers": false
+ },
+ "ingestion": {
+  "backend": "cpu",
+  "tagger_impl": "rules",
+  "defer_indexes": true,
+  "build_sidecars_on_ingest": true,
+  "sidecar_refresh_quiet_s": 30.0,
+  "ingest_workers": 0,
+  "squeeze_tables": false,
+  "splade_enabled": false,
+  "rerank_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "entity_graph": true,
+  "entity_autolink_hub_cutoff": 200,
+  "dense_embed_on_ingest": false,
+  "sema_embed_on_ingest": false,
+  "symbol_graph": false,
+  "citation_path_anchors": [
+   "sources",
+   "Projects"
+  ],
+  "deny_list_extra": [],
+  "locale_demotion_enabled": true
+ },
+ "context": {
+  "cold_tier_enabled": false,
+  "fingerprint_mode_profile": "balanced",
+  "freshness_basis": "clock"
+ },
+ "cymatics": {
+  "enabled": true,
+  "peak_width": null,
+  "harmonic_links": true,
+  "distance_metric": "cosine"
+ },
+ "retrieval": {
+  "sr_enabled": false,
+  "sr_gamma": 0.85,
+  "sr_k_steps": 4,
+  "sr_weight": 1.5,
+  "sr_cap": 3.0,
+  "ray_trace_theta": false,
+  "theta_weight": 1.0,
+  "seeded_edges_enabled": false,
+  "symbol_expansion_cap": 8,
+  "filename_anchor_enabled": true,
+  "filename_anchor_weight": 4.0,
+  "bm25_shortlist_enabled": true,
+  "bm25_shortlist_size": 50,
+  "bm25_prefilter_enabled": false,
+  "bm25_prefilter_size": 200,
+  "fts5_candidate_depth": 0,
+  "entity_graph_retrieval_enabled": false,
+  "dense_embedding_enabled": false,
+  "fusion_mode": "rrf",
+  "rrf_k": 20,
+  "rrf_gate_enabled": false,
+  "rrf_gate_top_m": 0,
+  "rrf_gate_min_score": 0.0,
+  "cover_walk_enabled": false,
+  "rerank_combinator": "additive",
+  "rerank_band_delta": 0.05,
+  "rerank_tier_weight": 1.0,
+  "rerank_combinator_by_class": {
+   "arithmetic": "eps_band",
+   "factual": "eps_band",
+   "procedural": "eps_band",
+   "multi_hop": "eps_band",
+   "default": "eps_band"
+  },
+  "blend_mode": "scale_relative",
+  "fts5_weight": 12.0,
+  "tag_exact_weight": 1.0,
+  "tag_prefix_weight": 0.5,
+  "tag_idf_enabled": false,
+  "tag_df_cap": 0.0,
+  "lex_anchor_weight": 0.75,
+  "harmonic_weight": 1.0,
+  "harmonic_batching_enabled": false,
+  "entity_graph_weight": 0.5,
+  "pki_enabled": false,
+  "shard_fetch_multiplier": 2.0,
+  "shard_fetch_scale_with_shards": false,
+  "coact_reserved_slots": 0,
+  "coact_link_boost": 0.5,
+  "doc_type_boost_mode": "additive",
+  "authority_path_selectivity": false,
+  "rerank_enabled": true,
+  "rerank_depth": 50,
+  "rerank_model": "coverage",
+  "rerank_cascade_depths": [],
+  "rerank_cascade_tau": 3.6,
+  "rerank_pair_text": "summary",
+  "filing_scope_enabled": false,
+  "long_query_fts5_min_terms": 10,
+  "long_query_fts5_fallback": false,
+  "query_title_weight": 3.0,
+  "query_title_min_terms": 24,
+  "fiscal_year_terms": false,
+  "packet_combinator": "eps_band",
+  "filing_search_enabled": false,
+  "learn_from_questions": false,
+  "tantivy_schema": "v2",
+  "tantivy_exact_boost": 1.0,
+  "tantivy_stem_boost": 1.0,
+  "tantivy_meta_boost": 1.0,
+  "rerank_enabled_by_class": {}
+ },
+ "abstain": {
+  "mode": "global",
+  "ratio_threshold": 1.8,
+  "ratio_threshold_rrf_norm": 1.5,
+  "per_class": {}
+ },
+ "session": {
+  "default_party_id": "parity-caller",
+  "synthetic_session_window_s": 300,
+  "synthetic_session_enabled": true
+ },
+ "system_one": {
+  "enabled": false,
+  "url": "https://api.typesafe.ai/v1/systemone",
+  "model": "jev-latest",
+  "api_key_env": "TYPESAFE_API_KEY",
+  "timeout_s": 30.0,
+  "min_interval_s": 0.3,
+  "know_threshold": 0.5,
+  "rerank_items": false,
+  "max_item_chars": 8000
+ },
+ "classifier": {
+  "enabled": true
+ },
+ "know": {
+  "emit_floor": 0.45,
+  "s_ref": 4.2503,
+  "g_ref": 0.4386,
+  "betas": [
+   -2.1222,
+   -1.1442,
+   0.8794,
+   0.9407,
+   0.2999,
+   0.7979
+  ],
+  "calibrated_at": "2026-07-07T01:39:23+00:00",
+  "calibrated_on_n": 1617,
+  "stale_after_days": 30,
+  "neutral": null,
+  "fitted_inputs": null,
+  "model": "legacy",
+  "self_calibrate": false,
+  "require_marks": false
+ },
+ "encoder_daemon": {
+  "url": ""
+ },
+ "plugins": {
+  "enabled": true,
+  "disabled": [],
+  "required": [],
+  "dir": "",
+  "account_base": "https://cymatix.tech"
+ },
+ "telemetry": {
+  "enabled": false,
+  "endpoint": "localhost:4317",
+  "insecure": true,
+  "sampler_ratio": 1.0,
+  "redact_query": true,
+  "logs_enabled": true,
+  "logs_level": "INFO"
+ },
+ "trace": {
+  "enabled": true,
+  "level": "metadata",
+  "path": "",
+  "hash_chain": false,
+  "sampler_ratio": 1.0,
+  "rotate_bytes": 67108864
+ },
+ "sync": {
+  "enabled": false,
+  "roots": [],
+  "include": [
+   ".txt",
+   ".md",
+   ".rst",
+   ".py",
+   ".ts",
+   ".js",
+   ".json",
+   ".toml",
+   ".yml",
+   ".yaml"
+  ],
+  "exclude": [
+   ".git",
+   "node_modules",
+   ".venv",
+   "venv",
+   "__pycache__",
+   "genomes",
+   ".claude",
+   "dist",
+   "build"
+  ],
+  "interval_s": 30.0,
+  "max_delete_fraction": 0.2,
+  "max_files_per_pass": 200,
+  "max_file_bytes": 2000000
+ },
+ "lanes": [],
+ "synonym_map": {
+  "slow": [
+   "performance",
+   "latency",
+   "bottleneck",
+   "timeout",
+   "lag"
+  ],
+  "fast": [
+   "performance",
+   "speed",
+   "optimization",
+   "cache"
+  ],
+  "cache": [
+   "redis",
+   "ttl",
+   "invalidation",
+   "cdn",
+   "caching",
+   "eviction"
+  ],
+  "auth": [
+   "jwt",
+   "login",
+   "security",
+   "token",
+   "session",
+   "oauth"
+  ],
+  "protein": [
+   "folding",
+   "amino",
+   "alpha_helix",
+   "beta_sheet",
+   "alphafold",
+   "biochemistry"
+  ],
+  "tree": [
+   "btree",
+   "b-tree",
+   "data_structures",
+   "index",
+   "binary_tree"
+  ],
+  "cymatix": [
+   "genome",
+   "ribosome",
+   "codons",
+   "splice",
+   "chromatin",
+   "promoter",
+   "context compression"
+  ],
+  "pipeline": [
+   "steps",
+   "expression",
+   "workflow",
+   "process",
+   "stages"
+  ],
+  "scoring": [
+   "divergence",
+   "audit",
+   "grades",
+   "ratchet",
+   "dimensions"
+  ],
+  "compress": [
+   "compression",
+   "ratio",
+   "target",
+   "context_compression"
+  ],
+  "ratio": [
+   "compression",
+   "ratio",
+   "target",
+   "factor"
+  ],
+  "error": [
+   "exception",
+   "crash",
+   "failure",
+   "bug",
+   "traceback"
+  ],
+  "port": [
+   "proxy",
+   "server",
+   "configuration",
+   "system_settings",
+   "api"
+  ],
+  "threshold": [
+   "divergence",
+   "scoring",
+   "reconciliation",
+   "configuration"
+  ],
+  "model": [
+   "ollama",
+   "llm",
+   "configuration",
+   "deployment",
+   "agent_frameworks"
+  ],
+  "skills": [
+   "fleet",
+   "agent",
+   "worker",
+   "llm_systems",
+   "systems_architecture"
+  ],
+  "monetary": [
+   "decimal",
+   "financial",
+   "data_processing",
+   "bookkeeping"
+  ],
+  "budget": [
+   "tokens",
+   "configuration",
+   "ribosome",
+   "expression"
+  ],
+  "dimensions": [
+   "audit",
+   "scoring",
+   "preset",
+   "ci_cd"
+  ],
+  "binary": [
+   "rust",
+   "deployment",
+   "packaging",
+   "compatibility"
+  ],
+  "default": [
+   "configuration",
+   "system_settings",
+   "deployment"
+  ],
+  "db": [
+   "database",
+   "sqlite",
+   "postgres",
+   "sql",
+   "query",
+   "schema"
+  ],
+  "api": [
+   "endpoint",
+   "route",
+   "rest",
+   "http",
+   "request",
+   "response"
+  ],
+  "ui": [
+   "frontend",
+   "component",
+   "render",
+   "layout",
+   "css",
+   "style"
+  ],
+  "test": [
+   "pytest",
+   "unittest",
+   "mock",
+   "assert",
+   "coverage"
+  ],
+  "deploy": [
+   "docker",
+   "kubernetes",
+   "ci",
+   "cd",
+   "pipeline",
+   "helm"
+  ],
+  "config": [
+   "settings",
+   "toml",
+   "env",
+   "environment",
+   "dotenv"
+  ],
+  "conductor": [
+   "llm",
+   "agent",
+   "orchestration",
+   "model",
+   "fleet"
+  ],
+  "vacuum": [
+   "reclaim",
+   "sqlite",
+   "pages",
+   "compact",
+   "shrink",
+   "admin"
+  ],
+  "sike": [
+   "scale_invariant",
+   "benchmark",
+   "retrieval",
+   "sike_score"
+  ],
+  "moe": [
+   "mixture_of_experts",
+   "sliding_window",
+   "swa",
+   "gemma4",
+   "tissue",
+   "answer_slate"
+  ],
+  "slate": [
+   "answer_slate",
+   "kv_facts",
+   "front_loaded",
+   "extraction",
+   "moe"
+  ],
+  "decoder": [
+   "decoder_mode",
+   "condensed",
+   "moe",
+   "ribosome_prompt",
+   "instructions"
+  ],
+  "maintenance": [
+   "admin",
+   "vacuum",
+   "refresh",
+   "checkpoint",
+   "compact"
+  ],
+  "ribosome": [
+   "decoder",
+   "ribosome_prompt",
+   "compressor",
+   "splice",
+   "budget",
+   "tokens"
+  ],
+  "expression": [
+   "pipeline",
+   "stages",
+   "steps",
+   "expressed_context",
+   "decoder"
+  ],
+  "agents": [
+   "agent",
+   "fleet",
+   "conductor",
+   "worker",
+   "orchestration"
+  ],
+  "dashboard": [
+   "port",
+   "ui",
+   "frontend",
+   "server",
+   "fleet"
+  ],
+  "tables": [
+   "database",
+   "db",
+   "sqlite",
+   "schema",
+   "ddl"
+  ]
+ },
+ "retrieval_profiles": {
+  "default": {
+   "description": "shipped defaults (no override)"
+  }
+ }
+}

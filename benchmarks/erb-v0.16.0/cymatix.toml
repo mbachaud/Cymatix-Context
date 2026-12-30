@@ -1,0 +1,140 @@
+# Settings of Cymatix. It reads the file that CYMATIX_CONFIG names, else
+# cymatix.toml in the folder it starts in. Without one it uses its own defaults.
+#
+# Here are the settings people change most, with the values they have anyway.
+# Only [know] and [synonyms] differ from the defaults of the program.
+#
+#   Every setting:            docs/config-reference.md, or `cymatix config reference`
+#   Why a value is what it is: the wiki page Configuration
+#   What is in force now:      `cymatix config show`
+#
+# A file that is no valid TOML, and a setting this version cannot do, stop the
+# start with a message. An unknown name is only a warning.
+
+[genome]
+path = "genomes/main/genome.db"         # The store. CYMATIX_STORE_PATH goes before it, and so does the choice in the launcher
+compact_interval = 3600                 # Every so many seconds the server looks which files have changed
+synchronous = "NORMAL"                  # OFF, NORMAL, FULL or EXTRA: how hard SQLite makes sure that writes reach the disk
+
+[server]
+host = "127.0.0.1"                      # Any other address asks for require_auth and admin_token
+port = 11437
+upstream = "http://localhost:11434"     # Where /v1/chat/completions passes questions on to, such as Ollama
+upstream_timeout = 180                  # Seconds
+bench_enabled = false                   # The launcher runs a second server for benchmarks, with its own store
+bench_port = 11439
+bench_genome_path = "genomes/bench/bench.genome.db"
+
+# More servers for the launcher, each with a store and a port of its own. A chat
+# program picks one with `cymatix mcp install --lane staging`, and
+# `cymatix compare` asks two of them the same questions. Two servers never share
+# a store: "snapshot:stable" gives this one a copy.
+# [[lanes]]
+# name = "staging"
+# role = "staging"
+# port = 11442
+# genome_path = "genomes/staging/genome.db"
+# genome_source = "snapshot:stable"
+# autostart = false
+
+[budget]
+expression_tokens = 7000                # Most tokens of an answer
+max_genes_per_turn = 12                 # Most documents of an answer
+min_delivered_docs = 12                 # So many are kept when an answer is made shorter
+splice_aggressiveness = 0.3             # 0 keeps all of a document, 1 cuts hard
+decoder_mode = "condensed"              # Instructions for the model: full, condensed, minimal or none
+full_text_delivery = false              # Whole documents and their neighbours instead of extracts. Then set expression_tokens = 25000
+legibility_enabled = true               # A line above each document with its id and why it was found
+session_delivery_enabled = true         # A document a session already got is only named, not sent again
+abstain_enabled = true                  # Say so when nothing fits, instead of sending what fits badly
+
+[ingestion]
+sidecar_refresh_quiet_s = 30.0          # The server renews the search indexes after so many seconds without new documents. 0: never
+
+[retrieval]
+rerank_enabled = true
+query_title_weight = 3.0                # The first line of a long question counts so much more. 0: like the others
+fiscal_year_terms = false               # Also search for 2018 when a question says FY2018, FY'18 or FY18
+
+[context]
+fingerprint_mode_profile = "balanced"   # For /fingerprint: fast, balanced or quality
+freshness_basis = "clock"               # Stale by age. "source" compares with the file on this disk instead
+
+[session]
+default_party_id = "default"            # Who asks, when a request does not say
+
+[sync]
+# Keeps folders and store in step: new and changed files are read again, and what
+# is no longer in them is hidden. A folder that is missing changes nothing, nor do
+# many deleted files at once, until you confirm it with
+# POST /sync/rescan {"allow_mass_delete": true}.
+enabled = false
+roots = []                              # Such as ["C:/work/docs", "C:/work/notes"]
+interval_s = 30
+max_delete_fraction = 0.2
+max_files_per_pass = 200
+
+[telemetry]
+enabled = false                         # Metrics for Grafana, see deploy/otel/README.md
+endpoint = "localhost:4317"
+insecure = true                         # false asks for TLS
+
+# A line per answer: which documents, their ranks and the time it took.
+# [trace]
+# enabled = true
+# level = "metadata"                    # "full" also stores questions and texts. They stay on this computer
+
+[know]
+# How sure an answer is, fitted on 1,617 questions on 2026-07-06, before later
+# changes to ranking. With these numbers "know" is rare, see
+# docs/benchmarks/2026-07-06-know-logistic-calibration.md and the wiki page
+# Agent-Contract.
+emit_floor = 0.45
+s_ref = 4.2503
+g_ref = 0.4386
+betas = [-2.1222, -1.1442, 0.8794, 0.9407, 0.2999, 0.7979]
+calibrated_at = "2026-07-07T01:39:23+00:00"
+calibrated_on_n = 1617
+
+[synonyms]
+# A question with the word on the left also searches for those on the right. Add
+# the words of your own project.
+slow = ["performance", "latency", "bottleneck", "timeout", "lag"]
+fast = ["performance", "speed", "optimization", "cache"]
+cache = ["redis", "ttl", "invalidation", "cdn", "caching", "eviction"]
+auth = ["jwt", "login", "security", "token", "session", "oauth"]
+protein = ["folding", "amino", "alpha_helix", "beta_sheet", "alphafold", "biochemistry"]
+tree = ["btree", "b-tree", "data_structures", "index", "binary_tree"]
+cymatix = ["genome", "ribosome", "codons", "splice", "chromatin", "promoter", "context compression"]
+pipeline = ["steps", "expression", "workflow", "process", "stages"]
+scoring = ["divergence", "audit", "grades", "ratchet", "dimensions"]
+compress = ["compression", "ratio", "target", "context_compression"]
+ratio = ["compression", "ratio", "target", "factor"]
+error = ["exception", "crash", "failure", "bug", "traceback"]
+port = ["proxy", "server", "configuration", "system_settings", "api"]
+threshold = ["divergence", "scoring", "reconciliation", "configuration"]
+model = ["ollama", "llm", "configuration", "deployment", "agent_frameworks"]
+skills = ["fleet", "agent", "worker", "llm_systems", "systems_architecture"]
+monetary = ["decimal", "financial", "data_processing", "bookkeeping"]
+budget = ["tokens", "configuration", "ribosome", "expression"]
+dimensions = ["audit", "scoring", "preset", "ci_cd"]
+binary = ["rust", "deployment", "packaging", "compatibility"]
+default = ["configuration", "system_settings", "deployment"]
+db = ["database", "sqlite", "postgres", "sql", "query", "schema"]
+api = ["endpoint", "route", "rest", "http", "request", "response"]
+ui = ["frontend", "component", "render", "layout", "css", "style"]
+test = ["pytest", "unittest", "mock", "assert", "coverage"]
+deploy = ["docker", "kubernetes", "ci", "cd", "pipeline", "helm"]
+config = ["settings", "toml", "env", "environment", "dotenv"]
+conductor = ["llm", "agent", "orchestration", "model", "fleet"]
+vacuum = ["reclaim", "sqlite", "pages", "compact", "shrink", "admin"]
+sike = ["scale_invariant", "benchmark", "retrieval", "sike_score"]
+moe = ["mixture_of_experts", "sliding_window", "swa", "gemma4", "tissue", "answer_slate"]
+slate = ["answer_slate", "kv_facts", "front_loaded", "extraction", "moe"]
+decoder = ["decoder_mode", "condensed", "moe", "ribosome_prompt", "instructions"]
+maintenance = ["admin", "vacuum", "refresh", "checkpoint", "compact"]
+ribosome = ["decoder", "ribosome_prompt", "compressor", "splice", "budget", "tokens"]
+expression = ["pipeline", "stages", "steps", "expressed_context", "decoder"]
+agents = ["agent", "fleet", "conductor", "worker", "orchestration"]
+dashboard = ["port", "ui", "frontend", "server", "fleet"]
+tables = ["database", "db", "sqlite", "schema", "ddl"]
