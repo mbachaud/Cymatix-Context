@@ -206,9 +206,26 @@ def both(work) -> tuple:
     return tape.answer("result"), json.loads(json.dumps(work()))
 
 
+# Python sent the handle as the session, so chats with one handle hid documents from each other.
+PYTHONS_SESSION = """omitted, defaults to MCP_SESSION_ID (CYMATIX_MCP_HANDLE or
+    mcp-<pid>) so every call from this MCP subprocess is attributed
+    to the same session."""
+OWN_SESSION = """omitted, every call from this MCP subprocess is attributed to
+    one session of its own, which no other chat shares."""
+
+
+def as_python_sent(calls: list) -> list:
+    """What the tools sent, with the handle as the session."""
+    for _name, _arguments, sent, _result in calls:
+        for _method, path, body, _token in sent:
+            if path == "/context" and body["session_id"].startswith("tester@"):
+                body["session_id"] = "tester"
+    return calls
+
+
 def as_python_lists(tools: list) -> list:
-    """The tools of the Rust program without what only it offers: `rephrasings`."""
-    plain = json.loads(json.dumps(tools))
+    """The tools of the Rust program without what only it offers: `rephrasings` and a session per chat."""
+    plain = json.loads(json.dumps(tools).replace(json.dumps(OWN_SESSION)[1:-1], json.dumps(PYTHONS_SESSION)[1:-1]))
     for tool in plain:
         added = tool["inputSchema"]["properties"].pop("rephrasings", None)
         assert (added is not None) == (tool["name"] in ("cymatix_context", "cymatix_context_packet"))
@@ -302,8 +319,26 @@ def test_every_tool_sends_and_returns_the_same(env):
 
     python, rust = both(run)
     assert len({name for name, *_ in CALLS}) == 21 + 1
-    for ours, theirs in zip(rust, python):
+    for ours, theirs in zip(as_python_sent(rust), python):
         assert ours == theirs
+
+
+def test_chats_with_one_handle_do_not_share_a_session():
+    """A document is sent once per session. Shared by two chats, the second got only a pointer to it."""
+    def sessions(**env):
+        with recording() as server, Stdio(server.url, **env) as mcp:
+            for tool in ("cymatix_context", "cymatix_context", "cymatix_document_query"):
+                mcp.call(tool, query="q")
+            mcp.call("cymatix_context", query="q", session_id="mine")
+            registered = [s[2]["handle"] for s in server.seen if s[1] == "/sessions/register"]
+            *own, named = [s[2]["session_id"] for s in server.seen if s[1] == "/context"]
+        assert len(set(own)) == 1, "one chat keeps its session"
+        assert named == "mine"
+        return own[0], registered
+
+    (first, handle), (second, _) = sessions(), sessions()
+    assert first != second
+    assert first.startswith("tester@") and handle == ["tester"], "the others still see its name"
 
 
 @pytest.mark.parametrize("name", ["cymatix_context", "cymatix_context_packet"])
