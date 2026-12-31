@@ -253,7 +253,7 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
                 // a session that is not theirs.
                 body.insert("ignore_delivered".into(), true.into());
             } else {
-                let session = args.words("session_id").unwrap_or(&settings.handle);
+                let session = args.words("session_id").unwrap_or(&settings.session);
                 body.insert("session_id".into(), session.into());
             }
             copy(args, &mut body, &["decoder_mode", "retrieval_profile"]);

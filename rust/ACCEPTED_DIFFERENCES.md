@@ -39,6 +39,8 @@ Chat programs (`cymatix mcp install` and `remove`):
 
 - An entry starts `cymatix mcp serve` by its full path. One that started the Python version, or a `cymatix-rs`
   elsewhere, starts this one from then on. The output says so when it was the Python version. Python keeps the command that is there.
+- `mcp serve` has a session of its own at every start. Python took `CYMATIX_MCP_HANDLE`, so a chat was pointed to documents
+  only an earlier chat with the same handle had received.
 - TOML is changed in place, so comments and the order stay. Python writes the file anew.
 
 The name (after 0.15.0 the program is called `cymatix`, as Python's command is):

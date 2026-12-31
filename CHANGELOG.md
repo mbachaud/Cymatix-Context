@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A chat no longer gets a pointer to text that only another chat received.** A
+  document is sent once per session. The MCP server took `CYMATIX_MCP_HANDLE` as
+  the session, which is the same for every chat in the setups our guides
+  describe, so from the second chat on `cymatix_context` could answer with "see
+  earlier response" in place of the document. Without a handle the number of the
+  process was taken, which the system uses again. Now every start of `cymatix
+  mcp serve` has a session of its own. The handle stays the name others see. A
+  `session_id` given with a call works as before.
+
 ## 0.16.0 (2026-12-29)
 
 - **The Python version is gone. Cymatix is one program, `cymatix`, written in

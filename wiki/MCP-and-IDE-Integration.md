@@ -153,9 +153,12 @@ cymatix mcp serve --http --profile remote-read   # read tools only
 | `cymatix_sessions_list` | Sibling-agent awareness: who else is registered | `GET /sessions` |
 | `cymatix_announce` | Self-report the agent's `model_id` (and optionally override the detected IDE) for the dashboard badge. Call once, after `cymatix_health` | `POST /sessions/{participant}/announce` |
 
-`cymatix_document_query` defaults its `session_id` to the MCP subprocess's own
-session, so repeated calls within one host session elide already-delivered
-documents automatically. (Over the HTTP transport, elision is off.)
+`cymatix_document_query` defaults its `session_id` to a session of the MCP
+subprocess's own, new at every start, so repeated calls within one chat elide
+already-delivered documents automatically. Chats that share a
+`CYMATIX_MCP_HANDLE` do not hide documents from each other. In 0.16.0 and before
+they did: there, leave the handle out or set `[budget] session_delivery_enabled =
+false`. (Over the HTTP transport, elision is off.)
 
 `cymatix_document_query`, `cymatix_context` and `cymatix_context_packet` take
 an optional `retrieval_profile` (experimental): the name of a server-side
@@ -210,7 +213,7 @@ falls back to a default that erodes attribution: badges read `unknown` and the
 |---|---|
 | `CYMATIX_MCP_URL` | Backend base URL. Default `http://127.0.0.1:11437` |
 | `CYMATIX_MCP_TIMEOUT` | Per-request timeout in seconds. Default 30 |
-| `CYMATIX_MCP_HANDLE` | This session's handle in the registry. Default `mcp-<pid>` |
+| `CYMATIX_MCP_HANDLE` | This session's handle in the registry. Default `mcp-<pid>`. Several chats can have the same |
 | `CYMATIX_PARTY_ID` | Party this participant belongs to, for presence, every search tool (context, packet, refresh targets, fingerprint, preview) and ingest attribution alike. Falls back to `CYMATIX_DEVICE` (unless it holds a hardware device name such as `cpu`), then `CYMATIX_PARTY`. With none set, presence uses the hostname, and searches and ingest leave the party to the server. Trimmed and lowercased |
 | `CYMATIX_MCP_HOST` | Which IDE spawned the process — becomes a capability tag. **Optional since 2026-05-06:** the adapter auto-detects the host from `VSCODE_PID` / `CURSOR_TRACE_ID`. Set it only to override the detection |
 | `CYMATIX_AGENT_KIND` | The vendor/family axis (`claude-code`, `gemini-cli`, `codex`) — orthogonal to host |

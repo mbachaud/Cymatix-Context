@@ -2,7 +2,7 @@
 //! this program was started with.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::{header, HeaderMap, HeaderValue};
 use cymatix_core::party;
@@ -17,9 +17,12 @@ pub struct Settings {
     /// The Cymatix server, without a slash at the end.
     pub url: String,
     pub timeout: Duration,
-    /// The name of this program among the sessions. Documents sent under it
-    /// are not sent twice.
+    /// The name of this program among the sessions. Several chats can share
+    /// it, today or later.
     pub handle: String,
+    /// What this run of the program was sent is not sent to it twice. No
+    /// other run has the same, so no chat is pointed to what another one got.
+    pub session: String,
     pub caller_class: String,
     /// Sent to the server, which may guard some addresses.
     pub api_token: Option<String>,
@@ -61,15 +64,18 @@ impl Settings {
                 CALLER_CLASSES.join(", ")
             )));
         }
-        let handle = set("CYMATIX_MCP_HANDLE");
+        let named = set("CYMATIX_MCP_HANDLE");
+        let handle = named.clone();
+        let handle = handle.unwrap_or_else(|| format!("mcp-{}", std::process::id()));
         Ok(Self {
             url: url.trim().trim_end_matches('/').into(),
             timeout,
             caller_class: class,
             api_token: trimmed("CYMATIX_API_TOKEN").or_else(|| trimmed("CYMATIX_ADMIN_TOKEN")),
             forwards_sign_in: env("CYMATIX_MCP_FORWARD_AUTH").is_some_and(|v| super::is_on(&v)),
-            agent: set("CYMATIX_AGENT").or_else(|| handle.clone()),
-            handle: handle.unwrap_or_else(|| format!("mcp-{}", std::process::id())),
+            agent: set("CYMATIX_AGENT").or(named),
+            session: format!("{handle}@{}", this_run()),
+            handle,
             party: party::from_env(env),
             org: set("CYMATIX_ORG"),
             user: set("CYMATIX_USER"),
@@ -84,6 +90,14 @@ impl Settings {
         let party = self.party.clone().or_else(party::host);
         party.unwrap_or_else(|| "unknown-host".into())
     }
+}
+
+/// When this program started and its number: the system gives a number out
+/// again, but not at the same moment.
+fn this_run() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.unwrap_or_default().as_nanos();
+    format!("{now:x}-{:x}", std::process::id())
 }
 
 /// Only variables the surrounding program sets on purpose count.
