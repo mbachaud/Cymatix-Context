@@ -186,7 +186,7 @@
  },
  {
   "name": "cymatix_ingest",
-  "description": "Ingest raw text into the knowledge store.\n\ncontent_type: \"text\" | \"markdown\" | \"python\" | \"rust\" | ... — see\n    cymatix's tree_chunker for the full list. Affects how content is\n    split into documents.\nmetadata: optional dict stamped onto every created document. Include\n    \"source_id\" to make re-ingests idempotent.\n\nAttribution defaults come from this MCP process's env vars and are\nforwarded explicitly to Cymatix's 4-layer federation:\n    CYMATIX_ORG -> org_id\n    CYMATIX_DEVICE or CYMATIX_PARTY_ID -> party_id\n    CYMATIX_USER -> participant_handle\n    CYMATIX_AGENT or CYMATIX_MCP_HANDLE -> agent_handle\n    CYMATIX_AGENT_KIND or CYMATIX_MCP_HOST -> agent_kind\n\nThis keeps ingests correctly attributed even when the Cymatix HTTP\nserver was launched from a different shell. See docs/FEDERATION_LOCAL.md.\n",
+  "description": "Ingest raw text into the knowledge store.\n\ncontent_type: \"text\" | \"markdown\" | \"python\" | \"rust\" | ... — see\n    cymatix's tree_chunker for the full list. Affects how content is\n    split into documents.\nmetadata: optional dict stamped onto every created document. Include\n    \"path\" (a file) or \"source_id\" (any name) to say where it is from.\nsupersede: a text with metadata \"path\" replaces the earlier text of that\n    path, which is hidden from searches and kept. Pass true to replace\n    the earlier texts of a \"source_id\" too, false to keep both.\n\nAttribution defaults come from this MCP process's env vars and are\nforwarded explicitly to Cymatix's 4-layer federation:\n    CYMATIX_ORG -> org_id\n    CYMATIX_DEVICE or CYMATIX_PARTY_ID -> party_id\n    CYMATIX_USER -> participant_handle\n    CYMATIX_AGENT or CYMATIX_MCP_HANDLE -> agent_handle\n    CYMATIX_AGENT_KIND or CYMATIX_MCP_HOST -> agent_kind\n\nThis keeps ingests correctly attributed even when the Cymatix HTTP\nserver was launched from a different shell. See docs/FEDERATION_LOCAL.md.\n",
   "inputSchema": {
    "properties": {
     "content": {
@@ -201,6 +201,17 @@
       {
        "additionalProperties": true,
        "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "supersede": {
+     "anyOf": [
+      {
+       "type": "boolean"
       },
       {
        "type": "null"

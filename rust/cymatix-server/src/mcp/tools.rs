@@ -373,6 +373,9 @@ pub fn step(tool: &str, args: &Args, who: &Identity, settings: &Settings) -> Ste
             if let Some(metadata) = args.value("metadata").filter(|value| is_true(value)) {
                 body.insert("metadata".into(), metadata.clone());
             }
+            if let Some(supersede) = args.value("supersede").filter(|v| v.is_boolean()) {
+                body.insert("supersede".into(), supersede.clone());
+            }
             for (name, value) in who.for_ingest(settings) {
                 body.insert(name.into(), value.into());
             }

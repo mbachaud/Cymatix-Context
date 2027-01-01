@@ -613,15 +613,23 @@ impl Engine {
             content_type: &content_type,
             metadata,
         };
-        // `supersede`: this text replaces what its source held before.
-        let replaces = match fields.get("supersede").filter(|value| is_true(value)) {
-            None => None,
-            Some(_) => match ingest::source(metadata).map_err(NotIngested::Failed)? {
+        // `supersede`: this text replaces what its source held before. Asked
+        // for it needs a source; not said, a file (`metadata.path`) is replaced
+        // and a mere `source_id`, which may stand for many texts, is not.
+        let source = || ingest::source(metadata).map_err(NotIngested::Failed);
+        let replaces = match fields.get("supersede") {
+            Some(asked) if !is_true(asked) => None,
+            Some(_) => match source()? {
                 Some(source) if !source.is_empty() => Some(source.to_string()),
                 _ => {
                     let text = "supersede needs metadata.source_id or metadata.path";
                     return Err(NotIngested::Failed(text.into()));
                 }
+            },
+            None if !self.config.ingestion.supersede_same_path => None,
+            None => match metadata.and_then(|m| m.get("path")).filter(|p| is_true(p)) {
+                Some(_) => source()?.filter(|s| !s.is_empty()).map(String::from),
+                None => None,
             },
         };
         let (bound, scope) = (self.viewer.bound(), self.viewer.limit());
@@ -660,7 +668,9 @@ impl Engine {
         if names_anyone {
             done["attributed"] = filed.into();
         }
-        if let Some(hidden) = hidden {
+        // Unasked, an ingest that replaced nothing answers as it always did.
+        let asked = fields.get("supersede").is_some();
+        if let Some(hidden) = hidden.filter(|hidden| asked || !hidden.is_empty()) {
             done["superseded"] = hidden.into();
         }
         Ok(done)

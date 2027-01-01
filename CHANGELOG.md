@@ -2,14 +2,18 @@
 
 ## Unreleased
 
-- **`POST /ingest` can replace what a source held: `"supersede": true`.** Until now a
-  second text for the same `metadata.source_id` or `metadata.path` was stored beside the
-  first and both were found, the old one often first. With the field the documents of
-  that source which the new text does not write again are hidden from searches. Their
-  text stays, the new documents name one they replace in `supersedes`, and the answer
-  lists the hidden ids in `superseded`. Only the caller's own documents are replaced.
-  Without the field nothing changes. To take a document away and keep its history there
-  is `POST /admin/genes/tombstone`; `POST /admin/documents/delete` erases for good.
+- **A text sent again replaces the earlier one.** Until now a second `POST /ingest` for
+  the same `metadata.path` or `metadata.source_id` was stored beside the first and both
+  were found, the old one often first. Now the documents of a `path` which the new text
+  does not write again are hidden from searches. Their text stays, the new documents name
+  one they replace in `supersedes`, and the answer lists the hidden ids in `superseded`.
+  Only the caller's own documents are replaced. A text with only a `source_id` is
+  replaced when the request says `"supersede": true`, because such a name may stand for
+  many texts. `"supersede": false` in the request or `[ingestion] supersede_same_path =
+  false` keeps the old behaviour. The MCP tool `cymatix_ingest` takes `supersede` too.
+  To take a document away and keep its history there is `POST /admin/genes/tombstone`;
+  `POST /admin/documents/delete` erases for good. **This changes answers** for callers
+  that sent several different texts under one `path`.
 
 ## 0.16.0 (2026-12-29)
 

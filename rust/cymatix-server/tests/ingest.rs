@@ -309,3 +309,52 @@ fn a_long_text_is_superseded_with_all_its_blocks() {
     let found = delivered(&server, "cerulean ledger harbour crane", "");
     assert!(new.iter().any(|id| found.contains(id)));
 }
+
+fn filed(salary: &str, supersede: Option<bool>) -> Value {
+    let mut body = paper(salary, "unused");
+    body["metadata"] = json!({"path": "hr/oona.md"});
+    if let Some(supersede) = supersede {
+        body["supersede"] = supersede.into();
+    }
+    body
+}
+
+#[test]
+fn a_text_with_a_path_supersedes_unasked_and_one_with_a_source_id_does_not() {
+    let server = start();
+    let (_, old) = ingest(&server, &filed("$4,000", None));
+    assert_eq!(old.get("superseded"), None);
+    let (_, new) = ingest(&server, &filed("$4,400", None));
+    assert_eq!(new["superseded"], json!([first(&old)]));
+    let found = delivered(&server, SALARY, "");
+    assert!(found.contains(&first(&new)) && !found.contains(&first(&old)));
+
+    // Said not to: both stay.
+    let (_, third) = ingest(&server, &filed("$4,900", Some(false)));
+    assert_eq!(third.get("superseded"), None);
+    let found = delivered(&server, SALARY, "");
+    assert!(found.contains(&first(&new)) && found.contains(&first(&third)));
+
+    // A source_id may stand for many texts, notes for one: they stay side by side.
+    let note = |text: &str| {
+        let text = format!("Note on the quokka ferry: {text}.");
+        json!({"content": text, "metadata": {"source_id": "notes"}, "local_federation": false})
+    };
+    let (_, one) = ingest(&server, &note("the pier opens at seven"));
+    let (_, two) = ingest(&server, &note("the pier closes at nine"));
+    assert_eq!((one.get("superseded"), two.get("superseded")), (None, None));
+    let found = delivered(&server, "quokka ferry pier", "");
+    assert!(found.contains(&first(&one)) && found.contains(&first(&two)));
+}
+
+#[test]
+fn the_setting_turns_superseding_by_path_off() {
+    let server = start_with("[ingestion]\nsupersede_same_path = false", &ENV);
+    let (_, old) = ingest(&server, &filed("$4,000", None));
+    let (_, new) = ingest(&server, &filed("$4,400", None));
+    assert_eq!(new.get("superseded"), None);
+    let found = delivered(&server, SALARY, "");
+    assert!(found.contains(&first(&new)) && found.contains(&first(&old)));
+    let (_, third) = ingest(&server, &filed("$4,900", Some(true)));
+    assert_eq!(third["superseded"].as_array().unwrap().len(), 2);
+}
