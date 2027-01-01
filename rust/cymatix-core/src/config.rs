@@ -429,6 +429,8 @@ section!(Ingestion {
     build_sidecars_on_ingest: bool = true,
     /// The server renews search indexes after so many seconds without a change. 0 never does.
     sidecar_refresh_quiet_s: f64 = 30.0,
+    /// A text sent to the server with `metadata.path` replaces the text that path held: the old one is hidden from searches and kept. `"supersede"` in the request goes before this.
+    supersede_same_path: bool = true,
     /// How many files are read at once. 0 goes by the computer.
     ingest_workers: i64 = 0,
     /// Store tables with one space beside each cell, without the spaces that line up the columns. For text from PDF tools.

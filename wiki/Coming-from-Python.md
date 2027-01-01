@@ -48,6 +48,7 @@ start does no harm: it is one file, `genomes/main/genome.db`, plus those beside 
 |---|---|---|
 | Learning from questions | Asking no longer changes later answers. Python noted which documents a question found and ranked them differently next time. What a store learned before still counts | `[retrieval] learn_from_questions = true` |
 | The text in `/context` | Each found file comes once, with the parts that match the question. Before, every piece was cut at the same length. The documents found are the same | `[budget] matching_parts = false` |
+| A text sent again to `/ingest` with the same `metadata.path` | From the version after 0.16.0: the earlier text of that path is hidden from searches and kept; only the new one is found. Before, both were found. A text with only a `source_id` stays beside the earlier ones unless the request says `"supersede": true` | `[ingestion] supersede_same_path = false` |
 | The order in packets (`/context/packet`) | Boosts for a word in the path, for tags and for recent use only decide between nearly equal matches, as in `/context` | `[retrieval] packet_combinator = "additive"` |
 
 More about them: [Configuration](Configuration).

@@ -158,6 +158,7 @@ This page is written by the program. Change the text in `rust/cymatix-core/src/c
 | `defer_indexes` | on or off | `true` | Build most indexes at the end of a long ingest. |
 | `build_sidecars_on_ingest` | on or off | `true` | Build the search indexes beside the store after an ingest. |
 | `sidecar_refresh_quiet_s` | number | `30.0` | The server renews search indexes after so many seconds without a change. 0 never does. |
+| `supersede_same_path` | on or off | `true` | A text sent to the server with `metadata.path` replaces the text that path held: the old one is hidden from searches and kept. `"supersede"` in the request goes before this. |
 | `ingest_workers` | whole number | `0` | How many files are read at once. 0 goes by the computer. |
 | `squeeze_tables` | on or off | `false` | Store tables with one space beside each cell, without the spaces that line up the columns. For text from PDF tools. |
 | `splade_enabled` | on or off | `false` | Removed; `true` is ignored. |

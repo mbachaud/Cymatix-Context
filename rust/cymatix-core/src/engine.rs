@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
-use rusqlite::{params_from_iter, Connection, Transaction};
+use rusqlite::{params_from_iter, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 
 use crate::build_sidecars::{Refresher, SidecarReport};
@@ -176,6 +176,61 @@ pub enum Heard {
     Noted(Option<String>),
     /// They are there, but the note may not be stored.
     Denied(String),
+}
+
+/// Of these documents the ones the caller may see, of their own organisation.
+fn within_reach(
+    tx: &Transaction<'_>,
+    mut ids: Vec<String>,
+    bound: Bound,
+    scope: Option<&crate::scope::Scope>,
+) -> Result<Vec<String>, StoreError> {
+    match bound {
+        Bound::Nothing => {}
+        Bound::NoOrg => ids.clear(),
+        Bound::Org(org) => {
+            let of_org = Selection {
+                ids: Some(ids),
+                org: Some(org),
+                ..Selection::default()
+            };
+            ids = of_org.find(tx)?;
+        }
+    }
+    if let Some(scope) = scope {
+        let visible = scope.visible(tx, has_owners(tx)?, &ids)?;
+        ids.retain(|id| visible.contains(id));
+    }
+    Ok(ids)
+}
+
+fn has_owners(tx: &Transaction<'_>) -> Result<bool, StoreError> {
+    let has_owners = "SELECT 1 FROM sqlite_master WHERE name = 'gene_attribution'";
+    Ok(tx.prepare_cached(has_owners)?.exists([])?)
+}
+
+/// Of these documents the ones of this party, or without a party those that
+/// nobody owns: an ingest replaces only what is the caller's own.
+fn owned_alike(
+    tx: &Transaction<'_>,
+    mut ids: Vec<String>,
+    party: Option<&str>,
+) -> Result<Vec<String>, StoreError> {
+    if !has_owners(tx)? {
+        if party.is_some() {
+            ids.clear();
+        }
+        return Ok(ids);
+    }
+    let mut owner = tx.prepare_cached("SELECT party_id FROM gene_attribution WHERE gene_id = ?")?;
+    let mut own = Vec::with_capacity(ids.len());
+    for id in ids {
+        let found: Option<String> = owner.query_row([&id], |row| row.get(0)).optional()?;
+        if found.as_deref() == party {
+            own.push(id);
+        }
+    }
+    Ok(own)
 }
 
 /// Why nothing was stored.
@@ -558,25 +613,65 @@ impl Engine {
             content_type: &content_type,
             metadata,
         };
+        // `supersede`: this text replaces what its source held before. Asked
+        // for it needs a source; not said, a file (`metadata.path`) is replaced
+        // and a mere `source_id`, which may stand for many texts, is not.
+        let source = || ingest::source(metadata).map_err(NotIngested::Failed);
+        let replaces = match fields.get("supersede") {
+            Some(asked) if !is_true(asked) => None,
+            Some(_) => match source()? {
+                Some(source) if !source.is_empty() => Some(source.to_string()),
+                _ => {
+                    let text = "supersede needs metadata.source_id or metadata.path";
+                    return Err(NotIngested::Failed(text.into()));
+                }
+            },
+            None if !self.config.ingestion.supersede_same_path => None,
+            None => match metadata.and_then(|m| m.get("path")).filter(|p| is_true(p)) {
+                Some(_) => source()?.filter(|s| !s.is_empty()).map(String::from),
+                None => None,
+            },
+        };
+        let (bound, scope) = (self.viewer.bound(), self.viewer.limit());
         let tagged = ingestor.prepare(&item).map_err(NotIngested::Failed)?;
         let names_anyone = filing.names_anyone();
         let (rules, config) = (ingestor.rules.clone(), ingestor.config.clone());
         let asked = Instant::now();
         let stored = self.write(move |tx, now| {
             let started = Instant::now();
+            let before = match &replaces {
+                Some(source) => Some(ingest::versions(tx, source)?),
+                None => None,
+            };
             let ids = ingest::store(tx, tagged, owner.as_ref(), &rules, &config, now)?;
             let filed = match &owner {
                 Some(owner) => filing.record(tx, owner, &ids, now)?,
                 None => 0,
             };
-            Ok((ids, filed, started.elapsed()))
+            let hidden = match before {
+                None => None,
+                Some(before) => {
+                    let party = owner.as_ref().map(|owner| owner.party.as_str());
+                    let may = |tx: &Transaction<'_>, ids: Vec<String>| {
+                        let ids = within_reach(tx, ids, bound, scope.as_deref())?;
+                        owned_alike(tx, ids, party)
+                    };
+                    Some(ingest::supersede(tx, before, &ids, may)?)
+                }
+            };
+            Ok((ids, filed, hidden, started.elapsed()))
         });
-        let (ids, filed, storing) = stored.map_err(failed)?;
+        let (ids, filed, hidden, storing) = stored.map_err(failed)?;
         ingest::report("ingest_upsert", storing);
         ingest::report("ingest_commit", asked.elapsed().saturating_sub(storing));
         let mut done = json!({"gene_ids": ids, "count": ids.len()});
         if names_anyone {
             done["attributed"] = filed.into();
+        }
+        // Unasked, an ingest that replaced nothing answers as it always did.
+        let asked = fields.get("supersede").is_some();
+        if let Some(hidden) = hidden.filter(|hidden| asked || !hidden.is_empty()) {
+            done["superseded"] = hidden.into();
         }
         Ok(done)
     }
@@ -654,27 +749,8 @@ impl Engine {
         }
         let (bound, scope) = (self.viewer.bound(), self.viewer.limit());
         self.write(move |tx, _| {
-            let mut ids = upkeep::live_documents(tx, &source)?;
-            // Only what the caller may see, of their own organisation.
-            match bound {
-                Bound::Nothing => {}
-                Bound::NoOrg => ids.clear(),
-                Bound::Org(org) => {
-                    let of_org = Selection {
-                        ids: Some(ids),
-                        org: Some(org),
-                        ..Selection::default()
-                    };
-                    ids = of_org.find(tx)?;
-                }
-            }
-            if let Some(scope) = scope {
-                let has_owners = "SELECT 1 FROM sqlite_master WHERE name = 'gene_attribution'";
-                let has_owners = tx.prepare_cached(has_owners)?.exists([])?;
-                let visible = scope.visible(tx, has_owners, &ids)?;
-                ids.retain(|id| visible.contains(id));
-            }
-            upkeep::tombstone(tx, &ids)
+            let ids = upkeep::live_documents(tx, &source)?;
+            upkeep::tombstone(tx, &within_reach(tx, ids, bound, scope.as_deref())?)
         })
     }
 
