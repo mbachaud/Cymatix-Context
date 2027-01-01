@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rusqlite::{params, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::{Map, Value};
 
 use crate::chunk::{split, Kind};
@@ -125,7 +125,7 @@ pub fn prepare(item: &Item<'_>, tagger: &Tagger, now: f64) -> Result<Tagged, Str
 }
 
 /// `metadata["path"] or metadata["source_id"]`
-fn source(metadata: Option<&Map<String, Value>>) -> Result<Option<&str>, String> {
+pub(crate) fn source(metadata: Option<&Map<String, Value>>) -> Result<Option<&str>, String> {
     let get = |name: &str| metadata.and_then(|m| m.get(name));
     let (name, value) = match get("path").filter(|path| is_true(path)) {
         Some(path) => ("path", path),
@@ -205,6 +205,72 @@ pub fn store(
         tx.execute_batch("RELEASE parent")?;
     }
     Ok(ids)
+}
+
+/// The documents of a source that searches find, each with the document it
+/// replaced. Taken before a text that is to replace them is stored.
+pub fn versions(
+    tx: &Transaction<'_>,
+    source: &str,
+) -> Result<Vec<(String, Option<String>)>, StoreError> {
+    let sql = "SELECT gene_id, supersedes FROM genes WHERE source_id = ? AND chromatin < 2 \
+               ORDER BY rowid";
+    let found = tx
+        .prepare_cached(sql)?
+        .query_map([source], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(found)
+}
+
+/// After `store`: the documents in `before` that the new text did not write
+/// again are hidden from searches, as far as `may` lets them through, and the
+/// new ones say which they replace. Text and links of the hidden ones stay.
+/// Returns the hidden ones.
+pub fn supersede(
+    tx: &Transaction<'_>,
+    before: Vec<(String, Option<String>)>,
+    ids: &[String],
+    may: impl FnOnce(&Transaction<'_>, Vec<String>) -> Result<Vec<String>, StoreError>,
+) -> Result<Vec<String>, StoreError> {
+    let mut say = tx.prepare_cached("UPDATE genes SET supersedes = ?1 WHERE gene_id = ?2")?;
+    let mut left = Vec::new();
+    for (id, replaced) in &before {
+        if ids.contains(id) {
+            // Written again as it was: it still replaces what it replaced.
+            if let Some(replaced) = replaced.as_ref().filter(|old| !ids.contains(old)) {
+                say.execute(params![replaced, id])?;
+            }
+            continue;
+        }
+        let blocks: Option<String> = tx
+            .prepare_cached("SELECT codons FROM genes WHERE gene_id = ? AND chromatin < 2")?
+            .query_row([id], |row| row.get(0))
+            .optional()?
+            .flatten();
+        let blocks = blocks.and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok());
+        // The document that stands for the whole file keeps its id.
+        if blocks.as_deref() != Some(ids) {
+            left.push(id.clone());
+        }
+    }
+    let hidden = crate::upkeep::tombstone(tx, &may(tx, left)?)?;
+    // A text that comes back is current again: nothing replaces it any more.
+    let mut current =
+        tx.prepare_cached("UPDATE genes SET supersedes = NULL WHERE supersedes = ?")?;
+    for id in ids {
+        current.execute([id])?;
+    }
+    let was_there = |id: &&String| before.iter().any(|(old, _)| old == *id);
+    let mut fresh: Vec<&String> = Vec::new();
+    for id in ids.iter().filter(|id| !was_there(id)) {
+        if !fresh.contains(&id) {
+            fresh.push(id);
+        }
+    }
+    for (new, old) in fresh.into_iter().zip(&hidden) {
+        say.execute(params![old, new])?;
+    }
+    Ok(hidden)
 }
 
 /// `shared_blocks` is `None` when no owners are looked at.

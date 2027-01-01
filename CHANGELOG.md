@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`POST /ingest` can replace what a source held: `"supersede": true`.** Until now a
+  second text for the same `metadata.source_id` or `metadata.path` was stored beside the
+  first and both were found, the old one often first. With the field the documents of
+  that source which the new text does not write again are hidden from searches. Their
+  text stays, the new documents name one they replace in `supersedes`, and the answer
+  lists the hidden ids in `superseded`. Only the caller's own documents are replaced.
+  Without the field nothing changes. To take a document away and keep its history there
+  is `POST /admin/genes/tombstone`; `POST /admin/documents/delete` erases for good.
+
 ## 0.16.0 (2026-12-29)
 
 - **The Python version is gone. Cymatix is one program, `cymatix`, written in
