@@ -418,8 +418,8 @@ def build_log(events: Iterable[Event], seed: int = 0, questions_per_month: int =
                 continue
             write = f"w{len(log)}"
             body = {"content": paper.text, "metadata": {"source_id": paper.source, "path": paper.source}}
-            if revise == "supersede":
-                body["supersede"] = True
+            if revise != "replace":  # said either way, whatever the server does unasked
+                body["supersede"] = revise == "supersede"
             log.append({"id": write, "caller": paper.caller, "path": "/ingest", "month": stamp, "body": body})
             paper.writes.append(write)
         if event["type"] != "new_month":
