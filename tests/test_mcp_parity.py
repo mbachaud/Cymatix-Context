@@ -206,16 +206,22 @@ def both(work) -> tuple:
     return tape.answer("result"), json.loads(json.dumps(work()))
 
 
+#: What only the Rust program offers, and the tools that have it. Its part of the
+#: description is the last one and begins with the name.
+ADDED = {"rephrasings": ("cymatix_context", "cymatix_context_packet"), "supersede": ("cymatix_ingest",)}
+
+
 def as_python_lists(tools: list) -> list:
-    """The tools of the Rust program without what only it offers: `rephrasings`."""
+    """The tools of the Rust program without what only it offers."""
     plain = json.loads(json.dumps(tools))
     for tool in plain:
-        added = tool["inputSchema"]["properties"].pop("rephrasings", None)
-        assert (added is not None) == (tool["name"] in ("cymatix_context", "cymatix_context_packet"))
-        if added:
-            assert "rephrasings" not in tool["inputSchema"]["required"]
-            tool["description"], _, about = tool["description"].partition("rephrasings: ")
-            assert about
+        for name, where in ADDED.items():
+            added = tool["inputSchema"]["properties"].pop(name, None)
+            assert (added is not None) == (tool["name"] in where)
+            if added:
+                assert name not in tool["inputSchema"]["required"]
+                tool["description"], _, about = tool["description"].partition(f"{name}: ")
+                assert about
     return plain
 
 
