@@ -15,8 +15,7 @@ only the generator has these.
 
 ## Run
 
-Ten company years, seed 1, v0.16.0 with the fix of the swarm note (`bench/replay-harness`),
-release build, Linux container, shipped settings with `learn_from_questions = false`,
+Ten company years, seed 1, v0.16.0 (release build of 2026-12-29), Linux container, shipped settings with `learn_from_questions = false`,
 `/context` with `ignore_delivered`. Store at the end: 369 papers.
 
 ```bash
