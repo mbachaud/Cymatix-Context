@@ -29,6 +29,9 @@ amended contract, a changed price or a changed team; the generator adds these fo
 **How a paper is rewritten.** ``--revise replace`` (the default) deletes the old version by
 its ``source_id`` and stores the new one. ``--revise append`` only stores the new one, as an
 agent does that just sends what it has; then both versions are in the store.
+``--revise supersede`` stores the new one with ``"supersede": true``, which hides the old
+version from searches and keeps its text, and takes a paper away with
+``/admin/genes/tombstone`` in place of a delete. It needs a program that knows the field.
 
 ``run`` starts a server on an empty store, replays the log, scores it, and replays it once
 more on a second empty store to see that the same log gives the same answers.
@@ -403,7 +406,10 @@ def build_log(events: Iterable[Event], seed: int = 0, questions_per_month: int =
         when = month_of(event)
         stamp = f"{when[0]}-{when[1]:02d}"
         for op, paper in office.take(event):
-            if op == "remove" or (revise == "replace" and paper.writes):
+            if op == "remove" and revise == "supersede":
+                log.append({"id": f"d{len(log)}", "caller": paper.caller, "path": "/admin/genes/tombstone",
+                            "body": {"source_id": paper.source}, "month": stamp})
+            elif op == "remove" or (revise == "replace" and paper.writes):
                 log.append({"id": f"d{len(log)}", "caller": paper.caller, "path": "/admin/documents/delete",
                             "body": {"source_id": paper.source}, "month": stamp})
             if op == "remove":
@@ -411,8 +417,10 @@ def build_log(events: Iterable[Event], seed: int = 0, questions_per_month: int =
                 facts_gone[paper.source] = dict(paper.facts)
                 continue
             write = f"w{len(log)}"
-            log.append({"id": write, "caller": paper.caller, "path": "/ingest", "month": stamp,
-                        "body": {"content": paper.text, "metadata": {"source_id": paper.source, "path": paper.source}}})
+            body = {"content": paper.text, "metadata": {"source_id": paper.source, "path": paper.source}}
+            if revise == "supersede":
+                body["supersede"] = True
+            log.append({"id": write, "caller": paper.caller, "path": "/ingest", "month": stamp, "body": body})
             paper.writes.append(write)
         if event["type"] != "new_month":
             continue
@@ -490,6 +498,7 @@ def score(log: List[Event], results: List[Result]) -> Dict[str, Any]:
     times = [r["server_ms"] for r in results if r["path"] != "/ingest" and r.get("server_ms") is not None]
     return {"requests": len(results), "failed": failed, "writes": len(ids),
             "deletes": sum(e["path"] == "/admin/documents/delete" for e in log),
+            "hidden": sum(e["path"] == "/admin/genes/tombstone" for e in log),
             "by_kind": dict(kinds), "by_year": dict(sorted(years.items())),
             "server_ms_by_year": _times_by_year(log, by_id), "server_ms_n": len(times)}
 
@@ -525,7 +534,7 @@ def main() -> None:
         part.add_argument("--months", type=int, default=36)
         part.add_argument("--events", type=Path, help="a file of BusinessBench events in place of the generator")
         part.add_argument("--questions-per-month", type=int, default=8)
-        part.add_argument("--revise", choices=("replace", "append"), default="replace")
+        part.add_argument("--revise", choices=("replace", "append", "supersede"), default="replace")
         part.add_argument("--endpoint", default="/context")
         part.add_argument("--out", type=Path)
         if name == "run":

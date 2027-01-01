@@ -54,6 +54,16 @@ python benchmarks/live/company.py run --rust rust/target/release/cymatix --month
 - **Growth and repeats are fine at this size**: no failed request, the same answers twice,
   and the time of a question grows from 2.5 to 4.1 ms.
 
+## With `"supersede": true` (PR 748)
+
+The same ten years on a build with the `supersede` field of `/ingest`, where a rewritten
+paper is sent with the field and a removed one is hidden with `/admin/genes/tombstone`
+(`--revise supersede`): no old version came back (0 of 232), the newest came in 232 of 232,
+no removed paper came back (0 of 214), no request failed, and the second replay gave the
+same answers (0 of 914 differ). The store keeps the 218 old versions, hidden, and 206 papers
+name the version they replace. `replace` and `append` give the same numbers on that build as
+on v0.16.0.
+
 ## Limits
 
 - The search itself is easy here: 697 of 700 questions with an answer got the right paper.
