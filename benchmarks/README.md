@@ -29,6 +29,32 @@ document ids of a bed.
   and compares two such runs, or one with the recorded answers, delivered
   text included.
 
+## Stores in use: many callers, writes
+
+The beds above are built once and asked by one caller. `benchmarks/live/` asks what
+happens while a store is used:
+
+```bash
+python benchmarks/live/swarm.py --rust rust/target/release/cymatix --store BED/NAME.db \
+    --questions QUESTIONS.json --callers 1,8,32,64 --write-every 10 --out receipt.json
+```
+
+- **`swarm.py`** sends the same questions with 1, 8, 32 and 64 callers, first asking only,
+  then with a memo written and looked for after every tenth question. It reports the time
+  of a request as the caller saw it and as the server counted it, failed requests, how
+  soon a written memo was found, and the answers that differ from one caller's. It makes
+  its own copies of the bed and starts its own servers.
+- **`replay.py`** sends any log of requests (one JSON object per line: `id`, `caller`,
+  `path`, `body`) to a running server, in order or with every caller at once, and
+  `compare` counts the answers that differ between two runs. Tests of changing documents
+  and of several parties are to be written as such logs.
+- **`company.py`** is such a log with changing documents: a seeded company that writes,
+  rewrites and removes its papers for years, with questions after every month whose
+  answers follow from the events (`new`, `changed`, `settled`, `gone`). It counts how often
+  the newest version came, how often an old or removed one, and replays the log a second
+  time. No model. `--events` reads events of BusinessBench (Software Inc.) in place of its
+  own. `python benchmarks/live/company.py run --rust PROGRAM --months 120 --work WORK`
+
 ## The "needle" concept
 
 A **needle** is a single fact-lookup query plus two match lists:
