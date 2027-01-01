@@ -48,6 +48,12 @@ python benchmarks/live/swarm.py --rust rust/target/release/cymatix --store BED/N
   `path`, `body`) to a running server, in order or with every caller at once, and
   `compare` counts the answers that differ between two runs. Tests of changing documents
   and of several parties are to be written as such logs.
+- **`company.py`** is such a log with changing documents: a seeded company that writes,
+  rewrites and removes its papers for years, with questions after every month whose
+  answers follow from the events (`new`, `changed`, `settled`, `gone`). It counts how often
+  the newest version came, how often an old or removed one, and replays the log a second
+  time. No model. `--events` reads events of BusinessBench (Software Inc.) in place of its
+  own. `python benchmarks/live/company.py run --rust PROGRAM --months 120 --work WORK`
 
 ## The "needle" concept
 

@@ -9,6 +9,8 @@ A log is one JSON object per line, in the order things happen:
     {"id": "w2", "caller": "agent-3", "path": "/ingest", "body": {"content": "..."}}
     {"id": "p2", "caller": "agent-3", "path": "/context", "body": {...}, "wants": "w2"}
 
+``has`` is a text: whether what was delivered holds it is recorded.
+
 ``caller`` is who sends it; without ``--swarm`` the callers take turns in log order, with it
 every caller has a thread and only each caller's own order is kept. ``wants`` names an earlier
 write of the same caller: the request is repeated until it delivers a document of that write,
@@ -110,6 +112,8 @@ class Run:
             result["written"] = ids
             with self._lock:
                 self._writes[event["id"]] = (ids, time.perf_counter())
+        if "has" in event:
+            result["has"] = event["has"] in text
         if "wants" in event:
             result.update(self._wait_for(event, documents))
         with self._lock:
