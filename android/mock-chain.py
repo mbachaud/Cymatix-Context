@@ -49,7 +49,7 @@ class Device:
 
     def do(self, what, text=""):
         uri = f"content://{APP}.{self.name}"
-        command = f"content call --uri {uri} --method {what} --arg '{text}'"
+        command = f"content call --uri {uri} --method {what}" + (f" --arg '{text}'" if text else "")
         # A slow emulator may give up waiting for the app to start; then
         # nothing was done yet.
         for _ in range(10):
@@ -125,7 +125,16 @@ def chain(watch, phone, home):
     phone.adb("forward", "--remove", LINK, check=False)
     watch.install(["BODY_SENSORS", "ACTIVITY_RECOGNITION"])
     phone.install(["ACTIVITY_RECOGNITION"])
-    waiting = lambda: watch.status()["waiting"].get("phone", watch.status()["texts"])
+
+    def waiting():
+        status = watch.status()
+        return status["waiting"].get("phone", status["texts"])
+
+    def confirmed():
+        # Android freezes an app nobody uses. Play services wakes the real one
+        # for a message; here the question does.
+        phone.status()
+        return waiting() == 0
 
     # A heart that beats faster 30 minutes ago, and 600 steps.
     heart = [f"heart_rate,{131 if m == 30 else 64 + m % 5},{m}" for m in range(1, 60)]
@@ -145,8 +154,9 @@ def chain(watch, phone, home):
     watch.do("send")
     until("the phone gets what the watch sends", lambda: phone.status()["texts"] == made)
     expect("a lost confirmation leaves it waiting", waiting() == made)
+    phone.status()
     watch.do("send")
-    until("sent again, it is confirmed", lambda: waiting() == 0)
+    until("sent again, it is confirmed", confirmed)
     expect("and stored only once", phone.status()["texts"] == made)
     expect("the phone finds it", "131" in phone.do("ask", "highest heart rate today"))
 
@@ -175,7 +185,7 @@ def chain(watch, phone, home):
     watch.do("summarize")
     phone.status()
     watch.do("send")
-    until("after both apps were stopped, news still arrive", lambda: waiting() == 0)
+    until("after both apps were stopped, news still arrive", confirmed)
     said = phone.do("send_home")
     expect(f"and go on to the computer ({said})", re.match(r"sent [1-9]", said))
     every = phone.do("ask", "steps in the whole day today")
