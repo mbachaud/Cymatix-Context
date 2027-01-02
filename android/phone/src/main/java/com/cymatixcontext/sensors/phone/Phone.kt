@@ -98,6 +98,10 @@ object Phone {
         return seen
     }
 
+    /** Stores a batch of the watch and returns what confirms it. */
+    fun fromWatch(context: Context, message: ByteArray): ByteArray =
+        store(context).receive(JSONObject(String(message))).toString().toByteArray()
+
     private fun onWifi(context: Context): Boolean {
         val networks = context.getSystemService(ConnectivityManager::class.java)
         val now = networks.getNetworkCapabilities(networks.activeNetwork) ?: return false
@@ -136,9 +140,9 @@ class FromWatch : WearableListenerService() {
         if (event.path != Link.TEXTS) return
         // A batch that fails is not confirmed, and comes again.
         try {
-            val done = Phone.store(this).receive(JSONObject(String(event.data)))
-            val answer = Wearable.getMessageClient(this)
-                .sendMessage(event.sourceNodeId, Link.CONFIRM, done.toString().toByteArray())
+            val answer = Wearable.getMessageClient(this).sendMessage(
+                event.sourceNodeId, Link.CONFIRM, Phone.fromWatch(this, event.data),
+            )
             Tasks.await(answer, 10, TimeUnit.SECONDS)
         } catch (e: Exception) {
             android.util.Log.w("Cymatix", "a batch from the watch was not stored", e)

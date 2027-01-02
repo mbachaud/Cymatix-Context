@@ -46,19 +46,32 @@ object Watch {
         client.setPassiveListenerServiceAsync(Passive::class.java, config).get(20, TimeUnit.SECONDS)
     }
 
-    /** Sends one batch. [FromPhone] sends the next when this one is confirmed. */
+    /** Hands a message to the phone, if one is in reach. A mock build, which has
+     *  no data layer, puts its own here. */
+    @Volatile
+    var toPhone: (Context, ByteArray) -> Unit = ::overDataLayer
+
+    /** Sends one batch. The next goes when this one is [confirmed]. */
     fun send(context: Context) {
         val batch = store(context).outbox("phone")
         if (batch.getJSONArray("texts").length() == 0) return
+        toPhone(context, batch.toString().toByteArray())
+    }
+
+    fun confirmed(context: Context, answer: ByteArray) {
+        store(context).confirm("phone", JSONObject(String(answer)).getLong("upto"))
+        send(context)
+    }
+
+    private fun overDataLayer(context: Context, message: ByteArray) {
         val phones = Tasks.await(
             Wearable.getCapabilityClient(context)
                 .getCapability(Link.PHONE, CapabilityClient.FILTER_REACHABLE),
             20, TimeUnit.SECONDS,
         ).nodes
         val phone = phones.firstOrNull { it.isNearby } ?: phones.firstOrNull() ?: return
-        val message = Wearable.getMessageClient(context)
-            .sendMessage(phone.id, Link.TEXTS, batch.toString().toByteArray())
-        Tasks.await(message, 20, TimeUnit.SECONDS)
+        val sent = Wearable.getMessageClient(context).sendMessage(phone.id, Link.TEXTS, message)
+        Tasks.await(sent, 20, TimeUnit.SECONDS)
     }
 }
 
@@ -111,9 +124,7 @@ class FromPhone : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path != Link.CONFIRM) return
         try {
-            val upto = JSONObject(String(event.data)).getLong("upto")
-            Watch.store(this).confirm("phone", upto)
-            Watch.send(this)
+            Watch.confirmed(this, event.data)
         } catch (e: Exception) {
             android.util.Log.w("Cymatix", "the phone could not be answered", e)
         }

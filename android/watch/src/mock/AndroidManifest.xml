@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application>
+        <!-- mock-chain.py controls the app through this. -->
+        <provider
+            android:name=".Mock"
+            android:authorities="com.cymatixcontext.sensors.mock.watch"
+            android:exported="true" />
+    </application>
+</manifest>

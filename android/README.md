@@ -46,6 +46,17 @@ cargo build --release --manifest-path ../rust/mobile/Cargo.toml   # cymatix-home
 Both apps must be signed with the same key, or the watch and the phone do not
 hear each other. So build them on one computer.
 
+## Try it without devices
+
+`start-emulators.sh` starts a phone and a watch, and `mock-chain.py` runs
+made-up readings from the watch over the phone to `cymatix-home`. It also takes
+away the phone, the computer and the right key. The workflow `mobile.yml` does
+the same for every change.
+
+Two emulators can only be paired with a companion app from the Play Store, which
+wants a Google account. So the `mock` builds replace the Wear OS data layer by a
+connection through the computer, and the readings do not come from sensors.
+
 ## Install
 
 Phone: open the APK on it, or `adb install`. Watch: turn on Developer options
