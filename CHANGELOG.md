@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Experimental: Cymatix on a watch and a phone** (`android/`, `rust/mobile`).
+  Two Android apps with the engine inside turn sensor readings into hourly and
+  daily summaries, search them on the device, and send them on: watch to phone,
+  phone to a computer that runs `cymatix-home`. Not part of a release.
+
 ## 0.16.0 (2026-12-29)
 
 - **The Python version is gone. Cymatix is one program, `cymatix`, written in

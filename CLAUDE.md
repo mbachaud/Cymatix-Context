@@ -54,6 +54,7 @@ The wiki page Pipeline has the details, and Agent-Contract what `know`, `miss`,
 | `rust/cymatix` | The program: commands, launcher and dashboard, chat programs, update and uninstall |
 | `rust/rerank-daemon` | A cross-encoder server of its own. Nothing here uses it now |
 | `desktop/` | The desktop app (Electron) around the launcher |
+| `android/`, `rust/mobile` | Experimental apps for a watch and a phone with the engine inside, and `cymatix-home`, which receives their summaries |
 | `tests/parity/` | Questions with the recorded answers of the Python engine: [`ANSWER_KEY.md`](tests/parity/ANSWER_KEY.md) |
 | `scripts/` | Checks (`parity/`), beds (`build_bed.py`), releases (`release.py`, `rust_release.py`), wiki |
 | `benchmarks/` | Harnesses that ask a running server |

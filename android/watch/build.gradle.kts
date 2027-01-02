@@ -1,0 +1,30 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.cymatixcontext.sensors.watch"
+    compileSdk = 36
+    defaultConfig {
+        // The same for both apps: the data layer asks for it.
+        applicationId = "com.cymatixcontext.sensors"
+        minSdk = 30
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+        ndk { abiFilters += listOf("armeabi-v7a") }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+dependencies {
+    implementation(project(":common"))
+    implementation("androidx.health:health-services-client:1.0.0")
+    implementation("com.google.guava:guava:33.4.8-android")
+}

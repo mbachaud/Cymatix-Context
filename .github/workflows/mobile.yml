@@ -1,0 +1,44 @@
+name: Mobile
+
+# The apps for watch and phone, when something they are made of changes.
+on:
+  pull_request:
+    paths: ["android/**", "rust/mobile/**", "rust/cymatix-core/**", ".github/workflows/mobile.yml"]
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  apps:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: cargo install cargo-ndk --locked --version 4.1.2
+      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ./build-engine.sh
+      - run: ./gradlew :phone:assembleDebug :watch:assembleDebug lintDebug --console=plain

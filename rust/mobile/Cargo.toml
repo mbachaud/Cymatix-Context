@@ -1,0 +1,44 @@
+# The engine inside the Android apps, and what receives their data at home.
+# A workspace of its own: the released program needs none of this.
+[package]
+name = "cymatix-mobile"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sensor readings in a Cymatix store on a watch or a phone, and their way home"
+publish = false
+
+[workspace]
+
+[lib]
+name = "cymatix_mobile"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "cymatix-home"
+path = "src/bin/home.rs"
+required-features = ["home"]
+
+[features]
+default = ["home"]
+# The receiver for a computer. The apps are built without it.
+home = ["dep:qrcode"]
+
+[dependencies]
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+cymatix-core = { path = "../cymatix-core" }
+getrandom = "0.3"
+qrcode = { version = "0.14", default-features = false, optional = true }
+# The same version as the engine: one SQLite in the process.
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+# A program for a small device.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
