@@ -41,6 +41,30 @@ class MainActivity : Activity() {
         if (first.all { has(it) }) begin() else requestPermissions(first, 1)
     }
 
+    private val refresh = object : Runnable {
+        override fun run() {
+            work.execute {
+                val now = try {
+                    describe()
+                } catch (e: Exception) {
+                    return@execute
+                }
+                runOnUiThread { status.text = now }
+            }
+            status.postDelayed(this, 10_000)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        status.postDelayed(refresh, 10_000)
+    }
+
+    override fun onPause() {
+        status.removeCallbacks(refresh)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         work.shutdown()
         super.onDestroy()

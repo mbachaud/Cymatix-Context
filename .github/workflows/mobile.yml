@@ -76,5 +76,5 @@ jobs:
         run: |
           tail -20 /tmp/mock-*.log || true
           for port in 5554 5556; do
-            "$ANDROID_HOME/platform-tools/adb" -s "emulator-$port" logcat -d | grep -iE "cymatix|AndroidRuntime" | tail -60 || true
+            timeout 30 "$ANDROID_HOME/platform-tools/adb" -s "emulator-$port" logcat -d | grep -iE "cymatix|AndroidRuntime" | tail -60 || true
           done

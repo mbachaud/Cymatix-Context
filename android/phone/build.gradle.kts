@@ -13,16 +13,20 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
-        ndk { abiFilters += listOf("arm64-v8a") }
     }
     buildTypes {
+        getByName("debug") { ndk { abiFilters += listOf("arm64-v8a") } }
+        getByName("release") { ndk { abiFilters += listOf("arm64-v8a") } }
         // For emulators, which cannot be paired without a Google account: see
         // mock-chain.py. Never for a real device.
         create("mock") {
             initWith(getByName("debug"))
             matchingFallbacks += "debug"
             applicationIdSuffix = ".mock"
-            ndk { abiFilters += "x86_64" }
+            ndk {
+                abiFilters.clear()
+                abiFilters += "x86_64"
+            }
         }
     }
     compileOptions {

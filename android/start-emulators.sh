@@ -7,15 +7,23 @@ tools="$ANDROID_HOME/cmdline-tools/latest/bin"
 adb="$ANDROID_HOME/platform-tools/adb"
 phone="system-images;android-34;aosp_atd;x86_64"
 watch="system-images;android-33;android-wear;x86_64"
+# The two tools do not look in the same folder where XDG_CONFIG_HOME is set.
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+mkdir -p "$ANDROID_AVD_HOME"
 set +o pipefail # `yes` ends with a broken pipe
 yes | "$tools/sdkmanager" emulator platform-tools "$phone" "$watch" >/dev/null
 set -o pipefail
 echo no | "$tools/avdmanager" create avd --force -n mock-phone -k "$phone" -d pixel_5
 echo no | "$tools/avdmanager" create avd --force -n mock-watch -k "$watch" -d wearos_small_round
+for avd in mock-phone mock-watch; do
+  echo "disk.dataPartition.size=2G" >>"$ANDROID_AVD_HOME/$avd.avd/config.ini"
+done
 
 start() {
   nohup "$ANDROID_HOME/emulator/emulator" -avd "$1" -port "$2" -no-window -no-audio \
     -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 -cores 2 >"/tmp/$1.log" 2>&1 &
+  sleep 5
+  kill -0 $! || { cat "/tmp/$1.log"; exit 1; }
 }
 start mock-phone 5554
 start mock-watch 5556

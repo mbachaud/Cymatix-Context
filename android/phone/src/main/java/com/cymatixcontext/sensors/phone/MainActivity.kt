@@ -4,8 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowInsets
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -49,10 +51,39 @@ class MainActivity : Activity() {
                 }
             },
         )
+        // Dark signs on a light page; the theme leaves them white.
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val light = if (night == Configuration.UI_MODE_NIGHT_YES) 0 else APPEARANCE_LIGHT_STATUS_BARS
+        window.insetsController?.setSystemBarsAppearance(light, APPEARANCE_LIGHT_STATUS_BARS)
         requestPermissions(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION), 1)
         Phone.schedule(this)
         if (state == null) pairFrom(intent)
         show("")
+    }
+
+    /** The watch may send at any time. */
+    private val refresh = object : Runnable {
+        override fun run() {
+            work.execute {
+                val now = try {
+                    describe()
+                } catch (e: Exception) {
+                    return@execute
+                }
+                runOnUiThread { status.text = now }
+            }
+            status.postDelayed(this, 5_000)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        status.postDelayed(refresh, 5_000)
+    }
+
+    override fun onPause() {
+        status.removeCallbacks(refresh)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
