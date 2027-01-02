@@ -139,13 +139,11 @@ def open_unmovable(path, share):
     return handle
 
 
-def is_written(path):
-    """Whoever writes it still lets nobody else open it this way."""
-    try:
-        _winapi.CloseHandle(open_unmovable(path, 1))
-    except OSError:
-        return False
-    return True
+def unpacked(target):
+    """The new program, once the licenses, which come after it, are there too: before
+    that, Windows PowerShell still has to open it again to set its time."""
+    return [path for path in target.glob(".install-*/*/cymatix.exe") if len(list(path.parent.iterdir())) > 1]
+
 
 @pytest.mark.skipif(not WINDOWS, reason="elsewhere an open file can be renamed")
 @pytest.mark.parametrize("which", ["new", "old"])
@@ -160,12 +158,12 @@ def test_a_program_that_is_held_for_a_moment_is_moved_later(world, which):
             while not ended.is_set() and not list(target.glob("cymatix.old-*")):
                 time.sleep(0.005)
         else:  # the new one is unpacked: after its test run, well under a second, it is the turn of the old one
-            while not ended.is_set() and not any(map(is_written, target.glob(".install-*/*/cymatix.exe"))):
+            while not ended.is_set() and not unpacked(target):
                 time.sleep(0.005)
             ended.wait(1.5)
         ended.wait(1)
 
-    find = {"new": lambda: target.glob(".install-*/*/cymatix.exe"), "old": lambda: [target / NAME]}[which]
+    find = {"new": lambda: unpacked(target), "old": lambda: [target / NAME]}[which]
     with Held(find, moment) as held:
         code, said = install()
     assert held.handle, "nothing was held"
@@ -182,7 +180,7 @@ def test_a_program_that_stays_held_leaves_the_old_one(world):
     with open(old, "ab") as program:
         program.write(b"the old one")
     before = old.read_bytes()
-    with Held(lambda: target.glob(".install-*/*/cymatix.exe"), lambda ended: ended.wait()) as held:
+    with Held(lambda: unpacked(target), lambda ended: ended.wait()) as held:
         code, said = install()
     assert held.handle, "nothing was held"
     assert code != 0 and "Move-Item" in said and "being used by another process" in " ".join(said.split()), said

@@ -1,0 +1,80 @@
+name: Mobile
+
+# The apps for watch and phone, when something they are made of changes.
+on:
+  pull_request:
+    paths: ["android/**", "rust/mobile/**", "rust/cymatix-core/**", ".github/workflows/mobile.yml"]
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  apps:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: cargo install cargo-ndk --locked --version 4.1.2
+      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ./build-engine.sh
+      - run: ./gradlew :phone:assembleDebug :watch:assembleDebug lintDebug --console=plain
+
+  # A watch emulator, a phone emulator and cymatix-home together.
+  chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Allow virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: cargo install cargo-ndk --locked --version 4.1.2
+      - run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ./build-engine.sh x86_64
+      - run: ./gradlew :phone:assembleMock :watch:assembleMock --console=plain
+      - run: cargo build --locked --manifest-path ../rust/mobile/Cargo.toml
+      - run: ./start-emulators.sh
+      - name: The whole chain
+        run: |
+          export PATH="$PATH:$ANDROID_HOME/platform-tools"
+          python -u mock-chain.py --watch emulator-5556 --phone emulator-5554 \
+            --home ../rust/mobile/target/debug/cymatix-home
+      - name: What the emulators say
+        if: failure()
+        run: |
+          tail -20 /tmp/mock-*.log || true
+          for port in 5554 5556; do
+            timeout 30 "$ANDROID_HOME/platform-tools/adb" -s "emulator-$port" logcat -d | grep -iE "cymatix|AndroidRuntime" | tail -60 || true
+          done

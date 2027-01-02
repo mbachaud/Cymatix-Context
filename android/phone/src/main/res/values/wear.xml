@@ -1,0 +1,3 @@
+<resources>
+    <string-array name="android_wear_capabilities"><item>cymatix_phone</item></string-array>
+</resources>
